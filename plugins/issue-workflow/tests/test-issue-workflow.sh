@@ -58,6 +58,19 @@ for skill in "${all_skills[@]}"; do
   fi
 done
 
+# The issue creator takes the domain-ID prefix from the project configuration (default ISSUE),
+# never from a hardcoded project; the optional key is documented next to the required ones.
+creator=$skills/github-issue-creator/SKILL.md
+grep -Fq '${CLAUDE_ISSUE_ID_PREFIX:-ISSUE}' "$creator" || { echo "github-issue-creator must resolve the prefix from CLAUDE_ISSUE_ID_PREFIX with default ISSUE" >&2; exit 1; }
+grep -Fq '.claude/settings.json' "$creator" || { echo "github-issue-creator must point at .claude/settings.json for the prefix" >&2; exit 1; }
+grep -Fq 'AskUserQuestion' "$creator" || { echo "github-issue-creator must ask before creating" >&2; exit 1; }
+grep -Fq 'CLAUDE_ISSUE_ID_PREFIX' $scripts/config.sh || { echo "config.sh must document CLAUDE_ISSUE_ID_PREFIX" >&2; exit 1; }
+grep -Fq 'CLAUDE_ISSUE_ID_PREFIX' README.md || { echo "README.md must document CLAUDE_ISSUE_ID_PREFIX" >&2; exit 1; }
+if bash -c "source '$scripts/config.sh' && printf '%s\n' \"\${ISSUE_WORKFLOW_CONFIG_KEYS[@]}\"" | grep -q 'CLAUDE_ISSUE_ID_PREFIX'; then
+  echo "CLAUDE_ISSUE_ID_PREFIX must stay optional (not part of ISSUE_WORKFLOW_CONFIG_KEYS)" >&2
+  exit 1
+fi
+
 # The planner writes only plan.md (enforced by a hook), keeps its context bounded (outline.sh,
 # run-quiet.sh, bounded git output, 60 turns) and is continued by a fresh agent when cut off.
 planner=$agents/issue-planner.md
