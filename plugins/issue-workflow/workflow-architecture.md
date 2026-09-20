@@ -193,7 +193,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     subgraph creator["/issue-workflow:github-issue-creator <to-do>"]
-        I1["gh repo view → repository"] --> I2["gh issue list → language, ID prefix, width"]
+        I1["gh repo view → repository"] --> I2["env CLAUDE_ISSUE_ID_PREFIX (default ISSUE)<br/>gh issue list → language, width"]
         I2 --> I3["CLAUDE.md ## Issue conventions<br/>## Verification (verify command)"]
         I3 --> I4["max(PREFIX-NNN) over issues + PRs → next ID"]
         I4 --> I5["draft: title + sections in backlog language"]

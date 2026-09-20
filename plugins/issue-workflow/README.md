@@ -43,7 +43,7 @@ Restart the session afterwards so the `env` block is active. Run `/issue-workflo
 
 `scripts/stack-proposals.sh <stack>` prints the candidate values the setup skill offers for `gradle`, `maven`, `npm`, `pnpm`, `pytest`, `go`, `cargo` and `dotnet`; other stacks are entered as free text.
 
-Optional knobs (session environment or the same `env` block): `CLAUDE_ISSUE_REPO` (`owner/repo`, otherwise `gh repo view`), `CLAUDE_ISSUE_BASE_BRANCH` (otherwise the GitHub default branch), `CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS` (5), `CLAUDE_ISSUE_MAX_CONTINUATIONS` (2), `CLAUDE_ISSUE_MAX_FIX_ATTEMPTS` (5), `CLAUDE_ISSUE_MAX_PACKAGE_PATHS` (8), `CLAUDE_ISSUE_MAX_PACKAGE_STEPS` (4), `QUIET_MAX_LINES` (40), `OUTLINE_MAX_LINES` (400).
+Optional knobs (session environment or the same `env` block): `CLAUDE_ISSUE_ID_PREFIX` (domain-ID prefix `github-issue-creator` uses for new issues, `ISSUE`), `CLAUDE_ISSUE_REPO` (`owner/repo`, otherwise `gh repo view`), `CLAUDE_ISSUE_BASE_BRANCH` (otherwise the GitHub default branch), `CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS` (5), `CLAUDE_ISSUE_MAX_CONTINUATIONS` (2), `CLAUDE_ISSUE_MAX_FIX_ATTEMPTS` (5), `CLAUDE_ISSUE_MAX_PACKAGE_PATHS` (8), `CLAUDE_ISSUE_MAX_PACKAGE_STEPS` (4), `QUIET_MAX_LINES` (40), `OUTLINE_MAX_LINES` (400).
 
 Prerequisites: `gh` authenticated for the repository, a remote named `origin`, Git Bash or another bash with POSIX awk (the scripts avoid `jq`).
 
@@ -53,7 +53,7 @@ Prerequisites: `gh` authenticated for the repository, a remote named `origin`, G
 |---|---|
 | `/issue-workflow:develop-issue [next\|<n>]` | selects the lowest open issue (or `<n>`), lets `issue-planner` write `.claude/workflow/issue-<n>/plan.md`, asks for approval, creates the branch `issue/<n>-<slug>`, splits the plan into work packages, implements them in parallel worktrees, merges, verifies independently and fixes until `VERIFICATION: PASS`. The result is staged and uncommitted; nothing is pushed or closed. |
 | `/issue-workflow:close-issue <n> [pr]` | after the pull request of `issue/<n>-*` was merged into the default branch: closes the issue, deletes the merged branch remotely (and locally when in sync) and fast-forwards the local default branch. |
-| `/issue-workflow:github-issue-creator <to-do>` | drafts an implementation-ready issue in the backlog's language with the next `PREFIX-NNN` domain ID, verifiable acceptance criteria and test gates; creates it only after confirmation. Project rules come from a `## Issue conventions` section in `CLAUDE.md`. |
+| `/issue-workflow:github-issue-creator <to-do>` | drafts an implementation-ready issue in the backlog's language with the next `<CLAUDE_ISSUE_ID_PREFIX>-NNN` domain ID (default `ISSUE-NNN`), verifiable acceptance criteria and test gates; creates it only after confirmation. Project rules come from a `## Issue conventions` section in `CLAUDE.md`. |
 
 Runtime artifacts of a run live under `.claude/workflow/issue-<n>/` (`issue.json`, `plan.md`, `packages.ini`, `packages/wp-<id>.md`, `reports/`, `logs/`, `merge-<wave>.md`, `verification-<attempt>.md`, `fix-<attempt>.md`); temporary worktrees under `.claude/worktrees/issue-<n>/`. Both are git-ignored. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh" status <n>` shows leftovers, `cleanup <n> --force` removes them.
 

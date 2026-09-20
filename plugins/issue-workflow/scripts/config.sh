@@ -17,6 +17,9 @@
 #   CLAUDE_ISSUE_SOURCE_ROOTS        space-separated directories that hold source, docs, scripts
 #   CLAUDE_ISSUE_IGNORE_DIRS         space-separated build-output directories agents never read
 #   CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX example of a focused test command of the project
+#
+# Optional keys (same "env" block, never required by require_config):
+#   CLAUDE_ISSUE_ID_PREFIX           domain-ID prefix of new issues (github-issue-creator), default ISSUE
 
 ISSUE_WORKFLOW_CONFIG_KEYS=(
   CLAUDE_ISSUE_VERIFY_CMD
