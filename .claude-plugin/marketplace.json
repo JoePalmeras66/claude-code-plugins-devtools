@@ -1,0 +1,25 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "devtools",
+  "description": "Development-workflow plugins for Claude Code: issue-driven development with planning, parallel work packages, independent verification and issue closing.",
+  "owner": {
+    "name": "Joe Palmeras",
+    "email": "joelack343@gmail.com"
+  },
+  "plugins": [
+    {
+      "name": "issue-workflow",
+      "description": "Guarded end-to-end workflow for one GitHub issue: select, plan, split into work packages, implement in parallel git worktrees, verify independently, fix, and close after merge. Tech-stack agnostic; every project is configured explicitly with /issue-workflow:setup.",
+      "source": "./plugins/issue-workflow",
+      "category": "workflow",
+      "tags": [
+        "github",
+        "issues",
+        "workflow",
+        "agents",
+        "worktrees",
+        "verification"
+      ]
+    }
+  ]
+}
