@@ -1,7 +1,7 @@
 {
   "name": "issue-workflow",
   "description": "Guarded end-to-end workflow for one GitHub issue: select, plan, split into work packages, implement in parallel git worktrees, verify independently, fix, and close after merge. Tech-stack agnostic; every project is configured explicitly with /issue-workflow:setup.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "Joe Palmeras",
     "email": "joelack343@gmail.com"
