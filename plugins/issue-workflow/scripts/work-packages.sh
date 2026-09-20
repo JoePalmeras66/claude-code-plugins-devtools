@@ -1,0 +1,420 @@
+#!/usr/bin/env bash
+# Deterministic git plumbing for the parallel implementation of one issue:
+# validation of the package manifest and its dependency waves, one worktree and
+# branch per work package, an integration branch that merges the packages, and
+# a squash (without commit) of the integrated result into the issue branch. Run
+# from the main working tree.
+#
+# Exit codes: 64 usage, 2 precondition (not main worktree, wrong branch, missing
+# ref or manifest, invalid size cap), 3 invalid package manifest (including a
+# package above CLAUDE_ISSUE_MAX_PACKAGE_PATHS owned paths, default 8, or
+# CLAUDE_ISSUE_MAX_PACKAGE_STEPS plan steps, default 4), 4 package already exists,
+# 5 package not ready (dirty worktree, no commits, unresolved integration
+# state), 6 merge conflict, 7 main working tree has changes that block the
+# squash or touch owned paths.
+set -euo pipefail
+
+usage() {
+  cat >&2 <<'EOF'
+usage: work-packages.sh waves    <issue> [manifest]
+       work-packages.sh create   <issue> <base-ref> <id>...
+       work-packages.sh merge    <issue> <base-ref> <branch>...
+       work-packages.sh finalize <issue> <issue-branch>
+       work-packages.sh cleanup  <issue> [--force]
+       work-packages.sh status   <issue>
+EOF
+  exit 64
+}
+
+fail() {
+  local code="$1"
+  shift
+  echo "$*" >&2
+  exit "$code"
+}
+
+json_array() {
+  local out="" item
+  for item in "$@"; do
+    out+="${out:+,}\"$item\""
+  done
+  printf '[%s]' "$out"
+}
+
+# Parser and validator of the package manifest (packages.ini). Input 1 is the
+# manifest, input 2 (stdin) the dirty paths of the main working tree. Prints the
+# packages and their dependency waves as JSON. Only POSIX awk features are used
+# so that gawk (Git Bash) and mawk (Ubuntu) behave the same.
+waves_awk=$(cat <<'AWK'
+function err(msg) { printf "packages.ini: %s\n", msg > "/dev/stderr"; failed = 1; exit 3 }
+function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+function jstr(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); return "\"" s "\"" }
+function jlist(s,    parts, m, i, out) {
+  m = split(s, parts, /[ \t]+/); out = ""
+  for (i = 1; i <= m; i++) if (parts[i] != "") out = out (out == "" ? "" : ",") jstr(parts[i])
+  return "[" out "]"
+}
+function inside(path, dir) { return path == dir || substr(path, 1, length(dir) + 1) == dir "/" }
+
+BEGIN {
+  manifest = ENVIRON["WP_MANIFEST"]; spec_dir = ENVIRON["WP_SPEC_DIR"]
+  max_paths = ENVIRON["WP_MAX_PATHS"] + 0; max_steps = ENVIRON["WP_MAX_STEPS"] + 0
+  n = 0; np = 0; ns = 0; current = ""
+}
+
+FILENAME == manifest {
+  sub(/\r$/, "")
+  line = trim($0)
+  if (line == "" || line ~ /^[#;]/) next
+  if (line ~ /^\[.*\]$/) {
+    id = substr(line, 2, length(line) - 2)
+    if (id !~ /^[a-z0-9]+(-[a-z0-9]+)*$/) err("line " FNR ": package id '" id "' must match [a-z0-9]+(-[a-z0-9]+)*")
+    if (id in seen) err("line " FNR ": duplicate package id '" id "'")
+    seen[id] = 1; order[++n] = id; current = id
+    next
+  }
+  eq = index(line, "=")
+  if (eq == 0) err("line " FNR ": expected 'key = value' or '[id]'")
+  key = trim(substr(line, 1, eq - 1)); value = trim(substr(line, eq + 1))
+  if (current == "") {
+    if (key !~ /^(mode|issue|plan|head)$/) err("line " FNR ": unknown top-level key '" key "'")
+    if (key in top) err("line " FNR ": duplicate top-level key '" key "'")
+    top[key] = value
+  } else {
+    if (key !~ /^(goal|owns|depends|steps|rows|test)$/) err("line " FNR ": unknown key '" key "' in [" current "]")
+    if ((current, key) in pkg) err("line " FNR ": duplicate key '" key "' in [" current "]")
+    pkg[current, key] = value
+  }
+  next
+}
+
+{ sub(/\r$/, ""); if ($0 != "") status[++ns] = $0 }
+
+END {
+  if (failed) exit 3
+  if (!("mode" in top)) err("missing top-level key 'mode'")
+  if (("issue" in top) && top["issue"] != issue) err("manifest issue '" top["issue"] "' does not match " issue)
+  if (top["mode"] == "single") {
+    if (n > 0) err("mode single must not define packages")
+    printf "{\"issue\":%s,\"mode\":\"single\"}\n", issue
+    exit 0
+  }
+  if (top["mode"] != "parallel") err("mode must be 'single' or 'parallel', got '" top["mode"] "'")
+  if (n < 2) err("mode parallel needs at least two packages")
+
+  for (i = 1; i <= n; i++) {
+    id = order[i]
+    if (pkg[id, "goal"] == "") err("[" id "] needs a non-empty 'goal'")
+    if (pkg[id, "test"] == "") err("[" id "] needs a non-empty 'test'")
+    if (pkg[id, "owns"] == "") err("[" id "] needs a non-empty 'owns'")
+    m = split(pkg[id, "owns"], parts, /[ \t]+/); normalized = ""; nowned = 0
+    for (j = 1; j <= m; j++) {
+      p = parts[j]; if (p == "") continue
+      sub(/^\.\//, "", p); sub(/\/+$/, "", p)
+      if (p == "" || p ~ /\\/ || p ~ /^\// || p ~ /^[A-Za-z]:/ || p ~ /(^|\/)\.\.(\/|$)/ || p ~ /[*?\[]/)
+        err("[" id "] owns invalid path '" parts[j] "': use repository-relative paths with forward slashes, no '..', no wildcards")
+      if (p in owner) err("path '" p "' is owned by both [" owner[p] "] and [" id "]")
+      owner[p] = id; paths[++np] = p; nowned++
+      normalized = normalized (normalized == "" ? "" : " ") p
+    }
+    pkg[id, "owns"] = normalized
+    if (nowned > max_paths)
+      err("[" id "] owns " nowned " paths, more than " max_paths " (CLAUDE_ISSUE_MAX_PACKAGE_PATHS): split the package")
+    m = split(pkg[id, "steps"], parts, /[ \t,]+/); nsteps = 0
+    for (j = 1; j <= m; j++) {
+      if (parts[j] == "") continue
+      if (parts[j] !~ /^[1-9][0-9]*$/) err("[" id "] steps must be plan step numbers separated by spaces, got '" parts[j] "'")
+      nsteps++
+    }
+    if (nsteps > max_steps)
+      err("[" id "] lists " nsteps " steps, more than " max_steps " (CLAUDE_ISSUE_MAX_PACKAGE_STEPS): split the package")
+    m = split(pkg[id, "depends"], parts, /[ \t]+/)
+    for (j = 1; j <= m; j++) {
+      d = parts[j]; if (d == "") continue
+      if (d == id) err("[" id "] depends on itself")
+      if (!(d in seen)) err("[" id "] depends on unknown package '" d "'")
+      dep[id, d] = 1
+    }
+  }
+  for (a = 1; a <= np; a++) for (b = 1; b <= np; b++)
+    if (owner[paths[a]] != owner[paths[b]] && inside(paths[b], paths[a]))
+      err("path '" paths[b] "' of [" owner[paths[b]] "] lies inside '" paths[a] "' of [" owner[paths[a]] "]")
+  for (i = 1; i <= n; i++) {
+    spec = spec_dir "/wp-" order[i] ".md"
+    if ((getline probe < spec) < 0) err("missing spec file " spec)
+    close(spec)
+  }
+
+  nd = 0
+  for (s = 1; s <= ns; s++) for (a = 1; a <= np; a++)
+    if (inside(status[s], paths[a])) { dirty[++nd] = status[s]; break }
+  if (nd > 0) {
+    out = ""; for (s = 1; s <= nd; s++) out = out (out == "" ? "" : ",") jstr(dirty[s])
+    printf "{\"issue\":%s,\"blocked\":true,\"dirtyOwnedPaths\":[%s]}\n", issue, out
+    printf "main working tree has uncommitted changes inside owned paths; commit or stash them first\n" > "/dev/stderr"
+    exit 7
+  }
+
+  remaining = n; wavesjson = ""
+  while (remaining > 0) {
+    w = 0; split("", wave)
+    for (i = 1; i <= n; i++) {
+      id = order[i]; if (id in done) continue
+      ready = 1
+      for (j = 1; j <= n; j++) if (((id, order[j]) in dep) && !(order[j] in done)) { ready = 0; break }
+      if (ready) wave[++w] = id
+    }
+    if (w == 0) {
+      list = ""; for (i = 1; i <= n; i++) if (!(order[i] in done)) list = list (list == "" ? "" : ", ") order[i]
+      err("dependency cycle among: " list)
+    }
+    wj = ""
+    for (k = 1; k <= w; k++) { done[wave[k]] = 1; wj = wj (wj == "" ? "" : ",") jstr(wave[k]) }
+    remaining -= w
+    wavesjson = wavesjson (wavesjson == "" ? "" : ",") "[" wj "]"
+  }
+  pj = ""
+  for (i = 1; i <= n; i++) {
+    id = order[i]
+    pj = pj (pj == "" ? "" : ",") "{\"id\":" jstr(id) ",\"depends\":" jlist(pkg[id, "depends"]) \
+      ",\"owns\":" jlist(pkg[id, "owns"]) ",\"test\":" jstr(pkg[id, "test"]) \
+      ",\"spec\":" jstr(spec_dir "/wp-" id ".md") "}"
+  }
+  printf "{\"issue\":%s,\"mode\":\"parallel\",\"packages\":[%s],\"waves\":[%s]}\n", issue, pj, wavesjson
+}
+AWK
+)
+
+command_name="${1:-}"
+issue="${2:-}"
+[[ -n "$command_name" ]] || usage
+[[ "$issue" =~ ^[1-9][0-9]*$ ]] || usage
+shift 2
+
+root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail 2 "not inside a git repository"
+[[ "$(git rev-parse --git-dir)" == "$(git rev-parse --git-common-dir)" ]] \
+  || fail 2 "run work-packages.sh from the main working tree, not from a linked worktree"
+cd "$root"
+
+worktree_root=".claude/worktrees/issue-$issue"
+integration_branch="issue/$issue-integration"
+integration_path="$worktree_root/integration"
+
+branch_exists() {
+  git show-ref --verify --quiet "refs/heads/$1"
+}
+
+# Prints the worktree path checked out on the given branch, or nothing.
+worktree_of_branch() {
+  git worktree list --porcelain | awk -v ref="branch refs/heads/$1" '
+    /^worktree / { path = substr($0, 10) }
+    $0 == ref { print path; exit }
+  '
+}
+
+worktree_is_clean() {
+  [[ -z "$(git -C "$1" status --porcelain --untracked-files=all)" ]] \
+    && ! git -C "$1" rev-parse --verify --quiet MERGE_HEAD >/dev/null
+}
+
+package_branches() {
+  git for-each-ref --format='%(refname:short)' "refs/heads/issue/$issue-wp-*"
+}
+
+remove_worktrees() {
+  local force="$1" branch path removed=() kept=()
+  while read -r branch; do
+    [[ -n "$branch" ]] || continue
+    path="$(worktree_of_branch "$branch")"
+    [[ -n "$path" ]] || continue
+    if [[ "$force" == "true" ]]; then
+      git worktree remove --force "$path" >/dev/null
+      removed+=("$branch")
+    elif worktree_is_clean "$path"; then
+      git worktree remove "$path" >/dev/null
+      removed+=("$branch")
+    else
+      echo "keeping worktree of $branch: it has uncommitted changes" >&2
+      kept+=("$branch")
+    fi
+  done < <(printf '%s\n' "$integration_branch"; package_branches)
+  git worktree prune
+  rmdir "$worktree_root" .claude/worktrees 2>/dev/null || true
+  removed_worktrees="$(json_array "${removed[@]+"${removed[@]}"}")"
+  kept_worktrees="$(json_array "${kept[@]+"${kept[@]}"}")"
+}
+
+delete_branches() {
+  local force="$1" branch deleted=() kept=()
+  while read -r branch; do
+    [[ -n "$branch" ]] || continue
+    if [[ "$force" == "true" ]] \
+      || { branch_exists "$integration_branch" && git merge-base --is-ancestor "$branch" "$integration_branch"; }; then
+      git branch -D "$branch" >/dev/null
+      deleted+=("$branch")
+    else
+      echo "keeping branch $branch: not merged into $integration_branch" >&2
+      kept+=("$branch")
+    fi
+  done < <(package_branches)
+  if branch_exists "$integration_branch"; then
+    if [[ "$force" == "true" ]]; then
+      git branch -D "$integration_branch" >/dev/null
+      deleted+=("$integration_branch")
+    else
+      echo "keeping branch $integration_branch: pass --force to delete unintegrated work" >&2
+      kept+=("$integration_branch")
+    fi
+  fi
+  deleted_branches="$(json_array "${deleted[@]+"${deleted[@]}"}")"
+  kept_branches="$(json_array "${kept[@]+"${kept[@]}"}")"
+}
+
+# Validates the package manifest and prints the dependency waves as JSON. Paths
+# reach awk through the environment because `awk -v` interprets backslashes.
+# The size caps keep every package small enough for one implementer context.
+cmd_waves() {
+  local manifest="${1:-.claude/workflow/issue-$issue/packages.ini}" spec_dir
+  local max_paths="${CLAUDE_ISSUE_MAX_PACKAGE_PATHS:-8}" max_steps="${CLAUDE_ISSUE_MAX_PACKAGE_STEPS:-4}"
+  [[ $# -le 1 ]] || usage
+  [[ "$max_paths" =~ ^[1-9][0-9]*$ ]] || fail 2 "CLAUDE_ISSUE_MAX_PACKAGE_PATHS must be a positive integer, got '$max_paths'"
+  [[ "$max_steps" =~ ^[1-9][0-9]*$ ]] || fail 2 "CLAUDE_ISSUE_MAX_PACKAGE_STEPS must be a positive integer, got '$max_steps'"
+  [[ -f "$manifest" ]] || fail 2 "package manifest $manifest not found"
+  spec_dir="$(dirname "$manifest")/packages"
+  git status --porcelain --untracked-files=all | sed -e 's/^...//' -e 's/.* -> //' \
+    | WP_MANIFEST="$manifest" WP_SPEC_DIR="$spec_dir" WP_MAX_PATHS="$max_paths" WP_MAX_STEPS="$max_steps" \
+      awk -v issue="$issue" "$waves_awk" "$manifest" -
+}
+
+cmd_create() {
+  local base_ref="${1:-}" id branch path entries=""
+  [[ -n "$base_ref" && $# -ge 2 ]] || usage
+  shift
+  git rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null || fail 2 "base ref $base_ref not found"
+  for id in "$@"; do
+    [[ "$id" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || fail 64 "package id '$id' must match [a-z0-9]+(-[a-z0-9]+)*"
+    branch="issue/$issue-wp-$id"
+    path="$worktree_root/wp-$id"
+    branch_exists "$branch" && fail 4 "branch $branch already exists"
+    [[ -e "$path" ]] && fail 4 "worktree path $path already exists"
+  done
+  mkdir -p "$worktree_root"
+  for id in "$@"; do
+    branch="issue/$issue-wp-$id"
+    path="$worktree_root/wp-$id"
+    git worktree add --quiet "$path" -b "$branch" "$base_ref"
+    entries+="${entries:+,}{\"id\":\"$id\",\"branch\":\"$branch\",\"path\":\"$path\"}"
+  done
+  printf '{"issue":%s,"baseRef":"%s","baseCommit":"%s","packages":[%s]}\n' \
+    "$issue" "$base_ref" "$(git rev-parse "$base_ref^{commit}")" "$entries"
+}
+
+cmd_merge() {
+  local base_ref="${1:-}" branch path merged=() conflicts
+  [[ -n "$base_ref" && $# -ge 2 ]] || usage
+  shift
+  git rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null || fail 2 "base ref $base_ref not found"
+
+  if ! branch_exists "$integration_branch"; then
+    mkdir -p "$worktree_root"
+    git worktree add --quiet "$integration_path" -b "$integration_branch" "$base_ref"
+  elif [[ -z "$(worktree_of_branch "$integration_branch")" ]]; then
+    mkdir -p "$worktree_root"
+    git worktree add --quiet "$integration_path" "$integration_branch"
+  fi
+  integration_path="$(worktree_of_branch "$integration_branch")"
+  worktree_is_clean "$integration_path" \
+    || fail 5 "integration worktree $integration_path has uncommitted changes or an unresolved merge"
+
+  for branch in "$@"; do
+    branch_exists "$branch" || fail 2 "branch $branch not found"
+    path="$(worktree_of_branch "$branch")"
+    if [[ -n "$path" ]] && ! worktree_is_clean "$path"; then
+      fail 5 "package worktree $path ($branch) has uncommitted changes; commit them first"
+    fi
+    [[ "$(git rev-list --count "$base_ref..$branch")" -gt 0 ]] || fail 5 "package branch $branch has no commits on top of $base_ref"
+  done
+
+  for branch in "$@"; do
+    if git -C "$integration_path" merge --no-ff --no-edit "$branch" >/dev/null 2>&1; then
+      merged+=("$branch")
+      continue
+    fi
+    conflicts="$(git -C "$integration_path" diff --name-only --diff-filter=U | tr '\n' ' ')"
+    printf '{"issue":%s,"conflict":true,"integrationBranch":"%s","path":"%s","merged":%s,"conflictBranch":"%s","paths":%s}\n' \
+      "$issue" "$integration_branch" "$integration_path" "$(json_array "${merged[@]+"${merged[@]}"}")" "$branch" \
+      "$(json_array ${conflicts})"
+    fail 6 "merge conflict while merging $branch into $integration_branch; resolve it inside $integration_path and commit, then rerun merge for the remaining branches"
+  done
+  printf '{"issue":%s,"conflict":false,"integrationBranch":"%s","path":"%s","merged":%s,"head":"%s"}\n' \
+    "$issue" "$integration_branch" "$integration_path" "$(json_array "${merged[@]}")" "$(git rev-parse "$integration_branch")"
+}
+
+cmd_finalize() {
+  local issue_branch="${1:-}" current merge_base changed dirty overlap staged
+  [[ -n "$issue_branch" && $# -eq 1 ]] || usage
+  branch_exists "$integration_branch" || fail 2 "integration branch $integration_branch not found; run merge first"
+  integration_path="$(worktree_of_branch "$integration_branch")"
+  [[ -n "$integration_path" ]] || fail 2 "integration branch $integration_branch has no worktree"
+  worktree_is_clean "$integration_path" || fail 5 "integration worktree $integration_path is not clean"
+  current="$(git symbolic-ref --quiet --short HEAD || true)"
+  [[ "$current" == "$issue_branch" ]] || fail 2 "main working tree is on '$current', expected issue branch $issue_branch"
+
+  # A real merge refuses any staged change; unstaged changes only block when they overlap.
+  [[ -z "$(git diff --cached --name-only)" ]] || fail 7 "main working tree has staged changes; unstage or commit them before finalize"
+  merge_base="$(git merge-base HEAD "$integration_branch")"
+  changed="$(git diff --name-only "$merge_base" "$integration_branch" | sort -u)"
+  dirty="$(git status --porcelain --untracked-files=all | sed -e 's/^...//' -e 's/.* -> //' | sort -u)"
+  overlap="$(comm -12 <(printf '%s\n' "$changed") <(printf '%s\n' "$dirty") | sed '/^$/d')"
+  if [[ -n "$overlap" ]]; then
+    printf '{"issue":%s,"blocked":true,"overlap":%s}\n' "$issue" "$(json_array ${overlap})"
+    fail 7 "main working tree has uncommitted changes in files the integration also changes; resolve manually"
+  fi
+
+  git merge --squash "$integration_branch" >/dev/null 2>&1 \
+    || fail 6 "squash of $integration_branch into $issue_branch failed; inspect 'git status' in the main working tree"
+  staged="$(git diff --cached --name-only | tr '\n' ' ')"
+  remove_worktrees true
+  delete_branches true
+  printf '{"issue":%s,"issueBranch":"%s","squashedFrom":"%s","staged":%s,"removedWorktrees":%s,"deletedBranches":%s}\n' \
+    "$issue" "$issue_branch" "$(git rev-parse "$merge_base")" "$(json_array ${staged})" "$removed_worktrees" "$deleted_branches"
+}
+
+cmd_cleanup() {
+  local force=false
+  if [[ "${1:-}" == "--force" ]]; then
+    force=true
+    shift
+  fi
+  [[ $# -eq 0 ]] || usage
+  remove_worktrees "$force"
+  delete_branches "$force"
+  printf '{"issue":%s,"force":%s,"removedWorktrees":%s,"keptWorktrees":%s,"deletedBranches":%s,"keptBranches":%s}\n' \
+    "$issue" "$force" "$removed_worktrees" "$kept_worktrees" "$deleted_branches" "$kept_branches"
+}
+
+cmd_status() {
+  local branch path entries="" dirty
+  [[ $# -eq 0 ]] || usage
+  while read -r branch; do
+    [[ -n "$branch" ]] || continue
+    branch_exists "$branch" || continue
+    path="$(worktree_of_branch "$branch")"
+    dirty=false
+    if [[ -n "$path" ]] && ! worktree_is_clean "$path"; then
+      dirty=true
+    fi
+    entries+="${entries:+,}{\"branch\":\"$branch\",\"path\":\"$path\",\"head\":\"$(git rev-parse "$branch")\",\"dirty\":$dirty}"
+  done < <(printf '%s\n' "$integration_branch"; package_branches)
+  printf '{"issue":%s,"entries":[%s]}\n' "$issue" "$entries"
+}
+
+case "$command_name" in
+  waves) cmd_waves "$@" ;;
+  create) cmd_create "$@" ;;
+  merge) cmd_merge "$@" ;;
+  finalize) cmd_finalize "$@" ;;
+  cleanup) cmd_cleanup "$@" ;;
+  status) cmd_status "$@" ;;
+  *) usage ;;
+esac
