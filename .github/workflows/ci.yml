@@ -1,0 +1,23 @@
+name: ci
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  issue-workflow:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Contract test of the issue-workflow plugin
+        run: bash plugins/issue-workflow/tests/test-issue-workflow.sh
+      - name: Manifest validation
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          claude plugin validate ./plugins/issue-workflow --strict
+          claude plugin validate .
+      - name: Executable bits
+        run: |
+          missing="$(git ls-files -s plugins/*/scripts | awk '$1 != "100755" {print $4}')"
+          if [ -n "$missing" ]; then echo "scripts without executable bit:"; echo "$missing"; exit 1; fi

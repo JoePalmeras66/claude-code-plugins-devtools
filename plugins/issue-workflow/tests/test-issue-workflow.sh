@@ -1,0 +1,875 @@
+#!/usr/bin/env bash
+# Contract test of the issue-workflow plugin: agent and skill frontmatter, the
+# strings the orchestration relies on, and the scripts and hooks against
+# fixtures, mocked gh/git and a temporary repository. Run from anywhere:
+#   bash plugins/issue-workflow/tests/test-issue-workflow.sh
+set -euo pipefail
+
+plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$plugin_root"
+agents=agents
+skills=skills
+scripts="$plugin_root/scripts"
+
+required_agents=(
+  issue-selector
+  issue-planner
+  work-package-planner
+  issue-implementer
+  acceptance-verifier
+  implementation-fixer
+  implementation-merger
+)
+all_agents=("${required_agents[@]}" issue-close)
+all_skills=(setup develop-issue close-issue github-issue-creator)
+
+# Plugin manifests: only plugin.json inside .claude-plugin, forward-slash paths.
+[[ -f .claude-plugin/plugin.json ]] || { echo "missing .claude-plugin/plugin.json" >&2; exit 1; }
+[[ "$(ls .claude-plugin | wc -l)" -eq 1 ]] || { echo ".claude-plugin must contain only plugin.json" >&2; exit 1; }
+grep -q '"name": "issue-workflow"' .claude-plugin/plugin.json || { echo "plugin name must be issue-workflow" >&2; exit 1; }
+grep -q '"version"' .claude-plugin/plugin.json || { echo "plugin.json must carry a version" >&2; exit 1; }
+if grep -q '\\\\' .claude-plugin/plugin.json; then
+  echo "plugin.json must not contain backslash paths" >&2
+  exit 1
+fi
+[[ -f ../../.claude-plugin/marketplace.json ]] || { echo "missing marketplace.json" >&2; exit 1; }
+grep -q '"source": "./plugins/issue-workflow"' ../../.claude-plugin/marketplace.json || { echo "marketplace must list ./plugins/issue-workflow" >&2; exit 1; }
+
+for agent in "${all_agents[@]}"; do
+  file="$agents/$agent.md"
+  [[ -f "$file" ]] || { echo "missing $file" >&2; exit 1; }
+  [[ "$(sed -n '1p' "$file")" == "---" ]] || { echo "invalid frontmatter start: $file" >&2; exit 1; }
+  grep -q "^name: $agent$" "$file" || { echo "wrong agent name: $file" >&2; exit 1; }
+  [[ "$(grep -c '^---$' "$file")" -ge 2 ]] || { echo "missing frontmatter end: $file" >&2; exit 1; }
+  # Portability: nothing may point at a repository-local script path or a tech stack.
+  if grep -Eq 'scripts/claude|CLAUDE_PROJECT_DIR/scripts|\.gradle/|build\.gradle|gradlew' "$file"; then
+    echo "$file must not reference repository-local paths or a fixed build tool" >&2
+    exit 1
+  fi
+done
+for skill in "${all_skills[@]}"; do
+  file="$skills/$skill/SKILL.md"
+  [[ -f "$file" ]] || { echo "missing $file" >&2; exit 1; }
+  grep -q "^name: $skill$" "$file" || { echo "wrong skill name: $file" >&2; exit 1; }
+  grep -q '^disable-model-invocation: true$' "$file" || { echo "$file must be user-invoked only" >&2; exit 1; }
+  if grep -Eq 'scripts/claude|JoePalmeras66|personal-knowledgebase|RAG-0' "$file"; then
+    echo "$file must not reference the origin repository" >&2
+    exit 1
+  fi
+done
+
+# The planner writes only plan.md (enforced by a hook), keeps its context bounded (outline.sh,
+# run-quiet.sh, bounded git output, 60 turns) and is continued by a fresh agent when cut off.
+planner=$agents/issue-planner.md
+grep -q '^permissionMode: default$' "$planner" || { echo "planner must run in default permission mode" >&2; exit 1; }
+grep -Eq '^tools:.*Write' "$planner" && grep -Eq '^tools:.*Edit' "$planner" || { echo "planner must write plan.md itself" >&2; exit 1; }
+grep -Eq '^disallowedTools:.*Agent' "$planner" || { echo "planner must not spawn agents" >&2; exit 1; }
+grep -q '^maxTurns: 60$' "$planner" || { echo "planner must be capped at 60 turns" >&2; exit 1; }
+for h in require-run-quiet require-bounded-inspection restrict-plan-write; do
+  grep -Fq "\${CLAUDE_PLUGIN_ROOT}/scripts/hooks/$h.sh" "$planner" || { echo "planner must register hook $h via CLAUDE_PLUGIN_ROOT" >&2; exit 1; }
+done
+grep -Fq 'outline.sh' "$planner" || { echo "planner must use outline.sh" >&2; exit 1; }
+grep -Fq 'CONTINUE: yes' "$planner" || { echo "planner must support CONTINUE: yes" >&2; exit 1; }
+grep -Fq '## Progress' "$planner" && grep -Fq 'logs/planner' "$planner" && grep -q 'PLAN_STATUS: READY' "$planner" || { echo "planner must checkpoint into plan.md" >&2; exit 1; }
+grep -Fq '## Verification' "$planner" || { echo "planner must take the stack facts from the CLAUDE.md Verification section" >&2; exit 1; }
+if grep -Eq 'Plan Mode|permissionMode: plan|120 turns' "$planner"; then
+  echo "planner has stale plan-mode text" >&2
+  exit 1
+fi
+# The verifier writes only its own report file; it must never edit source files.
+if grep -Eq '^tools:.*Edit' $agents/acceptance-verifier.md; then
+  echo "verifier must not edit files" >&2
+  exit 1
+fi
+grep -Fq 'verification-<attempt>.md' $agents/acceptance-verifier.md || { echo "verifier must write its report file" >&2; exit 1; }
+grep -Fq 'git diff HEAD' $agents/acceptance-verifier.md || { echo "verifier must compute the diff itself" >&2; exit 1; }
+grep -Fq '## Verification' $agents/acceptance-verifier.md || { echo "verifier must take the gate command from CLAUDE.md" >&2; exit 1; }
+
+# The work-package planner writes the manifest and specs under .claude/workflow/ and nothing else.
+wp_planner=$agents/work-package-planner.md
+grep -Eq '^tools:.*Write' "$wp_planner" || { echo "work-package-planner must be able to write its manifest" >&2; exit 1; }
+grep -Eq '^disallowedTools:.*Edit' "$wp_planner" || { echo "work-package-planner must not edit files" >&2; exit 1; }
+grep -Fq '.claude/workflow/issue-<number>/' "$wp_planner"
+grep -q 'WORK PACKAGES' "$wp_planner" || { echo "work-package-planner must produce work packages" >&2; exit 1; }
+grep -Fq 'packages.ini' "$wp_planner"
+grep -Fq '${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh" waves' "$wp_planner" || { echo "work-package-planner must validate via the plugin script" >&2; exit 1; }
+grep -q 'CLAUDE_ISSUE_MAX_PACKAGE_PATHS' "$wp_planner" || { echo "work-package-planner must state the package size caps" >&2; exit 1; }
+if grep -q 'WORK PACKAGES' "$planner"; then
+  echo "planner must not split into work packages; work-package-planner does" >&2
+  exit 1
+fi
+
+skill=$skills/develop-issue/SKILL.md
+for agent in "${required_agents[@]}"; do
+  grep -Fq "\`$agent\`" "$skill" || { echo "workflow does not reference $agent" >&2; exit 1; }
+done
+grep -q 'CLAUDE_ISSUE_MAX_FIX_ATTEMPTS' "$skill"
+grep -q 'VERIFICATION: PASS' "$skill"
+# No stack defaults: the orchestrator refuses to run before setup and never runs setup itself.
+grep -Fq 'require_all_config' "$skill" || { echo "workflow must gate on the configuration contract" >&2; exit 1; }
+grep -Fq '/issue-workflow:setup' "$skill" || { echo "workflow must point an unconfigured project at the setup skill" >&2; exit 1; }
+
+# Parallel implementation: work-package-planner splits the approved plan into a manifest that
+# work-packages.sh waves validates, implementers run per package in git worktrees with only their
+# spec, the merger joins them through work-packages.sh; every agent reports to a file.
+grep -q 'CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS' "$skill" || { echo "workflow lacks parallel implementer limit" >&2; exit 1; }
+grep -Fq '${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh' "$skill" || { echo "workflow does not use the plugin's work-packages.sh" >&2; exit 1; }
+grep -q 'MERGE_STATUS: READY_FOR_VERIFICATION' "$skill"
+grep -Fq 'packages.ini' "$skill" || { echo "workflow must use the package manifest" >&2; exit 1; }
+grep -Fq 'work-packages.sh" waves' "$skill" || { echo "workflow must compute waves with the script" >&2; exit 1; }
+grep -Fq 'issue.json' "$skill" || { echo "workflow must pass the issue JSON by path" >&2; exit 1; }
+grep -Fq 'reports/wp-<id>.md' "$skill" || { echo "workflow must collect implementer reports as files" >&2; exit 1; }
+grep -q 'IMPLEMENTATION_STATUS: READY_FOR_MERGE' $agents/issue-implementer.md
+grep -Fq 'reports/' $agents/issue-implementer.md || { echo "implementer must write its report file" >&2; exit 1; }
+# Token control: build output goes through run-quiet.sh (enforced by a hook), an interrupted
+# implementer is continued by a fresh agent instead of a resumed one.
+implementer=$agents/issue-implementer.md
+grep -q '^maxTurns: 60$' "$implementer" || { echo "implementer must be capped at 60 turns" >&2; exit 1; }
+grep -Fq 'run-quiet.sh' "$implementer" || { echo "implementer must run builds through run-quiet.sh" >&2; exit 1; }
+grep -Fq '${CLAUDE_PLUGIN_ROOT}/scripts/hooks/require-run-quiet.sh' "$implementer" || { echo "implementer must register the run-quiet hook via CLAUDE_PLUGIN_ROOT" >&2; exit 1; }
+grep -Fq 'CONTINUE: yes' "$implementer" || { echo "implementer must support CONTINUE: yes" >&2; exit 1; }
+if grep -q '40 turns' "$implementer"; then
+  echo "implementer has a stale turn budget" >&2
+  exit 1
+fi
+grep -Fq 'CONTINUE: yes' "$skill" || { echo "workflow must continue interrupted implementers" >&2; exit 1; }
+grep -q 'CLAUDE_ISSUE_MAX_CONTINUATIONS' "$skill" || { echo "workflow lacks the continuation limit" >&2; exit 1; }
+grep -Fq 'logs/planner' "$skill" || { echo "workflow must keep the planner logs" >&2; exit 1; }
+grep -q 'PLAN_STATUS: READY' "$skill" || { echo "workflow must check the plan file for PLAN_STATUS: READY" >&2; exit 1; }
+grep -Fq 'PLAN: <repo>/.claude/workflow/issue-<number>/plan.md' "$skill" || { echo "workflow must pass the plan path to the planner" >&2; exit 1; }
+if grep -q 'permissionMode: plan' "$skill"; then
+  echo "workflow has stale plan-mode text" >&2
+  exit 1
+fi
+grep -q 'MERGE_STATUS: BLOCKED' $agents/implementation-merger.md
+grep -Fq '${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh' $agents/implementation-merger.md || { echo "merger must use the plugin's work-packages.sh" >&2; exit 1; }
+grep -q 'never push' $agents/implementation-merger.md || { echo "merger must never push" >&2; exit 1; }
+grep -Fq 'REPORTS' $agents/implementation-merger.md || { echo "merger must read implementer reports from files" >&2; exit 1; }
+grep -Fq 'git diff HEAD' $agents/implementation-fixer.md || { echo "fixer must compute the diff itself" >&2; exit 1; }
+grep -Fq '${CLAUDE_PLUGIN_ROOT}/scripts/select-issue.sh' $agents/issue-selector.md || { echo "selector must call the plugin script" >&2; exit 1; }
+grep -Fq '${CLAUDE_PLUGIN_ROOT}/scripts/close-issue.sh' $agents/issue-close.md || { echo "issue-close must call the plugin script" >&2; exit 1; }
+
+# The setup skill is the only source of configuration: it asks, proposes, confirms, then writes.
+setup=$skills/setup/SKILL.md
+grep -Fq 'AskUserQuestion' "$setup" || { echo "setup must ask the user for the tech stack" >&2; exit 1; }
+grep -Fq 'stack-proposals.sh' "$setup" || { echo "setup must propose values from stack-proposals.sh" >&2; exit 1; }
+grep -Fq '.claude/settings.json' "$setup" && grep -Fq '<!-- issue-workflow:verification -->' "$setup" || { echo "setup must write settings.json and the CLAUDE.md block" >&2; exit 1; }
+grep -Fq '.claude/worktrees/' "$setup" || { echo "setup must add the gitignore entries" >&2; exit 1; }
+for key in CLAUDE_ISSUE_VERIFY_CMD CLAUDE_ISSUE_BUILD_PATTERN CLAUDE_ISSUE_SIGNAL_PATTERN CLAUDE_ISSUE_SOURCE_EXT CLAUDE_ISSUE_SOURCE_ROOTS CLAUDE_ISSUE_IGNORE_DIRS CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX; do
+  grep -Fq "$key" "$setup" || { echo "setup must document $key" >&2; exit 1; }
+  grep -Fq "$key" $scripts/config.sh || { echo "config.sh must require $key" >&2; exit 1; }
+done
+if grep -Eiq 'default profile|defaults to (gradle|java|npm)' "$setup" $scripts/config.sh; then
+  echo "the plugin must not carry a default tech-stack profile" >&2
+  exit 1
+fi
+
+# Architecture documentation: the diagram must exist, be Mermaid, name every agent and skill,
+# and be linked from the README, so it cannot silently go stale.
+arch=workflow-architecture.md
+[[ -f "$arch" ]] || { echo "missing $arch" >&2; exit 1; }
+grep -q '^```mermaid' "$arch" || { echo "$arch must contain Mermaid diagrams" >&2; exit 1; }
+for name in "${all_agents[@]}" "${all_skills[@]}"; do
+  grep -Fq "$name" "$arch" || { echo "$arch must name $name" >&2; exit 1; }
+done
+grep -Fq 'workflow-architecture.md' README.md || { echo "README.md must link workflow-architecture.md" >&2; exit 1; }
+grep -Fq 'issue-workflow:setup' README.md || { echo "README.md must document the setup skill" >&2; exit 1; }
+
+bash -n $scripts/work-packages.sh $scripts/select-issue.sh $scripts/close-issue.sh $scripts/config.sh $scripts/stack-proposals.sh
+bash -n "$plugin_root/tests/test-issue-workflow.sh"
+
+# stack-proposals.sh prints every key of the contract for every known stack and rejects others.
+sp=$scripts/stack-proposals.sh
+[[ "$(bash "$sp" list | wc -l)" -ge 5 ]] || { echo "stack-proposals must list the known stacks" >&2; exit 1; }
+for stack in $(bash "$sp" list); do
+  out="$(bash "$sp" "$stack")"
+  for key in CLAUDE_ISSUE_VERIFY_CMD CLAUDE_ISSUE_BUILD_PATTERN CLAUDE_ISSUE_SIGNAL_PATTERN CLAUDE_ISSUE_SOURCE_EXT CLAUDE_ISSUE_SOURCE_ROOTS CLAUDE_ISSUE_IGNORE_DIRS CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX; do
+    printf '%s\n' "$out" | grep -q "^$key=." || { echo "stack-proposals $stack must print $key" >&2; exit 1; }
+  done
+done
+if bash "$sp" no-such-stack >/dev/null 2>&1; then
+  echo "stack-proposals must reject an unknown stack" >&2
+  exit 1
+fi
+
+# Configuration contract: without the project's values every dependent script and hook refuses to
+# run (exit 64 and a pointer to the setup skill) instead of guessing a stack.
+rq=$scripts/run-quiet.sh
+rq_hook=$scripts/hooks/require-run-quiet.sh
+ol=$scripts/outline.sh
+bi_hook=$scripts/hooks/require-bounded-inspection.sh
+pw_hook=$scripts/hooks/restrict-plan-write.sh
+bash -n "$rq" "$rq_hook" "$ol" "$bi_hook" "$pw_hook"
+expect_unconfigured() { # <description> <command...>
+  local rc out
+  set +e
+  out="$(env -u CLAUDE_ISSUE_VERIFY_CMD -u CLAUDE_ISSUE_BUILD_PATTERN -u CLAUDE_ISSUE_SIGNAL_PATTERN -u CLAUDE_ISSUE_SOURCE_EXT \
+    -u CLAUDE_ISSUE_SOURCE_ROOTS -u CLAUDE_ISSUE_IGNORE_DIRS -u CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX "${@:2}" 2>&1 </dev/null)"
+  rc=$?
+  set -e
+  [[ "$rc" -eq 64 && "$out" == *"/issue-workflow:setup"* ]] || { echo "$1 must exit 64 with a setup hint when unconfigured (got $rc: $out)" >&2; exit 1; }
+}
+expect_unconfigured "run-quiet" bash "$rq" /dev/null true
+expect_unconfigured "outline" bash "$ol" "$plugin_root"
+expect_unconfigured "require-run-quiet" bash "$rq_hook"
+expect_unconfigured "require-bounded-inspection" bash "$bi_hook"
+expect_unconfigured "require_all_config" bash -c "source '$scripts/config.sh' && require_all_config"
+CLAUDE_ISSUE_VERIFY_CMD=x CLAUDE_ISSUE_BUILD_PATTERN=x CLAUDE_ISSUE_SIGNAL_PATTERN=x CLAUDE_ISSUE_SOURCE_EXT=x \
+  CLAUDE_ISSUE_SOURCE_ROOTS=x CLAUDE_ISSUE_IGNORE_DIRS=x CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX=x \
+  bash -c "source '$scripts/config.sh' && require_all_config" || { echo "require_all_config must pass with every key set" >&2; exit 1; }
+
+# The functional fixtures below run with the Gradle proposal set; a second pass with the npm set
+# proves that the scripts follow the configuration instead of a built-in stack.
+load_stack() { # <stack>
+  local line
+  while IFS= read -r line; do
+    export "${line%%=*}=${line#*=}"
+  done < <(bash "$sp" "$1")
+}
+load_stack gradle
+
+# run-quiet.sh keeps complete command output in a log and prints only exit code, log path and
+# signal lines; the hook blocks build calls that bypass it.
+rq_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-rq-test.XXXXXX")"
+trap 'rm -rf "$rq_dir"' EXIT
+rq_log="$rq_dir/logs/sub/build.log"
+rq_out="$(bash "$rq" "$rq_log" bash -c 'for i in $(seq 1 200); do echo "line $i"; done; echo "Foo.java:3: error: boom"; printf "BUILD FAILED\r\n"; exit 7'; echo "rc=$?")"
+[[ "$rq_out" == *"rc=7"* ]] || { echo "run-quiet must propagate the exit code" >&2; exit 1; }
+[[ "$rq_out" == *"exit=7 log=$rq_log lines=202"* ]] || { echo "run-quiet must print exit code, log path and line count" >&2; exit 1; }
+[[ "$rq_out" == *"error: boom"* && "$rq_out" == *"BUILD FAILED"* && "$rq_out" != *$'\r'* ]] || { echo "run-quiet must print CR-free signal lines" >&2; exit 1; }
+[[ "$rq_out" != *"line 100"* ]] || { echo "run-quiet must not echo unfiltered output" >&2; exit 1; }
+[[ "$(wc -l < "$rq_log")" -eq 202 ]] || { echo "run-quiet must log every line" >&2; exit 1; }
+rq_out="$(QUIET_MAX_LINES=3 bash "$rq" "$rq_log" bash -c 'for i in $(seq 1 50); do echo "T$i FAILED"; done')"
+[[ "$(printf '%s\n' "$rq_out" | wc -l)" -le 5 && "$rq_out" == *"capped at 3"* ]] || { echo "run-quiet must honour QUIET_MAX_LINES" >&2; exit 1; }
+rq_out="$(bash "$rq" "$rq_log" bash -c 'echo only noise; exit 3'; echo "rc=$?")"
+[[ "$rq_out" == *"only noise"* && "$rq_out" == *"rc=3"* ]] || { echo "run-quiet must show the log tail of a failure without signal lines" >&2; exit 1; }
+bash "$rq" "$rq_log" true >/dev/null || { echo "run-quiet must exit 0 on success" >&2; exit 1; }
+if bash "$rq" "$rq_log" >/dev/null 2>&1; then
+  echo "run-quiet must require a command" >&2
+  exit 1
+fi
+expect_hook_rc() { # <hook> <expected-rc> <command>
+  local rc
+  set +e
+  printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$3" | bash "$1" >/dev/null 2>&1
+  rc=$?
+  set -e
+  [[ "$rc" -eq "$2" ]] || { echo "$(basename "$1") must exit $2 for '$3' (got $rc)" >&2; exit 1; }
+}
+expect_hook_rc "$rq_hook" 2 'cd /wt && ./gradlew --console=plain test'
+expect_hook_rc "$rq_hook" 2 'make verify'
+expect_hook_rc "$rq_hook" 2 'bash scripts/verify.sh'
+expect_hook_rc "$rq_hook" 0 'cd /wt && bash /plugin/scripts/run-quiet.sh /repo/.claude/workflow/issue-9/logs/wp-a/01-test.log ./gradlew test'
+expect_hook_rc "$rq_hook" 0 'git -C /wt status --short'
+expect_hook_rc "$rq_hook" 0 'npm test'
+rm -rf "$rq_dir"
+
+# The bounded-inspection hook blocks patches, whole files via git show rev:path, unbounded
+# git log/show/diff and cat of source files; every command of a list is checked on its own.
+for c in 'git log -p' 'git -C /wt log --patch -n 3' 'git show HEAD' 'git show abc123:src/main/java/Foo.java' \
+    'git diff' 'git diff HEAD' 'git log' 'git log -p --stat' 'git show --stat HEAD && git show HEAD' \
+    'cat src/main/java/Foo.java' 'cd /r && cat -n src/Foo.java' 'cat src/Main.kt'; do
+  expect_hook_rc "$bi_hook" 2 "$c"
+done
+for c in 'git diff --stat' 'git diff HEAD -- src/main/java/Foo.java' 'git log --oneline -n 20 -- src/' \
+    'git show --stat HEAD' 'git show --name-only HEAD~1' 'git show --pretty=format:%s -s HEAD' 'git log -n 5' \
+    'git -C C:/repo/.claude/worktrees/x diff --stat' 'git log --oneline | head -5' 'git status --short' \
+    "sed -n '1,40p' src/main/java/Foo.java" 'head -n 40 src/Foo.java' 'bash /plugin/scripts/outline.sh src/main/java' \
+    'cat README.md' 'cat src/index.ts' 'git rev-parse HEAD'; do
+  expect_hook_rc "$bi_hook" 0 "$c"
+done
+
+# The plan-write hook lets Write and Edit touch only .claude/workflow/issue-<n>/plan.md.
+expect_write_rc() { # <expected-rc> <json>
+  local rc
+  set +e
+  printf '%s' "$2" | bash "$pw_hook" >/dev/null 2>&1
+  rc=$?
+  set -e
+  [[ "$rc" -eq "$1" ]] || { echo "restrict-plan-write must exit $1 for '$2' (got $rc)" >&2; exit 1; }
+}
+write_json() { printf '{"tool_name":"%s","tool_input":{"file_path":"%s","content":"x"}}' "$1" "$2"; }
+expect_write_rc 0 "$(write_json Write /c/repo/.claude/workflow/issue-14/plan.md)"
+expect_write_rc 0 "$(write_json Edit /c/repo/.claude/workflow/issue-14/plan.md)"
+expect_write_rc 0 "$(write_json Write 'C:\\Users\\r\\.claude\\workflow\\issue-14\\plan.md')"
+expect_write_rc 0 "$(write_json Write .claude/workflow/issue-14/plan.md)"
+expect_write_rc 0 '{"tool_name":"Edit","tool_input":{"file_path":".claude/workflow/issue-14/plan.md","old_string":"a","new_string":"\"file_path\":\"src/x.java\""}}'
+expect_write_rc 2 "$(write_json Write src/main/java/Foo.java)"
+expect_write_rc 2 "$(write_json Write .claude/workflow/issue-14/issue.json)"
+expect_write_rc 2 "$(write_json Edit .claude/workflow/issue-14/packages.ini)"
+expect_write_rc 2 "$(write_json Write .claude/workflow/issue-14/plan.md.bak)"
+expect_write_rc 2 "$(write_json Write .claude/workflow/issue-14/reports/plan.md)"
+expect_write_rc 2 '{"tool_name":"Write","tool_input":{"content":"x"}}'
+
+# outline.sh prints declaration-level lines of Java files (signatures with continuation lines,
+# fields, nested types) and never bodies, imports, comments or marker annotations.
+ol_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-outline-test.XXXXXX")"
+trap 'rm -rf "$rq_dir" "$ol_dir"' EXIT
+mkdir -p "$ol_dir/sub"
+cat > "$ol_dir/Sample.java" <<'EOF'
+package sample;
+
+import java.util.List;
+
+/**
+ * Javadoc with a brace { that must not count.
+ */
+@Component
+public final class Sample {
+
+  private final int count;
+
+  @Override
+  public Sample(
+      int a, int b) {
+    this.count = a + b;
+  }
+
+  public record Inner(
+      String name, int x) {
+    public Inner {
+      Objects.requireNonNull(name);
+    }
+  }
+
+  String sql() {
+    return """
+        select { from t
+        """;
+  }
+
+  void lambdaMember() {
+    Runnable r = () -> { hidden(); };
+  }
+}
+EOF
+printf 'package sample.sub;\r\n\r\npublic interface Other {\r\n  void run();\r\n}\r\n' > "$ol_dir/sub/Other.java"
+printf 'notes\n' > "$ol_dir/notes.txt"
+ol_out="$(cd "$ol_dir" && CLAUDE_PROJECT_DIR="$ol_dir" bash "$ol" "$ol_dir/Sample.java")"
+[[ "$ol_out" == *"== Sample.java ($(wc -l < "$ol_dir/Sample.java" | tr -d ' ') lines)"* ]] || { echo "outline must print the project-relative header with the line count" >&2; exit 1; }
+for want in '@Component' 'public final class Sample {' 'private final int count;' 'public Sample(' 'int a, int b) {' \
+    'public record Inner(' 'String name, int x) {' 'public Inner {' 'String sql() {' 'void lambdaMember() {'; do
+  [[ "$ol_out" == *"$want"* ]] || { echo "outline must print '$want'" >&2; exit 1; }
+done
+for bad in 'this.count' 'import ' '@Override' 'select {' 'Javadoc' 'requireNonNull' 'hidden()' 'package sample'; do
+  [[ "$ol_out" != *"$bad"* ]] || { echo "outline must not print '$bad'" >&2; exit 1; }
+done
+[[ "$(printf '%s\n' "$ol_out" | grep -c '^[0-9]*: ')" -eq 10 ]] || { echo "outline must print exactly the declaration lines" >&2; exit 1; }
+ol_out="$(CLAUDE_PROJECT_DIR="$ol_dir" bash "$ol" "$ol_dir")"
+[[ "$ol_out" == *"Sample.java"* && "$ol_out" == *"sub/Other.java (5 lines)"* && "$ol_out" == *"void run();"* && "$ol_out" != *"notes.txt"* ]] || { echo "outline must walk directories for source files only" >&2; exit 1; }
+[[ "$ol_out" != *$'\r'* ]] || { echo "outline must strip CR" >&2; exit 1; }
+[[ "$(bash "$ol" "$ol_dir/notes.txt" | wc -l)" -eq 1 ]] || { echo "outline must print only the header of a non-source file" >&2; exit 1; }
+ol_out="$(OUTLINE_MAX_LINES=3 bash "$ol" "$ol_dir")"
+[[ "$(printf '%s\n' "$ol_out" | wc -l)" -le 4 && "$ol_out" == *"capped at 3"* ]] || { echo "outline must honour OUTLINE_MAX_LINES" >&2; exit 1; }
+expect_outline_rc() { # <expected-rc> [args...]
+  local rc
+  set +e
+  bash "$ol" "${@:2}" >/dev/null 2>&1
+  rc=$?
+  set -e
+  [[ "$rc" -eq "$1" ]] || { echo "outline must exit $1 for '${*:2}' (got $rc)" >&2; exit 1; }
+}
+expect_outline_rc 64
+OUTLINE_MAX_LINES=x expect_outline_rc 64 "$ol_dir"
+expect_outline_rc 2 "$ol_dir/missing.java"
+[[ -z "$(bash "$ol" "$ol_dir/missing.java" 2>/dev/null)" ]] || { echo "outline must print nothing for a missing path" >&2; exit 1; }
+
+# Other stacks: the extension list decides what is source, and the generic filter prints
+# declarations of TypeScript and Python files.
+cat > "$ol_dir/app.ts" <<'EOF'
+import { x } from "./x";
+// helper
+export interface Config {
+  name: string;
+}
+export class Service {
+  private count = 0;
+  constructor(private readonly cfg: Config) {}
+  public async run(): Promise<void> {
+    const local = 1;
+    return;
+  }
+}
+export function helper(a: number): number {
+  return a + 1;
+}
+const secret = 42;
+EOF
+cat > "$ol_dir/mod.py" <<'EOF'
+import os
+# comment
+class Thing:
+    def run(self, x):
+        y = x + 1
+        return y
+def helper(a):
+    return a
+EOF
+load_stack npm
+ol_out="$(CLAUDE_PROJECT_DIR="$ol_dir" bash "$ol" "$ol_dir")"
+[[ "$ol_out" == *"app.ts"* && "$ol_out" != *"== Sample.java"* ]] || { echo "outline must follow CLAUDE_ISSUE_SOURCE_EXT when walking a directory" >&2; exit 1; }
+for want in 'export interface Config {' 'export class Service {' 'public async run(): Promise<void> {' 'export function helper(a: number): number {' 'const secret = 42;'; do
+  [[ "$ol_out" == *"$want"* ]] || { echo "outline must print '$want' for TypeScript" >&2; exit 1; }
+done
+for bad in 'import {' '// helper' 'return a + 1' 'const local'; do
+  [[ "$ol_out" != *"$bad"* ]] || { echo "outline must not print '$bad' for TypeScript" >&2; exit 1; }
+done
+load_stack pytest
+ol_out="$(CLAUDE_PROJECT_DIR="$ol_dir" bash "$ol" "$ol_dir/mod.py")"
+[[ "$ol_out" == *"class Thing:"* && "$ol_out" == *"def run(self, x):"* && "$ol_out" == *"def helper(a):"* ]] || { echo "outline must print Python declarations" >&2; exit 1; }
+[[ "$ol_out" != *"import os"* && "$ol_out" != *"# comment"* && "$ol_out" != *"y = x + 1"* ]] || { echo "outline must not print Python bodies" >&2; exit 1; }
+expect_hook_rc "$bi_hook" 2 'cat src/mod.py'
+expect_hook_rc "$bi_hook" 0 'cat src/Foo.java'
+expect_hook_rc "$rq_hook" 2 'python -m pytest tests'
+expect_hook_rc "$rq_hook" 0 './gradlew test'
+rq_out="$(bash "$rq" "$ol_dir/py.log" bash -c 'echo collecting; echo "FAILED tests/test_a.py::test_x - AssertionError"; exit 1'; echo "rc=$?")"
+[[ "$rq_out" == *"FAILED tests/test_a.py"* && "$rq_out" != *"collecting"* ]] || { echo "run-quiet must use the configured signal pattern" >&2; exit 1; }
+rm -rf "$ol_dir"
+load_stack gradle
+
+grep -Fq "sort_by(.number) | .[0]" $scripts/select-issue.sh
+
+mock_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-workflow-test.XXXXXX")"
+trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir"' EXIT
+
+printf '%s\n' '#!/usr/bin/env bash' > "$mock_dir/gh"
+printf '%s\n' 'set -euo pipefail' >> "$mock_dir/gh"
+printf '%s\n' 'if [[ "$1 $2" == "issue list" ]]; then' >> "$mock_dir/gh"
+printf '%s\n' '  printf '\''%s\n'\'' '\''{"number":1,"title":"oldest","state":"OPEN"}'\''' >> "$mock_dir/gh"
+printf '%s\n' 'elif [[ "$1 $2 $3" == "issue view 7" ]]; then' >> "$mock_dir/gh"
+printf '%s\n' '  printf '\''%s\n'\'' '\''{"number":7,"title":"manual","state":"OPEN"}'\''' >> "$mock_dir/gh"
+printf '%s\n' 'elif [[ "$1 $2 $3" == "issue view 8" ]]; then' >> "$mock_dir/gh"
+printf '%s\n' '  exit 0' >> "$mock_dir/gh"
+printf '%s\n' 'else' >> "$mock_dir/gh"
+printf '%s\n' '  echo "unexpected gh invocation: $*" >&2' >> "$mock_dir/gh"
+printf '%s\n' '  exit 99' >> "$mock_dir/gh"
+printf '%s\n' 'fi' >> "$mock_dir/gh"
+chmod +x "$mock_dir/gh"
+
+next_json="$(PATH="$mock_dir:$PATH" CLAUDE_ISSUE_REPO=owner/repo bash $scripts/select-issue.sh next)"
+[[ "$next_json" == *'"number":1'* ]]
+
+manual_json="$(PATH="$mock_dir:$PATH" CLAUDE_ISSUE_REPO=owner/repo bash $scripts/select-issue.sh 7)"
+[[ "$manual_json" == *'"number":7'* ]]
+
+if PATH="$mock_dir:$PATH" CLAUDE_ISSUE_REPO=owner/repo bash $scripts/select-issue.sh 8 >/dev/null 2>&1; then
+  echo "closed issue should be rejected" >&2
+  exit 1
+fi
+
+if PATH="$mock_dir:$PATH" CLAUDE_ISSUE_REPO=owner/repo bash $scripts/select-issue.sh invalid >/dev/null 2>&1; then
+  echo "invalid selector should be rejected" >&2
+  exit 1
+fi
+
+close_agent=$agents/issue-close.md
+if grep -Eq '^tools:.*(Write|Edit)' "$close_agent"; then
+  echo "issue-close must not edit files" >&2
+  exit 1
+fi
+
+close_skill=$skills/close-issue/SKILL.md
+grep -Fq '`issue-close`' "$close_skill" || { echo "close-issue skill does not reference issue-close" >&2; exit 1; }
+
+grep -Fq 'gh issue close' $scripts/close-issue.sh
+grep -Fq 'startswith(\"issue/' $scripts/close-issue.sh
+grep -Fq 'git branch -D' $scripts/close-issue.sh
+grep -Fq 'merge --ff-only' $scripts/close-issue.sh
+
+close_mock_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-close-test.XXXXXX")"
+trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir"' EXIT
+
+cat > "$close_mock_dir/gh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+marker_dir="$close_mock_dir"
+case "\$1 \$2 \${3:-}" in
+  "issue view 5"|"issue view 6"|"issue view 7"|"issue view 8")
+    printf 'OPEN\thttps://example/issues/%s\n' "\$3" ;;
+  "issue view 9")
+    printf 'CLOSED\thttps://example/issues/9\n' ;;
+  "issue view 10")
+    echo "GraphQL: Could not resolve to an Issue" >&2
+    exit 1 ;;
+  "issue close "*)
+    touch "\$marker_dir/closed-\$3" ;;
+  "pr list "*)
+    if [[ "\$*" == *'issue/5-'* ]]; then
+      printf '50\tMERGED\tmaster\tissue/5-topic\t2026-09-01T00:00:00Z\thttps://example/pr/50\n'
+      printf '49\tCLOSED\tmaster\tissue/5-first-try\t\thttps://example/pr/49\n'
+    elif [[ "\$*" == *'issue/6-'* ]]; then
+      printf '60\tOPEN\tmaster\tissue/6-topic\t\thttps://example/pr/60\n'
+    elif [[ "\$*" == *'issue/8-'* ]]; then
+      printf '80\tMERGED\tdevelop\tissue/8-topic\t2026-09-03T00:00:00Z\thttps://example/pr/80\n'
+    elif [[ "\$*" == *'issue/9-'* ]]; then
+      printf '90\tMERGED\tmaster\tissue/9-topic\t2026-09-04T00:00:00Z\thttps://example/pr/90\n'
+    fi ;;
+  "pr view 51")
+    printf '51\tMERGED\tmaster\tissue/5-alt\t2026-09-02T00:00:00Z\thttps://example/pr/51\n' ;;
+  "api repos/owner/repo/branches/issue/5-topic "*)
+    exit 0 ;;
+  "api repos/owner/repo/branches/issue/5-alt "*)
+    exit 1 ;;
+  "api repos/owner/repo/branches/issue/9-topic "*)
+    exit 0 ;;
+  "api --method "*)
+    [[ "\$3" == "DELETE" ]] || exit 99
+    case "\$4" in
+      repos/owner/repo/git/refs/heads/issue/5-topic) touch "\$marker_dir/deleted-remote-issue-5-topic" ;;
+      repos/owner/repo/git/refs/heads/issue/9-topic) touch "\$marker_dir/deleted-remote-issue-9-topic" ;;
+      *) exit 99 ;;
+    esac ;;
+  *)
+    echo "unexpected gh invocation: \$*" >&2
+    exit 99 ;;
+esac
+EOF
+chmod +x "$close_mock_dir/gh"
+
+cat > "$close_mock_dir/git" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+marker_dir="$close_mock_dir"
+case "\$*" in
+  "show-ref --verify --quiet refs/heads/issue/5-topic") exit 0 ;;
+  "show-ref --verify --quiet refs/heads/"*) exit 1 ;;
+  "rev-parse refs/heads/issue/5-topic") echo abc123 ;;
+  "rev-parse --verify --quiet refs/remotes/origin/issue/5-topic") echo abc123 ;;
+  "rev-parse --abbrev-ref HEAD")
+    if [[ -f "\$marker_dir/switched-master" ]]; then echo master; else echo issue/5-topic; fi ;;
+  "switch master") touch "\$marker_dir/switched-master" ;;
+  "branch -D issue/5-topic") touch "\$marker_dir/deleted-local-issue-5-topic" ;;
+  "fetch --prune origin") exit 0 ;;
+  "rev-parse --verify --quiet refs/heads/master") cat "\$marker_dir/master-sha" 2>/dev/null || echo old111 ;;
+  "rev-parse --verify --quiet refs/remotes/origin/master") echo new222 ;;
+  "merge --ff-only origin/master")
+    echo new222 > "\$marker_dir/master-sha"
+    touch "\$marker_dir/ff-master" ;;
+  "fetch origin master:master")
+    echo new222 > "\$marker_dir/master-sha"
+    touch "\$marker_dir/fetched-master" ;;
+  *)
+    echo "unexpected git invocation: \$*" >&2
+    exit 99 ;;
+esac
+EOF
+chmod +x "$close_mock_dir/git"
+
+run_close() {
+  PATH="$close_mock_dir:$PATH" CLAUDE_ISSUE_REPO=owner/repo CLAUDE_ISSUE_BASE_BRANCH=master \
+    bash $scripts/close-issue.sh "$@"
+}
+
+closed_json="$(run_close 5)"
+[[ "$closed_json" == *'"pr":50'* ]] || { echo "issue 5 should close via PR 50" >&2; exit 1; }
+[[ "$closed_json" == *'"action":"closed"'* ]]
+[[ "$closed_json" == *'"localBranch":"deleted"'* ]]
+[[ "$closed_json" == *'"remoteBranch":"deleted"'* ]]
+[[ -f "$close_mock_dir/closed-5" ]] || { echo "issue 5 was not closed" >&2; exit 1; }
+[[ -f "$close_mock_dir/switched-master" ]] || { echo "should switch to master before deleting current branch" >&2; exit 1; }
+[[ -f "$close_mock_dir/deleted-local-issue-5-topic" ]] || { echo "local feature branch not deleted" >&2; exit 1; }
+[[ -f "$close_mock_dir/deleted-remote-issue-5-topic" ]] || { echo "remote feature branch not deleted" >&2; exit 1; }
+[[ "$closed_json" == *'"localBaseBranch":"updated"'* ]] || { echo "local master should be fast-forwarded" >&2; exit 1; }
+[[ -f "$close_mock_dir/ff-master" ]] || { echo "checked-out master must be updated via merge --ff-only" >&2; exit 1; }
+[[ ! -f "$close_mock_dir/fetched-master" ]] || { echo "checked-out master must not be updated via fetch refspec" >&2; exit 1; }
+
+rm -f "$close_mock_dir/ff-master"
+explicit_json="$(run_close 5 51)"
+[[ "$explicit_json" == *'"pr":51'* ]] || { echo "explicit PR 51 should be used" >&2; exit 1; }
+[[ "$explicit_json" == *'"localBranch":"absent"'* ]]
+[[ "$explicit_json" == *'"remoteBranch":"absent"'* ]]
+[[ "$explicit_json" == *'"localBaseBranch":"up-to-date"'* ]] || { echo "synced local master should be reported up-to-date" >&2; exit 1; }
+[[ ! -f "$close_mock_dir/ff-master" ]] || { echo "up-to-date master must not be merged again" >&2; exit 1; }
+
+if run_close 6 >/dev/null 2>&1; then
+  echo "open PR must not close issue 6" >&2
+  exit 1
+fi
+[[ ! -f "$close_mock_dir/closed-6" ]]
+
+if run_close 7 >/dev/null 2>&1; then
+  echo "issue without PR must not be closed" >&2
+  exit 1
+fi
+[[ ! -f "$close_mock_dir/closed-7" ]]
+
+if run_close 8 >/dev/null 2>&1; then
+  echo "PR merged into a non-default branch must not close issue 8" >&2
+  exit 1
+fi
+[[ ! -f "$close_mock_dir/closed-8" ]]
+
+# Simulate another branch checked out with a stale local master.
+rm -f "$close_mock_dir/switched-master" "$close_mock_dir/master-sha"
+cleanup_json="$(run_close 9)"
+[[ "$cleanup_json" == *'"action":"branch-cleanup"'* ]] || { echo "already-closed issue 9 should only clean up its branch" >&2; exit 1; }
+[[ "$cleanup_json" == *'"remoteBranch":"deleted"'* ]]
+[[ "$cleanup_json" == *'"localBaseBranch":"updated"'* ]] || { echo "stale local master should be fast-forwarded" >&2; exit 1; }
+[[ -f "$close_mock_dir/fetched-master" ]] || { echo "non-checked-out master must be updated via fetch refspec" >&2; exit 1; }
+[[ -f "$close_mock_dir/deleted-remote-issue-9-topic" ]] || { echo "branch of already-closed issue 9 not deleted" >&2; exit 1; }
+[[ ! -f "$close_mock_dir/closed-9" ]] || { echo "already-closed issue 9 must not be closed again" >&2; exit 1; }
+
+if run_close 10 >/dev/null 2>&1; then
+  echo "missing issue should be rejected" >&2
+  exit 1
+fi
+
+if run_close invalid >/dev/null 2>&1; then
+  echo "invalid issue number should be rejected" >&2
+  exit 1
+fi
+
+# work-packages.sh against a real temporary repository: create, merge, conflict, finalize, cleanup.
+wp_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-wp-test.XXXXXX")"
+trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$wp_dir"' EXIT
+wp_script="$plugin_root/scripts/work-packages.sh"
+git -c init.defaultBranch=master init -q "$wp_dir/repo"
+wp_repo="$wp_dir/repo"
+git -C "$wp_repo" config user.email test@example.com
+git -C "$wp_repo" config user.name test
+git -C "$wp_repo" config core.autocrlf false
+git -C "$wp_repo" config commit.gpgsign false
+printf 'a\n' > "$wp_repo/a.txt"
+printf 'b\n' > "$wp_repo/b.txt"
+printf 'shared\n' > "$wp_repo/shared.txt"
+git -C "$wp_repo" add -A
+git -C "$wp_repo" commit -q -m base
+git -C "$wp_repo" switch -q -c issue/9-topic
+base_sha="$(git -C "$wp_repo" rev-parse HEAD)"
+
+run_wp() {
+  (cd "$wp_repo" && bash "$wp_script" "$@")
+}
+wp_a="$wp_repo/.claude/worktrees/issue-9/wp-a"
+wp_b="$wp_repo/.claude/worktrees/issue-9/wp-b"
+wp_integration="$wp_repo/.claude/worktrees/issue-9/integration"
+
+create_json="$(run_wp create 9 HEAD a b)"
+[[ "$create_json" == *'"branch":"issue/9-wp-a","path":".claude/worktrees/issue-9/wp-a"'* ]] || { echo "create must report package a" >&2; exit 1; }
+[[ -d "$wp_a" && -d "$wp_b" ]] || { echo "create must add one worktree per package" >&2; exit 1; }
+[[ "$(git -C "$wp_a" symbolic-ref --short HEAD)" == "issue/9-wp-a" ]]
+[[ "$(git -C "$wp_repo" worktree list | wc -l)" -eq 3 ]]
+if run_wp create 9 HEAD a >/dev/null 2>&1; then
+  echo "create must reject an existing package" >&2
+  exit 1
+fi
+if run_wp create 9 HEAD Bad_Id >/dev/null 2>&1; then
+  echo "create must reject an invalid package id" >&2
+  exit 1
+fi
+if (cd "$wp_a" && bash "$wp_script" status 9 >/dev/null 2>&1); then
+  echo "script must refuse to run from a linked worktree" >&2
+  exit 1
+fi
+
+printf 'a2\n' > "$wp_a/a.txt"
+git -C "$wp_a" commit -q -am "feat(a): package a"
+set +e
+run_wp merge 9 HEAD issue/9-wp-a issue/9-wp-b >/dev/null 2>&1
+merge_rc=$?
+set -e
+[[ "$merge_rc" -eq 5 ]] || { echo "merge must reject a package without commits (exit 5, got $merge_rc)" >&2; exit 1; }
+printf 'b2\n' > "$wp_b/b.txt"
+set +e
+run_wp merge 9 HEAD issue/9-wp-a issue/9-wp-b >/dev/null 2>&1
+merge_rc=$?
+set -e
+[[ "$merge_rc" -eq 5 ]] || { echo "merge must reject a dirty package worktree (exit 5, got $merge_rc)" >&2; exit 1; }
+git -C "$wp_b" commit -q -am "feat(b): package b"
+
+merge_json="$(run_wp merge 9 HEAD issue/9-wp-a issue/9-wp-b)"
+[[ "$merge_json" == *'"conflict":false'* ]] || { echo "disjoint packages must merge cleanly" >&2; exit 1; }
+[[ "$merge_json" == *'"merged":["issue/9-wp-a","issue/9-wp-b"]'* ]]
+[[ "$(cat "$wp_integration/a.txt")" == "a2" && "$(cat "$wp_integration/b.txt")" == "b2" ]] || { echo "integration must contain both packages" >&2; exit 1; }
+[[ "$(git -C "$wp_repo" rev-parse HEAD)" == "$base_sha" ]] || { echo "merge must not move the issue branch" >&2; exit 1; }
+
+# Second wave: a package based on the integration branch that conflicts with a later integration change.
+run_wp create 9 issue/9-integration c >/dev/null
+printf 'from-c\n' > "$wp_repo/.claude/worktrees/issue-9/wp-c/shared.txt"
+git -C "$wp_repo/.claude/worktrees/issue-9/wp-c" commit -q -am "feat(c): package c"
+printf 'from-integration\n' > "$wp_integration/shared.txt"
+git -C "$wp_integration" commit -q -am "integration change"
+set +e
+conflict_json="$(run_wp merge 9 issue/9-integration~1 issue/9-wp-c 2>/dev/null)"
+merge_rc=$?
+set -e
+[[ "$merge_rc" -eq 6 ]] || { echo "conflicting package must exit 6 (got $merge_rc)" >&2; exit 1; }
+[[ "$conflict_json" == *'"conflict":true'* && "$conflict_json" == *'"paths":["shared.txt"]'* ]] || { echo "conflict report must name shared.txt" >&2; exit 1; }
+[[ "$(git -C "$wp_integration" status --porcelain shared.txt)" == "UU shared.txt" ]] || { echo "conflict must stay in the integration worktree" >&2; exit 1; }
+set +e
+run_wp merge 9 issue/9-integration~1 issue/9-wp-c >/dev/null 2>&1
+merge_rc=$?
+set -e
+[[ "$merge_rc" -eq 5 ]] || { echo "unresolved integration state must exit 5 (got $merge_rc)" >&2; exit 1; }
+printf 'resolved\n' > "$wp_integration/shared.txt"
+git -C "$wp_integration" add shared.txt
+git -C "$wp_integration" commit -q -m "merge wp-c resolved"
+
+# finalize: staged changes and overlapping dirty files block; unrelated dirty files do not.
+printf 'x\n' > "$wp_repo/x.txt"
+git -C "$wp_repo" add x.txt
+set +e
+run_wp finalize 9 issue/9-topic >/dev/null 2>&1
+finalize_rc=$?
+set -e
+[[ "$finalize_rc" -eq 7 ]] || { echo "finalize must refuse staged changes (exit 7, got $finalize_rc)" >&2; exit 1; }
+git -C "$wp_repo" reset -q x.txt
+printf 'local\n' > "$wp_repo/shared.txt"
+set +e
+overlap_json="$(run_wp finalize 9 issue/9-topic 2>/dev/null)"
+finalize_rc=$?
+set -e
+[[ "$finalize_rc" -eq 7 ]] || { echo "finalize must refuse overlapping dirty files (exit 7, got $finalize_rc)" >&2; exit 1; }
+[[ "$overlap_json" == *'"overlap":["shared.txt"]'* ]]
+[[ "$(cat "$wp_repo/shared.txt")" == "local" && -d "$wp_integration" ]] || { echo "blocked finalize must not touch anything" >&2; exit 1; }
+git -C "$wp_repo" checkout -q shared.txt
+if run_wp finalize 9 master >/dev/null 2>&1; then
+  echo "finalize must require the issue branch to be checked out" >&2
+  exit 1
+fi
+
+finalize_json="$(run_wp finalize 9 issue/9-topic)"
+[[ "$finalize_json" == *'"staged":["a.txt","b.txt","shared.txt"]'* ]] || { echo "finalize must stage the integrated files" >&2; exit 1; }
+[[ "$(git -C "$wp_repo" rev-parse HEAD)" == "$base_sha" ]] || { echo "finalize must not commit on the issue branch" >&2; exit 1; }
+[[ "$(git -C "$wp_repo" diff --cached --name-only | tr '\n' ' ')" == "a.txt b.txt shared.txt " ]]
+[[ "$(cat "$wp_repo/shared.txt")" == "resolved" ]]
+[[ -f "$wp_repo/x.txt" ]] || { echo "finalize must keep unrelated untracked files" >&2; exit 1; }
+[[ "$(git -C "$wp_repo" worktree list | wc -l)" -eq 1 ]] || { echo "finalize must remove all worktrees" >&2; exit 1; }
+[[ -z "$(git -C "$wp_repo" branch --list 'issue/9-*' | grep -v topic)" ]] || { echo "finalize must delete temporary branches" >&2; exit 1; }
+[[ ! -e "$wp_repo/.claude/worktrees" ]] || { echo "finalize must remove the empty worktree directory" >&2; exit 1; }
+[[ "$(run_wp status 9)" == '{"issue":9,"entries":[]}' ]]
+
+# cleanup keeps dirty worktrees and unmerged branches unless forced.
+run_wp create 9 HEAD d >/dev/null
+printf 'd\n' > "$wp_repo/.claude/worktrees/issue-9/wp-d/d.txt"
+cleanup_json="$(run_wp cleanup 9 2>/dev/null)"
+[[ "$cleanup_json" == *'"keptWorktrees":["issue/9-wp-d"]'* && "$cleanup_json" == *'"keptBranches":["issue/9-wp-d"]'* ]] || { echo "cleanup must keep dirty unmerged packages" >&2; exit 1; }
+[[ -f "$wp_repo/.claude/worktrees/issue-9/wp-d/d.txt" ]]
+forced_json="$(run_wp cleanup 9 --force)"
+[[ "$forced_json" == *'"removedWorktrees":["issue/9-wp-d"]'* && "$forced_json" == *'"deletedBranches":["issue/9-wp-d"]'* ]]
+[[ "$(git -C "$wp_repo" worktree list | wc -l)" -eq 1 ]]
+[[ -z "$(git -C "$wp_repo" branch --list 'issue/9-wp-*')" ]]
+
+# waves: manifest parsing, validation and dependency waves. The squashed result is
+# committed first so that only the untracked x.txt remains dirty.
+git -C "$wp_repo" commit -q -m "integrated"
+mkdir -p "$wp_dir/packages"
+: > "$wp_dir/packages/wp-a.md"
+: > "$wp_dir/packages/wp-b.md"
+: > "$wp_dir/packages/wp-c.md"
+cat > "$wp_dir/valid.ini" <<'EOF'
+mode = parallel
+issue = 9
+; comment lines and blank lines are ignored
+
+[a]
+goal = Package a
+owns = a.txt ./src/a/
+test = ./gradlew test --tests "*A*"
+
+[b]
+goal = Package b
+owns = b.txt
+depends =
+test = true
+
+[c]
+goal = Package c
+owns = shared.txt
+depends = a b
+steps = 3 4
+rows = AC1
+test = true
+EOF
+waves_json="$(run_wp waves 9 "$wp_dir/valid.ini")"
+[[ "$waves_json" == *'"mode":"parallel"'* && "$waves_json" == *'"waves":[["a","b"],["c"]]'* ]] || { echo "waves must group packages by depends" >&2; exit 1; }
+[[ "$waves_json" == *'"test":"./gradlew test --tests \"*A*\""'* ]] || { echo "waves must JSON-escape test commands" >&2; exit 1; }
+[[ "$waves_json" == *'"owns":["a.txt","src/a"]'* ]] || { echo "waves must normalize owned paths" >&2; exit 1; }
+[[ "$waves_json" == *'"depends":["a","b"]'* && "$waves_json" == *"\"spec\":\"$wp_dir/packages/wp-a.md\""* ]] || { echo "waves must report depends and spec paths" >&2; exit 1; }
+
+printf 'mode = single\nissue = 9\n' > "$wp_dir/single.ini"
+[[ "$(run_wp waves 9 "$wp_dir/single.ini")" == '{"issue":9,"mode":"single"}' ]] || { echo "single manifest must yield mode single" >&2; exit 1; }
+
+expect_waves_rc() { # <expected-rc> <manifest> <message>
+  local rc
+  set +e
+  run_wp waves 9 "$2" >/dev/null 2>&1
+  rc=$?
+  set -e
+  [[ "$rc" -eq "$1" ]] || { echo "$3 (exit $1, got $rc)" >&2; exit 1; }
+}
+cat > "$wp_dir/cycle.ini" <<'EOF'
+mode = parallel
+[a]
+goal = a
+owns = a.txt
+depends = c
+test = true
+[c]
+goal = c
+owns = shared.txt
+depends = a
+test = true
+EOF
+expect_waves_rc 3 "$wp_dir/cycle.ini" "waves must reject a dependency cycle"
+cat > "$wp_dir/overlap.ini" <<'EOF'
+mode = parallel
+[a]
+goal = a
+owns = src/a
+test = true
+[b]
+goal = b
+owns = src/a/Foo.java
+test = true
+EOF
+expect_waves_rc 3 "$wp_dir/overlap.ini" "waves must reject nested owned paths"
+cat > "$wp_dir/backslash.ini" <<'EOF'
+mode = parallel
+[a]
+goal = a
+owns = src\a
+test = true
+[b]
+goal = b
+owns = b.txt
+test = true
+EOF
+expect_waves_rc 3 "$wp_dir/backslash.ini" "waves must reject backslash paths"
+printf 'mode = parallel\n[Bad_Id]\ngoal = a\nowns = a.txt\ntest = true\n[b]\ngoal = b\nowns = b.txt\ntest = true\n' > "$wp_dir/badid.ini"
+expect_waves_rc 3 "$wp_dir/badid.ini" "waves must reject an invalid package id"
+printf 'mode = parallel\n[a]\ngoal = a\nowns = a.txt\ndepends = zz\ntest = true\n[b]\ngoal = b\nowns = b.txt\ntest = true\n' > "$wp_dir/unknown-dep.ini"
+expect_waves_rc 3 "$wp_dir/unknown-dep.ini" "waves must reject an unknown dependency"
+printf 'mode = parallel\n[a]\ngoal = a\nowns = a.txt\n[b]\ngoal = b\nowns = b.txt\ntest = true\n' > "$wp_dir/no-test.ini"
+expect_waves_rc 3 "$wp_dir/no-test.ini" "waves must require a test command"
+printf 'mode = parallel\n[a]\ngoal = a\nowns = a.txt\ntest = true\n[d]\ngoal = d\nowns = b.txt\ntest = true\n' > "$wp_dir/no-spec.ini"
+expect_waves_rc 3 "$wp_dir/no-spec.ini" "waves must require a spec file per package"
+printf 'mode = parallel\n[a]\ngoal = a\nowns = a.txt\ntest = true\n' > "$wp_dir/one.ini"
+expect_waves_rc 3 "$wp_dir/one.ini" "waves must require at least two packages in parallel mode"
+printf 'mode = single\n[a]\ngoal = a\nowns = a.txt\ntest = true\n' > "$wp_dir/single-with-package.ini"
+expect_waves_rc 3 "$wp_dir/single-with-package.ini" "waves must reject packages in single mode"
+printf 'mode = parallel\nissue = 8\n[a]\ngoal = a\nowns = a.txt\ntest = true\n[b]\ngoal = b\nowns = b.txt\ntest = true\n' > "$wp_dir/wrong-issue.ini"
+expect_waves_rc 3 "$wp_dir/wrong-issue.ini" "waves must reject a manifest of another issue"
+expect_waves_rc 2 "$wp_dir/missing.ini" "waves must fail on a missing manifest"
+printf 'mode = parallel\n[a]\ngoal = a\nowns = x.txt\ntest = true\n[b]\ngoal = b\nowns = b.txt\ntest = true\n' > "$wp_dir/dirty.ini"
+set +e
+dirty_json="$(run_wp waves 9 "$wp_dir/dirty.ini" 2>/dev/null)"
+dirty_rc=$?
+set -e
+[[ "$dirty_rc" -eq 7 && "$dirty_json" == *'"dirtyOwnedPaths":["x.txt"]'* ]] || { echo "waves must block on dirty owned paths (exit 7, got $dirty_rc)" >&2; exit 1; }
+# Size caps: a package stays small enough for one implementer context.
+printf 'mode = parallel\n[a]\ngoal = a\nowns = p1.txt p2.txt p3.txt p4.txt p5.txt p6.txt p7.txt p8.txt p9.txt\ntest = true\n[b]\ngoal = b\nowns = b.txt\ntest = true\n' > "$wp_dir/many-paths.ini"
+expect_waves_rc 3 "$wp_dir/many-paths.ini" "waves must reject a package owning more than CLAUDE_ISSUE_MAX_PACKAGE_PATHS paths"
+CLAUDE_ISSUE_MAX_PACKAGE_PATHS=9 run_wp waves 9 "$wp_dir/many-paths.ini" >/dev/null || { echo "waves must honour a raised CLAUDE_ISSUE_MAX_PACKAGE_PATHS" >&2; exit 1; }
+printf 'mode = parallel\n[a]\ngoal = a\nowns = a.txt\nsteps = 1 2 3 4 5\ntest = true\n[b]\ngoal = b\nowns = b.txt\ntest = true\n' > "$wp_dir/many-steps.ini"
+expect_waves_rc 3 "$wp_dir/many-steps.ini" "waves must reject a package with more than CLAUDE_ISSUE_MAX_PACKAGE_STEPS steps"
+CLAUDE_ISSUE_MAX_PACKAGE_STEPS=5 run_wp waves 9 "$wp_dir/many-steps.ini" >/dev/null || { echo "waves must honour a raised CLAUDE_ISSUE_MAX_PACKAGE_STEPS" >&2; exit 1; }
+printf 'mode = parallel\n[a]\ngoal = a\nowns = a.txt\nsteps = 4-9\ntest = true\n[b]\ngoal = b\nowns = b.txt\ntest = true\n' > "$wp_dir/step-range.ini"
+expect_waves_rc 3 "$wp_dir/step-range.ini" "waves must reject step ranges"
+CLAUDE_ISSUE_MAX_PACKAGE_PATHS=abc expect_waves_rc 2 "$wp_dir/valid.ini" "waves must reject an invalid CLAUDE_ISSUE_MAX_PACKAGE_PATHS"
+CLAUDE_ISSUE_MAX_PACKAGE_STEPS=0 expect_waves_rc 2 "$wp_dir/valid.ini" "waves must reject an invalid CLAUDE_ISSUE_MAX_PACKAGE_STEPS"
+mkdir -p "$wp_repo/.claude/workflow/issue-9"
+printf 'mode = single\n' > "$wp_repo/.claude/workflow/issue-9/packages.ini"
+[[ "$(run_wp waves 9)" == '{"issue":9,"mode":"single"}' ]] || { echo "waves must default to .claude/workflow/issue-<n>/packages.ini" >&2; exit 1; }
+
+echo "issue-workflow plugin checks passed"
