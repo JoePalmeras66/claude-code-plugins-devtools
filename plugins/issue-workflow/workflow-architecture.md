@@ -1,0 +1,236 @@
+# issue-workflow – architecture
+
+How the skills, agents, scripts, hooks and project artifacts of the plugin interact. The diagrams are Mermaid and render inline on GitHub. The contract test (`tests/test-issue-workflow.sh`) checks that this file names every agent and skill, so it cannot silently fall behind the code.
+
+## 1. Component map
+
+Skills are what the user invokes (`/issue-workflow:<skill>`); they orchestrate and never do the work themselves. Agents are subagents with a fixed tool set, model and turn budget; they call the bundled scripts and write their full reports to files under the project's `.claude/workflow/issue-<n>/`, returning at most ten lines to the orchestrator.
+
+```mermaid
+flowchart LR
+    subgraph user["User"]
+        U([developer])
+    end
+
+    subgraph skills["Skills (user-invoked)"]
+        S0["/issue-workflow:setup"]
+        S1["/issue-workflow:develop-issue"]
+        S2["/issue-workflow:close-issue"]
+        S3["/issue-workflow:github-issue-creator"]
+    end
+
+    subgraph agents["Agents (subagents)"]
+        A1["issue-selector<br/>haiku · 6 turns"]
+        A2["issue-planner<br/>opus · 60 turns"]
+        A3["work-package-planner<br/>opus · 40 turns"]
+        A4["issue-implementer ×N<br/>sonnet · 60 turns"]
+        A5["implementation-merger<br/>sonnet · 40 turns"]
+        A6["acceptance-verifier<br/>sonnet · 60 turns"]
+        A7["implementation-fixer<br/>sonnet · 60 turns"]
+        A8["issue-close<br/>haiku · 6 turns"]
+    end
+
+    subgraph scripts["Scripts & hooks (plugin scripts/)"]
+        C0["config.sh<br/>require CLAUDE_ISSUE_*"]
+        C1["stack-proposals.sh"]
+        C2["select-issue.sh"]
+        C3["work-packages.sh<br/>waves · create · merge · finalize · cleanup · status"]
+        C4["run-quiet.sh"]
+        C5["outline.sh"]
+        C6["close-issue.sh"]
+        H1["hook require-run-quiet.sh"]
+        H2["hook require-bounded-inspection.sh"]
+        H3["hook restrict-plan-write.sh"]
+    end
+
+    subgraph project["Project (per repository)"]
+        P0[".claude/settings.json → env CLAUDE_ISSUE_*<br/>CLAUDE.md ## Verification"]
+        P1[".claude/workflow/issue-n/<br/>issue.json · plan.md · packages.ini · packages/wp-id.md<br/>reports/ · logs/ · merge-k.md · verification-k.md · fix-k.md"]
+        P2[".claude/worktrees/issue-n/wp-id<br/>branches issue/n-wp-id · issue/n-integration"]
+        P3["issue branch issue/n-slug<br/>(staged, uncommitted result)"]
+    end
+
+    subgraph github["GitHub (gh CLI)"]
+        G1[(issues)]
+        G2[(pull requests / branches)]
+    end
+
+    U --> S0 & S1 & S2 & S3
+    S0 -- AskUserQuestion --> U
+    S0 --> C1
+    S0 -- writes --> P0
+    S1 -- gate --> C0
+    C0 -. reads .-> P0
+    S1 --> A1 --> A2 --> A3 --> A4 --> A5 --> A6
+    A6 -- FAIL --> A7 --> A6
+    S1 --> C3
+    A1 --> C2 --> G1
+    A2 --> C5 & C4
+    A3 --> C3
+    A4 --> C4
+    A5 --> C3
+    A2 -.- H1 & H2 & H3
+    A4 -.- H1
+    A1 -- issue.json --> P1
+    A2 -- plan.md --> P1
+    A3 -- packages.ini, specs --> P1
+    A4 -- reports, commits --> P1 & P2
+    A5 -- merge-k.md --> P1
+    A5 -- finalize --> P3
+    A6 -- verification-k.md --> P1
+    A7 -- fix-k.md --> P1
+    C3 -- worktrees --> P2
+    S2 --> A8 --> C6 --> G1 & G2
+    S3 --> G1
+
+    classDef haiku fill:#e8f4ff,stroke:#5b9bd5,color:#000
+    classDef sonnet fill:#fff4e0,stroke:#e0a030,color:#000
+    classDef opus fill:#f3e8ff,stroke:#9b5de5,color:#000
+    class A1,A8 haiku
+    class A4,A5,A6,A7 sonnet
+    class A2,A3 opus
+```
+
+Legend: blue = haiku, yellow = sonnet, purple = opus. Dotted lines are hooks attached to an agent's `PreToolUse`; every hook and every script that depends on the tech stack refuses to run (exit 64) until `/issue-workflow:setup` has written the project's `CLAUDE_ISSUE_*` values.
+
+## 2. `develop-issue` sequence
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant O as develop-issue (orchestrator)
+    participant SEL as issue-selector
+    participant PL as issue-planner
+    participant WP as work-package-planner
+    participant IMPL as issue-implementer ×N
+    participant MRG as implementation-merger
+    participant VER as acceptance-verifier
+    participant FIX as implementation-fixer
+    participant GH as GitHub
+
+    U->>O: /issue-workflow:develop-issue [next|n]
+    O->>O: 0. config gate: require_all_config (exit 64 → "run /issue-workflow:setup")
+    O->>SEL: selector
+    SEL->>GH: select-issue.sh (gh issue list/view)
+    SEL-->>O: ISSUE_SELECTION + ISSUE_JSON
+    O->>O: save .claude/workflow/issue-n/issue.json
+    O->>PL: REPO, ISSUE, ISSUE_JSON, PLAN
+    Note over PL: writes plan.md section by section<br/>hooks: run-quiet · bounded inspection · plan-only writes
+    PL-->>O: PLAN_STATUS: READY | BLOCKED (≤10 lines)
+    alt no PLAN_STATUS line (turn budget hit)
+        O->>PL: same inputs + CONTINUE: yes (≤ CLAUDE_ISSUE_MAX_CONTINUATIONS)
+    end
+    O->>U: plan path + summary
+    U-->>O: approve
+    O->>O: branch issue/n-slug
+    O->>WP: issue, plan.md, issue.json, HEAD
+    WP->>WP: work-packages.sh waves (validates packages.ini)
+    WP-->>O: WORK PACKAGES: k packages in w waves | single
+    O->>O: work-packages.sh waves → JSON (ids, owns, test, waves)
+    loop each wave
+        O->>O: work-packages.sh create n base-ref ids…
+        par batch ≤ CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS
+            O->>IMPL: MODE package, SPEC, WORKTREE, BRANCH, TEST, REPORT
+            Note over IMPL: commits on issue/n-wp-id<br/>builds via run-quiet.sh (hook enforced)
+            IMPL-->>O: IMPLEMENTATION_STATUS: READY_FOR_MERGE
+        end
+        opt interrupted implementer
+            O->>IMPL: same inputs + CONTINUE: yes
+        end
+        O->>MRG: PACKAGES, BASE_REF, WAVE, REPORTS, FINALIZE yes|no
+        MRG->>MRG: work-packages.sh merge → issue/n-integration
+        MRG->>MRG: focused tests, conflict resolution, finalize (squash, staged)
+        MRG-->>O: MERGE_STATUS: READY_FOR_NEXT_WAVE | READY_FOR_VERIFICATION
+    end
+    O->>VER: issue.json, plan.md, last report, REPORT verification-1.md
+    VER->>VER: git diff HEAD · focused tests · complete verification command
+    VER-->>O: VERIFICATION: PASS | FAIL | BLOCKED
+    loop until PASS, ≤ CLAUDE_ISSUE_MAX_FIX_ATTEMPTS
+        O->>FIX: verification report, REPORT fix-k.md
+        FIX-->>O: FIX_STATUS: READY_FOR_REVERIFICATION
+        O->>VER: fresh context, verification-(k+1).md
+        VER-->>O: VERIFICATION: …
+    end
+    O->>U: WORKFLOW_RESULT: PASS (diff --stat, report paths – nothing pushed or closed)
+```
+
+Single mode (`mode = single` or `CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS=1`) skips the work-package planner, worktrees and merger: one `issue-implementer` works in the main working tree and returns `IMPLEMENTATION_STATUS: READY_FOR_VERIFICATION`.
+
+## 3. Git flow of the work packages
+
+```mermaid
+flowchart LR
+    H["issue/n-slug @ HEAD"] -- "create n HEAD a b" --> WA["worktree wp-a<br/>branch issue/n-wp-a"]
+    H -- "create n HEAD a b" --> WB["worktree wp-b<br/>branch issue/n-wp-b"]
+    WA -- "merge n HEAD …" --> INT["worktree integration<br/>branch issue/n-integration"]
+    WB -- "merge n HEAD …" --> INT
+    INT -- "create n issue/n-integration c" --> WC["worktree wp-c (wave 2)<br/>branch issue/n-wp-c"]
+    WC -- "merge n issue/n-integration …" --> INT
+    INT -- "finalize n issue/n-slug<br/>(squash, staged, no commit;<br/>removes worktrees + temp branches)" --> ST["issue/n-slug<br/>staged changes"]
+    ST -- "user commits + pushes" --> PR["pull request<br/>head issue/n-slug → default branch"]
+    PR -- "merge on GitHub" --> DEF["default branch"]
+    DEF -- "/issue-workflow:close-issue n" --> CL["close-issue.sh: close issue,<br/>delete issue/n-* branches,<br/>fast-forward local default branch"]
+```
+
+Exit codes of `work-packages.sh` that the agents react to: 3 invalid manifest, 5 package not ready (dirty worktree, no commits, unresolved merge), 6 merge conflict (resolved by the merger inside the integration worktree), 7 main working tree has staged or overlapping changes.
+
+## 4. `close-issue` and `github-issue-creator`
+
+```mermaid
+flowchart TD
+    subgraph close["/issue-workflow:close-issue n [pr]"]
+        C1[close-issue skill] --> C2[issue-close agent] --> C3["close-issue.sh"]
+        C3 --> C4{PR with head issue/n-*<br/>MERGED into default branch?}
+        C4 -- no --> C5["ISSUE_CLOSE: SKIPPED<br/>(lists candidates)"]
+        C4 -- yes --> C6["delete remote branch<br/>delete local branch only if it equals origin"]
+        C6 --> C7["gh issue close (unless already closed)"]
+        C7 --> C8["fast-forward local default branch<br/>(never rewrite a diverged one)"]
+        C8 --> C9["ISSUE_CLOSE: CLOSED + CLOSE_JSON"]
+    end
+```
+
+```mermaid
+flowchart TD
+    subgraph creator["/issue-workflow:github-issue-creator <to-do>"]
+        I1["gh repo view → repository"] --> I2["gh issue list → language, ID prefix, width"]
+        I2 --> I3["CLAUDE.md ## Issue conventions<br/>## Verification (verify command)"]
+        I3 --> I4["max(PREFIX-NNN) over issues + PRs → next ID"]
+        I4 --> I5["draft: title + sections in backlog language"]
+        I5 --> I6{AskUserQuestion:<br/>create as shown?}
+        I6 -- adjust --> I5
+        I6 -- yes --> I7["re-check ID free → gh issue create --body-file"]
+        I7 --> I8["gh issue view → report ID, #number, URL"]
+    end
+```
+
+## 5. Setup flow (once per project)
+
+```mermaid
+flowchart LR
+    S1["/issue-workflow:setup"] --> S2["evidence: Makefile targets, build files,<br/>package.json scripts, CI run: lines"]
+    S2 --> S3["AskUserQuestion: stack<br/>(options = stack-proposals.sh list + evidence)"]
+    S3 --> S4["stack-proposals.sh <stack> → proposals"]
+    S4 --> S5["AskUserQuestion ×4: verify cmd, focused test,<br/>roots + extensions, ignore dirs"]
+    S5 --> S6{"AskUserQuestion:<br/>write this configuration?"}
+    S6 -- change --> S5
+    S6 -- write --> S7[".claude/settings.json env CLAUDE_ISSUE_*<br/>.gitignore entries<br/>CLAUDE.md ## Verification block"]
+    S7 --> S8["restart session"]
+```
+
+No value is applied without the user choosing it; the proposals are options, not defaults.
+
+## 6. Agent contract
+
+| Agent | Model | maxTurns | Tools | Hooks (PreToolUse) | Writes | Returns |
+|---|---|---|---|---|---|---|
+| `issue-selector` | haiku | 6 | Bash | – | – | `ISSUE_JSON` block, `ISSUE_SELECTION: BLOCKED` on error |
+| `issue-planner` | opus | 60 | Read, Grep, Glob, Bash, Write, Edit | require-run-quiet, require-bounded-inspection, restrict-plan-write | `plan.md` only | `PLAN_STATUS: READY \| BLOCKED` |
+| `work-package-planner` | opus | 40 | Read, Grep, Glob, Bash, Write | – | `packages.ini`, `packages/wp-<id>.md` | `WORK PACKAGES: single \| k packages in w waves \| BLOCKED` |
+| `issue-implementer` | sonnet | 60 | Read, Edit, Write, Grep, Glob, Bash | require-run-quiet | worktree commits, `reports/wp-<id>.md` or `reports/single.md`, logs | `IMPLEMENTATION_STATUS: READY_FOR_MERGE \| READY_FOR_VERIFICATION \| BLOCKED` |
+| `implementation-merger` | sonnet | 40 | Read, Edit, Write, Grep, Glob, Bash | – | integration commits, staged issue branch, `merge-<wave>.md` | `MERGE_STATUS: READY_FOR_VERIFICATION \| READY_FOR_NEXT_WAVE \| BLOCKED` |
+| `acceptance-verifier` | sonnet | 60 | Read, Grep, Glob, Bash, Write | – | `verification-<attempt>.md` only | `VERIFICATION: PASS \| FAIL \| BLOCKED` |
+| `implementation-fixer` | sonnet | 60 | Read, Edit, Write, Grep, Glob, Bash | – | source fixes, `fix-<attempt>.md` | `FIX_STATUS: READY_FOR_REVERIFICATION \| BLOCKED` |
+| `issue-close` | haiku | 6 | Bash | – | – | `CLOSE_JSON` block, `ISSUE_CLOSE: CLOSED \| SKIPPED \| BLOCKED` |
+
+Every agent has `permissionMode: default` and `disallowedTools: Agent` (no nested orchestration). The values mirror the agent frontmatter under `agents/`; `tests/test-issue-workflow.sh` pins the turn budgets and hook registrations.

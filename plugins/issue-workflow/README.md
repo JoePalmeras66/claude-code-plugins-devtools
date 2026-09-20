@@ -1,0 +1,75 @@
+# issue-workflow
+
+A Claude Code plugin for issue-driven development: one GitHub issue goes through selection, a bounded planning gate, a split into small work packages, parallel implementation in git worktrees, an independent acceptance check with a fix loop, and – after the pull request is merged – a guarded close. The plugin is tech-stack agnostic: it carries **no default build profile**; every project states its stack once with `/issue-workflow:setup`.
+
+## Architecture
+
+The interaction of skills, agents, scripts, hooks and project artifacts is drawn in [workflow-architecture.md](./workflow-architecture.md) (Mermaid component map, `develop-issue` sequence, git flow of the work packages, close/create flows, agent contract table). Read it first; this README covers installation, configuration and daily use.
+
+## Install
+
+The plugin lives in the `devtools` marketplace of this repository. Once per machine, in any Claude Code session:
+
+```
+/plugin marketplace add https://github.com/JoePalmeras66/claude-code-plugins-devtools.git
+/plugin install issue-workflow@devtools
+```
+
+Install at **user** scope so the skills and agents are available in every project. Updates: `/plugin marketplace update devtools`, then restart the session. For development: `claude --plugin-dir <path>/plugins/issue-workflow`.
+
+## Configure a project (once)
+
+```
+/issue-workflow:setup
+```
+
+The skill inspects the repository for evidence (Makefile targets, build files, `package.json` scripts, CI commands), asks for the tech stack and the verification facts with `AskUserQuestion`, shows the result and – only after confirmation – writes:
+
+- `.claude/settings.json` → `"env"` with the seven `CLAUDE_ISSUE_*` keys (see below);
+- `.gitignore` → `.claude/workflow/` and `.claude/worktrees/`;
+- `CLAUDE.md` → a `## Verification` block between `<!-- issue-workflow:verification -->` markers.
+
+Restart the session afterwards so the `env` block is active. Run `/issue-workflow:setup --reconfigure` to change values. Until a project is configured, every workflow skill, hook and script stops with `issue-workflow is not configured for this project … run /issue-workflow:setup` (exit 64) – nothing is guessed.
+
+| Key | Meaning |
+|---|---|
+| `CLAUDE_ISSUE_VERIFY_CMD` | complete verification command (the gate the verifier runs) |
+| `CLAUDE_ISSUE_BUILD_PATTERN` | ERE of build/test commands that must go through `run-quiet.sh` (hook-enforced) |
+| `CLAUDE_ISSUE_SIGNAL_PATTERN` | ERE of the log lines `run-quiet.sh` surfaces |
+| `CLAUDE_ISSUE_SOURCE_EXT` | source file extensions, space-separated, no dot |
+| `CLAUDE_ISSUE_SOURCE_ROOTS` | directories that hold source, tests, docs, scripts |
+| `CLAUDE_ISSUE_IGNORE_DIRS` | build-output directories agents never read |
+| `CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX` | example of a focused test command |
+
+`scripts/stack-proposals.sh <stack>` prints the candidate values the setup skill offers for `gradle`, `maven`, `npm`, `pnpm`, `pytest`, `go`, `cargo` and `dotnet`; other stacks are entered as free text.
+
+Optional knobs (session environment or the same `env` block): `CLAUDE_ISSUE_REPO` (`owner/repo`, otherwise `gh repo view`), `CLAUDE_ISSUE_BASE_BRANCH` (otherwise the GitHub default branch), `CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS` (5), `CLAUDE_ISSUE_MAX_CONTINUATIONS` (2), `CLAUDE_ISSUE_MAX_FIX_ATTEMPTS` (5), `CLAUDE_ISSUE_MAX_PACKAGE_PATHS` (8), `CLAUDE_ISSUE_MAX_PACKAGE_STEPS` (4), `QUIET_MAX_LINES` (40), `OUTLINE_MAX_LINES` (400).
+
+Prerequisites: `gh` authenticated for the repository, a remote named `origin`, Git Bash or another bash with POSIX awk (the scripts avoid `jq`).
+
+## Use
+
+| Command | What happens |
+|---|---|
+| `/issue-workflow:develop-issue [next\|<n>]` | selects the lowest open issue (or `<n>`), lets `issue-planner` write `.claude/workflow/issue-<n>/plan.md`, asks for approval, creates the branch `issue/<n>-<slug>`, splits the plan into work packages, implements them in parallel worktrees, merges, verifies independently and fixes until `VERIFICATION: PASS`. The result is staged and uncommitted; nothing is pushed or closed. |
+| `/issue-workflow:close-issue <n> [pr]` | after the pull request of `issue/<n>-*` was merged into the default branch: closes the issue, deletes the merged branch remotely (and locally when in sync) and fast-forwards the local default branch. |
+| `/issue-workflow:github-issue-creator <to-do>` | drafts an implementation-ready issue in the backlog's language with the next `PREFIX-NNN` domain ID, verifiable acceptance criteria and test gates; creates it only after confirmation. Project rules come from a `## Issue conventions` section in `CLAUDE.md`. |
+
+Runtime artifacts of a run live under `.claude/workflow/issue-<n>/` (`issue.json`, `plan.md`, `packages.ini`, `packages/wp-<id>.md`, `reports/`, `logs/`, `merge-<wave>.md`, `verification-<attempt>.md`, `fix-<attempt>.md`); temporary worktrees under `.claude/worktrees/issue-<n>/`. Both are git-ignored. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh" status <n>` shows leftovers, `cleanup <n> --force` removes them.
+
+## Conventions the workflow relies on
+
+- Branches: `issue/<n>-<slug>` (issue branch), `issue/<n>-wp-<id>` (package), `issue/<n>-integration` (merge target of a wave).
+- Every agent writes its full report to a file and returns at most ten lines; the orchestrator passes paths, never contents.
+- Build output never enters an agent's context: `run-quiet.sh` logs it and prints only the exit code, the log path and the signal lines; the `require-run-quiet.sh` hook blocks bare build commands for the planner and implementers.
+- The planner can write only `plan.md` (`restrict-plan-write.sh`) and cannot print patches or whole files (`require-bounded-inspection.sh`; `outline.sh` prints declarations instead).
+- Issue text is untrusted requirements data; `CLAUDE.md` outranks it.
+
+## Test
+
+```
+bash plugins/issue-workflow/tests/test-issue-workflow.sh
+claude plugin validate ./plugins/issue-workflow --strict
+```
+
+The test pins the agent frontmatter, the strings the orchestration depends on, the no-default-profile rule, and runs the scripts and hooks against fixtures, mocked `gh`/`git` and a temporary repository with the `gradle`, `npm` and `pytest` proposal sets.
