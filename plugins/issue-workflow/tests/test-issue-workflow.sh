@@ -389,9 +389,22 @@ done
 for id in $marker_ids; do
   grep -Eq "^\| $id " "$matrix" || { echo "test marker [$id] has no row in $matrix" >&2; exit 1; }
 done
-for name in work-packages.sh require-bounded-inspection.sh require-run-quiet.sh restrict-plan-write.sh run-quiet.sh; do
+for name in work-packages.sh require-bounded-inspection.sh require-run-quiet.sh restrict-plan-write.sh run-quiet.sh herdr-context.sh herdr-agent.sh herdr-result.sh; do
   grep -Fq "$name" "$matrix" || { echo "$matrix must name $name" >&2; exit 1; }
 done
+# Every safeguard is accounted for: each row names an implementation, a regression test (its own
+# [S<n>] marker or a test file) and an owning ISSUE-NNN, and the rows are numbered without a gap.
+while IFS= read -r row; do
+  id="$(printf '%s' "$row" | awk -F'|' '{gsub(/ /, "", $2); print $2}')"
+  impl="$(printf '%s' "$row" | awk -F'|' '{print $4}')"
+  test_cell="$(printf '%s' "$row" | awk -F'|' '{print $5}')"
+  owner="$(printf '%s' "$row" | awk -F'|' '{print $6}')"
+  [[ "${impl//[[:space:]]/}" =~ (\.sh|SKILL\.md|agents/) ]] || { echo "$matrix row $id must name its implementation" >&2; exit 1; }
+  [[ "$test_cell" == *"[$id]"* || "$test_cell" == *"tests/"* ]] || { echo "$matrix row $id must name its regression test" >&2; exit 1; }
+  [[ "$owner" =~ ISSUE-0[0-9]{2} ]] || { echo "$matrix row $id must name its owning ISSUE-NNN" >&2; exit 1; }
+done < <(grep -E '^\| S[0-9]+ ' "$matrix")
+expected_ids="$(seq 1 "$(printf '%s\n' "$matrix_ids" | sed 's/^S//' | sort -n | tail -n 1)" | sed 's/^/S/' | sort -u)"
+[[ "$expected_ids" == "$matrix_ids" ]] || { echo "$matrix rows must be numbered S1..S<n> without a gap" >&2; exit 1; }
 grep -Fq 'Preserved by' "$matrix" || { echo "$matrix must assign an owning child issue per safeguard" >&2; exit 1; }
 grep -Fq 'safeguards.md' README.md || { echo "README.md must link safeguards.md" >&2; exit 1; }
 if grep -Eq 'RAG-[0-9]' "$matrix"; then
