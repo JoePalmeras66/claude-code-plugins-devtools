@@ -4,7 +4,7 @@ A Claude Code plugin for issue-driven development: one GitHub issue goes through
 
 ## Architecture
 
-The interaction of skills, agents, scripts, hooks and project artifacts is drawn in [workflow-architecture.md](./workflow-architecture.md) (Mermaid component map, `develop-issue` sequence, git flow of the work packages, close/create flows, agent contract table). Read it first; this README covers installation, configuration and daily use.
+The interaction of skills, agents, scripts, hooks and project artifacts is drawn in [workflow-architecture.md](./workflow-architecture.md) (Mermaid component map, `develop-issue` sequence, git flow of the work packages, close/create flows, agent contract table). Read it first; this README covers installation, configuration and daily use. The safety-critical behavior (hooks, package/worktree plumbing, bounded loops, verifier authority) is characterized in [safeguards.md](./safeguards.md), a matrix that links every safeguard to its regression test and to the issue that owns its preservation.
 
 ## Install
 
