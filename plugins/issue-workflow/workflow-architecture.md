@@ -4,7 +4,7 @@ How the skills, agents, scripts, hooks and project artifacts of the plugin inter
 
 ## 1. Component map
 
-Skills are what the user invokes (`/issue-workflow:<skill>`); they orchestrate and never do the work themselves. Agents are subagents with a fixed tool set, model and turn budget; they call the bundled scripts and write their full reports to files under the project's `.claude/workflow/issue-<n>/`, returning at most ten lines to the orchestrator.
+Skills are what the user invokes (`/issue-workflow:<skill>`); they orchestrate and never do the work themselves. Agents are subagents with a fixed tool set, model and turn budget; they call the bundled scripts and write their full reports to files under the project's `.claude/workflow/issue-<n>/`, returning at most ten lines to the orchestrator. The one exception is the implementer: `issue-implementer` is a fresh `claude` process per execution context, started, prompted and observed on [Herdr](https://herdr.dev) through the `herdr-*.sh` scripts (`--agent issue-workflow:issue-implementer`, so its definition, hook and report protocol are the same file); its result is collected from its report and worktree, never from its terminal state.
 
 ```mermaid
 flowchart LR
@@ -23,15 +23,23 @@ flowchart LR
         A1["issue-selector<br/>haiku · 6 turns"]
         A2["issue-planner<br/>opus · 60 turns"]
         A3["work-package-planner<br/>opus · 40 turns"]
-        A4["issue-implementer ×N<br/>sonnet · 60 turns"]
         A5["implementation-merger<br/>sonnet · 40 turns"]
         A6["acceptance-verifier<br/>sonnet · 60 turns"]
         A7["implementation-fixer<br/>sonnet · 60 turns"]
         A8["issue-close<br/>haiku · 6 turns"]
     end
 
+    subgraph herdr["Herdr runtime (per execution context)"]
+        HW["workspace on worktree wp-id<br/>(herdr-context.sh)"]
+        A4["issue-implementer ×N<br/>claude --agent · acceptEdits<br/>(herdr-agent.sh)"]
+    end
+
     subgraph scripts["Scripts & hooks (plugin scripts/)"]
         C0["config.sh<br/>require CLAUDE_ISSUE_*"]
+        C7["herdr.sh<br/>call · probe"]
+        C8["herdr-context.sh<br/>open · resolve · close · cleanup"]
+        C9["herdr-agent.sh<br/>start · prompt · wait · observe · answer"]
+        C10["herdr-result.sh<br/>collect"]
         C1["stack-proposals.sh"]
         C2["select-issue.sh"]
         C3["work-packages.sh<br/>waves · create · merge · finalize · cleanup · status"]
@@ -61,8 +69,16 @@ flowchart LR
     S0 -- writes --> P0
     S1 -- gate --> C0
     C0 -. reads .-> P0
-    S1 --> A1 --> A2 --> A3 --> A4 --> A5 --> A6
+    S1 --> A1 --> A2 --> A3
+    S1 -- probe --> C7
+    S1 --> C8 --> HW
+    S1 --> C9 --> A4
+    S1 --> C10
+    A4 -. report + commits .-> C10
+    C10 -- READY_* --> A5 --> A6
     A6 -- FAIL --> A7 --> A6
+    C8 & C9 & C10 --> C7
+    HW --- A4
     S1 --> C3
     A1 --> C2 --> G1
     A2 --> C5 & C4
@@ -86,12 +102,14 @@ flowchart LR
     classDef haiku fill:#e8f4ff,stroke:#5b9bd5,color:#000
     classDef sonnet fill:#fff4e0,stroke:#e0a030,color:#000
     classDef opus fill:#f3e8ff,stroke:#9b5de5,color:#000
+    classDef herdr fill:#e8fff0,stroke:#2f9e5f,color:#000
     class A1,A8 haiku
-    class A4,A5,A6,A7 sonnet
+    class A5,A6,A7 sonnet
     class A2,A3 opus
+    class A4,HW herdr
 ```
 
-Legend: blue = haiku, yellow = sonnet, purple = opus. Dotted lines are hooks attached to an agent's `PreToolUse`; every hook and every script that depends on the tech stack refuses to run (exit 64) until `/issue-workflow:setup` has written the project's `CLAUDE_ISSUE_*` values.
+Legend: blue = haiku, yellow = sonnet, purple = opus, green = Herdr runtime (the implementer's `claude` process inherits the model of the agent definition). Dotted lines are hooks attached to an agent's `PreToolUse`; every hook and every script that depends on the tech stack refuses to run (exit 64) until `/issue-workflow:setup` has written the project's `CLAUDE_ISSUE_*` values. `herdr.sh` is the only place that talks to the `herdr` binary; the Herdr path additionally needs `jq` and a running Herdr server (`herdr.sh probe` in step 0), reported as its own failure domain.
 
 ## 2. `develop-issue` sequence
 
@@ -103,7 +121,8 @@ sequenceDiagram
     participant SEL as issue-selector
     participant PL as issue-planner
     participant WP as work-package-planner
-    participant IMPL as issue-implementer ×N
+    participant H as Herdr (herdr-*.sh)
+    participant IMPL as issue-implementer ×N (claude on Herdr)
     participant MRG as implementation-merger
     participant VER as acceptance-verifier
     participant FIX as implementation-fixer
@@ -111,6 +130,7 @@ sequenceDiagram
 
     U->>O: /issue-workflow:develop-issue [next|n]
     O->>O: 0. config gate: require_all_config (exit 64 → "run /issue-workflow:setup")
+    O->>H: 0. herdr.sh probe → "server":true (else stop: Herdr unavailable)
     O->>SEL: selector
     SEL->>GH: select-issue.sh (gh issue list/view)
     SEL-->>O: ISSUE_SELECTION + ISSUE_JSON
@@ -131,13 +151,25 @@ sequenceDiagram
     loop each wave
         O->>O: work-packages.sh create n base-ref ids…
         par batch ≤ CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS
-            O->>IMPL: MODE package, SPEC, WORKTREE, BRANCH, TEST, REPORT
+            O->>H: herdr-context.sh open n wp-id (worktree open)
+            O->>H: herdr-agent.sh start n wp-id (claude --agent issue-implementer)
+            H->>IMPL: process in the worktree pane
+            O->>H: herdr-agent.sh prompt --file herdr/wp-id.prompt.md (MODE, SPEC, WORKTREE, BRANCH, BASE, TEST, REPORT + marker)
             Note over IMPL: commits on issue/n-wp-id<br/>builds via run-quiet.sh (hook enforced)
-            IMPL-->>O: IMPLEMENTATION_STATUS: READY_FOR_MERGE
+            O->>H: herdr-agent.sh wait (≤ CLAUDE_ISSUE_HERDR_MAX_WAIT_ROUNDS rounds)
+            H-->>O: settled | working | blocked (7) | exited (10)
+            O->>H: herdr-result.sh collect --report --base
+            H-->>O: READY_FOR_MERGE | MISSING | INCOMPLETE | AMBIGUOUS | BLOCKED (from report + worktree only)
         end
-        opt interrupted implementer
-            O->>IMPL: same inputs + CONTINUE: yes
+        opt blocked or dialog (7 / unresolved)
+            O->>U: observe output path + AskUserQuestion approve|reject|cancel|inspect
+            U-->>O: decision
+            O->>H: herdr-agent.sh answer --decision --expect (one key, only now)
         end
+        opt cut-off implementer (MISSING | INCOMPLETE | exited)
+            O->>H: close context, open again, fresh start + prompt with CONTINUE: yes (≤ CLAUDE_ISSUE_MAX_CONTINUATIONS)
+        end
+        O->>H: herdr-context.sh close n wp-id (before any merge/finalize)
         O->>MRG: PACKAGES, BASE_REF, WAVE, REPORTS, FINALIZE yes|no
         MRG->>MRG: work-packages.sh merge → issue/n-integration
         MRG->>MRG: focused tests, conflict resolution, finalize (squash, staged)
@@ -155,7 +187,7 @@ sequenceDiagram
     O->>U: WORKFLOW_RESULT: PASS (diff --stat, report paths – nothing pushed or closed)
 ```
 
-Single mode (`mode = single` or `CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS=1`) skips the work-package planner, worktrees and merger: one `issue-implementer` works in the main working tree and returns `IMPLEMENTATION_STATUS: READY_FOR_VERIFICATION`.
+Single mode (`mode = single` or `CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS=1`) skips the work-package planner, worktrees and merger: one `issue-implementer` runs on a Herdr workspace of the main working tree (`herdr-context.sh open n single`), works uncommitted there and writes `reports/single.md` with `IMPLEMENTATION_STATUS: READY_FOR_VERIFICATION`, which `herdr-result.sh collect` hands to the verifier. In both modes a settled Herdr agent is never a result: `idle`/`done` and the pane text prove nothing; the report line and the worktree do, and the verifier/fixer loop stays the only PASS authority.
 
 ## 3. Git flow of the work packages
 
@@ -227,10 +259,10 @@ No value is applied without the user choosing it; the proposals are options, not
 | `issue-selector` | haiku | 6 | Bash | – | – | `ISSUE_JSON` block, `ISSUE_SELECTION: BLOCKED` on error |
 | `issue-planner` | opus | 60 | Read, Grep, Glob, Bash, Write, Edit | require-run-quiet, require-bounded-inspection, restrict-plan-write | `plan.md` only | `PLAN_STATUS: READY \| BLOCKED` |
 | `work-package-planner` | opus | 40 | Read, Grep, Glob, Bash, Write | – | `packages.ini`, `packages/wp-<id>.md` | `WORK PACKAGES: single \| k packages in w waves \| BLOCKED` |
-| `issue-implementer` | sonnet | 60 | Read, Edit, Write, Grep, Glob, Bash | require-run-quiet | worktree commits, `reports/wp-<id>.md` or `reports/single.md`, logs | `IMPLEMENTATION_STATUS: READY_FOR_MERGE \| READY_FOR_VERIFICATION \| BLOCKED` |
+| `issue-implementer` (Herdr: `claude --agent`, `acceptEdits`) | sonnet | 60 (subagent budget; on Herdr bounded by wait rounds and continuations instead) | Read, Edit, Write, Grep, Glob, Bash | require-run-quiet (fires in the `--agent` main session too) | worktree commits, `reports/wp-<id>.md` or `reports/single.md`, logs | `IMPLEMENTATION_STATUS: READY_FOR_MERGE \| READY_FOR_VERIFICATION \| BLOCKED` — read by `herdr-result.sh collect` from the report file |
 | `implementation-merger` | sonnet | 40 | Read, Edit, Write, Grep, Glob, Bash | – | integration commits, staged issue branch, `merge-<wave>.md` | `MERGE_STATUS: READY_FOR_VERIFICATION \| READY_FOR_NEXT_WAVE \| BLOCKED` |
 | `acceptance-verifier` | sonnet | 60 | Read, Grep, Glob, Bash, Write | – | `verification-<attempt>.md` only | `VERIFICATION: PASS \| FAIL \| BLOCKED` |
 | `implementation-fixer` | sonnet | 60 | Read, Edit, Write, Grep, Glob, Bash | – | source fixes, `fix-<attempt>.md` | `FIX_STATUS: READY_FOR_REVERIFICATION \| BLOCKED` |
 | `issue-close` | haiku | 6 | Bash | – | – | `CLOSE_JSON` block, `ISSUE_CLOSE: CLOSED \| SKIPPED \| BLOCKED` |
 
-Every agent has `permissionMode: default` and `disallowedTools: Agent` (no nested orchestration). The values mirror the agent frontmatter under `agents/`; `tests/test-issue-workflow.sh` pins the turn budgets and hook registrations.
+Every agent has `permissionMode: default` and `disallowedTools: Agent` (no nested orchestration). The values mirror the agent frontmatter under `agents/`; `tests/test-issue-workflow.sh` pins the turn budgets and hook registrations. The implementer's Herdr process is started with `--permission-mode acceptEdits` (`CLAUDE_ISSUE_HERDR_PERMISSION_MODE`), never with a permission bypass; a dialog it shows is answered only through `herdr-agent.sh answer` after the user decided (safeguard S18), and `tests/test-herdr-workflow.sh` runs the whole script chain of the sequence above against a disposable repository.

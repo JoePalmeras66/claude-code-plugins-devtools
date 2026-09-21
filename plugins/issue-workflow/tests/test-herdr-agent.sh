@@ -368,9 +368,12 @@ set -e
 
 # Contracts: outside `cmd_answer` (the user-decision path pinned by tests/test-herdr-answer.sh) the
 # agent script never sends keys or raw text, never runs git worktree/branch commands or the Herdr
-# binary directly, and the skill does not run the Herdr implementer path yet. Prompting and
+# binary directly, and the skill runs its implementers on Herdr (ISSUE-009). Prompting and
 # observing are covered by tests/test-herdr-prompt.sh.
-if awk '/^cmd_answer\(\)/ {skip=1} skip && /^}/ {skip=0; next} !skip' "$agent_sh" | grep -v '^[[:space:]]*#' | grep -Eq 'send-keys|send-text|pane run|pane write'; then
+# Captured once, grepped from variables: a live pipeline into `grep -q` gets EPIPE under pipefail.
+outside="$(awk '/^cmd_answer\(\)/ {skip=1} skip && /^}/ {skip=0; next} !skip' "$agent_sh" | grep -v '^[[:space:]]*#')"
+agent_code="$(grep -v '^[[:space:]]*#' "$agent_sh")"
+if grep -Eq 'send-keys|send-text|pane run|pane write' <<<"$outside"; then
   echo "herdr-agent.sh must never send keys or raw text outside cmd_answer" >&2; exit 1
 fi
 [[ "$(calls_joined)" != *"send-keys"* ]] || { echo "start/resolve must never send keys" >&2; exit 1; }
@@ -378,14 +381,15 @@ fi
 if grep -Eq 'git worktree|branch -D|git switch|git checkout|git reset|git clean' "$agent_sh"; then
   echo "herdr-agent.sh must never touch git worktrees or branches" >&2; exit 1
 fi
-if grep -v '^[[:space:]]*#' "$agent_sh" | grep -Eq '\.herdr/|packages/standalone|AppData|CLAUDE_ISSUE_HERDR_BIN|\$CLAUDE_ISSUE_HERDR_SESSION|command -v herdr'; then
+if grep -Eq '\.herdr/|packages/standalone|AppData|CLAUDE_ISSUE_HERDR_BIN|\$CLAUDE_ISSUE_HERDR_SESSION|command -v herdr' <<<"$agent_code"; then
   echo "herdr-agent.sh must reach Herdr only through herdr.sh" >&2; exit 1
 fi
 grep -Fq 'herdr.sh' "$agent_sh" || { echo "herdr-agent.sh must use scripts/herdr.sh" >&2; exit 1; }
 grep -Fq 'herdr-context.sh' "$agent_sh" || { echo "herdr-agent.sh must resolve contexts through scripts/herdr-context.sh" >&2; exit 1; }
 grep -Fq 'issue-workflow:issue-implementer' "$agent_sh" || { echo "herdr-agent.sh must load the issue-implementer agent definition" >&2; exit 1; }
-if grep -Eq 'herdr-agent\.sh" (start|prompt|wait)|herdr-context\.sh" open' skills/develop-issue/SKILL.md; then
-  echo "skills/develop-issue/SKILL.md must not run the Herdr implementer path before the cutover (ISSUE-009)" >&2; exit 1
+grep -Fq 'herdr-agent.sh" start <number> <ctx>' skills/develop-issue/SKILL.md || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
+if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skills/develop-issue/SKILL.md; then
+  echo "skills/develop-issue/SKILL.md must not run implementers as subagents after the cutover (ISSUE-009)" >&2; exit 1
 fi
 
 echo "herdr agent checks passed"

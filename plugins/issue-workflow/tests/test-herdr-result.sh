@@ -24,20 +24,21 @@ bash -n "$result_sh"
 
 # Static contracts: the collector never acts on the agent or on git, reaches Herdr only through
 # the boundary, and takes its status set from the implementer's documented lines.
-code_lines() { grep -v '^[[:space:]]*#' "$result_sh"; }
-if code_lines | grep -Eq 'send-keys|send-text|agent prompt|agent start|agent wait|pane run|pane write'; then
+# Captured once, grepped from a variable: a live pipeline into `grep -q` gets EPIPE under pipefail.
+code="$(grep -v '^[[:space:]]*#' "$result_sh")"
+if grep -Eq 'send-keys|send-text|agent prompt|agent start|agent wait|pane run|pane write' <<<"$code"; then
   echo "herdr-result.sh must never prompt, start, wait for or answer an agent" >&2; exit 1
 fi
-if code_lines | grep -Eq 'git ([-C] *[^ ]+ +)?(commit|merge|checkout|switch|reset|clean|worktree|branch -D|branch -d|push|add|stash|rebase|restore)'; then
+if grep -Eq 'git ([-C] *[^ ]+ +)?(commit|merge|checkout|switch|reset|clean|worktree|branch -D|branch -d|push|add|stash|rebase|restore)' <<<"$code"; then
   echo "herdr-result.sh must run no git command that writes" >&2; exit 1
 fi
-if code_lines | grep -Eq '\$\{?CLAUDE_ISSUE_HERDR_BIN|command -v herdr|herdr\.exe|\.herdr/'; then
+if grep -Eq '\$\{?CLAUDE_ISSUE_HERDR_BIN|command -v herdr|herdr\.exe|\.herdr/' <<<"$code"; then
   echo "herdr-result.sh must reach Herdr only through scripts/herdr.sh" >&2; exit 1
 fi
-code_lines | grep -Eq 'herdr(_sh|\.sh)" call' || { echo "herdr-result.sh must call the boundary" >&2; exit 1; }
+grep -Eq 'herdr(_sh|\.sh)" call' <<<"$code" || { echo "herdr-result.sh must call the boundary" >&2; exit 1; }
 for value in READY_FOR_MERGE READY_FOR_VERIFICATION BLOCKED; do
   grep -Fq "IMPLEMENTATION_STATUS: $value" agents/issue-implementer.md || { echo "issue-implementer.md must document $value" >&2; exit 1; }
-  code_lines | grep -Fq "$value" || { echo "herdr-result.sh must accept $value" >&2; exit 1; }
+  grep -Fq "$value" <<<"$code" || { echo "herdr-result.sh must accept $value" >&2; exit 1; }
 done
 grep -Fq 'claim all acceptance criteria pass' agents/issue-implementer.md || { echo "the implementer must still not claim acceptance" >&2; exit 1; }
 grep -Fq 'Never trust the implementer' agents/acceptance-verifier.md || { echo "the verifier must still not trust the implementer" >&2; exit 1; }
@@ -50,8 +51,9 @@ for base_branch in issue/8-herdr-blocked-safety origin/issue/8-herdr-blocked-saf
     break
   fi
 done
-if grep -Eq 'herdr-agent\.sh" (start|prompt|wait)|herdr-context\.sh" open' skills/develop-issue/SKILL.md; then
-  echo "skills/develop-issue/SKILL.md must not run the Herdr implementer path before the cutover (ISSUE-009)" >&2; exit 1
+grep -Fq 'herdr-agent.sh" start <number> <ctx>' skills/develop-issue/SKILL.md || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
+if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skills/develop-issue/SKILL.md; then
+  echo "skills/develop-issue/SKILL.md must not run implementers as subagents after the cutover (ISSUE-009)" >&2; exit 1
 fi
 
 tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-herdr-result-test.XXXXXX")"

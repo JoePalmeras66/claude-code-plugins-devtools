@@ -157,7 +157,7 @@ rm -f "$records/wp-b.json"
 reset_fake
 scenario 'worktree open *' 0 "${opened_a//wp-a/wp-b}\n"
 run_ctx open 9 wp-b
-[[ $rc -eq 0 ]] && ! call_n 1 | grep -q 'trust-repository' || { echo "without the variable no --trust-repository may be sent" >&2; exit 1; }
+[[ $rc -eq 0 && "$(call_n 1)" != *trust-repository* ]] || { echo "without the variable no --trust-repository may be sent" >&2; exit 1; }
 [[ "$(jq -r '.branch + " " + .label' "$records/wp-b.json")" == "issue/9-wp-b issue-9/wp-b" ]] || { echo "wp-b record wrong" >&2; exit 1; }
 
 # open failure: a Herdr error leaves no record, exits 1 and names the error code on stderr.
@@ -244,6 +244,12 @@ scenario 'workspace close ws-b' 1 '' "${not_found/workspace not found/gone}\n"
 jq -c '.workspaceId = "ws-b"' "$records/wp-b.json" | tr -d '\r' >"$records/wp-b.json.tmp" && mv "$records/wp-b.json.tmp" "$records/wp-b.json"
 run_ctx close 9 wp-b
 [[ $rc -eq 0 && ! -f "$records/wp-b.json" ]] || { echo "close of an unknown workspace must succeed and drop the record, got $rc: $err" >&2; exit 1; }
+# herdr 0.9.1 spells that error `workspace_not_found` (seen by tests/test-herdr-smoke.sh).
+reset_fake
+scenario 'workspace close ws-b' 1 '' '{"error":{"code":"workspace_not_found","message":"workspace ws-b not found"},"id":"cli:workspace:close"}\n'
+printf '%s\n' "${opened_a//wp-a/wp-b}" | jq -c --arg p "$wp_b" '{issue:9,ctx:"wp-b",kind:"worktree",path:$p,branch:"issue/9-wp-b",workspaceId:"ws-b",tabId:null,paneId:null,label:"issue-9/wp-b",openedAt:"t",alreadyOpen:false}' | tr -d '\r' >"$records/wp-b.json"
+run_ctx close 9 wp-b
+[[ $rc -eq 0 && ! -f "$records/wp-b.json" ]] || { echo "close on workspace_not_found must succeed and drop the record, got $rc: $err" >&2; exit 1; }
 reset_fake
 scenario 'workspace create *' 0 '{"type":"workspace_created","workspace":{"workspace_id":"ws-s"}}\n'
 run_ctx open 9 single; [[ $rc -eq 0 ]] || { echo "reopen single: $err" >&2; exit 1; }
@@ -263,12 +269,18 @@ scenario 'worktree open *' 0 "$opened_a\n"
 run_ctx open 9 wp-a; [[ $rc -eq 0 ]] || { echo "reopen wp-a: $err" >&2; exit 1; }
 mkdir -p "$repo/.claude/workflow/issue-10/herdr"
 printf '{"issue":10,"ctx":"single","kind":"workspace","path":"%s","branch":"x","workspaceId":"ws-10","tabId":null,"paneId":null,"label":"issue-10","openedAt":"t","alreadyOpen":false}\n' "$root" >"$repo/.claude/workflow/issue-10/herdr/single.json"
+# herdr-result.sh keeps <ctx>.result.json next to the records (ISSUE-008); it is not a context.
+printf '{"status":"READY_FOR_MERGE"}\n' >"$records/wp-a.result.json"
 reset_fake
 scenario 'workspace close ws-a' 0 "$closed_a\n"
 scenario 'workspace close ws-s' 0 "${closed_a//ws-a/ws-s}\n"
 run_ctx cleanup 9
-[[ $rc -eq 0 && "$out" == '{"closed":2}' ]] || { echo "cleanup must close both contexts: rc=$rc out=$out $err" >&2; exit 1; }
-[[ "$(ncalls)" -eq 2 ]] && jq -r '.[0] + " " + .[1]' "$fake_dir/calls.jsonl" | tr -d '\r' | sort | uniq -c | grep -q '2 workspace close' \
+[[ $rc -eq 0 && "$out" == '{"closed":2}' ]] || { echo "cleanup must close both contexts and skip result files: rc=$rc out=$out $err" >&2; exit 1; }
+[[ -f "$records/wp-a.result.json" ]] || { echo "cleanup must leave the result file alone" >&2; exit 1; }
+rm -f "$records/wp-a.result.json"
+rmdir "$records" 2>/dev/null || true
+verb_counts="$(jq -r '.[0] + " " + .[1]' "$fake_dir/calls.jsonl" | tr -d '\r' | sort | uniq -c)"
+[[ "$(ncalls)" -eq 2 ]] && grep -q '2 workspace close' <<<"$verb_counts" \
   || { echo "cleanup must call workspace close once per record: $(calls_joined)" >&2; exit 1; }
 if grep -q 'ws-10' "$fake_dir/calls.jsonl"; then echo "cleanup must not touch other issues' workspaces" >&2; exit 1; fi
 [[ ! -e "$records" ]] || { echo "cleanup must remove the empty record directory" >&2; exit 1; }
@@ -296,16 +308,18 @@ set -e
 [[ $rc -eq 0 && "$(call_n 1)" == '["--session","iw-t","workspace","close","ws-a"]' ]] || { echo "session must reach Herdr: rc=$rc $(call_n 1) $(cat "$tmp/err")" >&2; exit 1; }
 
 # Contracts: the context script never runs destructive git commands or the Herdr binary directly, and
-# nothing above the boundary uses Herdr yet (the skill cutover is ISSUE-009).
+# the skill runs its implementers on Herdr (ISSUE-009).
 if grep -Eq 'git worktree (remove|add|prune)|branch -D|git switch|git checkout|git reset|git clean' "$ctx_sh"; then
   echo "herdr-context.sh must never create or destroy git worktrees or branches" >&2; exit 1
 fi
-if grep -v '^[[:space:]]*#' "$ctx_sh" | grep -Eq '\.herdr/|packages/standalone|AppData|CLAUDE_ISSUE_HERDR_BIN|\$CLAUDE_ISSUE_HERDR|command -v herdr'; then
+ctx_code="$(grep -v '^[[:space:]]*#' "$ctx_sh")"
+if grep -Eq '\.herdr/|packages/standalone|AppData|CLAUDE_ISSUE_HERDR_BIN|\$CLAUDE_ISSUE_HERDR|command -v herdr' <<<"$ctx_code"; then
   echo "herdr-context.sh must reach Herdr only through herdr.sh" >&2; exit 1
 fi
 grep -Fq 'herdr.sh' "$ctx_sh" || { echo "herdr-context.sh must use scripts/herdr.sh" >&2; exit 1; }
-if grep -Eq 'herdr-agent\.sh" (start|prompt|wait)|herdr-context\.sh" open' skills/develop-issue/SKILL.md; then
-  echo "skills/develop-issue/SKILL.md must not run the Herdr implementer path before the cutover (ISSUE-009)" >&2; exit 1
+grep -Fq 'herdr-agent.sh" start <number> <ctx>' skills/develop-issue/SKILL.md || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
+if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skills/develop-issue/SKILL.md; then
+  echo "skills/develop-issue/SKILL.md must not run implementers as subagents after the cutover (ISSUE-009)" >&2; exit 1
 fi
 
 echo "herdr context checks passed"

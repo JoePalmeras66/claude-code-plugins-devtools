@@ -478,6 +478,19 @@ scenario 'agent wait *' 0 '{"type":"wait_matched","event":{"event":"pane_updated
 run_agent wait 9 wp-a
 [[ $rc -eq 0 ]] && out_check '.outcome == "working"' "fallback wait output wrong" || { echo "a wait_matched without status must fall back to agent get, got $rc: $err" >&2; exit 1; }
 [[ "$(calls_joined)" == 'agent get iw9-wp-a|agent wait iw9-wp-a --timeout 300000|agent get iw9-wp-a|' ]] || { echo "fallback sequence wrong: $(calls_joined)" >&2; exit 1; }
+# herdr 0.9.1 answers `agent_info` (not wait_matched) when the agent settled between agent get and
+# agent wait; the status comes from that reply, and a blocked one is still 7.
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
+scenario 'agent wait *' 0 "$(agent_info idle)"
+run_agent wait 9 wp-a
+[[ $rc -eq 0 ]] && out_check '.outcome == "settled" and .status == "idle"' "agent_info wait output wrong" || { echo "an agent_info reply to wait must settle, got $rc: $err" >&2; exit 1; }
+[[ "$(calls_joined)" == 'agent get iw9-wp-a|agent wait iw9-wp-a --timeout 300000|' ]] || { echo "agent_info wait must not re-get: $(calls_joined)" >&2; exit 1; }
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
+scenario 'agent wait *' 0 "$(agent_info blocked)"
+run_agent wait 9 wp-a
+[[ $rc -eq 7 ]] && out_check '.outcome == "blocked"' "agent_info blocked wait output wrong" || { echo "an agent_info blocked reply to wait must exit 7, got $rc" >&2; exit 1; }
 reset_fake
 scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
 scenario 'agent wait *' 0 '{"type":"wait_matched","event":{"event":"pane_exited","data":{"type":"pane_exited","pane_id":"pane-a","workspace_id":"ws-a"}}}\n'
@@ -497,7 +510,7 @@ scenario 'agent wait *' 1 '' "$(herdr_error server_not_running 'no server')"
 run_agent wait 9 wp-a; [[ $rc -eq 1 && "$err" == *"server_not_running"* ]] || { echo "another Herdr error on wait must exit 1, got $rc: $err" >&2; exit 1; }
 reset_fake
 scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
-scenario 'agent wait *' 0 "$(agent_info idle)"
+scenario 'agent wait *' 0 '{"type":"pane_list","panes":[]}\n'
 run_agent wait 9 wp-a; [[ $rc -eq 65 ]] || { echo "an unexpected wait reply must exit 65, got $rc" >&2; exit 1; }
 reset_fake
 scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
@@ -528,8 +541,8 @@ set -e
 
 # Contracts: outside `cmd_answer` (the user-decision path pinned by tests/test-herdr-answer.sh) no
 # key is ever sent by this script, Enter is never typed to "help" a stalled prompt, git stays
-# untouched, Herdr is reached only through the boundary, and the skill does not run the Herdr
-# implementer path yet (ISSUE-009).
+# untouched, Herdr is reached only through the boundary, and the skill runs its implementers on
+# Herdr (ISSUE-009).
 outside_answer() { awk '/^cmd_answer\(\)/ {skip=1} skip && /^}/ {skip=0; next} !skip' "$agent_sh" | grep -v '^[[:space:]]*#'; }
 # Captured once, grepped from a variable: a live pipeline into `grep -q` gets EPIPE under pipefail.
 outside="$(outside_answer)"
@@ -548,8 +561,9 @@ if grep -Eq '\.herdr/|packages/standalone|AppData|CLAUDE_ISSUE_HERDR_BIN|\$CLAUD
 fi
 grep -Fq 'iw-delivery' "$agent_sh" || { echo "herdr-agent.sh must append the iw-delivery marker" >&2; exit 1; }
 grep -Fq 'duplicate_prompt' "$agent_sh" || { echo "herdr-agent.sh must refuse duplicate prompts" >&2; exit 1; }
-if grep -Eq 'herdr-agent\.sh" (start|prompt|wait)|herdr-context\.sh" open' skills/develop-issue/SKILL.md; then
-  echo "skills/develop-issue/SKILL.md must not run the Herdr implementer path before the cutover (ISSUE-009)" >&2; exit 1
+grep -Fq 'herdr-agent.sh" start <number> <ctx>' skills/develop-issue/SKILL.md || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
+if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skills/develop-issue/SKILL.md; then
+  echo "skills/develop-issue/SKILL.md must not run implementers as subagents after the cutover (ISSUE-009)" >&2; exit 1
 fi
 
 echo "herdr prompt checks passed"
