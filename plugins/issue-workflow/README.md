@@ -69,12 +69,15 @@ Runtime artifacts of a run live under `.claude/workflow/issue-<n>/` (`issue.json
 
 The implementers are moving onto [Herdr](https://herdr.dev) as their runtime (ISSUE-001; the safeguards this must keep are listed in [safeguards.md](safeguards.md)). Every Herdr call of the plugin goes through `scripts/herdr.sh`: `call <herdr args…>` runs one command and prints its JSON (exit 1 with a normalized `{"error":{"code","message"}}` when Herdr reports an error, 65 when Herdr printed no valid JSON, 70 on any other exit), `probe` prints `{"bin","version","jq","server"}`. The binary comes from `CLAUDE_ISSUE_HERDR_BIN` or `herdr` on the PATH (never a hard-coded install path; exit 64 with a diagnostic otherwise), `CLAUDE_ISSUE_HERDR_SESSION` scopes every call to a named Herdr session. `jq` is a hard prerequisite of this Herdr path; the pre-existing scripts and hooks stay jq-free. `develop-issue` does not use the boundary yet.
 
+`scripts/herdr-context.sh` manages the execution context of one implementer on top of that boundary: `open <issue> wp-<id>` opens the package worktree that `work-packages.sh create` made (it must exist, be a linked worktree and be on `issue/<n>-wp-<id>`, otherwise exit 2 without a Herdr call) as a Herdr workspace via `worktree open`, `open <issue> single` creates a workspace on the main tree, `resolve` re-checks a context with `workspace get` (5 when Herdr no longer knows it), `close`/`cleanup` close the workspaces and delete the records under `.claude/workflow/issue-<n>/herdr/` (idempotent; a workspace Herdr does not know counts as closed). The script never runs a git worktree or branch command, so every git safeguard stays in `work-packages.sh`; run `close`/`cleanup` before `work-packages.sh finalize|cleanup`. Set `CLAUDE_ISSUE_HERDR_TRUST_REPOSITORY=1` to pass `--trust-repository` to `worktree open`.
+
 ## Test
 
 ```
 bash plugins/issue-workflow/tests/test-issue-workflow.sh
 bash plugins/issue-workflow/tests/test-herdr.sh
+bash plugins/issue-workflow/tests/test-herdr-context.sh
 claude plugin validate ./plugins/issue-workflow --strict
 ```
 
-The test pins the agent frontmatter, the strings the orchestration depends on, the no-default-profile rule, and runs the scripts and hooks against fixtures, mocked `gh`/`git` and a temporary repository with the `gradle`, `npm` and `pytest` proposal sets. `test-herdr.sh` runs `scripts/herdr.sh` against the deterministic fake `tests/fakes/herdr` (driven by `HERDR_FAKE_DIR`, records every argv in `calls.jsonl`); it needs `jq` but no Herdr server.
+The test pins the agent frontmatter, the strings the orchestration depends on, the no-default-profile rule, and runs the scripts and hooks against fixtures, mocked `gh`/`git` and a temporary repository with the `gradle`, `npm` and `pytest` proposal sets. `test-herdr.sh` runs `scripts/herdr.sh` against the deterministic fake `tests/fakes/herdr` (driven by `HERDR_FAKE_DIR`, records every argv in `calls.jsonl`); it needs `jq` but no Herdr server. `test-herdr-context.sh` runs `scripts/herdr-context.sh` against the same fake and a temporary repository whose package worktrees come from `work-packages.sh`.

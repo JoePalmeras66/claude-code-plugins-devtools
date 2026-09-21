@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+# Execution contexts of the issue-workflow implementers on Herdr: one Herdr
+# workspace per package worktree (created beforehand by work-packages.sh
+# create) or one workspace on the main working tree in single mode. The script
+# owns nothing in git: it never creates, removes or switches worktrees or
+# branches, so every git safeguard stays in work-packages.sh. Run it from the
+# main working tree, and run `close`/`cleanup` before `work-packages.sh
+# finalize|cleanup` so Herdr does not hold on to a worktree that git removes.
+#
+#   herdr-context.sh open    <issue> wp-<id>|single   open (or re-resolve) a context
+#   herdr-context.sh resolve <issue> <ctx>            print the record if Herdr still has it
+#   herdr-context.sh close   <issue> <ctx>            close the workspace, delete the record
+#   herdr-context.sh cleanup <issue>                  close every context of the issue
+#
+# Records: .claude/workflow/issue-<n>/herdr/<ctx>.json
+#   {issue, ctx, kind: worktree|workspace, path, branch, workspaceId, tabId,
+#    paneId, label, openedAt, alreadyOpen}
+#
+# Environment:
+#   CLAUDE_ISSUE_HERDR_TRUST_REPOSITORY=1   pass --trust-repository to
+#                                           `worktree open` (Herdr asks for
+#                                           trust of unknown repositories)
+#   plus everything scripts/herdr.sh reads (CLAUDE_ISSUE_HERDR_BIN, _SESSION).
+#
+# Exit codes: 64 usage, 2 precondition (not the main working tree, no such
+# package worktree, wrong branch, missing record), 5 stale context (the record
+# exists but Herdr no longer knows the workspace), 65 Herdr answered with an
+# unexpected shape; 1/64/65/70 pass through from herdr.sh (Herdr error, missing
+# binary or jq, malformed output, unexpected exit). A failed `open` never
+# leaves a record behind.
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+herdr_sh="$script_dir/herdr.sh"
+
+usage() {
+  cat >&2 <<'USAGE'
+usage: herdr-context.sh open    <issue> wp-<id>|single
+       herdr-context.sh resolve <issue> <ctx>
+       herdr-context.sh close   <issue> <ctx>
+       herdr-context.sh cleanup <issue>
+USAGE
+  exit 64
+}
+
+fail() {
+  local code="$1"
+  shift
+  echo "herdr-context.sh: $*" >&2
+  exit "$code"
+}
+
+# herdr_call <herdr args...>: runs the boundary; $reply holds its stdout, $rc
+# its status. Only 0 (JSON result) and 1 (normalized error JSON) return here;
+# every other status is a boundary failure and ends the script with it.
+herdr_call() {
+  set +e
+  reply="$(bash "$herdr_sh" call "$@")"
+  rc=$?
+  set -e
+  case "$rc" in
+    0 | 1) ;;
+    *) exit "$rc" ;;
+  esac
+}
+
+error_code() { printf '%s' "$reply" | jq -r '.error.code // "herdr_error"'; }
+error_message() { printf '%s' "$reply" | jq -r '.error.message // ""'; }
+
+# Prints the worktree path checked out on the given branch, or nothing.
+worktree_of_branch() {
+  git worktree list --porcelain | awk -v ref="branch refs/heads/$1" '
+    /^worktree / { path = substr($0, 10) }
+    $0 == ref { print path; exit }
+  '
+}
+
+physical_path() { (cd "$1" 2>/dev/null && pwd -P); }
+
+command_name="${1:-}"
+issue="${2:-}"
+[[ -n "$command_name" ]] || usage
+[[ "$issue" =~ ^[1-9][0-9]*$ ]] || usage
+shift 2
+
+root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail 2 "not inside a git repository"
+[[ "$(git rev-parse --git-dir)" == "$(git rev-parse --git-common-dir)" ]] \
+  || fail 2 "run herdr-context.sh from the main working tree, not from a linked worktree"
+cd "$root"
+jq --version >/dev/null 2>&1 || fail 64 "jq is required by the Herdr path of the issue-workflow plugin"
+
+record_dir=".claude/workflow/issue-$issue/herdr"
+
+check_ctx() {
+  [[ "$1" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single)$ ]] || fail 64 "context '$1' must be wp-<id> (id matching [a-z0-9]+(-[a-z0-9]+)*) or single"
+}
+
+record_of() { printf '%s/%s.json' "$record_dir" "$1"; }
+
+# workspace_is_live <workspaceId>: 0 live, 1 gone, other statuses end the script.
+workspace_is_live() {
+  herdr_call workspace get "$1"
+  if [[ $rc -eq 0 ]]; then
+    printf '%s' "$reply" | jq -e '.type == "workspace_info" and (.workspace.workspace_id | type == "string")' >/dev/null 2>&1 \
+      || fail 65 "unexpected reply to \`workspace get $1\`: $reply"
+    return 0
+  fi
+  return 1
+}
+
+write_record() {
+  local ctx="$1" kind="$2" path="$3" branch="$4" label="$5" file
+  file="$(record_of "$ctx")"
+  mkdir -p "$record_dir"
+  printf '%s' "$reply" | jq -c \
+    --argjson issue "$issue" --arg ctx "$ctx" --arg kind "$kind" --arg path "$path" \
+    --arg branch "$branch" --arg label "$label" --arg openedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{
+      issue: $issue, ctx: $ctx, kind: $kind, path: $path, branch: $branch,
+      workspaceId: .workspace.workspace_id,
+      tabId: (.tab.tab_id // null),
+      paneId: (.root_pane.pane_id // null),
+      label: $label, openedAt: $openedAt,
+      alreadyOpen: (.already_open // false)
+    }' | tr -d '\r' >"$file"
+  cat "$file"
+}
+
+cmd_open() {
+  local ctx="${1:-}" file path branch label id expected actual
+  [[ -n "$ctx" && $# -eq 1 ]] || usage
+  check_ctx "$ctx"
+  file="$(record_of "$ctx")"
+  if [[ -f "$file" ]]; then
+    id="$(jq -r '.workspaceId' "$file")"
+    if workspace_is_live "$id"; then
+      cat "$file"
+      return 0
+    fi
+    echo "herdr-context.sh: record of $ctx points at a workspace Herdr no longer knows ($id); reopening" >&2
+    rm -f "$file"
+  fi
+
+  if [[ "$ctx" == "single" ]]; then
+    branch="$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)"
+    label="issue-$issue"
+    herdr_call workspace create --cwd "$root" --label "$label" --no-focus
+    [[ $rc -eq 0 ]] || fail 1 "workspace create failed: $(error_code): $(error_message)"
+    printf '%s' "$reply" | jq -e '.type == "workspace_created" and (.workspace.workspace_id | type == "string")' >/dev/null 2>&1 \
+      || fail 65 "unexpected reply to \`workspace create\`: $reply"
+    write_record "$ctx" workspace "$root" "$branch" "$label"
+    return 0
+  fi
+
+  branch="issue/$issue-$ctx"
+  path="$root/.claude/worktrees/issue-$issue/$ctx"
+  label="issue-$issue/$ctx"
+  [[ -d "$path" ]] || fail 2 "package worktree $path does not exist; run work-packages.sh create first"
+  actual="$(worktree_of_branch "$branch")"
+  [[ -n "$actual" ]] || fail 2 "no linked worktree is checked out on $branch; run work-packages.sh create first"
+  expected="$(physical_path "$path")"
+  [[ "$actual" == "$path" || "$(physical_path "$actual")" == "$expected" ]] \
+    || fail 2 "branch $branch is checked out at $actual, not at the package worktree $path"
+  local args=(worktree open --cwd "$root" --path "$path" --label "$label" --no-focus)
+  if [[ "${CLAUDE_ISSUE_HERDR_TRUST_REPOSITORY:-}" == "1" ]]; then
+    args+=(--trust-repository)
+  fi
+  herdr_call "${args[@]}"
+  [[ $rc -eq 0 ]] || fail 1 "worktree open failed for $path: $(error_code): $(error_message)"
+  printf '%s' "$reply" | jq -e '.type == "worktree_opened" and (.workspace.workspace_id | type == "string")' >/dev/null 2>&1 \
+    || fail 65 "unexpected reply to \`worktree open\`: $reply"
+  write_record "$ctx" worktree "$path" "$branch" "$label"
+}
+
+cmd_resolve() {
+  local ctx="${1:-}" file id
+  [[ -n "$ctx" && $# -eq 1 ]] || usage
+  check_ctx "$ctx"
+  file="$(record_of "$ctx")"
+  [[ -f "$file" ]] || fail 2 "no context record for issue $issue/$ctx ($file); run herdr-context.sh open first"
+  id="$(jq -r '.workspaceId' "$file")"
+  workspace_is_live "$id" || fail 5 "stale_context: Herdr no longer knows workspace $id of $ctx ($(error_code): $(error_message)); close the context and open it again"
+  cat "$file"
+}
+
+# close_record <ctx>: closes the workspace of one record and deletes the record.
+# A workspace Herdr does not know any more counts as closed; any other Herdr
+# error keeps the record so the close can be retried.
+close_record() {
+  local ctx="$1" file id
+  file="$(record_of "$ctx")"
+  [[ -f "$file" ]] || return 0
+  id="$(jq -r '.workspaceId' "$file")"
+  herdr_call workspace close "$id"
+  if [[ $rc -ne 0 && "$(error_code)" != "not_found" ]]; then
+    fail 1 "workspace close $id of $ctx failed: $(error_code): $(error_message)"
+  fi
+  rm -f "$file"
+}
+
+cmd_close() {
+  local ctx="${1:-}"
+  [[ -n "$ctx" && $# -eq 1 ]] || usage
+  check_ctx "$ctx"
+  close_record "$ctx"
+}
+
+cmd_cleanup() {
+  local file ctx closed=0
+  [[ $# -eq 0 ]] || usage
+  if [[ -d "$record_dir" ]]; then
+    for file in "$record_dir"/*.json; do
+      [[ -f "$file" ]] || continue
+      ctx="$(basename "$file" .json)"
+      close_record "$ctx"
+      closed=$((closed + 1))
+    done
+    rmdir "$record_dir" 2>/dev/null || true
+  fi
+  printf '{"closed":%s}\n' "$closed"
+}
+
+case "$command_name" in
+  open) cmd_open "$@" ;;
+  resolve) cmd_resolve "$@" ;;
+  close) cmd_close "$@" ;;
+  cleanup) cmd_cleanup "$@" ;;
+  *) usage ;;
+esac
