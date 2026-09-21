@@ -1,0 +1,399 @@
+#!/usr/bin/env bash
+# Contract test of the result collection of a Herdr-run implementer
+# (scripts/herdr-result.sh collect) against a temporary repository whose
+# package worktree comes from work-packages.sh, a context opened by
+# herdr-context.sh, an agent started by herdr-agent.sh start, and the
+# deterministic fake in tests/fakes/herdr. The status must come from evidence
+# only (report line, worktree); the agent state and the pane text never decide.
+# No Herdr server is needed; jq is. Run from anywhere:
+#   bash plugins/issue-workflow/tests/test-herdr-result.sh
+set -euo pipefail
+
+plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$plugin_root"
+result_sh="$plugin_root/scripts/herdr-result.sh"
+agent_sh="$plugin_root/scripts/herdr-agent.sh"
+ctx_sh="$plugin_root/scripts/herdr-context.sh"
+wp_sh="$plugin_root/scripts/work-packages.sh"
+fake="$plugin_root/tests/fakes/herdr"
+
+jq --version >/dev/null 2>&1 || { echo "jq is required to run this test" >&2; exit 1; }
+[[ -x "$result_sh" ]] || { echo "scripts/herdr-result.sh must exist and be executable" >&2; exit 1; }
+[[ -x "$fake" ]] || { echo "tests/fakes/herdr must exist and be executable" >&2; exit 1; }
+bash -n "$result_sh"
+
+# Static contracts: the collector never acts on the agent or on git, reaches Herdr only through
+# the boundary, and takes its status set from the implementer's documented lines.
+code_lines() { grep -v '^[[:space:]]*#' "$result_sh"; }
+if code_lines | grep -Eq 'send-keys|send-text|agent prompt|agent start|agent wait|pane run|pane write'; then
+  echo "herdr-result.sh must never prompt, start, wait for or answer an agent" >&2; exit 1
+fi
+if code_lines | grep -Eq 'git ([-C] *[^ ]+ +)?(commit|merge|checkout|switch|reset|clean|worktree|branch -D|branch -d|push|add|stash|rebase|restore)'; then
+  echo "herdr-result.sh must run no git command that writes" >&2; exit 1
+fi
+if code_lines | grep -Eq '\$\{?CLAUDE_ISSUE_HERDR_BIN|command -v herdr|herdr\.exe|\.herdr/'; then
+  echo "herdr-result.sh must reach Herdr only through scripts/herdr.sh" >&2; exit 1
+fi
+code_lines | grep -Eq 'herdr(_sh|\.sh)" call' || { echo "herdr-result.sh must call the boundary" >&2; exit 1; }
+for value in READY_FOR_MERGE READY_FOR_VERIFICATION BLOCKED; do
+  grep -Fq "IMPLEMENTATION_STATUS: $value" agents/issue-implementer.md || { echo "issue-implementer.md must document $value" >&2; exit 1; }
+  code_lines | grep -Fq "$value" || { echo "herdr-result.sh must accept $value" >&2; exit 1; }
+done
+grep -Fq 'claim all acceptance criteria pass' agents/issue-implementer.md || { echo "the implementer must still not claim acceptance" >&2; exit 1; }
+grep -Fq 'Never trust the implementer' agents/acceptance-verifier.md || { echo "the verifier must still not trust the implementer" >&2; exit 1; }
+if grep -q 'VERIFICATION: PASS' "$result_sh"; then echo "herdr-result.sh must never emit VERIFICATION: PASS" >&2; exit 1; fi
+# ISSUE-008 changes no agent or hook: when the base branch of the stack is available, agents/ and
+# hooks/ are identical to it.
+for base_branch in issue/8-herdr-blocked-safety origin/issue/8-herdr-blocked-safety; do
+  if git rev-parse --verify --quiet "$base_branch" >/dev/null 2>&1; then
+    git diff --quiet "$base_branch" -- agents hooks scripts/hooks || { echo "ISSUE-008 must not change agents/ or hooks/" >&2; exit 1; }
+    break
+  fi
+done
+if grep -Eq 'herdr-agent\.sh" (start|prompt|wait)|herdr-context\.sh" open' skills/develop-issue/SKILL.md; then
+  echo "skills/develop-issue/SKILL.md must not run the Herdr implementer path before the cutover (ISSUE-009)" >&2; exit 1
+fi
+
+tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-herdr-result-test.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+fake_dir="$tmp/fake"
+mkdir -p "$fake_dir"
+export HERDR_FAKE_DIR="$fake_dir"
+export CLAUDE_ISSUE_HERDR_BIN="$fake"
+unset CLAUDE_ISSUE_HERDR_SESSION CLAUDE_ISSUE_HERDR_AGENT_KIND CLAUDE_ISSUE_HERDR_PERMISSION_MODE \
+  CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS CLAUDE_PLUGIN_ROOT
+
+repo="$tmp/repo"
+git -c init.defaultBranch=master init -q "$repo"
+git -C "$repo" config user.email test@example.com
+git -C "$repo" config user.name test
+git -C "$repo" config core.autocrlf false
+git -C "$repo" config commit.gpgsign false
+printf 'a\n' >"$repo/a.txt"
+# The skill's step 0 guarantees these ignore lines in every project.
+printf '.claude/workflow/\n.claude/worktrees/\n' >"$repo/.gitignore"
+git -C "$repo" add -A
+git -C "$repo" commit -q -m base
+git -C "$repo" switch -q -c issue/9-topic
+(cd "$repo" && bash "$wp_sh" create 9 HEAD a >/dev/null)
+root="$(git -C "$repo" rev-parse --show-toplevel)"
+main_head="$(git -C "$repo" rev-parse HEAD)"
+wp_a="$root/.claude/worktrees/issue-9/wp-a"
+records="$repo/.claude/workflow/issue-9/herdr"
+record="$records/wp-a.json"
+result_file="$records/wp-a.result.json"
+reports="$repo/.claude/workflow/issue-9/reports"
+report="$reports/wp-a.md"
+log_file="$repo/.claude/workflow/issue-9/logs/wp-a/herdr-agent.txt"
+mkdir -p "$reports"
+
+scenario() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >>"$fake_dir/scenario"; }
+reset_fake() { rm -f "$fake_dir/scenario" "$fake_dir/calls.jsonl"; }
+run_collect() {
+  set +e
+  (cd "$repo" && bash "$result_sh" "$@") >"$tmp/out" 2>"$tmp/err"
+  rc=$?
+  set -e
+  out="$(cat "$tmp/out")"
+  err="$(cat "$tmp/err")"
+}
+collect() { run_collect collect 9 wp-a --report "$report" "$@"; }
+ncalls() { if [[ -f "$fake_dir/calls.jsonl" ]]; then wc -l <"$fake_dir/calls.jsonl" | tr -d ' '; else echo 0; fi; }
+calls_joined() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -r 'join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|'; fi; }
+put_record() { jq -c "$1" "$record" | tr -d '\r' >"$record.tmp" && mv "$record.tmp" "$record"; }
+out_check() { printf '%s' "$out" | jq -e "$1" >/dev/null || { echo "$2: $out" >&2; exit 1; }; }
+expect_status() {
+  # expect_status <status> <exit>
+  [[ $rc -eq $2 ]] || { echo "expected exit $2 for $1, got $rc: $out $err" >&2; exit 1; }
+  out_check ".status == \"$1\"" "expected status $1"
+  [[ "$(cat "$result_file")" == "$out" ]] || { echo "the result file must equal stdout" >&2; exit 1; }
+  out_check '.evidence | has("dirty") and has("untracked") and has("modified") and has("commits") and has("branch") and has("branchMismatch") and has("agentStatus") and has("herdrError") and has("outputFile")' "evidence fields missing"
+  out_check '.reasons | type == "array" and length > 0' "reasons must be a non-empty array"
+  out_check '.reasons | any(test("proves nothing"))' "the reasons must say that the agent state proves nothing"
+}
+
+agent_json() { printf '{"terminal_id":"t-%s","agent_status":"%s","workspace_id":"ws-a","tab_id":"tab-a","pane_id":"%s","focused":false,"revision":3,"name":"%s","agent":"claude","display_agent":"Claude","interactive_ready":true,"launch_pending":false,"cwd":null,"state_labels":{},"tokens":{}}' "$2" "$3" "$2" "$1"; }
+agent_info() { printf '{"type":"agent_info","agent":%s}\n' "$(agent_json iw9-wp-a pane-a "$1")"; }
+herdr_error() { printf '{"id":"r","error":{"code":"%s","message":"%s"}}\n' "$1" "$2"; }
+read_reply() { jq -cn --arg text "$1" '{type: "pane_read", read: {pane_id: "pane-a", workspace_id: "ws-a", tab_id: "tab-a", source: "recent_unwrapped", format: "text", text: $text, revision: 7, truncated: false}}' | tr -d '\r' | sed 's/\\/\\\\/g'; printf '\n'; }
+opened_a='{"type":"worktree_opened","workspace":{"workspace_id":"ws-a","number":2,"label":"issue-9/wp-a","focused":false,"pane_count":1,"tab_count":1,"active_tab_id":"tab-a","agent_status":"unknown"},"tab":{"tab_id":"tab-a","workspace_id":"ws-a","number":1,"label":"","focused":true,"pane_count":1,"agent_status":"unknown"},"root_pane":{"pane_id":"pane-a","terminal_id":"t-a","workspace_id":"ws-a","tab_id":"tab-a","focused":true,"agent_status":"unknown","revision":1},"worktree":{"path":"WT","branch":"issue/9-wp-a","is_bare":false,"is_detached":false,"is_prunable":false,"is_linked_worktree":true,"label":"issue-9/wp-a"},"already_open":false}'
+info_a='{"type":"workspace_info","workspace":{"workspace_id":"ws-a","number":2,"label":"issue-9/wp-a","focused":false,"pane_count":1,"tab_count":1,"active_tab_id":"tab-a","agent_status":"idle"}}'
+pane_text="$(printf 'Implementing package a\n> done, all tests pass\nIMPLEMENTATION_STATUS: READY_FOR_MERGE\n<!-- iw-delivery 9/wp-a/1 -->\n')"
+
+# The record comes from the real scripts once (context + agent); later cases edit it in place.
+reset_fake
+scenario 'worktree open *' 0 "$opened_a\n"
+(cd "$repo" && bash "$ctx_sh" open 9 wp-a >/dev/null)
+reset_fake
+scenario 'workspace get ws-a' 0 "$info_a\n"
+scenario 'agent list' 0 '{"type":"agent_list","agents":[]}\n'
+scenario 'agent start *' 0 "{\"type\":\"agent_started\",\"agent\":$(agent_json iw9-wp-a pane-a idle),\"argv\":[\"claude\"]}\n"
+(cd "$repo" && bash "$agent_sh" start 9 wp-a >/dev/null)
+reset_fake
+put_record '.lastPrompt = {seq: 1, marker: "<!-- iw-delivery 9/wp-a/1 -->", promptFile: "p.md", sentAt: "2026-01-01T00:00:00Z", outcome: "delivered", herdrResult: "agent_prompted"}'
+clean_record="$(cat "$record")"
+reset_record() { printf '%s\n' "$clean_record" >"$record"; }
+# idle_agent [status] [text]: the fake answers agent get/read for the started agent.
+idle_agent() {
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "$(agent_info "${1:-idle}")"
+  scenario 'agent read iw9-wp-a *' 0 "$(read_reply "${2:-$pane_text}")"
+}
+write_report() { printf '%s\n' "$@" >"$report"; }
+commit_wp() { printf '%s\n' "$1" >"$wp_a/$1.txt"; git -C "$wp_a" add -A; git -C "$wp_a" -c commit.gpgsign=false commit -q -m "feat(wp-a): $1"; }
+
+# Usage and preconditions: 64 before anything, 2 without a record or from a linked worktree.
+idle_agent
+run_collect; [[ $rc -eq 64 && "$err" == *"usage: herdr-result.sh"* ]] || { echo "no arguments must exit 64 with usage, got $rc" >&2; exit 1; }
+run_collect collect 9 wp-a; [[ $rc -eq 64 ]] || { echo "collect without --report must exit 64, got $rc" >&2; exit 1; }
+run_collect collect 9 Wp-A --report "$report"; [[ $rc -eq 64 ]] || { echo "an invalid ctx must exit 64, got $rc" >&2; exit 1; }
+run_collect collect 0 wp-a --report "$report"; [[ $rc -eq 64 ]] || { echo "an invalid issue must exit 64, got $rc" >&2; exit 1; }
+run_collect status 9 wp-a --report "$report"; [[ $rc -eq 64 ]] || { echo "an unknown subcommand must exit 64, got $rc" >&2; exit 1; }
+run_collect collect 9 wp-a --report "$report" --lines 0; [[ $rc -eq 64 ]] || { echo "--lines 0 must exit 64, got $rc" >&2; exit 1; }
+run_collect collect 9 wp-a --report "$report" --bogus; [[ $rc -eq 64 ]] || { echo "an unknown option must exit 64, got $rc" >&2; exit 1; }
+run_collect collect 9 wp-b --report "$report"; [[ $rc -eq 2 && "$err" == *"no context record"* ]] || { echo "collect without a record must exit 2, got $rc: $err" >&2; exit 1; }
+set +e
+(cd "$wp_a" && bash "$result_sh" collect 9 wp-a --report "$report") >/dev/null 2>"$tmp/err"; rc=$?
+set -e
+[[ $rc -eq 2 && "$(cat "$tmp/err")" == *"main working tree"* ]] || { echo "collect from a linked worktree must exit 2, got $rc" >&2; exit 1; }
+[[ "$(ncalls)" -eq 0 && ! -f "$result_file" ]] || { echo "usage and precondition failures must not call Herdr or write a result" >&2; exit 1; }
+
+# Idle agent, no report: MISSING (3); the pane text is saved for diagnosis and never decides,
+# although it literally contains "done", "all tests pass" and an IMPLEMENTATION_STATUS line.
+idle_agent
+rm -f "$report"
+collect; expect_status MISSING 3
+# (jq is a native binary on Git Bash, which rewrites a POSIX path argument to C:/..., so only the tail
+# of reportFile is compared.)
+out_check '.reportStatus == null and (.reportFile | endswith("reports/wp-a.md")) and .mode == "package"' "MISSING must report a null reportStatus"
+out_check '.evidence.agentStatus == "idle" and .evidence.herdrError == null' "agent evidence must be idle without herdrError"
+out_check '.evidence.outputFile == ".claude/workflow/issue-9/logs/wp-a/herdr-agent.txt"' "outputFile must point into logs/wp-a"
+[[ -f "$log_file" && "$(cat "$log_file")" == "$pane_text" ]] || { echo "the pane text must be saved to $log_file" >&2; exit 1; }
+[[ "$(calls_joined)" == "agent get iw9-wp-a|agent read iw9-wp-a --source recent-unwrapped --lines 200|" ]] || { echo "collect must only get and read the agent, got $(calls_joined)" >&2; exit 1; }
+out_check '.reasons | any(test("does not exist"))' "MISSING must name the missing report"
+# `done` is not a result either.
+idle_agent done
+collect; expect_status MISSING 3
+out_check '.evidence.agentStatus == "done"' "agentStatus must be done"
+# --lines is forwarded.
+idle_agent
+collect --lines 50; expect_status MISSING 3
+[[ "$(calls_joined)" == *"--lines 50|" ]] || { echo "--lines must reach agent read" >&2; exit 1; }
+
+# READY_FOR_MERGE with a committed, clean worktree: READY_FOR_MERGE (0), one commit on top of the
+# merge base with the main working tree.
+commit_wp one
+write_report '# report' '## Progress' 'Done: 1' 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
+idle_agent
+collect; expect_status READY_FOR_MERGE 0
+out_check '.reportStatus == "READY_FOR_MERGE"' "reportStatus must be READY_FOR_MERGE"
+out_check '.evidence.dirty == false and .evidence.untracked == 0 and .evidence.modified == 0' "a clean worktree must be reported clean"
+out_check '.evidence.commits == 1 and .evidence.base == "'"$main_head"'"' "commits must be counted against the merge base"
+out_check '.evidence.branch == "issue/9-wp-a" and .evidence.branchMismatch == false' "the branch must match the record"
+# The last IMPLEMENTATION_STATUS line wins.
+write_report 'IMPLEMENTATION_STATUS: BLOCKED' 'BLOCKER: superseded' 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
+idle_agent
+collect; expect_status READY_FOR_MERGE 0
+write_report 'IMPLEMENTATION_STATUS: READY_FOR_MERGE' 'IMPLEMENTATION_STATUS: BLOCKED'
+idle_agent
+collect; expect_status BLOCKED 7
+# CRLF and trailing spaces in the report are tolerated.
+printf 'IMPLEMENTATION_STATUS:   READY_FOR_MERGE  \r\n' >"$report"
+idle_agent
+collect; expect_status READY_FOR_MERGE 0
+# --base is honoured; an unknown base leaves commits null with a reason.
+write_report 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
+idle_agent
+collect --base "issue/9-wp-a~1"; expect_status READY_FOR_MERGE 0
+out_check '.evidence.commits == 1 and .evidence.base == "issue/9-wp-a~1"' "--base must be used for the commit count"
+idle_agent
+collect --base no/such/ref; expect_status READY_FOR_MERGE 0
+out_check '.evidence.commits == null and .evidence.base == null and (.reasons | any(test("not found")))' "an unknown --base must be reported"
+# The mode's counterpart status passes through with a reason; the verifier decides.
+write_report 'IMPLEMENTATION_STATUS: READY_FOR_VERIFICATION'
+idle_agent
+collect; expect_status READY_FOR_VERIFICATION 0
+out_check '.reasons | any(test("other mode"))' "a status of the other mode must be flagged"
+
+# READY with a dirty worktree (package mode): INCOMPLETE (3); the merger would refuse it.
+write_report 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
+printf 'wip\n' >"$wp_a/scratch.txt"
+idle_agent
+collect; expect_status INCOMPLETE 3
+out_check '.evidence.dirty == true and .evidence.untracked == 1 and .evidence.modified == 0' "the dirty worktree must be reported"
+out_check '.reasons | any(test("uncommitted"))' "INCOMPLETE must explain the dirty worktree"
+printf 'changed\n' >"$wp_a/one.txt"
+idle_agent
+collect; expect_status INCOMPLETE 3
+out_check '.evidence.untracked == 1 and .evidence.modified == 1' "modified and untracked must be counted separately"
+rm -f "$wp_a/scratch.txt"
+git -C "$wp_a" checkout -q -- one.txt
+[[ -z "$(git -C "$wp_a" status --porcelain)" ]]
+
+# READY with zero commits on top of the base: INCOMPLETE (3).
+idle_agent
+collect --base issue/9-wp-a; expect_status INCOMPLETE 3
+out_check '.evidence.commits == 0 and (.reasons | any(test("no commits")))' "zero commits must be INCOMPLETE"
+
+# Branch mismatch: INCOMPLETE (3) in package mode.
+put_record '.branch = "issue/9-wp-zzz"'
+idle_agent
+collect; expect_status INCOMPLETE 3
+out_check '.evidence.branchMismatch == true and .evidence.branch == "issue/9-wp-a"' "the mismatch must be reported"
+reset_record
+
+# BLOCKED report: BLOCKED (7), also with a clean committed worktree.
+write_report 'IMPLEMENTATION_STATUS: BLOCKED' 'BLOCKER: spec impossible'
+idle_agent
+collect; expect_status BLOCKED 7
+out_check '.reportStatus == "BLOCKED"' "reportStatus must be BLOCKED"
+
+# Malformed report: no status line, or an unknown value -> AMBIGUOUS (3), reportStatus MALFORMED.
+write_report '# report' '## Progress' 'Done: everything, all tests pass'
+idle_agent
+collect; expect_status AMBIGUOUS 3
+out_check '.reportStatus == "MALFORMED" and (.reasons | any(test("no IMPLEMENTATION_STATUS")))' "a report without status line is MALFORMED"
+write_report 'IMPLEMENTATION_STATUS: DONE'
+idle_agent
+collect; expect_status AMBIGUOUS 3
+out_check '.reportStatus == "MALFORMED" and (.reasons | any(test("unknown IMPLEMENTATION_STATUS value")))' "an unknown value is MALFORMED"
+write_report 'IMPLEMENTATION_STATUS: READY_FOR_MERGE | READY_FOR_VERIFICATION | BLOCKED'
+idle_agent
+collect; expect_status AMBIGUOUS 3
+write_report 'IMPLEMENTATION_STATUS:'
+idle_agent
+collect; expect_status AMBIGUOUS 3
+
+# An unresolved prompt makes a READY report AMBIGUOUS (3): observe must decide first.
+write_report 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
+for outcome in ambiguous pending unresolved; do
+  put_record ".lastPrompt.outcome = \"$outcome\""
+  idle_agent
+  collect; expect_status AMBIGUOUS 3
+  out_check '.reportStatus == "READY_FOR_MERGE" and (.reasons | any(test("observe")))' "an $outcome prompt must be AMBIGUOUS and point at observe"
+done
+reset_record
+
+# The user cancelled the dialog and the agent is gone: BLOCKED (7), with or without a report.
+put_record '.lastAnswer = {decision: "cancel", key: "esc", expect: "Do you want", at: "2026-01-01T00:00:00Z", statusAfter: null}'
+reset_fake
+scenario 'agent get iw9-wp-a' 1 '' "$(herdr_error not_found 'no such agent')"
+rm -f "$report"
+collect; expect_status BLOCKED 7
+out_check '.evidence.agentStatus == "gone" and .evidence.outputFile == null and .evidence.herdrError == null and (.reasons | any(test("cancelled")))' "cancel + gone must be BLOCKED"
+[[ "$(calls_joined)" == "agent get iw9-wp-a|" ]] || { echo "a gone agent must not be read" >&2; exit 1; }
+write_report 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
+reset_fake
+scenario 'agent get iw9-wp-a' 1 '' "$(herdr_error not_found 'no such agent')"
+collect; expect_status BLOCKED 7
+# A gone agent without a cancel decides nothing: the report and worktree still do.
+reset_record
+reset_fake
+scenario 'agent get iw9-wp-a' 1 '' "$(herdr_error not_found 'no such agent')"
+collect; expect_status READY_FOR_MERGE 0
+out_check '.evidence.agentStatus == "gone"' "a gone agent is reported as gone"
+
+# Herdr failures never change the status: a READY report stays READY (0) with herdrError set, a
+# missing report stays MISSING (3) with herdrError set — separately diagnosable from a verifier
+# failure.
+reset_fake
+scenario 'agent get iw9-wp-a' 1 '' "$(herdr_error server_not_running 'no server')"
+collect; expect_status READY_FOR_MERGE 0
+out_check '.evidence.agentStatus == "unavailable" and .evidence.herdrError.code == "server_not_running" and .evidence.outputFile == null' "a Herdr error must land in herdrError"
+out_check '.reasons | any(test("runtime failure, not a verdict"))' "a Herdr failure must be explained as a runtime failure"
+rm -f "$report"
+reset_fake
+scenario 'agent get iw9-wp-a' 1 '' "$(herdr_error server_not_running 'no server')"
+collect; expect_status MISSING 3
+out_check '.evidence.herdrError.code == "server_not_running"' "MISSING with a Herdr failure must keep herdrError"
+# A boundary failure (Herdr exited 70) and a missing binary (64) behave the same.
+reset_fake
+scenario 'agent get iw9-wp-a' 70 '' 'herdr crashed\n'
+collect; expect_status MISSING 3
+out_check '.evidence.agentStatus == "unavailable" and .evidence.herdrError.code == "boundary_exit_70"' "a boundary failure must be reported as boundary_exit_70"
+write_report 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
+set +e
+(cd "$repo" && CLAUDE_ISSUE_HERDR_BIN="$tmp/no-such-herdr" bash "$result_sh" collect 9 wp-a --report "$report") >"$tmp/out" 2>"$tmp/err"; rc=$?
+set -e
+out="$(cat "$tmp/out")"; err="$(cat "$tmp/err")"
+expect_status READY_FOR_MERGE 0
+out_check '.evidence.herdrError.code == "boundary_exit_64"' "a missing Herdr binary must be reported as boundary_exit_64, not as a verdict"
+# A failing `agent read` keeps the status from `agent get` and reports the read error.
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(agent_info idle)"
+scenario 'agent read iw9-wp-a *' 1 '' "$(herdr_error pane_gone 'pane closed')"
+collect; expect_status READY_FOR_MERGE 0
+out_check '.evidence.agentStatus == "idle" and .evidence.herdrError.code == "pane_gone" and .evidence.outputFile == null' "a failing read must be reported without changing the status"
+# A record without a started agent needs no Herdr at all.
+put_record 'del(.agentName, .agentPaneId)'
+reset_fake
+collect; expect_status READY_FOR_MERGE 0
+out_check '.evidence.agentStatus == "unstarted" and (.reasons | any(test("no agent was started")))' "an unstarted agent is reported as such"
+[[ "$(ncalls)" -eq 0 ]] || { echo "an unstarted agent must not be looked up" >&2; exit 1; }
+reset_record
+
+# Wave 2: a package created on issue/9-integration counts its commits against that branch.
+git -C "$repo" branch issue/9-integration HEAD
+git -C "$repo" worktree add -q "$repo/.claude/worktrees/issue-9/integration" issue/9-integration
+printf 'integrated\n' >"$repo/.claude/worktrees/issue-9/integration/int.txt"
+git -C "$repo/.claude/worktrees/issue-9/integration" add -A
+git -C "$repo/.claude/worktrees/issue-9/integration" -c commit.gpgsign=false commit -q -m "integration"
+(cd "$repo" && bash "$wp_sh" create 9 issue/9-integration b >/dev/null)
+wp_b="$root/.claude/worktrees/issue-9/wp-b"
+jq -c '.ctx = "wp-b" | .path = "'"$wp_b"'" | .branch = "issue/9-wp-b" | .agentName = "iw9-wp-b" | .label = "issue-9/wp-b"' "$record" | tr -d '\r' >"$records/wp-b.json"
+report_b="$reports/wp-b.md"
+printf 'IMPLEMENTATION_STATUS: READY_FOR_MERGE\n' >"$report_b"
+reset_fake
+scenario 'agent get iw9-wp-b' 0 "$(printf '{"type":"agent_info","agent":%s}\n' "$(agent_json iw9-wp-b pane-b idle)")"
+scenario 'agent read iw9-wp-b *' 0 "$(read_reply 'b')"
+run_collect collect 9 wp-b --report "$report_b"
+[[ $rc -eq 3 ]] && printf '%s' "$out" | jq -e '.status == "INCOMPLETE" and .evidence.base == "issue/9-integration" and .evidence.commits == 0' >/dev/null \
+  || { echo "a wave-2 package must count against issue/9-integration: $rc $out" >&2; exit 1; }
+printf 'b\n' >"$wp_b/b.txt"; git -C "$wp_b" add -A; git -C "$wp_b" -c commit.gpgsign=false commit -q -m "feat(wp-b): b"
+reset_fake
+scenario 'agent get iw9-wp-b' 0 "$(printf '{"type":"agent_info","agent":%s}\n' "$(agent_json iw9-wp-b pane-b idle)")"
+scenario 'agent read iw9-wp-b *' 0 "$(read_reply 'b')"
+run_collect collect 9 wp-b --report "$report_b"
+[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.status == "READY_FOR_MERGE" and .evidence.base == "issue/9-integration" and .evidence.commits == 1' >/dev/null \
+  || { echo "a committed wave-2 package must be READY_FOR_MERGE: $rc $out" >&2; exit 1; }
+[[ -f "$repo/.claude/workflow/issue-9/logs/wp-b/herdr-agent.txt" ]] || { echo "the wave-2 pane text must be saved under logs/wp-b" >&2; exit 1; }
+
+# Single mode: the implementer works uncommitted in the main working tree, so a dirty tree is the
+# expected state and READY_FOR_VERIFICATION passes (0); commits is null without --base.
+reset_fake
+scenario 'workspace create *' 0 '{"type":"workspace_created","workspace":{"workspace_id":"ws-s","number":3,"label":"issue-9","focused":false,"pane_count":1,"tab_count":1,"active_tab_id":"tab-s","agent_status":"unknown"},"tab":{"tab_id":"tab-s","workspace_id":"ws-s","number":1,"label":"","focused":true,"pane_count":1,"agent_status":"unknown"},"root_pane":{"pane_id":"pane-s","terminal_id":"t","workspace_id":"ws-s","tab_id":"tab-s","focused":true,"agent_status":"unknown","revision":1}}\n'
+(cd "$repo" && bash "$ctx_sh" open 9 single >/dev/null)
+jq -c '.agentName = "iw9-single" | .agentPaneId = "pane-s" | .agentKind = "claude"' "$records/single.json" | tr -d '\r' >"$records/single.json.tmp" && mv "$records/single.json.tmp" "$records/single.json"
+report_s="$reports/single.md"
+printf 'IMPLEMENTATION_STATUS: READY_FOR_VERIFICATION\n' >"$report_s"
+printf 'edited\n' >>"$repo/a.txt"
+printf 'new\n' >"$repo/new.txt"
+reset_fake
+scenario 'agent get iw9-single' 0 "$(printf '{"type":"agent_info","agent":%s}\n' "$(agent_json iw9-single pane-s idle)")"
+scenario 'agent read iw9-single *' 0 "$(read_reply 'single')"
+run_collect collect 9 single --report "$report_s"
+[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.status == "READY_FOR_VERIFICATION" and .mode == "single" and .evidence.dirty == true and .evidence.modified == 1 and .evidence.untracked == 1 and .evidence.commits == null and .evidence.branch == "issue/9-topic" and .evidence.branchMismatch == false' >/dev/null \
+  || { echo "single mode must accept a dirty main tree: $rc $out" >&2; exit 1; }
+[[ "$(cat "$records/single.result.json")" == "$out" ]] || { echo "the single result file must equal stdout" >&2; exit 1; }
+[[ -f "$repo/.claude/workflow/issue-9/logs/single/herdr-agent.txt" ]] || { echo "the single pane text must be saved under logs/single" >&2; exit 1; }
+# With --base the commits are counted; a branch mismatch still downgrades single mode.
+reset_fake
+scenario 'agent get iw9-single' 0 "$(printf '{"type":"agent_info","agent":%s}\n' "$(agent_json iw9-single pane-s idle)")"
+scenario 'agent read iw9-single *' 0 "$(read_reply 'single')"
+run_collect collect 9 single --report "$report_s" --base master
+[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.evidence.commits == 0 and .evidence.base == "master"' >/dev/null || { echo "--base must count commits in single mode: $out" >&2; exit 1; }
+jq -c '.branch = "master"' "$records/single.json" | tr -d '\r' >"$records/single.json.tmp" && mv "$records/single.json.tmp" "$records/single.json"
+reset_fake
+scenario 'agent get iw9-single' 0 "$(printf '{"type":"agent_info","agent":%s}\n' "$(agent_json iw9-single pane-s idle)")"
+scenario 'agent read iw9-single *' 0 "$(read_reply 'single')"
+run_collect collect 9 single --report "$report_s"
+[[ $rc -eq 3 ]] && printf '%s' "$out" | jq -e '.status == "INCOMPLETE" and .evidence.branchMismatch == true' >/dev/null || { echo "a branch mismatch must be INCOMPLETE in single mode: $rc $out" >&2; exit 1; }
+# Nothing was committed, checked out or cleaned by the collector.
+[[ "$(git -C "$repo" rev-parse HEAD)" == "$main_head" && -f "$repo/new.txt" && "$(git -C "$repo" symbolic-ref --short HEAD)" == "issue/9-topic" ]] \
+  || { echo "the collector must leave the main working tree alone" >&2; exit 1; }
+[[ -z "$(git -C "$wp_a" status --porcelain)" && -z "$(git -C "$wp_b" status --porcelain)" ]] || { echo "the collector must leave the package worktrees alone" >&2; exit 1; }
+git -C "$repo" checkout -q -- a.txt
+rm -f "$repo/new.txt"
+(cd "$repo" && bash "$wp_sh" status 9 >/dev/null)
+
+echo "herdr result checks passed"

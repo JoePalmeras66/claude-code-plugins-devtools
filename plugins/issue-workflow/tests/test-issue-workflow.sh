@@ -231,6 +231,38 @@ fi
 answer_test=tests/test-herdr-answer.sh
 [[ -x "$answer_test" ]] || { echo "missing or non-executable $answer_test" >&2; exit 1; }
 grep -Fq 'send-keys must occur only inside cmd_answer' "$answer_test" || { echo "$answer_test must pin send-keys to cmd_answer" >&2; exit 1; }
+# [S19] Implementer status from evidence only: the result of a Herdr-run implementer is collected by
+# scripts/herdr-result.sh from the report's IMPLEMENTATION_STATUS line and the worktree, never from
+# the agent state (idle/done prove nothing) or the pane text; MISSING/INCOMPLETE count as
+# continuations within the bound, AMBIGUOUS goes through observe, BLOCKED stops, a Herdr runtime
+# failure is reported apart from a verifier verdict, and the verifier/fixer loop stays the only
+# PASS authority (pinned by tests/test-herdr-result.sh).
+grep -Fq 'Collecting implementer results (Herdr path)' "$skill" || { echo "workflow must document the result collection of Herdr implementers" >&2; exit 1; }
+grep -Fq 'idle or done never proves correctness' "$skill" || { echo "workflow must not treat idle/done as a result" >&2; exit 1; }
+grep -Fq 'nothing the agent printed in its pane is a status' "$skill" || { echo "workflow must not read a status from the pane" >&2; exit 1; }
+grep -Fq 'comes from evidence only' "$skill" || { echo "workflow must derive the status from evidence only" >&2; exit 1; }
+grep -Fq 'herdr-result.sh" collect <number> <ctx> --report' "$skill" || { echo "workflow must collect results through herdr-result.sh with the report path" >&2; exit 1; }
+[[ "$(grep -c 'herdr-result.sh" collect' "$skill")" -eq 1 ]] || { echo "collect must be invoked from exactly one place of the skill" >&2; exit 1; }
+grep -Fq 'herdr/<ctx>.result.json' "$skill" && grep -Fq 'logs/<ctx>/herdr-agent.txt' "$skill" || { echo "workflow must name the result and pane-text paths" >&2; exit 1; }
+grep -Fq 'name those paths, never read them' "$skill" || { echo "workflow must not read the result or pane files" >&2; exit 1; }
+grep -Fq 'continue exactly as today with the report path' "$skill" || { echo "READY results must feed the existing merger/verifier path" >&2; exit 1; }
+grep -Fq 'This counts as one continuation of `max_continuations`' "$skill" || { echo "MISSING/INCOMPLETE must consume the continuation bound" >&2; exit 1; }
+grep -Fq 'fresh agent with exactly the same inputs plus `CONTINUE: yes`' "$skill" || { echo "a cut-off Herdr implementer must be continued by a fresh agent" >&2; exit 1; }
+grep -Fq 'herdr-agent.sh" observe <number> <ctx>` first' "$skill" || { echo "AMBIGUOUS must go through observe first" >&2; exit 1; }
+grep -Fq 'Exit 7 (`BLOCKED`' "$skill" || { echo "a collected BLOCKED must stop" >&2; exit 1; }
+grep -Fq 'It is never a verifier verdict, and a later `VERIFICATION: FAIL` is never a Herdr failure' "$skill" || { echo "Herdr failures and verifier failures must be diagnosed separately" >&2; exit 1; }
+grep -Fq 'remains the only PASS authority' "$skill" || { echo "the verifier/fixer loop must remain the only PASS authority" >&2; exit 1; }
+if grep -Eiq 'agent (is|reports|says) (done|idle)[^.]*(complete|success|pass)|pane (text|output)[^.]*(status|complete)' "$skill"; then
+  echo "workflow must never derive completion from the agent state or pane text" >&2; exit 1
+fi
+result_test=tests/test-herdr-result.sh
+[[ -x "$result_test" ]] || { echo "missing or non-executable $result_test" >&2; exit 1; }
+grep -Fq 'never decides' "$result_test" || { echo "$result_test must pin that the agent state never decides" >&2; exit 1; }
+result_sh=$scripts/herdr-result.sh
+[[ -x "$result_sh" ]] || { echo "missing or non-executable $result_sh" >&2; exit 1; }
+if grep -v '^[[:space:]]*#' "$result_sh" | grep -Eq 'send-keys|agent prompt|agent start'; then
+  echo "herdr-result.sh must never act on the agent" >&2; exit 1
+fi
 
 # The setup skill is the only source of configuration: it asks, proposes, confirms, then writes.
 setup=$skills/setup/SKILL.md

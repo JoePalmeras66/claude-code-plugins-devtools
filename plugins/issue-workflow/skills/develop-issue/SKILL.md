@@ -77,6 +77,20 @@ Applies to implementers that run as Herdr agents through `scripts/herdr-agent.sh
 4. Only after an explicit user choice run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-agent.sh" answer <number> <ctx> --decision <choice> --expect "<the dialog text the user saw>"`. It sends one key and re-reads the agent; exit 5 (`expectation_mismatch`, `not_interactive`) means the screen changed — observe and ask again; exit 7 means the agent still waits — ask again. Never loop `answer` automatically and never answer on the user's behalf.
 5. On `cancel`, or when the user does not decide, proceed like `IMPLEMENTATION_STATUS: BLOCKED` (step 4b.4): close the Herdr contexts with `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-context.sh" cleanup <number>`, leave the worktrees for inspection and report the blocker; do not continue to the merger.
 
+### 4d. Collecting implementer results (Herdr path)
+
+Applies to implementers that run as Herdr agents (cutover in ISSUE-009). A settled agent is not a result: idle or done never proves correctness, and nothing the agent printed in its pane is a status. The status of an implementation comes from evidence only — the `IMPLEMENTATION_STATUS:` line of the report file and the git state of the worktree — through one Bash call per context after the lifecycle wait settled:
+
+`bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-result.sh" collect <number> <ctx> --report <absolute report path> [--base <base-ref>]` (pass the package's `<base-ref>` of step 4b.1 as `--base`). Read only its exit code and the `status` of its one JSON line; the full evidence is in `.claude/workflow/issue-<number>/herdr/<ctx>.result.json` and the agent's pane text in `.claude/workflow/issue-<number>/logs/<ctx>/herdr-agent.txt` — name those paths, never read them.
+
+1. Exit 0 (`READY_FOR_MERGE` in package mode, `READY_FOR_VERIFICATION` in single mode): continue exactly as today with the report path — the merger for packages (step 4b.5), the verifier for single mode (step 5).
+2. Exit 3 with `MISSING` or `INCOMPLETE` (no report, uncommitted package work, no commits, wrong branch): the implementer was cut off. This counts as one continuation of `max_continuations` (`CLAUDE_ISSUE_MAX_CONTINUATIONS`, step 4b.3): close that context, open it again and start a fresh agent with exactly the same inputs plus `CONTINUE: yes`. At the limit, treat the package as `IMPLEMENTATION_STATUS: BLOCKED` with the blocker `turn budget exhausted after <n> continuations`.
+3. Exit 3 with `AMBIGUOUS` (malformed report, or an unresolved prompt delivery): run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-agent.sh" observe <number> <ctx>` first; a dialog goes to step 4c, otherwise collect again and continue as in 2 or stop with the result path as the blocker.
+4. Exit 7 (`BLOCKED`: the report says so, or the user cancelled a dialog): step 4b.4 and the cleanup of step 4c.5.
+5. `evidence.herdrError` in the result is a Herdr runtime failure (server not running, agent unreachable); report it as such next to the collected status. It is never a verifier verdict, and a later `VERIFICATION: FAIL` is never a Herdr failure: the two are diagnosed and reported separately.
+
+The verifier/fixer loop (steps 5 and 6) is unchanged and remains the only PASS authority; a collected `READY_*` status only decides that there is something to verify.
+
 ## 5. Verify independently
 
 Delegate to `acceptance-verifier` with the absolute paths of `issue.json`, `plan.md`, the last implementation report (`reports/single.md` or `merge-<last>.md`), and `REPORT: <repo>/.claude/workflow/issue-<number>/verification-<attempt>.md`. The verifier computes `git diff HEAD` and `git status --short` itself; do not pass diffs.
