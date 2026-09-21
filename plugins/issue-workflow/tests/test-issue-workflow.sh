@@ -71,7 +71,7 @@ if bash -c "source '$scripts/config.sh' && printf '%s\n' \"\${ISSUE_WORKFLOW_CON
   exit 1
 fi
 
-# The planner writes only plan.md (enforced by a hook), keeps its context bounded (outline.sh,
+# [S1][S3] The planner writes only plan.md (enforced by a hook), keeps its context bounded (outline.sh,
 # run-quiet.sh, bounded git output, 60 turns) and is continued by a fresh agent when cut off.
 planner=$agents/issue-planner.md
 grep -q '^permissionMode: default$' "$planner" || { echo "planner must run in default permission mode" >&2; exit 1; }
@@ -89,7 +89,7 @@ if grep -Eq 'Plan Mode|permissionMode: plan|120 turns' "$planner"; then
   echo "planner has stale plan-mode text" >&2
   exit 1
 fi
-# The verifier writes only its own report file; it must never edit source files.
+# [S13] The verifier writes only its own report file; it must never edit source files.
 if grep -Eq '^tools:.*Edit' $agents/acceptance-verifier.md; then
   echo "verifier must not edit files" >&2
   exit 1
@@ -122,7 +122,7 @@ grep -q 'VERIFICATION: PASS' "$skill"
 grep -Fq 'require_all_config' "$skill" || { echo "workflow must gate on the configuration contract" >&2; exit 1; }
 grep -Fq '/issue-workflow:setup' "$skill" || { echo "workflow must point an unconfigured project at the setup skill" >&2; exit 1; }
 
-# Parallel implementation: work-package-planner splits the approved plan into a manifest that
+# [S16] Parallel implementation: work-package-planner splits the approved plan into a manifest that
 # work-packages.sh waves validates, implementers run per package in git worktrees with only their
 # spec, the merger joins them through work-packages.sh; every agent reports to a file.
 grep -q 'CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS' "$skill" || { echo "workflow lacks parallel implementer limit" >&2; exit 1; }
@@ -134,7 +134,7 @@ grep -Fq 'issue.json' "$skill" || { echo "workflow must pass the issue JSON by p
 grep -Fq 'reports/wp-<id>.md' "$skill" || { echo "workflow must collect implementer reports as files" >&2; exit 1; }
 grep -q 'IMPLEMENTATION_STATUS: READY_FOR_MERGE' $agents/issue-implementer.md
 grep -Fq 'reports/' $agents/issue-implementer.md || { echo "implementer must write its report file" >&2; exit 1; }
-# Token control: build output goes through run-quiet.sh (enforced by a hook), an interrupted
+# [S2][S12] Token control: build output goes through run-quiet.sh (enforced by a hook), an interrupted
 # implementer is continued by a fresh agent instead of a resumed one.
 implementer=$agents/issue-implementer.md
 grep -q '^maxTurns: 60$' "$implementer" || { echo "implementer must be capped at 60 turns" >&2; exit 1; }
@@ -162,6 +162,55 @@ grep -Fq 'git diff HEAD' $agents/implementation-fixer.md || { echo "fixer must c
 grep -Fq '${CLAUDE_PLUGIN_ROOT}/scripts/select-issue.sh' $agents/issue-selector.md || { echo "selector must call the plugin script" >&2; exit 1; }
 grep -Fq '${CLAUDE_PLUGIN_ROOT}/scripts/close-issue.sh' $agents/issue-close.md || { echo "issue-close must call the plugin script" >&2; exit 1; }
 
+# [S12] Bounded loops: an interrupted planner or implementer is continued at most
+# CLAUDE_ISSUE_MAX_CONTINUATIONS times (default 2) by a fresh agent, the fix loop runs at most
+# CLAUDE_ISSUE_MAX_FIX_ATTEMPTS times (default 5), and reaching a limit is reported, never called done.
+grep -Fq 'defaulting to `2`' "$skill" || { echo "workflow must default the continuation limit to 2" >&2; exit 1; }
+grep -Fq 'defaulting to `5`' "$skill" || { echo "workflow must default the fix-attempt limit to 5" >&2; exit 1; }
+grep -Fq 'turn budget exhausted after <n> continuations' "$skill" || { echo "workflow must report an exhausted continuation budget" >&2; exit 1; }
+grep -Fq 'Never resume that agent' "$skill" || { echo "workflow must start a fresh agent instead of resuming" >&2; exit 1; }
+grep -Fq 'Never call the work complete' "$skill" || { echo "workflow must not claim completion at the fix limit" >&2; exit 1; }
+grep -Fq 'fresh `acceptance-verifier` context' "$skill" || { echo "workflow must re-verify with a fresh verifier" >&2; exit 1; }
+grep -Fq 'Exit only on `VERIFICATION: PASS`' "$skill" || { echo "the fix loop must exit only on PASS" >&2; exit 1; }
+# [S13] The verifier is the only authority for PASS: implementer, merger and fixer never claim it, the
+# orchestrator completes only after VERIFICATION: PASS and never on a status line of another agent.
+verifier=$agents/acceptance-verifier.md
+grep -Fq 'Never trust the implementer' "$verifier" || { echo "verifier must not trust implementer reports" >&2; exit 1; }
+grep -Fq 'only with observed evidence' "$verifier" || { echo "verifier must require observed evidence" >&2; exit 1; }
+grep -Fq 'no test was weakened' "$verifier" || { echo "verifier must check for weakened tests" >&2; exit 1; }
+grep -Fq '`VERIFICATION: PASS` only when all criteria' "$verifier" || { echo "verifier PASS must require all criteria" >&2; exit 1; }
+grep -Fq 'Only after `VERIFICATION: PASS`' "$skill" || { echo "workflow completion must be gated on VERIFICATION: PASS" >&2; exit 1; }
+grep -Fq 'WORKFLOW_RESULT: PASS' "$skill" || { echo "workflow must state its final result" >&2; exit 1; }
+[[ "$(grep -c 'WORKFLOW_RESULT: PASS' "$skill")" -eq 1 ]] || { echo "WORKFLOW_RESULT: PASS must have exactly one trigger in the skill" >&2; exit 1; }
+grep -Fq 'claim all acceptance criteria pass' "$implementer" || { echo "implementer must not claim acceptance" >&2; exit 1; }
+grep -Fq 'Do not claim the complete gate passes' $agents/implementation-fixer.md || { echo "fixer must not claim the gate passes" >&2; exit 1; }
+grep -Fq 'Never relax acceptance criteria' $agents/implementation-fixer.md || { echo "fixer must not relax criteria" >&2; exit 1; }
+for a in implementer merger fixer; do
+  case $a in implementer) f="$implementer" ;; merger) f=$agents/implementation-merger.md ;; fixer) f=$agents/implementation-fixer.md ;; esac
+  if grep -q 'VERIFICATION: PASS' "$f"; then
+    echo "$a must not emit VERIFICATION: PASS" >&2
+    exit 1
+  fi
+done
+# [S16] Orchestrator context bounding: agents report to files and return at most ten lines, the
+# orchestrator passes paths and never reads reports, specs, plans, diffs or logs.
+grep -Fq 'Pass file paths to agents, never file contents' "$skill" || { echo "workflow must pass paths, not contents" >&2; exit 1; }
+grep -Fq 'Never read report, spec, or plan files' "$skill" || { echo "workflow must never read report files" >&2; exit 1; }
+grep -Fq 'returns at most ten lines' "$skill" || { echo "workflow must bound agent returns" >&2; exit 1; }
+grep -Fq 'do not pass diffs' "$skill" || { echo "workflow must not pass diffs to the verifier" >&2; exit 1; }
+# [S17] Agent isolation: no nested orchestration, no pushes, and package implementers never touch
+# worktrees or branches themselves; only work-packages.sh does.
+for agent in "${all_agents[@]}"; do
+  grep -Eq '^disallowedTools:.*Agent' "$agents/$agent.md" || { echo "$agent must not spawn agents" >&2; exit 1; }
+  grep -q '^permissionMode: default$' "$agents/$agent.md" || { echo "$agent must run in default permission mode" >&2; exit 1; }
+done
+grep -Fq 'Never run `git worktree`, `git branch -D`, `git switch`, or `git push`' "$implementer" || { echo "implementer must never manage worktrees or push" >&2; exit 1; }
+grep -Fq 'Change only the owned paths' "$implementer" || { echo "implementer must stay inside its owned paths" >&2; exit 1; }
+grep -Fq 'CROSS_PACKAGE_NEEDS' "$implementer" || { echo "implementer must report cross-package needs instead of acting" >&2; exit 1; }
+grep -Fq 'never run `git worktree` or `git branch -D` yourself' $agents/implementation-merger.md || { echo "merger must leave worktrees to the script" >&2; exit 1; }
+grep -Fq 'Never commit on the issue branch' $agents/implementation-merger.md || { echo "merger must not commit on the issue branch" >&2; exit 1; }
+grep -Fq 'Do not close the issue, push, commit' "$skill" || { echo "workflow must not push or close" >&2; exit 1; }
+
 # The setup skill is the only source of configuration: it asks, proposes, confirms, then writes.
 setup=$skills/setup/SKILL.md
 grep -Fq 'AskUserQuestion' "$setup" || { echo "setup must ask the user for the tech stack" >&2; exit 1; }
@@ -188,6 +237,30 @@ done
 grep -Fq 'workflow-architecture.md' README.md || { echo "README.md must link workflow-architecture.md" >&2; exit 1; }
 grep -Fq 'issue-workflow:setup' README.md || { echo "README.md must document the setup skill" >&2; exit 1; }
 
+# Safeguard matrix: every safeguard row S<n> of safeguards.md is anchored by a [S<n>] marker in this
+# test and vice versa, so the matrix, the tests and the migration ownership cannot drift apart.
+matrix=safeguards.md
+[[ -f "$matrix" ]] || { echo "missing $matrix" >&2; exit 1; }
+this_test="$plugin_root/tests/test-issue-workflow.sh"
+matrix_ids="$(grep -oE '^\| S[0-9]+ ' "$matrix" | tr -d '| ' | sort -u)"
+[[ -n "$matrix_ids" ]] || { echo "$matrix must contain a table with S<n> rows" >&2; exit 1; }
+marker_ids="$(grep -oE '\[S[0-9]+\]' "$this_test" | tr -d '[]' | sort -u)"
+for id in $matrix_ids; do
+  grep -Fq "[$id]" "$this_test" || { echo "$matrix row $id has no [$id] marker in the test" >&2; exit 1; }
+done
+for id in $marker_ids; do
+  grep -Eq "^\| $id " "$matrix" || { echo "test marker [$id] has no row in $matrix" >&2; exit 1; }
+done
+for name in work-packages.sh require-bounded-inspection.sh require-run-quiet.sh restrict-plan-write.sh run-quiet.sh; do
+  grep -Fq "$name" "$matrix" || { echo "$matrix must name $name" >&2; exit 1; }
+done
+grep -Fq 'Preserved by' "$matrix" || { echo "$matrix must assign an owning child issue per safeguard" >&2; exit 1; }
+grep -Fq 'safeguards.md' README.md || { echo "README.md must link safeguards.md" >&2; exit 1; }
+if grep -Eq 'RAG-[0-9]' "$matrix"; then
+  echo "$matrix must use ISSUE-NNN identifiers" >&2
+  exit 1
+fi
+
 bash -n $scripts/work-packages.sh $scripts/select-issue.sh $scripts/close-issue.sh $scripts/config.sh $scripts/stack-proposals.sh
 bash -n "$plugin_root/tests/test-issue-workflow.sh"
 
@@ -205,7 +278,7 @@ if bash "$sp" no-such-stack >/dev/null 2>&1; then
   exit 1
 fi
 
-# Configuration contract: without the project's values every dependent script and hook refuses to
+# [S15] Configuration contract: without the project's values every dependent script and hook refuses to
 # run (exit 64 and a pointer to the setup skill) instead of guessing a stack.
 rq=$scripts/run-quiet.sh
 rq_hook=$scripts/hooks/require-run-quiet.sh
@@ -241,7 +314,7 @@ load_stack() { # <stack>
 }
 load_stack gradle
 
-# run-quiet.sh keeps complete command output in a log and prints only exit code, log path and
+# [S2] run-quiet.sh keeps complete command output in a log and prints only exit code, log path and
 # signal lines; the hook blocks build calls that bypass it.
 rq_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-rq-test.XXXXXX")"
 trap 'rm -rf "$rq_dir"' EXIT
@@ -277,7 +350,7 @@ expect_hook_rc "$rq_hook" 0 'git -C /wt status --short'
 expect_hook_rc "$rq_hook" 0 'npm test'
 rm -rf "$rq_dir"
 
-# The bounded-inspection hook blocks patches, whole files via git show rev:path, unbounded
+# [S1] The bounded-inspection hook blocks patches, whole files via git show rev:path, unbounded
 # git log/show/diff and cat of source files; every command of a list is checked on its own.
 for c in 'git log -p' 'git -C /wt log --patch -n 3' 'git show HEAD' 'git show abc123:src/main/java/Foo.java' \
     'git diff' 'git diff HEAD' 'git log' 'git log -p --stat' 'git show --stat HEAD && git show HEAD' \
@@ -292,7 +365,7 @@ for c in 'git diff --stat' 'git diff HEAD -- src/main/java/Foo.java' 'git log --
   expect_hook_rc "$bi_hook" 0 "$c"
 done
 
-# The plan-write hook lets Write and Edit touch only .claude/workflow/issue-<n>/plan.md.
+# [S3] The plan-write hook lets Write and Edit touch only .claude/workflow/issue-<n>/plan.md.
 expect_write_rc() { # <expected-rc> <json>
   local rc
   set +e
@@ -632,7 +705,7 @@ if run_close invalid >/dev/null 2>&1; then
   exit 1
 fi
 
-# work-packages.sh against a real temporary repository: create, merge, conflict, finalize, cleanup.
+# [S4][S8][S14] work-packages.sh against a real temporary repository: create, merge, conflict, finalize, cleanup.
 wp_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-wp-test.XXXXXX")"
 trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$wp_dir"' EXIT
 wp_script="$plugin_root/scripts/work-packages.sh"
@@ -696,7 +769,7 @@ merge_json="$(run_wp merge 9 HEAD issue/9-wp-a issue/9-wp-b)"
 [[ "$(cat "$wp_integration/a.txt")" == "a2" && "$(cat "$wp_integration/b.txt")" == "b2" ]] || { echo "integration must contain both packages" >&2; exit 1; }
 [[ "$(git -C "$wp_repo" rev-parse HEAD)" == "$base_sha" ]] || { echo "merge must not move the issue branch" >&2; exit 1; }
 
-# Second wave: a package based on the integration branch that conflicts with a later integration change.
+# [S9] Second wave: a package based on the integration branch that conflicts with a later integration change.
 run_wp create 9 issue/9-integration c >/dev/null
 printf 'from-c\n' > "$wp_repo/.claude/worktrees/issue-9/wp-c/shared.txt"
 git -C "$wp_repo/.claude/worktrees/issue-9/wp-c" commit -q -am "feat(c): package c"
@@ -718,7 +791,7 @@ printf 'resolved\n' > "$wp_integration/shared.txt"
 git -C "$wp_integration" add shared.txt
 git -C "$wp_integration" commit -q -m "merge wp-c resolved"
 
-# finalize: staged changes and overlapping dirty files block; unrelated dirty files do not.
+# [S10][S14] finalize: staged changes and overlapping dirty files block; unrelated dirty files do not.
 printf 'x\n' > "$wp_repo/x.txt"
 git -C "$wp_repo" add x.txt
 set +e
@@ -752,7 +825,7 @@ finalize_json="$(run_wp finalize 9 issue/9-topic)"
 [[ ! -e "$wp_repo/.claude/worktrees" ]] || { echo "finalize must remove the empty worktree directory" >&2; exit 1; }
 [[ "$(run_wp status 9)" == '{"issue":9,"entries":[]}' ]]
 
-# cleanup keeps dirty worktrees and unmerged branches unless forced.
+# [S11] cleanup keeps dirty worktrees and unmerged branches unless forced.
 run_wp create 9 HEAD d >/dev/null
 printf 'd\n' > "$wp_repo/.claude/worktrees/issue-9/wp-d/d.txt"
 cleanup_json="$(run_wp cleanup 9 2>/dev/null)"
@@ -763,7 +836,7 @@ forced_json="$(run_wp cleanup 9 --force)"
 [[ "$(git -C "$wp_repo" worktree list | wc -l)" -eq 1 ]]
 [[ -z "$(git -C "$wp_repo" branch --list 'issue/9-wp-*')" ]]
 
-# waves: manifest parsing, validation and dependency waves. The squashed result is
+# [S4][S5][S6] waves: manifest parsing, validation and dependency waves. The squashed result is
 # committed first so that only the untracked x.txt remains dirty.
 git -C "$wp_repo" commit -q -m "integrated"
 mkdir -p "$wp_dir/packages"
@@ -870,7 +943,7 @@ dirty_json="$(run_wp waves 9 "$wp_dir/dirty.ini" 2>/dev/null)"
 dirty_rc=$?
 set -e
 [[ "$dirty_rc" -eq 7 && "$dirty_json" == *'"dirtyOwnedPaths":["x.txt"]'* ]] || { echo "waves must block on dirty owned paths (exit 7, got $dirty_rc)" >&2; exit 1; }
-# Size caps: a package stays small enough for one implementer context.
+# [S7] Size caps: a package stays small enough for one implementer context.
 printf 'mode = parallel\n[a]\ngoal = a\nowns = p1.txt p2.txt p3.txt p4.txt p5.txt p6.txt p7.txt p8.txt p9.txt\ntest = true\n[b]\ngoal = b\nowns = b.txt\ntest = true\n' > "$wp_dir/many-paths.ini"
 expect_waves_rc 3 "$wp_dir/many-paths.ini" "waves must reject a package owning more than CLAUDE_ISSUE_MAX_PACKAGE_PATHS paths"
 CLAUDE_ISSUE_MAX_PACKAGE_PATHS=9 run_wp waves 9 "$wp_dir/many-paths.ini" >/dev/null || { echo "waves must honour a raised CLAUDE_ISSUE_MAX_PACKAGE_PATHS" >&2; exit 1; }
@@ -884,5 +957,78 @@ CLAUDE_ISSUE_MAX_PACKAGE_STEPS=0 expect_waves_rc 2 "$wp_dir/valid.ini" "waves mu
 mkdir -p "$wp_repo/.claude/workflow/issue-9"
 printf 'mode = single\n' > "$wp_repo/.claude/workflow/issue-9/packages.ini"
 [[ "$(run_wp waves 9)" == '{"issue":9,"mode":"single"}' ]] || { echo "waves must default to .claude/workflow/issue-<n>/packages.ini" >&2; exit 1; }
+
+# [S11][S14] Characterization of the plumbing's negative paths and isolation: usage and missing
+# refs are refused before anything is touched, a dirty integration worktree blocks merge and
+# finalize, non-forced cleanup keeps unintegrated work, cleanup is idempotent, and unrelated
+# branches, worktrees and files survive it. At this point HEAD carries the "integrated" commit and
+# only x.txt and .claude/workflow/ are untracked.
+expect_wp_rc() { # <expected-rc> <message> [args...]
+  local rc
+  set +e
+  run_wp "${@:3}" >/dev/null 2>&1
+  rc=$?
+  set -e
+  [[ "$rc" -eq "$1" ]] || { echo "$2 (exit $1, got $rc)" >&2; exit 1; }
+}
+expect_wp_rc 64 "work-packages must refuse a call without a command"
+expect_wp_rc 64 "work-packages must refuse a non-numeric issue" status abc
+expect_wp_rc 64 "work-packages must refuse an unknown command" bogus 9
+expect_wp_rc 64 "create must require a base ref and at least one id" create 9 HEAD
+expect_wp_rc 2 "create must reject a missing base ref" create 9 no-such-ref e
+[[ ! -e "$wp_repo/.claude/worktrees/issue-9/wp-e" ]] || { echo "a rejected create must not add a worktree" >&2; exit 1; }
+expect_wp_rc 2 "merge must reject a missing base ref" merge 9 no-such-ref issue/9-wp-e
+expect_wp_rc 2 "finalize must require the integration branch" finalize 9 issue/9-topic
+[[ "$(git -C "$wp_repo" worktree list | wc -l)" -eq 1 ]] || { echo "refused calls must not leave worktrees behind" >&2; exit 1; }
+
+# Unrelated work that must survive every cleanup of issue 9.
+git -C "$wp_repo" branch feature/keep
+git -C "$wp_repo" worktree add -q "$wp_dir/other-wt" feature/keep
+run_wp create 10 HEAD a >/dev/null
+wp_other="$wp_repo/.claude/worktrees/issue-10/wp-a"
+[[ -d "$wp_other" ]]
+
+run_wp create 9 HEAD e f >/dev/null
+expect_wp_rc 2 "merge must reject an unknown package branch" merge 9 HEAD issue/9-wp-nope
+printf 'e\n' > "$wp_repo/.claude/worktrees/issue-9/wp-e/a.txt"
+git -C "$wp_repo/.claude/worktrees/issue-9/wp-e" commit -q -am "feat(e): package e"
+printf 'f\n' > "$wp_repo/.claude/worktrees/issue-9/wp-f/b.txt"
+git -C "$wp_repo/.claude/worktrees/issue-9/wp-f" commit -q -am "feat(f): package f"
+merge_json="$(run_wp merge 9 HEAD issue/9-wp-e issue/9-wp-f)"
+[[ "$merge_json" == *'"merged":["issue/9-wp-e","issue/9-wp-f"]'* ]] || { echo "wave e/f must merge cleanly" >&2; exit 1; }
+# [S8] A dirty integration worktree (uncommitted file, no merge in progress) blocks merge and finalize.
+printf 'stray\n' > "$wp_integration/stray.txt"
+expect_wp_rc 5 "merge must refuse a dirty integration worktree" merge 9 HEAD issue/9-wp-e
+expect_wp_rc 5 "finalize must refuse a dirty integration worktree" finalize 9 issue/9-topic
+[[ -f "$wp_integration/stray.txt" && "$(git -C "$wp_repo" diff --cached --name-only)" == "" ]] || { echo "a refused merge/finalize must not touch anything" >&2; exit 1; }
+rm "$wp_integration/stray.txt"
+
+status_json="$(run_wp status 9)"
+[[ "$status_json" == *'"branch":"issue/9-integration"'* && "$status_json" == *'"branch":"issue/9-wp-e"'* && "$status_json" != *'issue/10-wp-a'* ]] || { echo "status must list only the issue's own branches" >&2; exit 1; }
+
+# Non-forced cleanup removes clean worktrees and merged package branches, keeps the integration
+# branch (it still holds unintegrated work) and never touches another issue or unrelated refs.
+cleanup_json="$(run_wp cleanup 9 2>/dev/null)"
+[[ "$cleanup_json" == *'"force":false'* ]]
+[[ "$cleanup_json" == *'"removedWorktrees":["issue/9-integration","issue/9-wp-e","issue/9-wp-f"]'* ]] || { echo "cleanup must remove clean worktrees (got $cleanup_json)" >&2; exit 1; }
+[[ "$cleanup_json" == *'"deletedBranches":["issue/9-wp-e","issue/9-wp-f"]'* ]] || { echo "cleanup must delete merged package branches (got $cleanup_json)" >&2; exit 1; }
+[[ "$cleanup_json" == *'"keptBranches":["issue/9-integration"]'* ]] || { echo "cleanup must keep the integration branch unless forced (got $cleanup_json)" >&2; exit 1; }
+git -C "$wp_repo" show-ref --verify --quiet refs/heads/issue/9-integration || { echo "integration branch must survive a non-forced cleanup" >&2; exit 1; }
+cleanup_again="$(run_wp cleanup 9 2>/dev/null)"
+[[ "$cleanup_again" == *'"removedWorktrees":[]'* && "$cleanup_again" == *'"deletedBranches":[]'* && "$cleanup_again" == *'"keptBranches":["issue/9-integration"]'* ]] || { echo "a second cleanup must be a no-op (got $cleanup_again)" >&2; exit 1; }
+forced_json="$(run_wp cleanup 9 --force)"
+[[ "$forced_json" == *'"deletedBranches":["issue/9-integration"]'* && "$forced_json" == *'"removedWorktrees":[]'* ]] || { echo "forced cleanup must delete the integration branch (got $forced_json)" >&2; exit 1; }
+forced_again="$(run_wp cleanup 9 --force)"
+[[ "$forced_again" == '{"issue":9,"force":true,"removedWorktrees":[],"keptWorktrees":[],"deletedBranches":[],"keptBranches":[]}' ]] || { echo "a second forced cleanup must be a no-op (got $forced_again)" >&2; exit 1; }
+[[ "$(run_wp status 9)" == '{"issue":9,"entries":[]}' ]]
+
+git -C "$wp_repo" show-ref --verify --quiet refs/heads/feature/keep || { echo "cleanup must keep unrelated branches" >&2; exit 1; }
+[[ -d "$wp_dir/other-wt" ]] && git -C "$wp_repo" worktree list | grep -Fq "other-wt" || { echo "cleanup must keep unrelated worktrees" >&2; exit 1; }
+git -C "$wp_repo" show-ref --verify --quiet refs/heads/issue/10-wp-a && [[ -d "$wp_other" ]] || { echo "cleanup must keep another issue's package" >&2; exit 1; }
+[[ -f "$wp_repo/x.txt" ]] || { echo "cleanup must keep untracked files" >&2; exit 1; }
+[[ "$(git -C "$wp_repo" symbolic-ref --short HEAD)" == "issue/9-topic" ]] || { echo "cleanup must not switch branches" >&2; exit 1; }
+[[ "$(git -C "$wp_repo" worktree list | wc -l)" -eq 3 ]] || { echo "only the main tree, other-wt and issue-10 must remain" >&2; exit 1; }
+[[ "$(run_wp cleanup 10 --force)" == *'"removedWorktrees":["issue/10-wp-a"]'* ]]
+[[ -d "$wp_dir/other-wt" && -f "$wp_repo/x.txt" ]] || { echo "cleanup of issue 10 must keep unrelated work too" >&2; exit 1; }
 
 echo "issue-workflow plugin checks passed"
