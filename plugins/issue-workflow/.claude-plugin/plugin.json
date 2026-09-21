@@ -1,7 +1,7 @@
 {
   "name": "issue-workflow",
-  "description": "Guarded end-to-end workflow for one GitHub issue: select, plan, split into work packages, implement in parallel git worktrees, verify independently, fix, and close after merge. Tech-stack agnostic; every project is configured explicitly with /issue-workflow:setup.",
-  "version": "0.1.2",
+  "description": "Guarded end-to-end workflow for one GitHub issue: select, plan, split into work packages, implement as Herdr agents in parallel git worktrees, verify independently, fix, and close after merge. Tech-stack agnostic; every project is configured explicitly with /issue-workflow:setup; needs Herdr and jq at runtime.",
+  "version": "0.2.0",
   "author": {
     "name": "Joe Palmeras",
     "email": "joelack343@gmail.com"

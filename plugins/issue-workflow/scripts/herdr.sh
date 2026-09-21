@@ -13,7 +13,7 @@
 #   PATH                         otherwise `herdr` on the PATH
 #   CLAUDE_ISSUE_HERDR_SESSION   when set, every call is prefixed with
 #                                `--session <name>` (isolated named server)
-#   jq                           hard prerequisite of the Herdr path; the
+#   jq                           hard prerequisite of the Herdr scripts; the
 #                                pre-existing scripts stay jq-free
 #
 # Exit codes of `call`:
@@ -68,7 +68,7 @@ require_jq() {
   # halfway through a call.
   if ! jq --version >/dev/null 2>&1; then
     cat >&2 <<'MSG'
-herdr.sh: jq is required by the Herdr path of the issue-workflow plugin (it
+herdr.sh: jq is required by the Herdr scripts of the issue-workflow plugin (it
 validates and normalizes every Herdr response). Install jq and make sure it is
 on the PATH of the Claude Code session.
 MSG
