@@ -15,7 +15,7 @@ Inputs from the orchestrator: the issue number, the absolute paths of `plan.md` 
 ## Splitting policy
 
 - Split by default. Write `mode = single` only when the whole plan touches at most about five files, or when every step depends on every other step.
-- Target small packages: each implementer (an `issue-implementer` process on Herdr) should read a handful of files and run one focused test command. Two to six packages per wave is typical; prefer several small packages over one large one.
+- Target small packages: each `issue-implementer` should read a handful of files and run one focused test command. Two to six packages per wave is typical; prefer several small packages over one large one.
 - Hard caps, enforced by the script: a package owns at most 8 paths (`CLAUDE_ISSUE_MAX_PACKAGE_PATHS`) and lists at most 4 plan steps (`CLAUDE_ISSUE_MAX_PACKAGE_STEPS`); `steps` holds bare step numbers, never ranges. "Compile-atomic" is never a reason to exceed the caps.
 - A change to a port, signature, or shared type that many files implement is split expand/contract across waves: wave k adds the new type or method plus its test double additively; wave k+1 moves the consumers and adapters to it, in parallel packages; the last wave removes the old type. Each package compiles on its own once its wave is merged.
 - The focused test command names the package's own test classes, files or packages using the project's focused-test syntax from `CLAUDE.md` (for example `--tests 'a.b.FooTest'` for Gradle, `tests/test_foo.py::test_bar` for pytest, `-t 'does x'` for Jest), never a whole-module pattern: the implementer reads every failure the command prints.
