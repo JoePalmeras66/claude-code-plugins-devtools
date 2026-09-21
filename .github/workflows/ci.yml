@@ -12,16 +12,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Contract test of the issue-workflow plugin
         run: bash plugins/issue-workflow/tests/test-issue-workflow.sh
-      - name: Herdr boundary, context, agent, prompt, answer, result and workflow tests (fake herdr, jq required)
+      - name: Herdr integration tests against the fake herdr (every tests/test-herdr*.sh except the smoke test; jq required)
         run: |
           jq --version
-          bash plugins/issue-workflow/tests/test-herdr.sh
-          bash plugins/issue-workflow/tests/test-herdr-context.sh
-          bash plugins/issue-workflow/tests/test-herdr-agent.sh
-          bash plugins/issue-workflow/tests/test-herdr-prompt.sh
-          bash plugins/issue-workflow/tests/test-herdr-answer.sh
-          bash plugins/issue-workflow/tests/test-herdr-result.sh
-          bash plugins/issue-workflow/tests/test-herdr-workflow.sh
+          for t in plugins/issue-workflow/tests/test-herdr*.sh; do
+            case "$t" in */test-herdr-smoke.sh) continue ;; esac
+            echo "== $t"
+            bash "$t"
+          done
       - name: Herdr smoke test (self-skipping without a real Herdr; opt in with CLAUDE_ISSUE_HERDR_SMOKE=1)
         run: bash plugins/issue-workflow/tests/test-herdr-smoke.sh
       - name: Manifest validation

@@ -598,6 +598,10 @@ ol_out="$(CLAUDE_PROJECT_DIR="$ol_dir" bash "$ol" "$ol_dir")"
 [[ "$(bash "$ol" "$ol_dir/notes.txt" | wc -l)" -eq 1 ]] || { echo "outline must print only the header of a non-source file" >&2; exit 1; }
 ol_out="$(OUTLINE_MAX_LINES=3 bash "$ol" "$ol_dir")"
 [[ "$(printf '%s\n' "$ol_out" | wc -l)" -le 4 && "$ol_out" == *"capped at 3"* ]] || { echo "outline must honour OUTLINE_MAX_LINES" >&2; exit 1; }
+# The cap must not make the producer write into a closed pipe: with SIGPIPE ignored (as on CI
+# runners) that showed up as `printf: write error: Broken pipe` on stderr.
+ol_err="$(bash -c 'trap "" PIPE; OUTLINE_MAX_LINES=3 bash "$1" "$2" 2>&1 >/dev/null' _ "$ol" "$ol_dir")"
+[[ -z "$ol_err" ]] || { echo "outline must not print errors when capped with SIGPIPE ignored: $ol_err" >&2; exit 1; }
 expect_outline_rc() { # <expected-rc> [args...]
   local rc
   set +e
@@ -1181,5 +1185,19 @@ git -C "$wp_repo" show-ref --verify --quiet refs/heads/issue/10-wp-a && [[ -d "$
 [[ "$(git -C "$wp_repo" worktree list | wc -l)" -eq 3 ]] || { echo "only the main tree, other-wt and issue-10 must remain" >&2; exit 1; }
 [[ "$(run_wp cleanup 10 --force)" == *'"removedWorktrees":["issue/10-wp-a"]'* ]]
 [[ -d "$wp_dir/other-wt" && -f "$wp_repo/x.txt" ]] || { echo "cleanup of issue 10 must keep unrelated work too" >&2; exit 1; }
+
+# CI runs the deterministic regression (this test), every Herdr integration test against the fake
+# (the glob keeps a new tests/test-herdr-*.sh from being forgotten), the self-skipping smoke test
+# and the manifest validation, so the suite the README lists is the suite that gates a merge.
+ci="$plugin_root/../../.github/workflows/ci.yml"
+[[ -f "$ci" ]] || { echo "missing $ci" >&2; exit 1; }
+grep -Fq 'bash plugins/issue-workflow/tests/test-issue-workflow.sh' "$ci" || { echo "CI must run the contract test" >&2; exit 1; }
+grep -Fq 'plugins/issue-workflow/tests/test-herdr*.sh' "$ci" || { echo "CI must run every tests/test-herdr*.sh" >&2; exit 1; }
+grep -Fq 'bash plugins/issue-workflow/tests/test-herdr-smoke.sh' "$ci" || { echo "CI must run the self-skipping smoke test" >&2; exit 1; }
+grep -Fq 'claude plugin validate ./plugins/issue-workflow --strict' "$ci" || { echo "CI must validate the plugin manifest" >&2; exit 1; }
+for t in tests/test-*.sh; do
+  [[ -x "$t" ]] || { echo "$t must be executable" >&2; exit 1; }
+  grep -Fq 'set -euo pipefail' "$t" || { echo "$t must fail fast" >&2; exit 1; }
+done
 
 echo "issue-workflow plugin checks passed"
