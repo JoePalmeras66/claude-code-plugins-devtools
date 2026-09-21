@@ -43,7 +43,7 @@ Runtime enforcement of these lines is the job of the end-to-end fixture of ISSUE
 ## Known limitations of the current safeguards
 
 - `restrict-plan-write.sh` allows `.claude/workflow/issue-<any n>/plan.md`, not only the plan of the current issue.
-- Hooks are attached per agent in the agent frontmatter; an agent definition loaded in another way (for example as the main agent of a fresh `claude` process) must be checked for the same hook registration (owner: ISSUE-005/ISSUE-009).
+- Hooks are attached per agent in the agent frontmatter; an agent definition loaded in another way (for example as the main agent of a fresh `claude` process) must be checked for the same hook registration (owner: ISSUE-005/ISSUE-009). ISSUE-005 starts that process with `--agent issue-workflow:issue-implementer` (`scripts/herdr-agent.sh`, pinned by `tests/test-herdr-agent.sh`); whether the frontmatter hooks and `maxTurns` apply to a main-thread agent is verified by the end-to-end fixture of ISSUE-009.
 - `require-run-quiet.sh` matches the hook JSON as a whole against `CLAUDE_ISSUE_BUILD_PATTERN`; a command string containing `run-quiet.sh` anywhere passes.
 - `work-packages.sh status` lists only branches of the given issue; a leftover worktree without its branch is only visible through `git worktree list`.
 - The turn budgets (`maxTurns`) are enforced by the harness for subagents only.
