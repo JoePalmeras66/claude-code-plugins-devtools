@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "issue-workflow",
-      "description": "Guarded end-to-end workflow for one GitHub issue: select, plan, split into work packages, implement in parallel git worktrees, verify independently, fix, and close after merge. Tech-stack agnostic; every project is configured explicitly with /issue-workflow:setup.",
+      "description": "Guarded end-to-end workflow for one GitHub issue: select, plan, split into work packages, implement as Herdr agents in parallel git worktrees, verify independently, fix, and close after merge. Tech-stack agnostic; every project is configured explicitly with /issue-workflow:setup; needs Herdr and jq at runtime.",
       "source": "./plugins/issue-workflow",
       "category": "workflow",
       "tags": [
