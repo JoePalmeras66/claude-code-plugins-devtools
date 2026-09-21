@@ -536,10 +536,11 @@ grep -Fq 'fresh `acceptance-verifier` context' "$skill" && grep -Fq 'Never call 
   && grep -Fq 'remains the only PASS authority' "$skill" || { echo "the skill must keep the verifier/fixer loop as the only PASS authority" >&2; exit 1; }
 grep -Fq 'herdr-agent.sh" start <number> <ctx>' "$skill" && grep -Fq 'herdr-result.sh" collect <number> <ctx> --report' "$skill" \
   || { echo "the skill must run the chain this fixture exercises" >&2; exit 1; }
-# The chain never runs git commands that the skill reserves for work-packages.sh.
+# The chain never runs git commands that the skill reserves for work-packages.sh
+# (`git worktree list` is a read-only query and stays allowed).
 for f in "$ctx_sh" "$agent_sh" "$result_sh"; do
   code="$(grep -v '^[[:space:]]*#' "$f")"
-  if grep -Eq 'git worktree|branch -D|git switch|git checkout|git reset|git clean|git merge|git commit|git push' <<<"$code"; then
+  if grep -Eq 'git worktree (add|remove|prune|move|lock|unlock|repair)|branch -D|git switch|git checkout|git reset|git clean|git merge|git commit|git push' <<<"$code"; then
     echo "$f must leave git to work-packages.sh" >&2; exit 1
   fi
 done
