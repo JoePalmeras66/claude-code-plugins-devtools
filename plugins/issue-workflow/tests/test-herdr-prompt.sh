@@ -531,16 +531,19 @@ set -e
 # untouched, Herdr is reached only through the boundary, and the skill does not run the Herdr
 # implementer path yet (ISSUE-009).
 outside_answer() { awk '/^cmd_answer\(\)/ {skip=1} skip && /^}/ {skip=0; next} !skip' "$agent_sh" | grep -v '^[[:space:]]*#'; }
-if outside_answer | grep -Eq 'send-keys|send-text|pane run|pane write|--until'; then
+# Captured once, grepped from a variable: a live pipeline into `grep -q` gets EPIPE under pipefail.
+outside="$(outside_answer)"
+if grep -Eq 'send-keys|send-text|pane run|pane write|--until' <<<"$outside"; then
   echo "herdr-agent.sh must never send keys or text outside cmd_answer and must use Herdr's default settled states" >&2; exit 1
 fi
-if outside_answer | grep -Eqi "['\"]enter['\"]|key.*enter|enter.*key"; then
+if grep -Eqi "['\"]enter['\"]|key.*enter|enter.*key" <<<"$outside"; then
   echo "herdr-agent.sh must never send Enter outside cmd_answer" >&2; exit 1
 fi
 if grep -Eq 'git worktree|branch -D|git switch|git checkout|git reset|git clean' "$agent_sh"; then
   echo "herdr-agent.sh must never touch git worktrees or branches" >&2; exit 1
 fi
-if grep -v '^[[:space:]]*#' "$agent_sh" | grep -Eq '\.herdr/|packages/standalone|AppData|CLAUDE_ISSUE_HERDR_BIN|\$CLAUDE_ISSUE_HERDR_SESSION|command -v herdr'; then
+agent_code="$(grep -v '^[[:space:]]*#' "$agent_sh")"
+if grep -Eq '\.herdr/|packages/standalone|AppData|CLAUDE_ISSUE_HERDR_BIN|\$CLAUDE_ISSUE_HERDR_SESSION|command -v herdr' <<<"$agent_code"; then
   echo "herdr-agent.sh must reach Herdr only through herdr.sh" >&2; exit 1
 fi
 grep -Fq 'iw-delivery' "$agent_sh" || { echo "herdr-agent.sh must append the iw-delivery marker" >&2; exit 1; }

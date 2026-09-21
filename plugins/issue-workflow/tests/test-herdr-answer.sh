@@ -27,19 +27,26 @@ bash -n "$agent_sh"
 # sends keys or carries a key literal; the dialog heuristic is shared, not duplicated.
 fn_body() { awk -v fn="$1" '$0 ~ "^" fn "[(][)]" {inside=1; next} inside && /^}/ {inside=0} inside' "$agent_sh" | grep -v '^[[:space:]]*#'; }
 outside_answer() { awk '/^cmd_answer\(\)/ {skip=1} skip && /^}/ {skip=0; next} !skip' "$agent_sh" | grep -v '^[[:space:]]*#'; }
-[[ -n "$(fn_body cmd_answer)" ]] || { echo "herdr-agent.sh must define cmd_answer" >&2; exit 1; }
-[[ "$(fn_body cmd_answer | grep -c 'herdr_call agent send-keys')" -eq 1 && "$(grep -c 'herdr_call agent send-keys' "$agent_sh")" -eq 1 ]] || { echo "cmd_answer must call send-keys exactly once, and be the only caller" >&2; exit 1; }
-fn_body cmd_answer | grep -Eq 'herdr_call agent send-keys "\$recorded_name" "\$key"' || { echo "cmd_answer must send exactly one key to the resolved agent through the boundary" >&2; exit 1; }
-if outside_answer | grep -Eq 'send-keys|send-text|send-input|pane run|pane write'; then
+# Function bodies are captured once and grepped from a variable: under `pipefail`, a live
+# `awk | grep -v | grep -q` pipeline fails (or silently passes a negative check) when `grep -q`
+# exits on an early match and the producer gets EPIPE, as it did on the CI runners.
+answer_body="$(fn_body cmd_answer)"
+observe_body="$(fn_body cmd_observe)"
+outside="$(outside_answer)"
+[[ -n "$answer_body" ]] || { echo "herdr-agent.sh must define cmd_answer" >&2; exit 1; }
+[[ "$(grep -c 'herdr_call agent send-keys' <<<"$answer_body")" -eq 1 && "$(grep -c 'herdr_call agent send-keys' "$agent_sh")" -eq 1 ]] || { echo "cmd_answer must call send-keys exactly once, and be the only caller" >&2; exit 1; }
+grep -Eq 'herdr_call agent send-keys "\$recorded_name" "\$key"' <<<"$answer_body" || { echo "cmd_answer must send exactly one key to the resolved agent through the boundary" >&2; exit 1; }
+if grep -Eq 'send-keys|send-text|send-input|pane run|pane write' <<<"$outside"; then
   echo "send-keys must occur only inside cmd_answer" >&2; exit 1
 fi
 for fn in cmd_start cmd_resolve cmd_prompt cmd_wait cmd_observe; do
-  [[ -n "$(fn_body "$fn")" ]] || { echo "herdr-agent.sh must define $fn" >&2; exit 1; }
-  if fn_body "$fn" | grep -Eq 'send-keys|send-text'; then echo "$fn must never send keys" >&2; exit 1; fi
-  if fn_body "$fn" | grep -Eqi "(^|[^a-z_])(enter|esc|escape)([^a-z_]|$)|key=|--decision"; then echo "$fn must not carry a key literal" >&2; exit 1; fi
+  body="$(fn_body "$fn")"
+  [[ -n "$body" ]] || { echo "herdr-agent.sh must define $fn" >&2; exit 1; }
+  if grep -Eq 'send-keys|send-text' <<<"$body"; then echo "$fn must never send keys" >&2; exit 1; fi
+  if grep -Eqi "(^|[^a-z_])(enter|esc|escape)([^a-z_]|$)|key=|--decision" <<<"$body"; then echo "$fn must not carry a key literal" >&2; exit 1; fi
 done
 grep -q '^looks_interactive()' "$agent_sh" || { echo "the dialog heuristic must be a shared function" >&2; exit 1; }
-fn_body cmd_observe | grep -q 'looks_interactive' && fn_body cmd_answer | grep -q 'looks_interactive' || { echo "observe and answer must share looks_interactive" >&2; exit 1; }
+grep -q 'looks_interactive' <<<"$observe_body" && grep -q 'looks_interactive' <<<"$answer_body" || { echo "observe and answer must share looks_interactive" >&2; exit 1; }
 grep -Fq 'expectation_mismatch' "$agent_sh" && grep -Fq 'not_interactive' "$agent_sh" && grep -Fq 'no_key_table' "$agent_sh" || { echo "answer must implement its three refusals" >&2; exit 1; }
 if grep -Eq 'git worktree|branch -D|git switch|git checkout|git reset|git clean' "$agent_sh"; then
   echo "herdr-agent.sh must never touch git worktrees or branches" >&2; exit 1
