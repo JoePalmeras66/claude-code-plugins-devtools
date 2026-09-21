@@ -90,7 +90,7 @@ root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail 2 "not inside a git 
 [[ "$(git rev-parse --git-dir)" == "$(git rev-parse --git-common-dir)" ]] \
   || fail 2 "run herdr-context.sh from the main working tree, not from a linked worktree"
 cd "$root"
-jq --version >/dev/null 2>&1 || fail 64 "jq is required by the Herdr path of the issue-workflow plugin"
+jq --version >/dev/null 2>&1 || fail 64 "jq is required by the Herdr scripts of the issue-workflow plugin"
 
 record_dir=".claude/workflow/issue-$issue/herdr"
 

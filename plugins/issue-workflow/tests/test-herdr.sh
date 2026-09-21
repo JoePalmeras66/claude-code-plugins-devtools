@@ -285,7 +285,7 @@ fi
 for f in scripts/config.sh scripts/work-packages.sh scripts/run-quiet.sh scripts/outline.sh scripts/hooks/*.sh; do
   code="$(grep -v '^[[:space:]]*#' "$f")"
   if grep -Eq '(^|[^a-z-])jq($|[^a-z-])' <<<"$code"; then
-    echo "$f must stay jq-free; jq is a prerequisite of the Herdr path only" >&2; exit 1
+    echo "$f must stay jq-free; jq is a prerequisite of the Herdr scripts only" >&2; exit 1
   fi
 done
 

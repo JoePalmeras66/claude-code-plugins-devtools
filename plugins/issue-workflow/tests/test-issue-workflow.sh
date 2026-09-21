@@ -214,7 +214,7 @@ grep -Fq 'Do not close the issue, push, commit' "$skill" || { echo "workflow mus
 # shows the screen, asks, and only then carries one decision through `herdr-agent.sh answer`
 # (the only key-sending path, pinned by tests/test-herdr-answer.sh). Idle plus a visible dialog is
 # never complete, answers are never looped, cancel ends as BLOCKED with cleanup.
-grep -Fq 'Blocked or interactive implementer (Herdr path)' "$skill" || { echo "workflow must document the blocked/interactive implementer path" >&2; exit 1; }
+grep -Fq 'Blocked or interactive implementer' "$skill" || { echo "workflow must document the blocked/interactive implementer path" >&2; exit 1; }
 grep -Fq 'A dialog is a decision of the user, never yours' "$skill" || { echo "workflow must leave dialogs to the user" >&2; exit 1; }
 grep -Fq 'Never treat an idle agent with a visible dialog as complete' "$skill" || { echo "workflow must not treat idle+dialog as complete" >&2; exit 1; }
 grep -Fq 'never resend the prompt, and never send a key on your own' "$skill" || { echo "workflow must never resend or send keys on its own" >&2; exit 1; }
@@ -237,7 +237,7 @@ grep -Fq 'send-keys must occur only inside cmd_answer' "$answer_test" || { echo 
 # continuations within the bound, AMBIGUOUS goes through observe, BLOCKED stops, a Herdr runtime
 # failure is reported apart from a verifier verdict, and the verifier/fixer loop stays the only
 # PASS authority (pinned by tests/test-herdr-result.sh).
-grep -Fq 'Collecting implementer results (Herdr path)' "$skill" || { echo "workflow must document the result collection of Herdr implementers" >&2; exit 1; }
+grep -Fq 'Collecting implementer results' "$skill" || { echo "workflow must document the result collection of Herdr implementers" >&2; exit 1; }
 grep -Fq 'idle or done never proves correctness' "$skill" || { echo "workflow must not treat idle/done as a result" >&2; exit 1; }
 grep -Fq 'nothing the agent printed in its pane is a status' "$skill" || { echo "workflow must not read a status from the pane" >&2; exit 1; }
 grep -Fq 'comes from evidence only' "$skill" || { echo "workflow must derive the status from evidence only" >&2; exit 1; }

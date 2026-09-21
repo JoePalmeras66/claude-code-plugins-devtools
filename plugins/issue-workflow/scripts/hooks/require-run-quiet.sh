@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# PreToolUse hook for the Bash tool of the issue-implementer and issue-planner
-# agents: blocks a build, test or verification call that matches the project's
+# PreToolUse hook for the Bash tool of the issue-planner subagent and of the
+# issue-implementer (a `claude --agent issue-workflow:issue-implementer` process
+# on Herdr, whose agent frontmatter registers this hook for the main session
+# too): blocks a build, test or verification call that matches the project's
 # CLAUDE_ISSUE_BUILD_PATTERN (written by /issue-workflow:setup) and does not go
 # through run-quiet.sh, so that build output never lands in the agent's
 # context. Reads the hook JSON from stdin and only greps it (no jq on every
