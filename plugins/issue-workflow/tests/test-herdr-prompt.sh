@@ -526,14 +526,16 @@ set -e
 [[ -f "$wp_a/scratch.txt" ]] || { echo "prompt/wait/observe must never touch the package worktrees" >&2; exit 1; }
 [[ "$(cd "$repo" && bash "$wp_sh" status 9)" == "$status_before" ]] || { echo "work-packages.sh status must be unchanged" >&2; exit 1; }
 
-# Contracts: no key is ever sent by this script (answering a dialog is ISSUE-007), Enter is never
-# typed to "help" a stalled prompt, git stays untouched, Herdr is reached only through the boundary,
-# and nothing above the boundary uses Herdr yet.
-if grep -v '^[[:space:]]*#' "$agent_sh" | grep -Eq 'send-keys|send-text|pane run|pane write|--until'; then
-  echo "herdr-agent.sh must never send keys or text and must use Herdr's default settled states (answering is ISSUE-007)" >&2; exit 1
+# Contracts: outside `cmd_answer` (the user-decision path pinned by tests/test-herdr-answer.sh) no
+# key is ever sent by this script, Enter is never typed to "help" a stalled prompt, git stays
+# untouched, Herdr is reached only through the boundary, and the skill does not run the Herdr
+# implementer path yet (ISSUE-009).
+outside_answer() { awk '/^cmd_answer\(\)/ {skip=1} skip && /^}/ {skip=0; next} !skip' "$agent_sh" | grep -v '^[[:space:]]*#'; }
+if outside_answer | grep -Eq 'send-keys|send-text|pane run|pane write|--until'; then
+  echo "herdr-agent.sh must never send keys or text outside cmd_answer and must use Herdr's default settled states" >&2; exit 1
 fi
-if grep -v '^[[:space:]]*#' "$agent_sh" | grep -Eqi "['\"]enter['\"]|key.*enter|enter.*key"; then
-  echo "herdr-agent.sh must never send Enter" >&2; exit 1
+if outside_answer | grep -Eqi "['\"]enter['\"]|key.*enter|enter.*key"; then
+  echo "herdr-agent.sh must never send Enter outside cmd_answer" >&2; exit 1
 fi
 if grep -Eq 'git worktree|branch -D|git switch|git checkout|git reset|git clean' "$agent_sh"; then
   echo "herdr-agent.sh must never touch git worktrees or branches" >&2; exit 1
@@ -543,8 +545,8 @@ if grep -v '^[[:space:]]*#' "$agent_sh" | grep -Eq '\.herdr/|packages/standalone
 fi
 grep -Fq 'iw-delivery' "$agent_sh" || { echo "herdr-agent.sh must append the iw-delivery marker" >&2; exit 1; }
 grep -Fq 'duplicate_prompt' "$agent_sh" || { echo "herdr-agent.sh must refuse duplicate prompts" >&2; exit 1; }
-if grep -qi 'herdr' skills/develop-issue/SKILL.md; then
-  echo "skills/develop-issue/SKILL.md must not reference Herdr before the cutover (ISSUE-009)" >&2; exit 1
+if grep -Eq 'herdr-agent\.sh" (start|prompt|wait)|herdr-context\.sh" open' skills/develop-issue/SKILL.md; then
+  echo "skills/develop-issue/SKILL.md must not run the Herdr implementer path before the cutover (ISSUE-009)" >&2; exit 1
 fi
 
 echo "herdr prompt checks passed"

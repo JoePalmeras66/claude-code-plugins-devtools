@@ -366,12 +366,14 @@ set +e
 set -e
 [[ $rc -eq 0 && "$(call_n 1)" == '["--session","iw-t","agent","get","iw9-wp-a"]' ]] || { echo "session must reach Herdr: rc=$rc $(call_n 1) $(cat "$tmp/err")" >&2; exit 1; }
 
-# Contracts: the agent script never sends keys or raw text (answering a dialog is ISSUE-007), never
-# runs git worktree/branch commands or the Herdr binary directly, and nothing above the boundary
-# uses Herdr yet. Prompting and observing are covered by tests/test-herdr-prompt.sh.
-if grep -v '^[[:space:]]*#' "$agent_sh" | grep -Eq 'send-keys|send-text|pane run|pane write'; then
-  echo "herdr-agent.sh must never send keys or raw text (answering is ISSUE-007)" >&2; exit 1
+# Contracts: outside `cmd_answer` (the user-decision path pinned by tests/test-herdr-answer.sh) the
+# agent script never sends keys or raw text, never runs git worktree/branch commands or the Herdr
+# binary directly, and the skill does not run the Herdr implementer path yet. Prompting and
+# observing are covered by tests/test-herdr-prompt.sh.
+if awk '/^cmd_answer\(\)/ {skip=1} skip && /^}/ {skip=0; next} !skip' "$agent_sh" | grep -v '^[[:space:]]*#' | grep -Eq 'send-keys|send-text|pane run|pane write'; then
+  echo "herdr-agent.sh must never send keys or raw text outside cmd_answer" >&2; exit 1
 fi
+[[ "$(calls_joined)" != *"send-keys"* ]] || { echo "start/resolve must never send keys" >&2; exit 1; }
 [[ "$(calls_joined)" != *"agent prompt"* && "$(calls_joined)" != *"agent wait"* ]] || { echo "start/resolve must never prompt or wait" >&2; exit 1; }
 if grep -Eq 'git worktree|branch -D|git switch|git checkout|git reset|git clean' "$agent_sh"; then
   echo "herdr-agent.sh must never touch git worktrees or branches" >&2; exit 1
@@ -382,8 +384,8 @@ fi
 grep -Fq 'herdr.sh' "$agent_sh" || { echo "herdr-agent.sh must use scripts/herdr.sh" >&2; exit 1; }
 grep -Fq 'herdr-context.sh' "$agent_sh" || { echo "herdr-agent.sh must resolve contexts through scripts/herdr-context.sh" >&2; exit 1; }
 grep -Fq 'issue-workflow:issue-implementer' "$agent_sh" || { echo "herdr-agent.sh must load the issue-implementer agent definition" >&2; exit 1; }
-if grep -qi 'herdr' skills/develop-issue/SKILL.md; then
-  echo "skills/develop-issue/SKILL.md must not reference Herdr before the cutover (ISSUE-009)" >&2; exit 1
+if grep -Eq 'herdr-agent\.sh" (start|prompt|wait)|herdr-context\.sh" open' skills/develop-issue/SKILL.md; then
+  echo "skills/develop-issue/SKILL.md must not run the Herdr implementer path before the cutover (ISSUE-009)" >&2; exit 1
 fi
 
 echo "herdr agent checks passed"

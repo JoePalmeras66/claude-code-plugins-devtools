@@ -67,6 +67,16 @@ Process the `waves` array in order; wave `k` is 1-based. For each wave:
 
 After `MERGE_STATUS: READY_FOR_VERIFICATION` the integrated result is staged and uncommitted on the issue branch and `git worktree list` shows only the main working tree.
 
+### 4c. Blocked or interactive implementer (Herdr path)
+
+Applies to implementers that run as Herdr agents through `scripts/herdr-agent.sh` (prompt, wait and observe report the agent's lifecycle; the cutover of 4a/4b onto that path is ISSUE-009). A dialog is a decision of the user, never yours:
+
+1. When `herdr-agent.sh prompt|wait|observe` exits 7 (outcome `blocked`) or reports `unresolved` (a dialog such as a permission prompt, `[y/n]`, `Press Enter` or a numbered menu is visible while the agent is not `blocked`), stop that context. Never treat an idle agent with a visible dialog as complete, never resend the prompt, and never send a key on your own.
+2. Show the user the path `.claude/workflow/issue-<number>/herdr/<ctx>.output.txt` (written by `observe`) and the `tail` lines of the observe output; do not read the whole file into your context.
+3. Ask with AskUserQuestion, offering exactly `approve`, `reject`, `cancel` and `inspect` (inspect: the user looks at the pane themselves, then you run `observe` again and ask again).
+4. Only after an explicit user choice run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-agent.sh" answer <number> <ctx> --decision <choice> --expect "<the dialog text the user saw>"`. It sends one key and re-reads the agent; exit 5 (`expectation_mismatch`, `not_interactive`) means the screen changed — observe and ask again; exit 7 means the agent still waits — ask again. Never loop `answer` automatically and never answer on the user's behalf.
+5. On `cancel`, or when the user does not decide, proceed like `IMPLEMENTATION_STATUS: BLOCKED` (step 4b.4): close the Herdr contexts with `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-context.sh" cleanup <number>`, leave the worktrees for inspection and report the blocker; do not continue to the merger.
+
 ## 5. Verify independently
 
 Delegate to `acceptance-verifier` with the absolute paths of `issue.json`, `plan.md`, the last implementation report (`reports/single.md` or `merge-<last>.md`), and `REPORT: <repo>/.claude/workflow/issue-<number>/verification-<attempt>.md`. The verifier computes `git diff HEAD` and `git status --short` itself; do not pass diffs.

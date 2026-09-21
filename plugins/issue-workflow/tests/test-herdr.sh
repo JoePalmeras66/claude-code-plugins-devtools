@@ -243,8 +243,8 @@ run_bin call worktree list
 if grep -Eq '\.herdr/|packages/standalone|AppData' "$herdr_sh"; then
   echo "herdr.sh must not hard-code a Herdr install path" >&2; exit 1
 fi
-if grep -qi 'herdr' skills/develop-issue/SKILL.md; then
-  echo "skills/develop-issue/SKILL.md must not reference Herdr before the cutover (ISSUE-009)" >&2; exit 1
+if grep -Eq 'herdr-agent\.sh" (start|prompt|wait)|herdr-context\.sh" open' skills/develop-issue/SKILL.md; then
+  echo "skills/develop-issue/SKILL.md must not run the Herdr implementer path before the cutover (ISSUE-009)" >&2; exit 1
 fi
 for f in scripts/config.sh scripts/work-packages.sh scripts/run-quiet.sh scripts/outline.sh scripts/hooks/*.sh; do
   if grep -v '^[[:space:]]*#' "$f" | grep -Eq '(^|[^a-z-])jq($|[^a-z-])'; then

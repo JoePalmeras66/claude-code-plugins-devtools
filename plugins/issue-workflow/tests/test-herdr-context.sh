@@ -304,8 +304,8 @@ if grep -v '^[[:space:]]*#' "$ctx_sh" | grep -Eq '\.herdr/|packages/standalone|A
   echo "herdr-context.sh must reach Herdr only through herdr.sh" >&2; exit 1
 fi
 grep -Fq 'herdr.sh' "$ctx_sh" || { echo "herdr-context.sh must use scripts/herdr.sh" >&2; exit 1; }
-if grep -qi 'herdr' skills/develop-issue/SKILL.md; then
-  echo "skills/develop-issue/SKILL.md must not reference Herdr before the cutover (ISSUE-009)" >&2; exit 1
+if grep -Eq 'herdr-agent\.sh" (start|prompt|wait)|herdr-context\.sh" open' skills/develop-issue/SKILL.md; then
+  echo "skills/develop-issue/SKILL.md must not run the Herdr implementer path before the cutover (ISSUE-009)" >&2; exit 1
 fi
 
 echo "herdr context checks passed"

@@ -1,0 +1,421 @@
+#!/usr/bin/env bash
+# Contract test of the blocked/approval safety on Herdr (scripts/herdr-agent.sh
+# answer, and the refusal of prompt/wait/observe to act on a blocked or
+# dialog-showing agent) against a temporary repository whose package worktree
+# comes from work-packages.sh, a context opened by herdr-context.sh, an agent
+# started by herdr-agent.sh start, and the deterministic fake in
+# tests/fakes/herdr. Because the fake has no call sequencing, the agent's
+# reaction to a key is simulated by a wrapper that swaps in
+# $HERDR_FAKE_DIR/scenario.after once it has seen `send-keys`. No Herdr server
+# is needed; jq is. Run from anywhere:
+#   bash plugins/issue-workflow/tests/test-herdr-answer.sh
+set -euo pipefail
+
+plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$plugin_root"
+agent_sh="$plugin_root/scripts/herdr-agent.sh"
+ctx_sh="$plugin_root/scripts/herdr-context.sh"
+wp_sh="$plugin_root/scripts/work-packages.sh"
+fake="$plugin_root/tests/fakes/herdr"
+
+jq --version >/dev/null 2>&1 || { echo "jq is required to run this test" >&2; exit 1; }
+[[ -x "$agent_sh" ]] || { echo "scripts/herdr-agent.sh must exist and be executable" >&2; exit 1; }
+[[ -x "$fake" ]] || { echo "tests/fakes/herdr must exist and be executable" >&2; exit 1; }
+bash -n "$agent_sh"
+
+# Static contracts first: `send-keys` exists exactly once, inside cmd_answer; no other command body
+# sends keys or carries a key literal; the dialog heuristic is shared, not duplicated.
+fn_body() { awk -v fn="$1" '$0 ~ "^" fn "[(][)]" {inside=1; next} inside && /^}/ {inside=0} inside' "$agent_sh" | grep -v '^[[:space:]]*#'; }
+outside_answer() { awk '/^cmd_answer\(\)/ {skip=1} skip && /^}/ {skip=0; next} !skip' "$agent_sh" | grep -v '^[[:space:]]*#'; }
+[[ -n "$(fn_body cmd_answer)" ]] || { echo "herdr-agent.sh must define cmd_answer" >&2; exit 1; }
+[[ "$(fn_body cmd_answer | grep -c 'herdr_call agent send-keys')" -eq 1 && "$(grep -c 'herdr_call agent send-keys' "$agent_sh")" -eq 1 ]] || { echo "cmd_answer must call send-keys exactly once, and be the only caller" >&2; exit 1; }
+fn_body cmd_answer | grep -Eq 'herdr_call agent send-keys "\$recorded_name" "\$key"' || { echo "cmd_answer must send exactly one key to the resolved agent through the boundary" >&2; exit 1; }
+if outside_answer | grep -Eq 'send-keys|send-text|send-input|pane run|pane write'; then
+  echo "send-keys must occur only inside cmd_answer" >&2; exit 1
+fi
+for fn in cmd_start cmd_resolve cmd_prompt cmd_wait cmd_observe; do
+  [[ -n "$(fn_body "$fn")" ]] || { echo "herdr-agent.sh must define $fn" >&2; exit 1; }
+  if fn_body "$fn" | grep -Eq 'send-keys|send-text'; then echo "$fn must never send keys" >&2; exit 1; fi
+  if fn_body "$fn" | grep -Eqi "(^|[^a-z_])(enter|esc|escape)([^a-z_]|$)|key=|--decision"; then echo "$fn must not carry a key literal" >&2; exit 1; fi
+done
+grep -q '^looks_interactive()' "$agent_sh" || { echo "the dialog heuristic must be a shared function" >&2; exit 1; }
+fn_body cmd_observe | grep -q 'looks_interactive' && fn_body cmd_answer | grep -q 'looks_interactive' || { echo "observe and answer must share looks_interactive" >&2; exit 1; }
+grep -Fq 'expectation_mismatch' "$agent_sh" && grep -Fq 'not_interactive' "$agent_sh" && grep -Fq 'no_key_table' "$agent_sh" || { echo "answer must implement its three refusals" >&2; exit 1; }
+if grep -Eq 'git worktree|branch -D|git switch|git checkout|git reset|git clean' "$agent_sh"; then
+  echo "herdr-agent.sh must never touch git worktrees or branches" >&2; exit 1
+fi
+
+tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-herdr-answer-test.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+fake_dir="$tmp/fake"
+mkdir -p "$fake_dir"
+# The wrapper: delegates to the fake and, after a send-keys call, replaces the scenario with
+# scenario.after so the next `agent get`/`agent read` show the agent's reaction.
+wrapper="$tmp/herdr-after"
+cat >"$wrapper" <<'EOF'
+#!/usr/bin/env bash
+"$HERDR_FAKE_REAL" "$@"
+rc=$?
+for a in "$@"; do
+  if [[ "$a" == send-keys && -f "$HERDR_FAKE_DIR/scenario.after" ]]; then
+    mv "$HERDR_FAKE_DIR/scenario.after" "$HERDR_FAKE_DIR/scenario"
+  fi
+done
+exit "$rc"
+EOF
+chmod +x "$wrapper"
+export HERDR_FAKE_DIR="$fake_dir"
+export HERDR_FAKE_REAL="$fake"
+export CLAUDE_ISSUE_HERDR_BIN="$wrapper"
+export CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS=0
+unset CLAUDE_ISSUE_HERDR_SESSION CLAUDE_ISSUE_HERDR_AGENT_KIND CLAUDE_ISSUE_HERDR_PERMISSION_MODE \
+  CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS CLAUDE_ISSUE_HERDR_PROMPT_WAIT_MS CLAUDE_ISSUE_HERDR_WAIT_MS CLAUDE_PLUGIN_ROOT
+
+repo="$tmp/repo"
+git -c init.defaultBranch=master init -q "$repo"
+git -C "$repo" config user.email test@example.com
+git -C "$repo" config user.name test
+git -C "$repo" config core.autocrlf false
+git -C "$repo" config commit.gpgsign false
+printf 'a\n' >"$repo/a.txt"
+git -C "$repo" add -A
+git -C "$repo" commit -q -m base
+git -C "$repo" switch -q -c issue/9-topic
+(cd "$repo" && bash "$wp_sh" create 9 HEAD a >/dev/null)
+root="$(git -C "$repo" rev-parse --show-toplevel)"
+wp_a="$root/.claude/worktrees/issue-9/wp-a"
+records="$repo/.claude/workflow/issue-9/herdr"
+record="$records/wp-a.json"
+output_file="$records/wp-a.output.txt"
+
+scenario() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >>"$fake_dir/scenario"; }
+after() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >>"$fake_dir/scenario.after"; }
+reset_fake() { rm -f "$fake_dir/scenario" "$fake_dir/scenario.after" "$fake_dir/calls.jsonl"; }
+run_agent() {
+  set +e
+  (cd "$repo" && bash "$agent_sh" "$@") >"$tmp/out" 2>"$tmp/err"
+  rc=$?
+  set -e
+  out="$(cat "$tmp/out")"
+  err="$(cat "$tmp/err")"
+}
+ncalls() { if [[ -f "$fake_dir/calls.jsonl" ]]; then wc -l <"$fake_dir/calls.jsonl" | tr -d ' '; else echo 0; fi; }
+calls_joined() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -r 'join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|'; fi; }
+call_of() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -c --arg sub "$1" 'select(.[0] == "agent" and .[1] == $sub)' "$fake_dir/calls.jsonl" | tr -d '\r'; fi; }
+nsend() { call_of send-keys | wc -l | tr -d ' '; }
+record_field() { jq -r "$1" "$record"; }
+record_check() { jq -e "$1" "$record" >/dev/null || { echo "$2: $(cat "$record")" >&2; exit 1; }; }
+put_record() { jq -c "$1" "$record" | tr -d '\r' >"$record.tmp" && mv "$record.tmp" "$record"; }
+out_check() { printf '%s' "$out" | jq -e "$1" >/dev/null || { echo "$2: $out" >&2; exit 1; }; }
+
+agent_json() { printf '{"terminal_id":"t-%s","agent_status":"%s","workspace_id":"ws-a","tab_id":"tab-a","pane_id":"%s","focused":false,"revision":3,"name":"%s","agent":"claude","display_agent":"Claude","interactive_ready":true,"launch_pending":false,"cwd":null,"state_labels":{},"tokens":{}}' "$2" "$3" "$2" "$1"; }
+agent_info() { printf '{"type":"agent_info","agent":%s}\n' "$(agent_json iw9-wp-a pane-a "$1")"; }
+prompted() { printf '{"type":"agent_prompted","agent":%s}\n' "$(agent_json iw9-wp-a pane-a "$1")"; }
+herdr_error() { printf '{"id":"r","error":{"code":"%s","message":"%s"}}\n' "$1" "$2"; }
+read_reply() { jq -cn --arg text "$1" '{type: "pane_read", read: {pane_id: "pane-a", workspace_id: "ws-a", tab_id: "tab-a", source: "recent_unwrapped", format: "text", text: $text, revision: 7, truncated: false}}' | tr -d '\r' | sed 's/\\/\\\\/g'; printf '\n'; }
+ok_reply='{"type":"ok"}\n'
+opened_a='{"type":"worktree_opened","workspace":{"workspace_id":"ws-a","number":2,"label":"issue-9/wp-a","focused":false,"pane_count":1,"tab_count":1,"active_tab_id":"tab-a","agent_status":"unknown"},"tab":{"tab_id":"tab-a","workspace_id":"ws-a","number":1,"label":"","focused":true,"pane_count":1,"agent_status":"unknown"},"root_pane":{"pane_id":"pane-a","terminal_id":"t-a","workspace_id":"ws-a","tab_id":"tab-a","focused":true,"agent_status":"unknown","revision":1},"worktree":{"path":"WT","branch":"issue/9-wp-a","is_bare":false,"is_detached":false,"is_prunable":false,"is_linked_worktree":true,"label":"issue-9/wp-a"},"already_open":false}'
+info_a='{"type":"workspace_info","workspace":{"workspace_id":"ws-a","number":2,"label":"issue-9/wp-a","focused":false,"pane_count":1,"tab_count":1,"active_tab_id":"tab-a","agent_status":"idle"}}'
+
+# The dialog claude shows for a Bash permission; the user is shown exactly this text.
+dialog="$(printf 'Bash command\n\n  rm -rf build\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n')"
+expect='Do you want to proceed?'
+
+started_agent() {
+  reset_fake
+  rm -f "$record" "$output_file"
+  scenario 'worktree open *' 0 "$opened_a\n"
+  (cd "$repo" && bash "$ctx_sh" open 9 wp-a >/dev/null)
+  reset_fake
+  scenario 'workspace get ws-a' 0 "$info_a\n"
+  scenario 'agent list' 0 '{"type":"agent_list","agents":[]}\n'
+  scenario 'agent start *' 0 "{\"type\":\"agent_started\",\"agent\":$(agent_json iw9-wp-a pane-a idle),\"argv\":[\"claude\"]}\n"
+  (cd "$repo" && bash "$agent_sh" start 9 wp-a >/dev/null)
+  reset_fake
+  put_record '.lastPrompt = {seq: 3, marker: "<!-- iw-delivery 9/wp-a/3 -->", promptFile: "p.md", sentAt: "2026-01-01T00:00:00Z", outcome: "delivered", herdrResult: "agent_prompted"}'
+}
+prompt_file="$tmp/prompt.md"
+printf 'Implement package a.\n' >"$prompt_file"
+
+# Usage: every missing or invalid argument exits 64 before Herdr or the record is touched.
+started_agent
+printf 'scratch\n' >"$wp_a/scratch.txt"
+status_before="$(cd "$repo" && bash "$wp_sh" status 9)"
+record_before="$(cat "$record")"
+run_agent answer 9 wp-a; [[ $rc -eq 64 && "$err" == *"usage: herdr-agent.sh"* ]] || { echo "answer without options must exit 64 with usage, got $rc" >&2; exit 1; }
+run_agent answer 9 wp-a --expect "$expect"; [[ $rc -eq 64 ]] || { echo "answer without --decision must exit 64, got $rc" >&2; exit 1; }
+run_agent answer 9 wp-a --decision approve; [[ $rc -eq 64 && "$err" == *"--expect"* ]] || { echo "answer without --expect must exit 64, got $rc: $err" >&2; exit 1; }
+run_agent answer 9 wp-a --decision approve --expect ''; [[ $rc -eq 64 ]] || { echo "an empty --expect must exit 64, got $rc" >&2; exit 1; }
+run_agent answer 9 wp-a --decision approve --expect '   '; [[ $rc -eq 64 ]] || { echo "a blank --expect must exit 64, got $rc" >&2; exit 1; }
+run_agent answer 9 wp-a --decision yes --expect "$expect"; [[ $rc -eq 64 && "$err" == *"approve, reject or cancel"* ]] || { echo "an unknown decision must exit 64, got $rc: $err" >&2; exit 1; }
+run_agent answer 9 wp-a --decision approve --expect "$expect" --lines 0; [[ $rc -eq 64 ]] || { echo "--lines 0 must exit 64, got $rc" >&2; exit 1; }
+run_agent answer 9 wp-a --decision approve --expect "$expect" --bogus; [[ $rc -eq 64 ]] || { echo "an unknown option must exit 64, got $rc" >&2; exit 1; }
+run_agent answer 9 wp-a --decision; [[ $rc -eq 64 ]] || { echo "--decision without value must exit 64" >&2; exit 1; }
+for bad in -1 60001 abc; do
+  set +e
+  (cd "$repo" && CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS="$bad" bash "$agent_sh" answer 9 wp-a --decision approve --expect "$expect") >/dev/null 2>&1; rc=$?
+  set -e
+  [[ $rc -eq 64 ]] || { echo "CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS=$bad must exit 64, got $rc" >&2; exit 1; }
+done
+[[ "$(ncalls)" -eq 0 && "$(cat "$record")" == "$record_before" ]] || { echo "usage errors must never call Herdr or touch the record" >&2; exit 1; }
+# Without a record / without a started agent / unknown agent kind: refused before any Herdr call.
+run_agent answer 9 wp-b --decision approve --expect "$expect"; [[ $rc -eq 2 ]] || { echo "answer without a record must exit 2, got $rc" >&2; exit 1; }
+put_record 'del(.agentName, .agentPaneId)'
+run_agent answer 9 wp-a --decision approve --expect "$expect"; [[ $rc -eq 2 ]] || { echo "answer without a started agent must exit 2, got $rc" >&2; exit 1; }
+started_agent
+put_record '.agentKind = "codex"'
+run_agent answer 9 wp-a --decision approve --expect "$expect"; [[ $rc -eq 64 && "$err" == *"no_key_table"* && "$err" == *"codex"* ]] || { echo "an unknown agent kind must exit 64 no_key_table, got $rc: $err" >&2; exit 1; }
+put_record 'del(.agentKind)'
+run_agent answer 9 wp-a --decision approve --expect "$expect"; [[ $rc -eq 64 && "$err" == *"no_key_table"* ]] || { echo "a record without agentKind must exit 64 no_key_table, got $rc" >&2; exit 1; }
+[[ "$(ncalls)" -eq 0 ]] || { echo "precondition failures must not call Herdr" >&2; exit 1; }
+
+# approve on a blocked agent whose screen shows the expected text: exactly one `agent send-keys
+# iw9-wp-a enter`, the state is re-read afterwards, the record gets lastAnswer and keeps lastPrompt.
+started_agent
+scenario 'agent get iw9-wp-a' 0 "$(agent_info blocked)"
+scenario 'agent read *' 0 "$(read_reply "$dialog")"
+scenario 'agent send-keys *' 0 "$ok_reply"
+after 'agent get iw9-wp-a' 0 "$(agent_info working)"
+after 'agent read *' 0 "$(read_reply "$(printf 'Bash command\n\n  rm -rf build\n\nRunning...\n')")"
+lastprompt_before="$(record_field '.lastPrompt | tojson')"
+run_agent answer 9 wp-a --decision approve --expect "$expect"
+[[ $rc -eq 0 ]] || { echo "approve must succeed: $err" >&2; exit 1; }
+[[ "$(calls_joined)" == 'agent get iw9-wp-a|agent read iw9-wp-a --source recent-unwrapped --lines 200|agent send-keys iw9-wp-a enter|agent get iw9-wp-a|agent read iw9-wp-a --source recent-unwrapped --lines 200|' ]] \
+  || { echo "answer call sequence wrong: $(calls_joined)" >&2; exit 1; }
+call_of send-keys | jq -e '. == ["agent","send-keys","iw9-wp-a","enter"]' >/dev/null || { echo "approve must send exactly `enter`: $(call_of send-keys)" >&2; exit 1; }
+[[ "$(nsend)" -eq 1 ]] || { echo "exactly one send-keys call expected" >&2; exit 1; }
+out_check '.answered == true and .decision == "approve" and .key == "enter" and .statusBefore == "blocked" and .statusAfter == "working" and .stillInteractive == false and (.outputFile | endswith("herdr/wp-a.output.txt"))' "approve output wrong"
+record_check '.lastAnswer.decision == "approve" and .lastAnswer.key == "enter" and .lastAnswer.expect == "Do you want to proceed?" and (.lastAnswer.at | test("^[0-9]{4}-")) and .lastAnswer.statusAfter == "working" and .agentStatus == "working"' "record after approve wrong"
+[[ "$(record_field '.lastPrompt | tojson')" == "$lastprompt_before" ]] || { echo "answer must leave lastPrompt untouched" >&2; exit 1; }
+grep -Fq 'Running...' "$output_file" || { echo "answer must write the re-read screen to $output_file" >&2; exit 1; }
+if grep -q $'\r' "$record" "$output_file"; then echo "record and output must not contain CR" >&2; exit 1; fi
+[[ -f "$record" ]] || { echo "the context must stay open after an answer" >&2; exit 1; }
+# --lines reaches both reads; the wrapper's scenario swap is what turned the status.
+started_agent
+scenario 'agent get iw9-wp-a' 0 "$(agent_info blocked)"
+scenario 'agent read *' 0 "$(read_reply "$dialog")"
+scenario 'agent send-keys *' 0 "$ok_reply"
+after 'agent get iw9-wp-a' 0 "$(agent_info idle)"
+after 'agent read *' 0 "$(read_reply 'done.')"
+run_agent answer 9 wp-a --decision approve --expect "$expect" --lines 40
+[[ $rc -eq 0 && "$(calls_joined)" == *'--lines 40|agent send-keys'*'--lines 40|' ]] || { echo "--lines must reach both reads, got $rc: $(calls_joined)" >&2; exit 1; }
+
+# reject and cancel send `esc`; nothing else.
+for decision in reject cancel; do
+  started_agent
+  scenario 'agent get iw9-wp-a' 0 "$(agent_info blocked)"
+  scenario 'agent read *' 0 "$(read_reply "$dialog")"
+  scenario 'agent send-keys *' 0 "$ok_reply"
+  after 'agent get iw9-wp-a' 0 "$(agent_info idle)"
+  after 'agent read *' 0 "$(read_reply "$(printf 'Interrupted.\n\n> ')")"
+  run_agent answer 9 wp-a --decision "$decision" --expect "$expect"
+  [[ $rc -eq 0 ]] || { echo "$decision must succeed: $err" >&2; exit 1; }
+  call_of send-keys | jq -e '. == ["agent","send-keys","iw9-wp-a","esc"]' >/dev/null || { echo "$decision must send exactly esc: $(call_of send-keys)" >&2; exit 1; }
+  [[ "$(nsend)" -eq 1 ]] || { echo "$decision must send exactly one key" >&2; exit 1; }
+  out_check ".decision == \"$decision\" and .key == \"esc\" and .statusAfter == \"idle\" and .stillInteractive == false" "$decision output wrong"
+  record_check ".lastAnswer.decision == \"$decision\" and .lastAnswer.key == \"esc\"" "$decision record wrong"
+done
+
+# Refusals: the expected text is not on screen (5 expectation_mismatch) — even on a blocked agent —
+# and an idle agent without a dialog (5 not_interactive). Neither sends anything; lastAnswer is not set.
+started_agent
+scenario 'agent get iw9-wp-a' 0 "$(agent_info blocked)"
+scenario 'agent read *' 0 "$(read_reply "$(printf 'Some other dialog\nDo you want to overwrite?\n')")"
+scenario 'agent send-keys *' 0 "$ok_reply"
+run_agent answer 9 wp-a --decision approve --expect "$expect"
+[[ $rc -eq 5 && "$err" == *"expectation_mismatch"* && "$err" == *"nothing was sent"* ]] || { echo "a missing expectation must exit 5 expectation_mismatch, got $rc: $err" >&2; exit 1; }
+out_check '.answered == false and .reason == "expectation_mismatch" and .status == "blocked"' "expectation_mismatch output wrong"
+[[ "$(nsend)" -eq 0 && "$(calls_joined)" == 'agent get iw9-wp-a|agent read iw9-wp-a --source recent-unwrapped --lines 200|' ]] || { echo "expectation_mismatch must send nothing: $(calls_joined)" >&2; exit 1; }
+record_check 'has("lastAnswer") | not' "a refused answer must not record lastAnswer"
+[[ -f "$output_file" ]] && grep -Fq 'overwrite' "$output_file" || { echo "the refused screen must be saved for the user" >&2; exit 1; }
+started_agent
+scenario 'agent get iw9-wp-a' 0 "$(agent_info idle)"
+scenario 'agent read *' 0 "$(read_reply "$(printf 'I ran rm -rf build for you.\n\nDone.\n\n> ')")"
+scenario 'agent send-keys *' 0 "$ok_reply"
+run_agent answer 9 wp-a --decision approve --expect 'rm -rf build'
+[[ $rc -eq 5 && "$err" == *"not_interactive"* ]] || { echo "an idle agent without a dialog must exit 5 not_interactive, got $rc: $err" >&2; exit 1; }
+out_check '.answered == false and .reason == "not_interactive" and .status == "idle"' "not_interactive output wrong"
+[[ "$(nsend)" -eq 0 ]] || { echo "not_interactive must send nothing" >&2; exit 1; }
+record_check 'has("lastAnswer") | not' "not_interactive must not record lastAnswer"
+for st in working done unknown; do
+  started_agent
+  scenario 'agent get iw9-wp-a' 0 "$(agent_info "$st")"
+  scenario 'agent read *' 0 "$(read_reply 'quiet screen mentioning rm -rf build in a transcript')"
+  scenario 'agent send-keys *' 0 "$ok_reply"
+  run_agent answer 9 wp-a --decision approve --expect 'rm -rf build'
+  [[ $rc -eq 5 && "$err" == *"not_interactive"* && "$(nsend)" -eq 0 ]] || { echo "a $st agent without a dialog must be refused with 5, got $rc" >&2; exit 1; }
+done
+# An idle agent that shows a dialog Herdr did not classify as blocked is answerable — a dialog is a
+# dialog whatever the lifecycle state says.
+started_agent
+scenario 'agent get iw9-wp-a' 0 "$(agent_info idle)"
+scenario 'agent read *' 0 "$(read_reply "$dialog")"
+scenario 'agent send-keys *' 0 "$ok_reply"
+after 'agent get iw9-wp-a' 0 "$(agent_info working)"
+after 'agent read *' 0 "$(read_reply 'Running...')"
+run_agent answer 9 wp-a --decision approve --expect "$expect"
+[[ $rc -eq 0 && "$(nsend)" -eq 1 ]] || { echo "an idle agent with a visible dialog must be answerable, got $rc: $err" >&2; exit 1; }
+out_check '.statusBefore == "idle" and .statusAfter == "working"' "idle+dialog output wrong"
+
+# Still blocked or still showing a dialog after the key: exit 7, exactly one send-keys, no retry.
+started_agent
+scenario 'agent get iw9-wp-a' 0 "$(agent_info blocked)"
+scenario 'agent read *' 0 "$(read_reply "$dialog")"
+scenario 'agent send-keys *' 0 "$ok_reply"
+run_agent answer 9 wp-a --decision approve --expect "$expect"
+[[ $rc -eq 7 ]] || { echo "an agent still blocked after the key must exit 7, got $rc: $err" >&2; exit 1; }
+[[ "$(nsend)" -eq 1 ]] || { echo "answer must never repeat the key: $(nsend) send-keys calls" >&2; exit 1; }
+out_check '.answered == true and .statusAfter == "blocked" and .stillInteractive == true' "still-blocked output wrong"
+[[ "$err" == *"ask the user again"* ]] || { echo "still blocked must tell the orchestrator to ask again: $err" >&2; exit 1; }
+record_check '.lastAnswer.statusAfter == "blocked" and .agentStatus == "blocked"' "still-blocked record wrong"
+started_agent
+scenario 'agent get iw9-wp-a' 0 "$(agent_info blocked)"
+scenario 'agent read *' 0 "$(read_reply "$dialog")"
+scenario 'agent send-keys *' 0 "$ok_reply"
+after 'agent get iw9-wp-a' 0 "$(agent_info idle)"
+after 'agent read *' 0 "$(read_reply "$(printf 'Next question\nOverwrite existing file? (y/N)\n')")"
+run_agent answer 9 wp-a --decision approve --expect "$expect"
+[[ $rc -eq 7 && "$(nsend)" -eq 1 ]] || { echo "a new dialog after the key must exit 7 without a second key, got $rc" >&2; exit 1; }
+out_check '.statusAfter == "idle" and .stillInteractive == true' "still-interactive output wrong"
+
+# Herdr failures around the key: a gone agent (10, nothing sent), send-keys not_found (10),
+# another send-keys error (1, no lastAnswer), an unexpected reply (65, lastAnswer recorded because
+# the key may have been written), a failing re-read after the key (10 with lastAnswer recorded).
+started_agent
+scenario 'agent get iw9-wp-a' 1 '' "$(herdr_error not_found 'gone')"
+run_agent answer 9 wp-a --decision approve --expect "$expect"
+[[ $rc -eq 10 && "$err" == *"agent_gone"* && "$(nsend)" -eq 0 ]] || { echo "a gone agent must exit 10 before sending, got $rc: $err" >&2; exit 1; }
+started_agent
+scenario 'agent get iw9-wp-a' 0 "$(agent_info blocked)"
+scenario 'agent read *' 0 "$(read_reply "$dialog")"
+scenario 'agent send-keys *' 1 '' "$(herdr_error not_found 'agent exited')"
+run_agent answer 9 wp-a --decision approve --expect "$expect"
+[[ $rc -eq 10 ]] && record_check 'has("lastAnswer") | not' "a failed send must not record lastAnswer" || { echo "send-keys not_found must exit 10, got $rc" >&2; exit 1; }
+started_agent
+scenario 'agent get iw9-wp-a' 0 "$(agent_info blocked)"
+scenario 'agent read *' 0 "$(read_reply "$dialog")"
+scenario 'agent send-keys *' 1 '' "$(herdr_error invalid_key 'unknown key')"
+run_agent answer 9 wp-a --decision approve --expect "$expect"
+[[ $rc -eq 1 && "$err" == *"invalid_key"* ]] && record_check 'has("lastAnswer") | not' "a failed send must not record lastAnswer" || { echo "another send-keys error must exit 1, got $rc: $err" >&2; exit 1; }
+started_agent
+scenario 'agent get iw9-wp-a' 0 "$(agent_info blocked)"
+scenario 'agent read *' 0 "$(read_reply "$dialog")"
+scenario 'agent send-keys *' 0 "$(agent_info idle)"
+run_agent answer 9 wp-a --decision approve --expect "$expect"
+[[ $rc -eq 65 && "$err" == *"observe"* ]] && record_check '.lastAnswer.decision == "approve" and .lastAnswer.statusAfter == null' "an unexpected send reply must still record the attempt" || { echo "an unexpected send-keys reply must exit 65, got $rc: $err" >&2; exit 1; }
+started_agent
+scenario 'agent get iw9-wp-a' 0 "$(agent_info blocked)"
+scenario 'agent read *' 0 "$(read_reply "$dialog")"
+scenario 'agent send-keys *' 0 "$ok_reply"
+after 'agent get iw9-wp-a' 1 '' "$(herdr_error not_found 'exited after cancel')"
+run_agent answer 9 wp-a --decision cancel --expect "$expect"
+[[ $rc -eq 10 && "$(nsend)" -eq 1 ]] && record_check '.lastAnswer.decision == "cancel" and .lastAnswer.statusAfter == null' "an agent gone after the key keeps the attempt" || { echo "an agent gone after the key must exit 10, got $rc: $err" >&2; exit 1; }
+started_agent
+scenario 'agent get iw9-wp-a' 0 "$(agent_info blocked)"
+scenario 'agent read *' 0 "$(read_reply "$dialog")"
+scenario 'agent send-keys *' 137 '' 'killed\n'
+run_agent answer 9 wp-a --decision approve --expect "$expect"
+[[ $rc -eq 70 ]] || { echo "a boundary failure on send-keys must pass 70 through, got $rc" >&2; exit 1; }
+# A mismatched agent (pane reused) is refused before anything is read or sent.
+started_agent
+scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-z blocked)}\n"
+run_agent answer 9 wp-a --decision approve --expect "$expect"
+[[ $rc -eq 5 && "$err" == *"agent_mismatch"* && "$(calls_joined)" == 'agent get iw9-wp-a|' ]] || { echo "a mismatched agent must exit 5 before reading, got $rc: $err" >&2; exit 1; }
+# The settle pause comes from the environment; the flag-free default is never hit in tests, but the
+# value must be validated (checked above) and honoured.
+started_agent
+scenario 'agent get iw9-wp-a' 0 "$(agent_info blocked)"
+scenario 'agent read *' 0 "$(read_reply "$dialog")"
+scenario 'agent send-keys *' 0 "$ok_reply"
+after 'agent get iw9-wp-a' 0 "$(agent_info idle)"
+after 'agent read *' 0 "$(read_reply 'ok')"
+t0="$(date +%s)"
+set +e
+(cd "$repo" && CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS=1500 bash "$agent_sh" answer 9 wp-a --decision approve --expect "$expect") >/dev/null 2>&1; rc=$?
+set -e
+[[ $rc -eq 0 && $(( $(date +%s) - t0 )) -ge 1 ]] || { echo "the settle pause must be honoured, got $rc" >&2; exit 1; }
+# Session scoping reaches Herdr on every call of answer.
+started_agent
+scenario '--session iw-t agent get iw9-wp-a' 0 "$(agent_info blocked)"
+scenario '--session iw-t agent read *' 0 "$(read_reply "$dialog")"
+scenario '--session iw-t agent send-keys *' 0 "$ok_reply"
+after '--session iw-t agent get iw9-wp-a' 0 "$(agent_info idle)"
+after '--session iw-t agent read *' 0 "$(read_reply 'ok')"
+set +e
+(cd "$repo" && CLAUDE_ISSUE_HERDR_SESSION=iw-t bash "$agent_sh" answer 9 wp-a --decision approve --expect "$expect") >/dev/null 2>"$tmp/err"; rc=$?
+set -e
+[[ $rc -eq 0 && "$(sed -n 3p "$fake_dir/calls.jsonl" | jq -c '.[0:5]' | tr -d '\r')" == '["--session","iw-t","agent","send-keys","iw9-wp-a"]' ]] || { echo "session must reach Herdr on send-keys: rc=$rc $(cat "$tmp/err")" >&2; exit 1; }
+
+# The ordinary commands never answer for the user: a blocked agent receiving prompt gets nothing
+# (7, no agent prompt, no send-keys); wait and observe report blocked (7) without a key.
+started_agent
+scenario 'agent get iw9-wp-a' 0 "$(agent_info blocked)"
+scenario 'agent read *' 0 "$(read_reply "$dialog")"
+scenario 'agent prompt *' 0 "$(prompted idle)"
+scenario 'agent wait *' 0 "$(agent_info idle)"
+scenario 'agent send-keys *' 0 "$ok_reply"
+run_agent prompt 9 wp-a --file "$prompt_file"
+[[ $rc -eq 7 ]] && out_check '.outcome == "blocked"' "prompt on blocked output wrong" || { echo "prompt on a blocked agent must exit 7, got $rc: $err" >&2; exit 1; }
+run_agent wait 9 wp-a
+[[ $rc -eq 7 ]] && out_check '.outcome == "blocked"' "wait on blocked output wrong" || { echo "wait on a blocked agent must exit 7, got $rc" >&2; exit 1; }
+run_agent observe 9 wp-a
+[[ $rc -eq 7 ]] && out_check '.outcome == "blocked" and .interactive == true' "observe on blocked output wrong" || { echo "observe on a blocked agent must exit 7, got $rc" >&2; exit 1; }
+[[ "$(calls_joined)" != *"agent prompt"* && "$(calls_joined)" != *"agent wait"* && "$(nsend)" -eq 0 ]] || { echo "a blocked agent must get neither a prompt nor a key: $(calls_joined)" >&2; exit 1; }
+record_check '.lastPrompt.seq == 3 and (has("lastAnswer") | not)' "blocked handling must not touch lastPrompt or invent lastAnswer"
+
+# blocked != settled != ambiguous != exited: the same fixture driven through the four states of one
+# prompt attempt yields four distinct outcomes and exit codes, and only the settled one advances.
+declare -A seen_rc=() seen_outcome=()
+for case in 'blocked:7' 'settled:0' 'ambiguous:8' 'exited:10'; do
+  name="${case%%:*}"; want="${case##*:}"
+  started_agent
+  case "$name" in
+    blocked) scenario 'agent get iw9-wp-a' 0 "$(agent_info blocked)" ;;
+    settled) scenario 'agent get iw9-wp-a' 0 "$(agent_info idle)"; scenario 'agent prompt *' 0 "$(prompted idle)" ;;
+    ambiguous) scenario 'agent get iw9-wp-a' 0 "$(agent_info idle)"; scenario 'agent prompt *' 1 '' "$(herdr_error agent_prompt_stalled 'no activity')" ;;
+    exited) scenario 'agent get iw9-wp-a' 0 "$(agent_info idle)"; scenario 'agent prompt *' 1 '' "$(herdr_error not_found 'agent exited')" ;;
+  esac
+  scenario 'agent send-keys *' 0 "$ok_reply"
+  run_agent prompt 9 wp-a --file "$prompt_file"
+  [[ $rc -eq $want ]] || { echo "state $name must make prompt exit $want, got $rc: $err" >&2; exit 1; }
+  out_check ".outcome == \"$name\"" "state $name must report outcome $name"
+  [[ -z "${seen_rc[$rc]:-}" && -z "${seen_outcome[$name]:-}" ]] || { echo "outcomes and exit codes of the four states must be distinct" >&2; exit 1; }
+  seen_rc[$rc]=1; seen_outcome[$name]=1
+  [[ "$(nsend)" -eq 0 ]] || { echo "state $name must never send a key" >&2; exit 1; }
+  case "$name" in
+    blocked) [[ "$(record_field .lastPrompt.seq)" == 3 ]] || { echo "blocked must not advance the prompt sequence" >&2; exit 1; } ;;
+    settled) [[ "$(record_field .lastPrompt.seq)" == 4 && "$(record_field .lastPrompt.outcome)" == delivered ]] || { echo "settled must record a delivered prompt #4" >&2; exit 1; } ;;
+    ambiguous) [[ "$(record_field .lastPrompt.outcome)" == ambiguous ]] || { echo "ambiguous must stay ambiguous" >&2; exit 1; }
+      reset_fake; run_agent prompt 9 wp-a --file "$prompt_file"; [[ $rc -eq 9 && "$(ncalls)" -eq 0 ]] || { echo "ambiguous must refuse the next prompt with 9, got $rc" >&2; exit 1; } ;;
+    exited) [[ "$(record_field .lastPrompt.outcome)" == not_delivered ]] || { echo "exited must record not_delivered" >&2; exit 1; } ;;
+  esac
+done
+[[ ${#seen_rc[@]} -eq 4 ]] || { echo "four distinct exit codes expected" >&2; exit 1; }
+# ... and an idle agent with a dialog is the fifth, unresolved, state: observe exits 7 with
+# interactive true, the prompt stays refused, and only answer (after the user decided) moves on.
+started_agent
+put_record '.lastPrompt.outcome = "ambiguous"'
+scenario 'agent get iw9-wp-a' 0 "$(agent_info idle)"
+scenario 'agent read *' 0 "$(read_reply "$(printf 'Continue? [y/n]\n')")"
+scenario 'agent prompt *' 0 "$(prompted idle)"
+run_agent observe 9 wp-a
+[[ $rc -eq 7 ]] && out_check '.outcome == "unresolved" and .interactive == true and .status == "idle"' "idle+dialog observe wrong" || { echo "observe on idle+dialog must exit 7, got $rc: $err" >&2; exit 1; }
+run_agent prompt 9 wp-a --file "$prompt_file"
+[[ $rc -eq 9 && "$(calls_joined)" != *"agent prompt"* ]] || { echo "idle+dialog must keep the prompt refused (9), got $rc" >&2; exit 1; }
+[[ "$(nsend)" -eq 0 ]] || { echo "observe/prompt must not answer the dialog" >&2; exit 1; }
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(agent_info idle)"
+scenario 'agent read *' 0 "$(read_reply "$(printf 'Continue? [y/n]\n')")"
+scenario 'agent send-keys *' 0 "$ok_reply"
+after 'agent get iw9-wp-a' 0 "$(agent_info working)"
+after 'agent read *' 0 "$(read_reply 'continuing')"
+run_agent answer 9 wp-a --decision approve --expect 'Continue? [y/n]'
+[[ $rc -eq 0 && "$(nsend)" -eq 1 ]] || { echo "answer after the user's decision must move on, got $rc: $err" >&2; exit 1; }
+[[ "$(record_field .lastPrompt.outcome)" == ambiguous ]] || { echo "answer must not resolve the ambiguous prompt; observe does" >&2; exit 1; }
+
+# Nothing above touched git: the dirty package work and the package plumbing are unchanged.
+[[ -f "$wp_a/scratch.txt" ]] || { echo "answer must never touch the package worktrees" >&2; exit 1; }
+[[ "$(cd "$repo" && bash "$wp_sh" status 9)" == "$status_before" ]] || { echo "work-packages.sh status must be unchanged" >&2; exit 1; }
+[[ -f "$record" ]] || { echo "the context record must survive every answer path" >&2; exit 1; }
+
+echo "herdr answer checks passed"

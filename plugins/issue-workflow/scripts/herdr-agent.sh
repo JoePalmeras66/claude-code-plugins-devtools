@@ -2,14 +2,15 @@
 # Implementer agents of the issue-workflow on Herdr: one `claude` agent per
 # execution context (see herdr-context.sh), started in the root pane of the
 # context's workspace and loaded with the issue-implementer agent definition of
-# this plugin. The script starts, resolves, prompts and observes agents; it
-# never sends keys (answering a dialog is ISSUE-007) and never touches git.
+# this plugin. The script starts, resolves, prompts and observes agents and,
+# only on an explicit user decision, answers a dialog; it never touches git.
 #
 #   herdr-agent.sh start   <issue> <ctx> [--timeout <ms>] [-- <agent args...>]
 #   herdr-agent.sh resolve <issue> <ctx>
 #   herdr-agent.sh prompt  <issue> <ctx> --file <path> [--wait-timeout <ms>]
 #   herdr-agent.sh wait    <issue> <ctx> [--timeout <ms>]
 #   herdr-agent.sh observe <issue> <ctx> [--lines <n>]
+#   herdr-agent.sh answer  <issue> <ctx> --decision approve|reject|cancel --expect <text> [--lines <n>]
 #
 # start: the context must be live (herdr-context.sh resolve); the agent is
 # named iw<issue>-<ctx> and started with `agent start` in the context's pane.
@@ -66,11 +67,27 @@
 # agent is blocked or a dialog is visible (outcome blocked|unresolved), 5 on
 # unknown status, 10 gone. observe never sends anything.
 #
+# answer: the ONLY code path of the plugin that sends keys, and it exists for
+# one purpose: carrying a decision the user has already made (the orchestrator
+# shows the dialog, asks with AskUserQuestion, then calls answer) to the agent.
+# It refuses to send anything when --expect, the text the user saw, is not in
+# the current pane read (5 expectation_mismatch) or when the agent is neither
+# blocked nor showing a dialog (5 not_interactive). Key table per agent kind:
+#   claude   approve -> enter    reject -> esc    cancel -> esc
+# (any other kind: 64 no_key_table). Exactly one `agent send-keys` per call;
+# then the state is re-read after CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS and
+# stdout carries {"answered": true, "decision", "key", "statusBefore",
+# "statusAfter", "stillInteractive", "outputFile"}: exit 0 when the agent is
+# no longer blocked and no dialog is visible, 7 when it still is (ask the user
+# again — answer never loops). lastPrompt is left untouched; the context stays
+# open in every path.
+#
 # Record fields added to .claude/workflow/issue-<n>/herdr/<ctx>.json:
 #   agentName, agentPaneId, agentKind, argv (array), startedAt, agentStatus,
 #   startupError (only when Herdr reported agent_not_ready or timeout),
 #   lastPrompt {seq, marker, promptFile, sentAt, outcome, herdrResult,
 #               observedAt}
+#   lastAnswer {decision, key, expect, at, statusAfter}
 #
 # Environment:
 #   CLAUDE_ISSUE_HERDR_AGENT_KIND         Herdr agent kind (default claude)
@@ -83,18 +100,23 @@
 #                                         --wait-timeout wins)
 #   CLAUDE_ISSUE_HERDR_WAIT_MS            one `wait` round, 1000..300000
 #                                         (default 300000; --timeout wins)
+#   CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS   pause between the key and the
+#                                         re-read of `answer`, 0..60000
+#                                         (default 2000)
 #   CLAUDE_PLUGIN_ROOT                    when set, passed as --plugin-dir so
 #                                         the fresh claude process loads this
 #                                         plugin's agent definition and hooks
 #   plus everything scripts/herdr.sh reads (CLAUDE_ISSUE_HERDR_BIN, _SESSION).
 #
-# Exit codes: 64 usage or invalid name/timeout/file; 2 precondition (not the
-# main working tree, no context record, record without an agent);
-# 4 agent_name_taken (the name lives in another pane); 5 stale context,
-# no_pane, startup_blocked (agent_not_ready: the agent exists but waits at a
-# startup dialog; inspect it with `herdr agent read <name>`), agent_mismatch,
-# busy, unresolved; 6 startup_timeout; 7 blocked; 8 ambiguous delivery;
-# 9 duplicate_prompt; 10 agent_gone/exited; 65 unexpected reply shape;
+# Exit codes: 64 usage or invalid name/timeout/file/decision, no_key_table;
+# 2 precondition (not the main working tree, no context record, record
+# without an agent); 4 agent_name_taken (the name lives in another pane);
+# 5 stale context, no_pane, startup_blocked (agent_not_ready: the agent
+# exists but waits at a startup dialog; inspect it with `herdr agent read
+# <name>`), agent_mismatch, busy, unresolved, expectation_mismatch,
+# not_interactive; 6 startup_timeout; 7 blocked (or still blocked after an
+# answer); 8 ambiguous delivery; 9 duplicate_prompt; 10 agent_gone/exited;
+# 65 unexpected reply shape;
 # 1/64/65/70 pass through from herdr.sh. startup_blocked and startup_timeout
 # still write the agent fields so cleanup and inspection can find the agent;
 # any other failed start leaves the record without agent fields.
@@ -111,6 +133,7 @@ usage: herdr-agent.sh start   <issue> <ctx> [--timeout <ms>] [-- <agent args...>
        herdr-agent.sh prompt  <issue> <ctx> --file <path> [--wait-timeout <ms>]
        herdr-agent.sh wait    <issue> <ctx> [--timeout <ms>]
        herdr-agent.sh observe <issue> <ctx> [--lines <n>]
+       herdr-agent.sh answer  <issue> <ctx> --decision approve|reject|cancel --expect <text> [--lines <n>]
 USAGE
   exit 64
 }
@@ -576,6 +599,34 @@ cmd_wait() {
   esac
 }
 
+# read_pane <lines>: `agent read` of the resolved agent; the text is written to
+# $output_file and held in $text, its last 20 lines in $tail. 10 when the agent
+# is gone, 65 on an unexpected reply.
+read_pane() {
+  herdr_call agent read "$recorded_name" --source recent-unwrapped --lines "$1"
+  if [[ $rc -ne 0 ]]; then
+    case "$(error_code)" in
+      not_found | agent_not_found) fail 10 "agent_gone: Herdr no longer knows agent $recorded_name ($(error_message))" ;;
+      *) fail 1 "agent read $recorded_name failed: $(error_code): $(error_message)" ;;
+    esac
+  fi
+  printf '%s' "$reply" | jq -e '.type == "pane_read" and (.read.text | type == "string")' >/dev/null 2>&1 \
+    || fail 65 "unexpected reply to \`agent read\`: $reply"
+  output_file=".claude/workflow/issue-$issue/herdr/$ctx.output.txt"
+  printf '%s' "$reply" | jq -r '.read.text' | tr -d '\r' >"$output_file.tmp"
+  mv "$output_file.tmp" "$output_file"
+  text="$(cat "$output_file")"
+  tail="$(printf '%s\n' "$text" | tail -n 20)"
+}
+
+# looks_interactive <tail>: true when the screen tail looks like a dialog
+# ([y/n], (y/N), Do you want, Press Enter, Esc to, a `❯ 1.` menu, Allow/Deny).
+# Such a screen is never treated as settled; the orchestrator must ask the user.
+looks_interactive() {
+  printf '%s\n' "$1" | grep -Eq '\[y/n\]|\(y/N\)|\(Y/n\)|Do you want|Press Enter|Esc to|^[[:space:]]*❯[[:space:]]*[0-9]+\.' \
+    || { printf '%s\n' "$1" | grep -q 'Allow' && printf '%s\n' "$1" | grep -q 'Deny'; }
+}
+
 cmd_observe() {
   local lines=200 text output_file tail delivered=null seq=null marker interactive=false last_outcome new_outcome outcome
   while [[ $# -gt 0 ]]; do
@@ -594,25 +645,9 @@ cmd_observe() {
   done
   [[ "$lines" =~ ^[1-9][0-9]*$ ]] || fail 64 "--lines must be a positive integer, got '$lines'"
   resolve_agent
-  herdr_call agent read "$recorded_name" --source recent-unwrapped --lines "$lines"
-  if [[ $rc -ne 0 ]]; then
-    case "$(error_code)" in
-      not_found | agent_not_found) fail 10 "agent_gone: Herdr no longer knows agent $recorded_name ($(error_message))" ;;
-      *) fail 1 "agent read $recorded_name failed: $(error_code): $(error_message)" ;;
-    esac
-  fi
-  printf '%s' "$reply" | jq -e '.type == "pane_read" and (.read.text | type == "string")' >/dev/null 2>&1 \
-    || fail 65 "unexpected reply to \`agent read\`: $reply"
-  output_file=".claude/workflow/issue-$issue/herdr/$ctx.output.txt"
-  printf '%s' "$reply" | jq -r '.read.text' | tr -d '\r' >"$output_file.tmp"
-  mv "$output_file.tmp" "$output_file"
-  text="$(cat "$output_file")"
-  tail="$(printf '%s\n' "$text" | tail -n 20)"
-  # A dialog on screen: the orchestrator must ask the user (ISSUE-007 answer).
-  if printf '%s\n' "$tail" | grep -Eq '\[y/n\]|\(y/N\)|\(Y/n\)|Do you want|Press Enter|Esc to|^[[:space:]]*❯[[:space:]]*[0-9]+\.' \
-    || { printf '%s\n' "$tail" | grep -q 'Allow' && printf '%s\n' "$tail" | grep -q 'Deny'; }; then
-    interactive=true
-  fi
+  read_pane "$lines"
+  # A dialog on screen: the orchestrator must ask the user (answer).
+  if looks_interactive "$tail"; then interactive=true; fi
   marker="$(printf '%s' "$record" | jq -r '.lastPrompt.marker // empty')"
   if [[ -n "$marker" ]]; then
     seq="$(printf '%s' "$record" | jq -r '.lastPrompt.seq')"
@@ -657,11 +692,116 @@ cmd_observe() {
   esac
 }
 
+# cmd_answer: carries one decision the user already made to a blocked or
+# dialog-showing agent. The only place in the plugin that sends keys.
+cmd_answer() {
+  local decision="" expect="" lines=200 settle_ms="${CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS:-2000}"
+  local kind key status_before status_after still_interactive=false text output_file tail refusal
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --decision)
+        [[ $# -ge 2 ]] || usage
+        decision="$2"
+        shift 2
+        ;;
+      --decision=*)
+        decision="${1#--decision=}"
+        shift
+        ;;
+      --expect)
+        [[ $# -ge 2 ]] || usage
+        expect="$2"
+        shift 2
+        ;;
+      --expect=*)
+        expect="${1#--expect=}"
+        shift
+        ;;
+      --lines)
+        [[ $# -ge 2 ]] || usage
+        lines="$2"
+        shift 2
+        ;;
+      --lines=*)
+        lines="${1#--lines=}"
+        shift
+        ;;
+      *) usage ;;
+    esac
+  done
+  [[ -n "$decision" ]] || usage
+  [[ "$decision" =~ ^(approve|reject|cancel)$ ]] || fail 64 "--decision must be approve, reject or cancel, got '$decision'"
+  [[ -n "${expect//[[:space:]]/}" ]] || fail 64 "--expect must carry the dialog text the user saw; answer never sends blindly"
+  [[ "$lines" =~ ^[1-9][0-9]*$ ]] || fail 64 "--lines must be a positive integer, got '$lines'"
+  validate_ms "answer settle time" "$settle_ms" 0 60000
+
+  # The key table decides before anything is read: an unknown kind is refused.
+  load_agent_record
+  kind="$(printf '%s' "$record" | jq -r '.agentKind // empty')"
+  case "$kind" in
+    claude)
+      case "$decision" in
+        approve) key=enter ;;
+        reject | cancel) key=esc ;;
+      esac
+      ;;
+    *) fail 64 "no_key_table: answer knows no dialog keys for agent kind '${kind:-?}'; answer the dialog by hand in the pane" ;;
+  esac
+
+  # Both refusals send nothing: the user's expectation must be on screen and
+  # the agent must actually be waiting for input.
+  resolve_agent
+  status_before="$agent_status"
+  read_pane "$lines"
+  if ! printf '%s\n' "$text" | grep -Fq -- "$expect"; then
+    update_record '.agentStatus = $status' --arg status "$status_before"
+    jq -cn --arg reason expectation_mismatch --arg status "$status_before" --arg file "$output_file" --arg expect "$expect" \
+      '{answered: false, reason: $reason, status: $status, expect: $expect, outputFile: $file}' | tr -d '\r'
+    fail 5 "expectation_mismatch: the expected dialog text is not on the screen of $recorded_name (see $output_file); nothing was sent — show the user the current screen and ask again"
+  fi
+  if [[ "$status_before" != blocked ]] && ! looks_interactive "$tail"; then
+    update_record '.agentStatus = $status' --arg status "$status_before"
+    jq -cn --arg reason not_interactive --arg status "$status_before" --arg file "$output_file" \
+      '{answered: false, reason: $reason, status: $status, outputFile: $file}' | tr -d '\r'
+    fail 5 "not_interactive: $recorded_name is $status_before and shows no dialog (see $output_file); nothing was sent"
+  fi
+
+  herdr_call agent send-keys "$recorded_name" "$key"
+  if [[ $rc -ne 0 ]]; then
+    case "$(error_code)" in
+      not_found | agent_not_found) fail 10 "agent_gone: Herdr no longer knows agent $recorded_name ($(error_message)); nothing was sent" ;;
+      *) fail 1 "agent send-keys $recorded_name $key failed: $(error_code): $(error_message); inspect the pane before deciding again" ;;
+    esac
+  fi
+  update_record '.lastAnswer = {decision: $decision, key: $key, expect: $expect, at: $now, statusAfter: null}' \
+    --arg decision "$decision" --arg key "$key" --arg expect "$expect" --arg now "$(now)"
+  printf '%s' "$reply" | jq -e '.type == "ok"' >/dev/null 2>&1 \
+    || fail 65 "unexpected reply to \`agent send-keys\`: $reply; the key may have been delivered — inspect the pane with observe"
+
+  # Let the agent react, then re-read: the decision is never repeated here.
+  if [[ "$settle_ms" -gt 0 ]]; then
+    sleep "$((settle_ms / 1000)).$(printf '%03d' $((settle_ms % 1000)))"
+  fi
+  resolve_agent
+  status_after="$agent_status"
+  read_pane "$lines"
+  if looks_interactive "$tail"; then still_interactive=true; fi
+  update_record '.lastAnswer.statusAfter = $status | .agentStatus = $status' --arg status "$status_after"
+  jq -cn --arg decision "$decision" --arg key "$key" --arg before "$status_before" --arg after "$status_after" \
+    --argjson still "$still_interactive" --arg file "$output_file" \
+    '{answered: true, decision: $decision, key: $key, statusBefore: $before, statusAfter: $after, stillInteractive: $still, outputFile: $file}' | tr -d '\r'
+  if [[ "$status_after" == blocked || "$still_interactive" == true ]]; then
+    echo "herdr-agent.sh: $recorded_name is still ${status_after} after the $decision key (see $output_file); ask the user again — answer never repeats a decision on its own" >&2
+    exit 7
+  fi
+}
+
 case "$command_name" in
   start) cmd_start "$@" ;;
   resolve) cmd_resolve "$@" ;;
   prompt) cmd_prompt "$@" ;;
   wait) cmd_wait "$@" ;;
   observe) cmd_observe "$@" ;;
+  answer) cmd_answer "$@" ;;
   *) usage ;;
 esac

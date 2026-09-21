@@ -210,6 +210,27 @@ grep -Fq 'CROSS_PACKAGE_NEEDS' "$implementer" || { echo "implementer must report
 grep -Fq 'never run `git worktree` or `git branch -D` yourself' $agents/implementation-merger.md || { echo "merger must leave worktrees to the script" >&2; exit 1; }
 grep -Fq 'Never commit on the issue branch' $agents/implementation-merger.md || { echo "merger must not commit on the issue branch" >&2; exit 1; }
 grep -Fq 'Do not close the issue, push, commit' "$skill" || { echo "workflow must not push or close" >&2; exit 1; }
+# [S18] Blocked/approval safety on Herdr: a dialog is the user's decision; the orchestrator stops,
+# shows the screen, asks, and only then carries one decision through `herdr-agent.sh answer`
+# (the only key-sending path, pinned by tests/test-herdr-answer.sh). Idle plus a visible dialog is
+# never complete, answers are never looped, cancel ends as BLOCKED with cleanup.
+grep -Fq 'Blocked or interactive implementer (Herdr path)' "$skill" || { echo "workflow must document the blocked/interactive implementer path" >&2; exit 1; }
+grep -Fq 'A dialog is a decision of the user, never yours' "$skill" || { echo "workflow must leave dialogs to the user" >&2; exit 1; }
+grep -Fq 'Never treat an idle agent with a visible dialog as complete' "$skill" || { echo "workflow must not treat idle+dialog as complete" >&2; exit 1; }
+grep -Fq 'never resend the prompt, and never send a key on your own' "$skill" || { echo "workflow must never resend or send keys on its own" >&2; exit 1; }
+grep -Fq 'herdr/<ctx>.output.txt' "$skill" || { echo "workflow must show the observe output path" >&2; exit 1; }
+grep -Fq 'Ask with AskUserQuestion, offering exactly `approve`, `reject`, `cancel` and `inspect`' "$skill" || { echo "workflow must ask the user before answering" >&2; exit 1; }
+grep -Fq 'Only after an explicit user choice run' "$skill" && grep -Fq 'herdr-agent.sh" answer <number> <ctx> --decision <choice> --expect' "$skill" || { echo "workflow must call answer only after an explicit user choice, with --expect" >&2; exit 1; }
+grep -Fq 'Never loop `answer` automatically and never answer on the user'"'"'s behalf' "$skill" || { echo "workflow must never loop answer or answer for the user" >&2; exit 1; }
+grep -Fq 'On `cancel`, or when the user does not decide, proceed like `IMPLEMENTATION_STATUS: BLOCKED`' "$skill" || { echo "workflow must end a cancelled dialog as BLOCKED" >&2; exit 1; }
+grep -Fq 'herdr-context.sh" cleanup <number>' "$skill" || { echo "workflow must close the Herdr contexts on cancel" >&2; exit 1; }
+[[ "$(grep -c 'herdr-agent.sh" answer' "$skill")" -eq 1 ]] || { echo "answer must be invoked from exactly one place of the skill" >&2; exit 1; }
+if grep -Eq 'send-keys|auto-?approve|answer (the dialog )?automatically' "$skill"; then
+  echo "workflow must never send keys or auto-approve" >&2; exit 1
+fi
+answer_test=tests/test-herdr-answer.sh
+[[ -x "$answer_test" ]] || { echo "missing or non-executable $answer_test" >&2; exit 1; }
+grep -Fq 'send-keys must occur only inside cmd_answer' "$answer_test" || { echo "$answer_test must pin send-keys to cmd_answer" >&2; exit 1; }
 
 # The setup skill is the only source of configuration: it asks, proposes, confirms, then writes.
 setup=$skills/setup/SKILL.md
