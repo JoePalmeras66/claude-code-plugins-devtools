@@ -11,6 +11,9 @@
 #   herdr-context.sh resolve <issue> <ctx>            print the record if Herdr still has it
 #   herdr-context.sh close   <issue> <ctx>            close the workspace, delete the record
 #   herdr-context.sh cleanup <issue>                  close every context of the issue
+#                                                   (only <ctx>.json records; the
+#                                                   <ctx>.result.json of herdr-result.sh
+#                                                   and other files there are left alone)
 #
 # Records: .claude/workflow/issue-<n>/herdr/<ctx>.json
 #   {issue, ctx, kind: worktree|workspace, path, branch, workspaceId, tabId,
@@ -192,8 +195,12 @@ close_record() {
   [[ -f "$file" ]] || return 0
   id="$(jq -r '.workspaceId' "$file")"
   herdr_call workspace close "$id"
-  if [[ $rc -ne 0 && "$(error_code)" != "not_found" ]]; then
-    fail 1 "workspace close $id of $ctx failed: $(error_code): $(error_message)"
+  # herdr 0.9.1 answers `workspace_not_found`; `not_found` is kept for older builds.
+  if [[ $rc -ne 0 ]]; then
+    case "$(error_code)" in
+      not_found | workspace_not_found) ;;
+      *) fail 1 "workspace close $id of $ctx failed: $(error_code): $(error_message)" ;;
+    esac
   fi
   rm -f "$file"
 }
@@ -212,6 +219,8 @@ cmd_cleanup() {
     for file in "$record_dir"/*.json; do
       [[ -f "$file" ]] || continue
       ctx="$(basename "$file" .json)"
+      # Only context records: herdr-result.sh keeps <ctx>.result.json next to them.
+      [[ "$ctx" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single)$ ]] || continue
       close_record "$ctx"
       closed=$((closed + 1))
     done

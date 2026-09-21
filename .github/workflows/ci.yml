@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Contract test of the issue-workflow plugin
         run: bash plugins/issue-workflow/tests/test-issue-workflow.sh
-      - name: Herdr boundary, context, agent, prompt, answer and result tests (fake herdr, jq required)
+      - name: Herdr boundary, context, agent, prompt, answer, result and workflow tests (fake herdr, jq required)
         run: |
           jq --version
           bash plugins/issue-workflow/tests/test-herdr.sh
@@ -21,6 +21,9 @@ jobs:
           bash plugins/issue-workflow/tests/test-herdr-prompt.sh
           bash plugins/issue-workflow/tests/test-herdr-answer.sh
           bash plugins/issue-workflow/tests/test-herdr-result.sh
+          bash plugins/issue-workflow/tests/test-herdr-workflow.sh
+      - name: Herdr smoke test (self-skipping without a real Herdr; opt in with CLAUDE_ISSUE_HERDR_SMOKE=1)
+        run: bash plugins/issue-workflow/tests/test-herdr-smoke.sh
       - name: Manifest validation
         run: |
           npm install -g @anthropic-ai/claude-code

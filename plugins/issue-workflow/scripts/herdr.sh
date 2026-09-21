@@ -17,7 +17,11 @@
 #                                pre-existing scripts stay jq-free
 #
 # Exit codes of `call`:
-#   0   Herdr succeeded and its stdout is JSON (printed unchanged)
+#   0   Herdr succeeded; the CLI's envelope {"id": "cli:...", "result": {...}}
+#       is unwrapped to the bare result object, other JSON is printed
+#       unchanged, an empty stdout (`pane run`) becomes {"type":"ok"}, and the
+#       plain text of `agent read`/`pane read` becomes
+#       {"type":"pane_read","read":{"source","format":"text","text"}}
 #   1   Herdr reported an error: stdout carries {"error":{"code","message"}}
 #       (Herdr's stderr JSON normalized; non-JSON stderr wrapped as
 #       code "herdr_error")
@@ -77,6 +81,23 @@ if [[ -n "${CLAUDE_ISSUE_HERDR_SESSION:-}" ]]; then
   session_args=(--session "$CLAUDE_ISSUE_HERDR_SESSION")
 fi
 
+# is_read_command <herdr args...>: `agent read` or `pane read`.
+is_read_command() {
+  [[ $# -ge 2 && ( "$1" == agent || "$1" == pane ) && "$2" == read ]]
+}
+# read_source <herdr args...>: the --source of a read command (default recent).
+read_source() {
+  local source=recent
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --source) source="${2:-recent}"; shift 2 ;;
+      --source=*) source="${1#--source=}"; shift ;;
+      *) shift ;;
+    esac
+  done
+  printf '%s' "$source"
+}
+
 cmd_call() {
   [[ $# -gt 0 ]] || usage
   local bin rc
@@ -92,8 +113,28 @@ cmd_call() {
   set -e
   case "$rc" in
     0)
-      if [[ -s "$call_out" ]] && jq -e . "$call_out" >/dev/null 2>&1; then
-        cat "$call_out"
+      # `agent read` and `pane read` print the terminal text itself (herdr
+      # 0.9.1), not JSON: the boundary wraps it as the API's pane_read result
+      # so every caller reads `.read.text`. A JSON envelope with a pane_read
+      # result is unwrapped like any other.
+      if is_read_command "$@" && ! jq -e 'type == "object" and has("id") and .result.type == "pane_read"' "$call_out" >/dev/null 2>&1; then
+        jq -Rsc --arg source "$(read_source "$@")" '{type: "pane_read", read: {source: $source, format: "text", text: .}}' "$call_out" | tr -d '\r'
+        return 0
+      fi
+      if [[ ! -s "$call_out" ]]; then
+        # Commands without a result (`pane run`) print nothing on success.
+        printf '{"type":"ok"}\n'
+        return 0
+      fi
+      if jq -e . "$call_out" >/dev/null 2>&1; then
+        # The Herdr CLI wraps every API result as {"id": "cli:...", "result":
+        # {...}}; the callers see the bare result object (its "type" tells
+        # them what it is). Anything else is printed unchanged.
+        if jq -e 'type == "object" and has("id") and has("result")' "$call_out" >/dev/null 2>&1; then
+          jq -c '.result' "$call_out" | tr -d '\r'
+        else
+          cat "$call_out"
+        fi
         return 0
       fi
       {

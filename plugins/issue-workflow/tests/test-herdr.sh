@@ -84,6 +84,18 @@ run_bin call agent list
 [[ "$out" == "$first" ]] || { echo "fake must be deterministic" >&2; exit 1; }
 [[ "$(wc -l <"$fake_dir/calls.jsonl")" -eq 3 && "$(sort -u "$fake_dir/calls.jsonl" | wc -l)" -eq 1 ]] || { echo "every call must be recorded" >&2; exit 1; }
 
+# CLI envelope: the real Herdr CLI prints {"id":"cli:...","result":{...}} (seen on herdr 0.9.1);
+# the boundary unwraps it so every caller sees the bare result object, while an object that only
+# happens to carry "id" without "result" (an error-shaped success) is left alone.
+reset_fake
+scenario 'workspace get w1' 0 '{"id":"cli:workspace:get","result":{"type":"workspace_info","workspace":{"workspace_id":"w1"}}}\n'
+scenario 'workspace get w2' 0 '{"id":"cli:workspace:get","type":"workspace_info"}\n'
+run_bin call workspace get w1
+[[ $rc -eq 0 && "$out" == '{"type":"workspace_info","workspace":{"workspace_id":"w1"}}' ]] || { echo "the CLI envelope must be unwrapped to its result, got: $out" >&2; exit 1; }
+run_bin call workspace get w2
+[[ $rc -eq 0 && "$out" == '{"id":"cli:workspace:get","type":"workspace_info"}' ]] || { echo "an object without result must pass through, got: $out" >&2; exit 1; }
+[[ "$(printf '%s' "$out" | od -c | grep -c '\\r')" -eq 0 ]] || { echo "unwrapped output must not contain CR" >&2; exit 1; }
+
 # Missing binary: no CLAUDE_ISSUE_HERDR_BIN and no herdr on the PATH exit 64 with a diagnostic naming both options.
 run_env PATH="$base_path" -- call agent list
 [[ $rc -eq 64 ]] || { echo "missing herdr must exit 64, got $rc" >&2; exit 1; }
@@ -136,17 +148,37 @@ run_bin call pane run x
 [[ $rc -eq 70 ]] || { echo "unexpected herdr exit must map to 70, got $rc" >&2; exit 1; }
 [[ -z "$out" && "$err" == *"unexpected status 137"* && "$err" == *"killed"* ]] || { echo "70 must carry a diagnostic with the status and stderr" >&2; exit 1; }
 
-# Exit 0 without valid JSON on stdout (empty, prose, JSON null) is malformed output: exit 65.
+# Exit 0 without valid JSON on stdout (prose, JSON null) is malformed output: exit 65.
 reset_fake
 scenario 'worktree list' 0 'not json at all\n'
-scenario 'workspace get *' 0 ''
 scenario 'agent wait *' 0 'null\n'
-for args in 'worktree list' 'workspace get ws' 'agent wait a'; do
+for args in 'worktree list' 'agent wait a'; do
   # shellcheck disable=SC2086
   run_bin call $args
   [[ $rc -eq 65 ]] || { echo "malformed stdout for '$args' must exit 65, got $rc" >&2; exit 1; }
   [[ -z "$out" && "$err" == *"no valid JSON"* ]] || { echo "malformed output must be reported on stderr only" >&2; exit 1; }
 done
+# Exit 0 with an empty stdout is a result-less success (herdr 0.9.1 `pane run` prints nothing).
+reset_fake
+scenario 'pane run *' 0 ''
+run_bin call pane run w1:p1 'echo hi'
+[[ $rc -eq 0 && "$out" == '{"type":"ok"}' ]] || { echo "an empty stdout on success must become {\"type\":\"ok\"}, got $rc: $out" >&2; exit 1; }
+
+# `agent read` and `pane read` print the terminal text itself (herdr 0.9.1): the boundary wraps
+# it as a pane_read result with the requested source, keeping every line and byte of the text; an
+# envelope with a pane_read result is unwrapped like any other reply.
+reset_fake
+scenario 'agent read iw9-wp-a *' 0 'line one\n  "quoted" {not: json}\n<!-- iw-delivery 9/wp-a/1 -->\n'
+scenario 'pane read w1:p1 *' 0 '{"id":"cli:pane:read","result":{"type":"pane_read","read":{"text":"from json","source":"recent"}}}\n'
+scenario 'pane read w1:p2' 0 '{"looks": "like json"}\n'
+run_bin call agent read iw9-wp-a --source recent-unwrapped --lines 200
+[[ $rc -eq 0 ]] || { echo "agent read must succeed on plain text, got $rc: $err" >&2; exit 1; }
+[[ "$(printf '%s' "$out" | jq -r '.type + "|" + .read.source + "|" + .read.format')" == "pane_read|recent-unwrapped|text" ]] || { echo "plain read output must be wrapped as pane_read: $out" >&2; exit 1; }
+[[ "$(printf '%s' "$out" | jq -r '.read.text' | tr -d '\r')" == $'line one\n  "quoted" {not: json}\n<!-- iw-delivery 9/wp-a/1 -->' ]] || { echo "the wrapped text must be byte-exact: $out" >&2; exit 1; }
+run_bin call pane read w1:p1 --lines 5
+[[ $rc -eq 0 && "$out" == '{"type":"pane_read","read":{"text":"from json","source":"recent"}}' ]] || { echo "a pane_read envelope must be unwrapped: $out" >&2; exit 1; }
+run_bin call pane read w1:p2
+[[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.read.text' | tr -d '\r')" == '{"looks": "like json"}' && "$(printf '%s' "$out" | jq -r '.read.source')" == recent ]] || { echo "terminal text that happens to be JSON must still be wrapped as text: $out" >&2; exit 1; }
 
 # Arguments with spaces, quotes, dollar signs, backticks, backslashes, tabs and newlines reach Herdr
 # verbatim, one argv element each.
@@ -238,16 +270,18 @@ run_bin call agent list
 run_bin call worktree list
 [[ $rc -eq 1 && "$(printf '%s' "$out" | jq -r '.error.code')" == "fake_no_scenario" ]] || { echo "unmatched argv must become a normalized fake_no_scenario error" >&2; exit 1; }
 
-# Boundary discipline: herdr.sh never hard-codes an install path, nothing above the boundary uses Herdr
-# yet (the skill cutover is ISSUE-009), and the pre-existing scripts stay jq-free.
+# Boundary discipline: herdr.sh never hard-codes an install path, the skill runs its implementers on
+# Herdr (ISSUE-009), and the pre-existing scripts stay jq-free.
 if grep -Eq '\.herdr/|packages/standalone|AppData' "$herdr_sh"; then
   echo "herdr.sh must not hard-code a Herdr install path" >&2; exit 1
 fi
-if grep -Eq 'herdr-agent\.sh" (start|prompt|wait)|herdr-context\.sh" open' skills/develop-issue/SKILL.md; then
-  echo "skills/develop-issue/SKILL.md must not run the Herdr implementer path before the cutover (ISSUE-009)" >&2; exit 1
+grep -Fq 'herdr-agent.sh" start <number> <ctx>' skills/develop-issue/SKILL.md || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
+if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skills/develop-issue/SKILL.md; then
+  echo "skills/develop-issue/SKILL.md must not run implementers as subagents after the cutover (ISSUE-009)" >&2; exit 1
 fi
 for f in scripts/config.sh scripts/work-packages.sh scripts/run-quiet.sh scripts/outline.sh scripts/hooks/*.sh; do
-  if grep -v '^[[:space:]]*#' "$f" | grep -Eq '(^|[^a-z-])jq($|[^a-z-])'; then
+  code="$(grep -v '^[[:space:]]*#' "$f")"
+  if grep -Eq '(^|[^a-z-])jq($|[^a-z-])' <<<"$code"; then
     echo "$f must stay jq-free; jq is a prerequisite of the Herdr path only" >&2; exit 1
   fi
 done

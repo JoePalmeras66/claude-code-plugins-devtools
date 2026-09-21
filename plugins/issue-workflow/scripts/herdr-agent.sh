@@ -571,6 +571,14 @@ cmd_wait() {
   esac
   herdr_call agent wait "$recorded_name" --timeout "$wait_ms"
   if [[ $rc -eq 0 ]]; then
+    # herdr 0.9.1 answers `agent_info` when the agent is already in a settled
+    # state at the time of the call, `wait_matched` when a state change ended
+    # the wait.
+    if printf '%s' "$reply" | jq -e '.type == "agent_info" and (.agent.agent_status | type == "string")' >/dev/null 2>&1; then
+      status="$(printf '%s' "$reply" | jq -r '.agent.agent_status')"
+      wait_outcome "$status" "the agent is already $status"
+      return 0
+    fi
     printf '%s' "$reply" | jq -e '.type == "wait_matched"' >/dev/null 2>&1 || fail 65 "unexpected reply to \`agent wait\`: $reply"
     if printf '%s' "$reply" | jq -e '.event.data.type == "pane_exited" or .event.data.type == "pane_closed"' >/dev/null 2>&1; then
       update_record '.agentStatus = "unknown"'

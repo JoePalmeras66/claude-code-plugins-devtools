@@ -15,6 +15,14 @@
 #   $HERDR_FAKE_DIR/calls.jsonl  every invocation appends its argv as one JSON
 #                                array line (before the scenario is consulted),
 #                                so tests can assert the exact argv Herdr saw.
+#   $HERDR_FAKE_DIR/on-prompt    optional executable: run with the full argv
+#                                whenever the argv is `[--session <s>] agent
+#                                prompt ...`, after the call was recorded and
+#                                before the scenario answers. It lets a fixture
+#                                simulate what the prompted implementer would
+#                                do (commit in its worktree, write its report)
+#                                at the moment of delivery. A failing hook is a
+#                                fixture bug and ends the fake with exit 70.
 #
 # No matching record: stderr {"error":{"code":"fake_no_scenario",...}}, exit 1
 # (the shape of a real Herdr error). Missing HERDR_FAKE_DIR: exit 70.
@@ -30,6 +38,13 @@ jq -cn '$ARGS.positional' --args -- "$@" | tr -d '\r' >>"$HERDR_FAKE_DIR/calls.j
 
 joined="$*"
 scenario="$HERDR_FAKE_DIR/scenario"
+case "$joined" in
+  "agent prompt "* | "--session "*" agent prompt "*)
+    if [[ -x "$HERDR_FAKE_DIR/on-prompt" ]]; then
+      "$HERDR_FAKE_DIR/on-prompt" "$@" || { echo "fake herdr: on-prompt hook failed with $?" >&2; exit 70; }
+    fi
+    ;;
+esac
 if [[ -f "$scenario" ]]; then
   while IFS= read -r line; do
     [[ -n "$line" && "$line" != \#* ]] || continue
