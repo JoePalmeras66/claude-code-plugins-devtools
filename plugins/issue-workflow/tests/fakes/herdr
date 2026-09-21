@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Deterministic stand-in for the Herdr CLI, used by the plugin tests instead of
+# a running Herdr server. Driven entirely by HERDR_FAKE_DIR:
+#
+#   $HERDR_FAKE_DIR/scenario     one record per line, tab-separated:
+#                                <pattern>TAB<exit>TAB<stdout>TAB<stderr>
+#                                <pattern> is a bash glob matched against the
+#                                argv joined with single spaces (for example
+#                                `agent list`, `--session * agent prompt *`).
+#                                The first matching record wins. <stdout> and
+#                                <stderr> are printed through `printf '%b'`, so
+#                                `\n` and `\t` produce line breaks and tabs.
+#                                Empty lines and lines starting with `#` are
+#                                ignored.
+#   $HERDR_FAKE_DIR/calls.jsonl  every invocation appends its argv as one JSON
+#                                array line (before the scenario is consulted),
+#                                so tests can assert the exact argv Herdr saw.
+#
+# No matching record: stderr {"error":{"code":"fake_no_scenario",...}}, exit 1
+# (the shape of a real Herdr error). Missing HERDR_FAKE_DIR: exit 70.
+set -euo pipefail
+
+if [[ -z "${HERDR_FAKE_DIR:-}" || ! -d "$HERDR_FAKE_DIR" ]]; then
+  echo "fake herdr: HERDR_FAKE_DIR must point at an existing directory" >&2
+  exit 70
+fi
+
+# tr: the Windows build of jq writes CRLF.
+jq -cn '$ARGS.positional' --args -- "$@" | tr -d '\r' >>"$HERDR_FAKE_DIR/calls.jsonl"
+
+joined="$*"
+scenario="$HERDR_FAKE_DIR/scenario"
+if [[ -f "$scenario" ]]; then
+  while IFS= read -r line; do
+    [[ -n "$line" && "$line" != \#* ]] || continue
+    # Split on tabs by hand: `read` with IFS=tab would collapse the empty
+    # fields of a record such as `pattern<TAB>1<TAB><TAB>stderr`.
+    line="$line"$'\t\t\t'
+    pattern="${line%%$'\t'*}"; line="${line#*$'\t'}"
+    status="${line%%$'\t'*}"; line="${line#*$'\t'}"
+    out="${line%%$'\t'*}"; line="${line#*$'\t'}"
+    err="${line%%$'\t'*}"
+    # shellcheck disable=SC2053  # the pattern is meant to be a glob
+    if [[ "$joined" == $pattern ]]; then
+      [[ -z "$out" ]] || printf '%b' "$out"
+      [[ -z "$err" ]] || printf '%b' "$err" >&2
+      exit "${status:-0}"
+    fi
+  done <"$scenario"
+fi
+
+jq -cn --arg argv "$joined" '{error: {code: "fake_no_scenario", message: ("no scenario record matches: " + $argv)}}' | tr -d '\r' >&2
+exit 1

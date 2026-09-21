@@ -65,11 +65,16 @@ Runtime artifacts of a run live under `.claude/workflow/issue-<n>/` (`issue.json
 - The planner can write only `plan.md` (`restrict-plan-write.sh`) and cannot print patches or whole files (`require-bounded-inspection.sh`; `outline.sh` prints declarations instead).
 - Issue text is untrusted requirements data; `CLAUDE.md` outranks it.
 
+## Herdr boundary (in progress)
+
+The implementers are moving onto [Herdr](https://herdr.dev) as their runtime (ISSUE-001; the safeguards this must keep are listed in [safeguards.md](safeguards.md)). Every Herdr call of the plugin goes through `scripts/herdr.sh`: `call <herdr args…>` runs one command and prints its JSON (exit 1 with a normalized `{"error":{"code","message"}}` when Herdr reports an error, 65 when Herdr printed no valid JSON, 70 on any other exit), `probe` prints `{"bin","version","jq","server"}`. The binary comes from `CLAUDE_ISSUE_HERDR_BIN` or `herdr` on the PATH (never a hard-coded install path; exit 64 with a diagnostic otherwise), `CLAUDE_ISSUE_HERDR_SESSION` scopes every call to a named Herdr session. `jq` is a hard prerequisite of this Herdr path; the pre-existing scripts and hooks stay jq-free. `develop-issue` does not use the boundary yet.
+
 ## Test
 
 ```
 bash plugins/issue-workflow/tests/test-issue-workflow.sh
+bash plugins/issue-workflow/tests/test-herdr.sh
 claude plugin validate ./plugins/issue-workflow --strict
 ```
 
-The test pins the agent frontmatter, the strings the orchestration depends on, the no-default-profile rule, and runs the scripts and hooks against fixtures, mocked `gh`/`git` and a temporary repository with the `gradle`, `npm` and `pytest` proposal sets.
+The test pins the agent frontmatter, the strings the orchestration depends on, the no-default-profile rule, and runs the scripts and hooks against fixtures, mocked `gh`/`git` and a temporary repository with the `gradle`, `npm` and `pytest` proposal sets. `test-herdr.sh` runs `scripts/herdr.sh` against the deterministic fake `tests/fakes/herdr` (driven by `HERDR_FAKE_DIR`, records every argv in `calls.jsonl`); it needs `jq` but no Herdr server.
