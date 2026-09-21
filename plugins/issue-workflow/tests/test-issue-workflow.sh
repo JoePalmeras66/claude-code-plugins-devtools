@@ -210,6 +210,102 @@ grep -Fq 'CROSS_PACKAGE_NEEDS' "$implementer" || { echo "implementer must report
 grep -Fq 'never run `git worktree` or `git branch -D` yourself' $agents/implementation-merger.md || { echo "merger must leave worktrees to the script" >&2; exit 1; }
 grep -Fq 'Never commit on the issue branch' $agents/implementation-merger.md || { echo "merger must not commit on the issue branch" >&2; exit 1; }
 grep -Fq 'Do not close the issue, push, commit' "$skill" || { echo "workflow must not push or close" >&2; exit 1; }
+# [S18] Blocked/approval safety on Herdr: a dialog is the user's decision; the orchestrator stops,
+# shows the screen, asks, and only then carries one decision through `herdr-agent.sh answer`
+# (the only key-sending path, pinned by tests/test-herdr-answer.sh). Idle plus a visible dialog is
+# never complete, answers are never looped, cancel ends as BLOCKED with cleanup.
+grep -Fq 'Blocked or interactive implementer' "$skill" || { echo "workflow must document the blocked/interactive implementer path" >&2; exit 1; }
+grep -Fq 'A dialog is a decision of the user, never yours' "$skill" || { echo "workflow must leave dialogs to the user" >&2; exit 1; }
+grep -Fq 'Never treat an idle agent with a visible dialog as complete' "$skill" || { echo "workflow must not treat idle+dialog as complete" >&2; exit 1; }
+grep -Fq 'never resend the prompt, and never send a key on your own' "$skill" || { echo "workflow must never resend or send keys on its own" >&2; exit 1; }
+grep -Fq 'herdr/<ctx>.output.txt' "$skill" || { echo "workflow must show the observe output path" >&2; exit 1; }
+grep -Fq 'Ask with AskUserQuestion, offering exactly `approve`, `reject`, `cancel` and `inspect`' "$skill" || { echo "workflow must ask the user before answering" >&2; exit 1; }
+grep -Fq 'Only after an explicit user choice run' "$skill" && grep -Fq 'herdr-agent.sh" answer <number> <ctx> --decision <choice> --expect' "$skill" || { echo "workflow must call answer only after an explicit user choice, with --expect" >&2; exit 1; }
+grep -Fq 'Never loop `answer` automatically and never answer on the user'"'"'s behalf' "$skill" || { echo "workflow must never loop answer or answer for the user" >&2; exit 1; }
+grep -Fq 'On `cancel`, or when the user does not decide, proceed like `IMPLEMENTATION_STATUS: BLOCKED`' "$skill" || { echo "workflow must end a cancelled dialog as BLOCKED" >&2; exit 1; }
+grep -Fq 'herdr-context.sh" cleanup <number>' "$skill" || { echo "workflow must close the Herdr contexts on cancel" >&2; exit 1; }
+[[ "$(grep -c 'herdr-agent.sh" answer' "$skill")" -eq 1 ]] || { echo "answer must be invoked from exactly one place of the skill" >&2; exit 1; }
+if grep -Eq 'send-keys|auto-?approve|answer (the dialog )?automatically' "$skill"; then
+  echo "workflow must never send keys or auto-approve" >&2; exit 1
+fi
+answer_test=tests/test-herdr-answer.sh
+[[ -x "$answer_test" ]] || { echo "missing or non-executable $answer_test" >&2; exit 1; }
+grep -Fq 'send-keys must occur only inside cmd_answer' "$answer_test" || { echo "$answer_test must pin send-keys to cmd_answer" >&2; exit 1; }
+# [S19] Implementer status from evidence only: the result of a Herdr-run implementer is collected by
+# scripts/herdr-result.sh from the report's IMPLEMENTATION_STATUS line and the worktree, never from
+# the agent state (idle/done prove nothing) or the pane text; MISSING/INCOMPLETE count as
+# continuations within the bound, AMBIGUOUS goes through observe, BLOCKED stops, a Herdr runtime
+# failure is reported apart from a verifier verdict, and the verifier/fixer loop stays the only
+# PASS authority (pinned by tests/test-herdr-result.sh).
+grep -Fq 'Collecting implementer results' "$skill" || { echo "workflow must document the result collection of Herdr implementers" >&2; exit 1; }
+grep -Fq 'idle or done never proves correctness' "$skill" || { echo "workflow must not treat idle/done as a result" >&2; exit 1; }
+grep -Fq 'nothing the agent printed in its pane is a status' "$skill" || { echo "workflow must not read a status from the pane" >&2; exit 1; }
+grep -Fq 'comes from evidence only' "$skill" || { echo "workflow must derive the status from evidence only" >&2; exit 1; }
+grep -Fq 'herdr-result.sh" collect <number> <ctx> --report' "$skill" || { echo "workflow must collect results through herdr-result.sh with the report path" >&2; exit 1; }
+[[ "$(grep -c 'herdr-result.sh" collect' "$skill")" -eq 1 ]] || { echo "collect must be invoked from exactly one place of the skill" >&2; exit 1; }
+grep -Fq 'herdr/<ctx>.result.json' "$skill" && grep -Fq 'logs/<ctx>/herdr-agent.txt' "$skill" || { echo "workflow must name the result and pane-text paths" >&2; exit 1; }
+grep -Fq 'name those paths, never read them' "$skill" || { echo "workflow must not read the result or pane files" >&2; exit 1; }
+grep -Fq 'continue with the report path' "$skill" && grep -Fq 'the merger for packages' "$skill" && grep -Fq 'the verifier for single mode' "$skill" || { echo "READY results must feed the existing merger/verifier path" >&2; exit 1; }
+grep -Fq 'This counts as one continuation of `max_continuations`' "$skill" || { echo "MISSING/INCOMPLETE must consume the continuation bound" >&2; exit 1; }
+grep -Fq 'fresh agent with exactly the same inputs plus `CONTINUE: yes`' "$skill" || { echo "a cut-off Herdr implementer must be continued by a fresh agent" >&2; exit 1; }
+grep -Fq 'herdr-agent.sh" observe <number> <ctx>` first' "$skill" || { echo "AMBIGUOUS must go through observe first" >&2; exit 1; }
+grep -Fq 'Exit 7 (`BLOCKED`' "$skill" || { echo "a collected BLOCKED must stop" >&2; exit 1; }
+grep -Fq 'It is never a verifier verdict, and a later `VERIFICATION: FAIL` is never a Herdr failure' "$skill" || { echo "Herdr failures and verifier failures must be diagnosed separately" >&2; exit 1; }
+grep -Fq 'remains the only PASS authority' "$skill" || { echo "the verifier/fixer loop must remain the only PASS authority" >&2; exit 1; }
+if grep -Eiq 'agent (is|reports|says) (done|idle)[^.]*(complete|success|pass)|pane (text|output)[^.]*(status|complete)' "$skill"; then
+  echo "workflow must never derive completion from the agent state or pane text" >&2; exit 1
+fi
+result_test=tests/test-herdr-result.sh
+[[ -x "$result_test" ]] || { echo "missing or non-executable $result_test" >&2; exit 1; }
+grep -Fq 'never decides' "$result_test" || { echo "$result_test must pin that the agent state never decides" >&2; exit 1; }
+result_sh=$scripts/herdr-result.sh
+[[ -x "$result_sh" ]] || { echo "missing or non-executable $result_sh" >&2; exit 1; }
+if grep -v '^[[:space:]]*#' "$result_sh" | grep -Eq 'send-keys|agent prompt|agent start'; then
+  echo "herdr-result.sh must never act on the agent" >&2; exit 1
+fi
+
+# [S20] Herdr runtime for the implementers (ISSUE-009 cutover): the skill probes Herdr before the
+# first agent and reports "Herdr unavailable" apart from the configuration gate, runs every
+# implementer through herdr-context.sh open -> herdr-agent.sh start -> prompt (exactly one call
+# site, from a file with paths only) -> bounded wait rounds -> herdr-result.sh collect, closes the
+# Herdr contexts before work-packages.sh merge/finalize/cleanup, continues a cut-off implementer
+# with a fresh agent within the S12 bound, never bypasses permissions and never runs implementers
+# as subagents any more (pinned end-to-end by tests/test-herdr-workflow.sh).
+grep -Fq 'herdr.sh" probe' "$skill" || { echo "workflow must probe Herdr in step 0" >&2; exit 1; }
+grep -Fq '"server":true' "$skill" || { echo "workflow must require a running Herdr server" >&2; exit 1; }
+grep -Fq 'Herdr unavailable' "$skill" && grep -Fq 'never reported as a configuration error' "$skill" || { echo "workflow must report Herdr unavailability as its own failure domain" >&2; exit 1; }
+grep -Fq 'never fall back to running implementers as subagents' "$skill" || { echo "workflow must not fall back to subagent implementers" >&2; exit 1; }
+if grep -Eq 'Delegate to `issue-implementer`|`issue-implementer` agents of (a|one) (batch|work-package batch)|Start all `issue-implementer`' "$skill"; then
+  echo "workflow must not run implementers as subagents after the Herdr cutover" >&2; exit 1
+fi
+grep -Fq 'herdr-context.sh" open <number> single' "$skill" && grep -Fq 'herdr-context.sh" open <number> wp-<id>' "$skill" || { echo "workflow must open a Herdr context per implementer" >&2; exit 1; }
+grep -Fq 'herdr-agent.sh" start <number> <ctx>' "$skill" || { echo "workflow must start implementers through herdr-agent.sh" >&2; exit 1; }
+grep -Fq 'herdr-agent.sh" prompt <number> <ctx> --file <prompt file>' "$skill" || { echo "workflow must prompt from a file" >&2; exit 1; }
+[[ "$(grep -c 'herdr-agent.sh" prompt' "$skill")" -eq 1 ]] || { echo "prompt must be invoked from exactly one place of the skill" >&2; exit 1; }
+grep -Fq 'herdr/single.prompt.md' "$skill" && grep -Fq 'herdr/wp-<id>.prompt.md' "$skill" || { echo "workflow must name the prompt files" >&2; exit 1; }
+for line in 'MODE: package' 'REPO: <main repository path>' 'ISSUE: <number>' 'PACKAGE: <id>' 'SPEC: <absolute spec path>' 'WORKTREE: <absolute worktree path>' 'BRANCH: issue/<number>-wp-<id>' 'BASE: <base-ref>' 'TEST: <test command>' 'REPORT: <repo>/.claude/workflow/issue-<number>/reports/wp-<id>.md' 'MODE: single' 'REPORT: <repo>/.claude/workflow/issue-<number>/reports/single.md'; do
+  grep -Fq "\`$line\`" "$skill" || { echo "the implementer prompt must carry $line" >&2; exit 1; }
+done
+grep -Fq 'paths only, never file contents' "$skill" || { echo "the prompt file must carry paths only" >&2; exit 1; }
+grep -Fq 'herdr-agent.sh" wait <number> <ctx>' "$skill" || { echo "workflow must wait through herdr-agent.sh" >&2; exit 1; }
+grep -q 'CLAUDE_ISSUE_HERDR_MAX_WAIT_ROUNDS' "$skill" && grep -Fq 'defaulting to `6`' "$skill" || { echo "wait rounds must be bounded by CLAUDE_ISSUE_HERDR_MAX_WAIT_ROUNDS (default 6)" >&2; exit 1; }
+grep -Fq 'wait budget exhausted after <n> rounds' "$skill" || { echo "an exhausted wait budget must be reported as a blocker" >&2; exit 1; }
+grep -Fq 'a stall or timeout never proves non-delivery' "$skill" || { echo "workflow must not treat a stall/timeout as non-delivery" >&2; exit 1; }
+grep -Fq 'a second ambiguous delivery stops' "$skill" || { echo "an ambiguous delivery must never be retried indefinitely" >&2; exit 1; }
+grep -Fq 'this happens before any `work-packages.sh merge`, `finalize` or `cleanup`' "$skill" || { echo "Herdr contexts must be closed before merge/finalize/cleanup" >&2; exit 1; }
+grep -Fq 'herdr-context.sh" close <number> wp-<id>' "$skill" && grep -Fq 'herdr-context.sh" close <number> single' "$skill" || { echo "workflow must close every context" >&2; exit 1; }
+grep -Fq 'Never pass `--dangerously-skip-permissions`' "$skill" || { echo "workflow must never bypass permissions" >&2; exit 1; }
+grep -Fq -e '--agent issue-workflow:issue-implementer' "$skill" && grep -Fq 'require-run-quiet.sh' "$skill" || { echo "workflow must state that the Herdr implementer loads the issue-implementer definition and its hook" >&2; exit 1; }
+grep -Fq 'never run `work-packages.sh cleanup` yourself' "$skill" || { echo "workflow must leave work-packages.sh cleanup to the user" >&2; exit 1; }
+if grep -E 'dangerously-skip-permissions|bypassPermissions' "$skill" | grep -vq 'Never pass'; then
+  echo "workflow must never enable a permission bypass" >&2; exit 1
+fi
+workflow_test=tests/test-herdr-workflow.sh
+[[ -x "$workflow_test" ]] || { echo "missing or non-executable $workflow_test" >&2; exit 1; }
+grep -Fq 'herdr workflow checks passed' "$workflow_test" || { echo "$workflow_test must be the end-to-end fixture" >&2; exit 1; }
+smoke_test=tests/test-herdr-smoke.sh
+[[ -x "$smoke_test" ]] || { echo "missing or non-executable $smoke_test" >&2; exit 1; }
+grep -Fq 'CLAUDE_ISSUE_HERDR_SMOKE' "$smoke_test" || { echo "$smoke_test must be opt-in" >&2; exit 1; }
 
 # The setup skill is the only source of configuration: it asks, proposes, confirms, then writes.
 setup=$skills/setup/SKILL.md
@@ -225,6 +321,20 @@ if grep -Eiq 'default profile|defaults to (gradle|java|npm)' "$setup" $scripts/c
   echo "the plugin must not carry a default tech-stack profile" >&2
   exit 1
 fi
+# Runtime diagnostics (ISSUE-010): the setup skill probes Herdr read-only and explains what a failing
+# probe means; the README names Herdr as the runtime dependency, the probe, every CLAUDE_ISSUE_HERDR_*
+# variable the scripts read, and the failure domains.
+grep -Fq 'herdr.sh" probe' "$setup" || { echo "setup must run herdr.sh probe as the runtime diagnostic" >&2; exit 1; }
+grep -Fq 'never installs or starts it' "$setup" || { echo "setup must not install or start Herdr" >&2; exit 1; }
+grep -Fq '"server":false' "$setup" && grep -Fq 'exit 64' "$setup" || { echo "setup must explain the probe outcomes" >&2; exit 1; }
+grep -Fq 'no fallback to subagent implementers' "$setup" || { echo "setup must state that there is no fallback runtime" >&2; exit 1; }
+grep -Fq 'runtime dependency' README.md && grep -Fq 'herdr.sh" probe' README.md || { echo "README.md must name Herdr as the runtime dependency and the probe diagnostic" >&2; exit 1; }
+grep -Fq 'no fallback to subagent implementers' README.md || { echo "README.md must state that there is no fallback runtime" >&2; exit 1; }
+for var in $(grep -oh 'CLAUDE_ISSUE_HERDR_[A-Z_]*' "$scripts"/*.sh | sort -u); do
+  grep -Fq "$var" README.md || { echo "README.md must document $var" >&2; exit 1; }
+  grep -Fq "$var" "$setup" || { echo "setup must name $var" >&2; exit 1; }
+done
+grep -Fq 'CLAUDE_ISSUE_HERDR_MAX_WAIT_ROUNDS' README.md || { echo "README.md must document CLAUDE_ISSUE_HERDR_MAX_WAIT_ROUNDS" >&2; exit 1; }
 
 # Architecture documentation: the diagram must exist, be Mermaid, name every agent and skill,
 # and be linked from the README, so it cannot silently go stale.
@@ -236,6 +346,34 @@ for name in "${all_agents[@]}" "${all_skills[@]}"; do
 done
 grep -Fq 'workflow-architecture.md' README.md || { echo "README.md must link workflow-architecture.md" >&2; exit 1; }
 grep -Fq 'issue-workflow:setup' README.md || { echo "README.md must document the setup skill" >&2; exit 1; }
+# The final architecture (ISSUE-010): the document names every Herdr script, the fixed script chain
+# of the implementers, the failure domains with their exit codes, and no fallback runtime.
+for name in herdr.sh herdr-context.sh herdr-agent.sh herdr-result.sh work-packages.sh; do
+  grep -Fq "$name" "$arch" || { echo "$arch must name $name" >&2; exit 1; }
+done
+grep -Fq 'herdr.sh probe → work-packages.sh create → herdr-context.sh open → herdr-agent.sh start → prompt → wait (→ observe → answer) → herdr-result.sh collect → herdr-context.sh close → work-packages.sh merge/finalize/cleanup' "$arch" || { echo "$arch must state the Herdr script chain" >&2; exit 1; }
+failure_domains=(
+  'workflow / configuration / policy rejection'
+  'Herdr unavailable / runtime failure'
+  'agent startup failure'
+  'agent blocked / interactive'
+  'prompt delivery ambiguity'
+  'agent execution failure / exited'
+  'package / merge / finalize safety'
+  'verifier failure'
+)
+for domain in "${failure_domains[@]}"; do
+  for doc in "$arch" README.md "$setup"; do
+    grep -Fq "| $domain |" "$doc" || { echo "$doc must document the failure domain '$domain'" >&2; exit 1; }
+  done
+done
+# The documented exit codes must be the ones the scripts use.
+for code in 64 65 70; do grep -Eq "exit $code\$" "$scripts/herdr.sh" || { echo "herdr.sh must exit $code" >&2; exit 1; }; done
+for code in 4 5 6 7 8 9 10; do grep -Eq "(fail|exit) $code( |\$)" "$scripts/herdr-agent.sh" || { echo "herdr-agent.sh must use exit code $code" >&2; exit 1; }; done
+grep -Fq 'exit_code=3' "$scripts/herdr-result.sh" && grep -Fq 'exit_code=7' "$scripts/herdr-result.sh" || { echo "herdr-result.sh must exit 3 and 7" >&2; exit 1; }
+for code in 4 5 6 7; do grep -Eq "fail $code " "$scripts/work-packages.sh" || { echo "work-packages.sh must use exit code $code" >&2; exit 1; }; done
+grep -Fq 'Nothing of the former subagent-implementer orchestration remains as a fallback' "$arch" || { echo "$arch must state that no fallback runtime remains" >&2; exit 1; }
+grep -Fq 'the verifier as the only PASS authority' "$arch" || { echo "$arch must keep the verifier as the PASS authority" >&2; exit 1; }
 
 # Safeguard matrix: every safeguard row S<n> of safeguards.md is anchored by a [S<n>] marker in this
 # test and vice versa, so the matrix, the tests and the migration ownership cannot drift apart.
@@ -251,9 +389,22 @@ done
 for id in $marker_ids; do
   grep -Eq "^\| $id " "$matrix" || { echo "test marker [$id] has no row in $matrix" >&2; exit 1; }
 done
-for name in work-packages.sh require-bounded-inspection.sh require-run-quiet.sh restrict-plan-write.sh run-quiet.sh; do
+for name in work-packages.sh require-bounded-inspection.sh require-run-quiet.sh restrict-plan-write.sh run-quiet.sh herdr-context.sh herdr-agent.sh herdr-result.sh; do
   grep -Fq "$name" "$matrix" || { echo "$matrix must name $name" >&2; exit 1; }
 done
+# Every safeguard is accounted for: each row names an implementation, a regression test (its own
+# [S<n>] marker or a test file) and an owning ISSUE-NNN, and the rows are numbered without a gap.
+while IFS= read -r row; do
+  id="$(printf '%s' "$row" | awk -F'|' '{gsub(/ /, "", $2); print $2}')"
+  impl="$(printf '%s' "$row" | awk -F'|' '{print $4}')"
+  test_cell="$(printf '%s' "$row" | awk -F'|' '{print $5}')"
+  owner="$(printf '%s' "$row" | awk -F'|' '{print $6}')"
+  [[ "${impl//[[:space:]]/}" =~ (\.sh|SKILL\.md|agents/) ]] || { echo "$matrix row $id must name its implementation" >&2; exit 1; }
+  [[ "$test_cell" == *"[$id]"* || "$test_cell" == *"tests/"* ]] || { echo "$matrix row $id must name its regression test" >&2; exit 1; }
+  [[ "$owner" =~ ISSUE-0[0-9]{2} ]] || { echo "$matrix row $id must name its owning ISSUE-NNN" >&2; exit 1; }
+done < <(grep -E '^\| S[0-9]+ ' "$matrix")
+expected_ids="$(seq 1 "$(printf '%s\n' "$matrix_ids" | sed 's/^S//' | sort -n | tail -n 1)" | sed 's/^/S/' | sort -u)"
+[[ "$expected_ids" == "$matrix_ids" ]] || { echo "$matrix rows must be numbered S1..S<n> without a gap" >&2; exit 1; }
 grep -Fq 'Preserved by' "$matrix" || { echo "$matrix must assign an owning child issue per safeguard" >&2; exit 1; }
 grep -Fq 'safeguards.md' README.md || { echo "README.md must link safeguards.md" >&2; exit 1; }
 if grep -Eq 'RAG-[0-9]' "$matrix"; then
@@ -447,6 +598,10 @@ ol_out="$(CLAUDE_PROJECT_DIR="$ol_dir" bash "$ol" "$ol_dir")"
 [[ "$(bash "$ol" "$ol_dir/notes.txt" | wc -l)" -eq 1 ]] || { echo "outline must print only the header of a non-source file" >&2; exit 1; }
 ol_out="$(OUTLINE_MAX_LINES=3 bash "$ol" "$ol_dir")"
 [[ "$(printf '%s\n' "$ol_out" | wc -l)" -le 4 && "$ol_out" == *"capped at 3"* ]] || { echo "outline must honour OUTLINE_MAX_LINES" >&2; exit 1; }
+# The cap must not make the producer write into a closed pipe: with SIGPIPE ignored (as on CI
+# runners) that showed up as `printf: write error: Broken pipe` on stderr.
+ol_err="$(bash -c 'trap "" PIPE; OUTLINE_MAX_LINES=3 bash "$1" "$2" 2>&1 >/dev/null' _ "$ol" "$ol_dir")"
+[[ -z "$ol_err" ]] || { echo "outline must not print errors when capped with SIGPIPE ignored: $ol_err" >&2; exit 1; }
 expect_outline_rc() { # <expected-rc> [args...]
   local rc
   set +e
@@ -1030,5 +1185,19 @@ git -C "$wp_repo" show-ref --verify --quiet refs/heads/issue/10-wp-a && [[ -d "$
 [[ "$(git -C "$wp_repo" worktree list | wc -l)" -eq 3 ]] || { echo "only the main tree, other-wt and issue-10 must remain" >&2; exit 1; }
 [[ "$(run_wp cleanup 10 --force)" == *'"removedWorktrees":["issue/10-wp-a"]'* ]]
 [[ -d "$wp_dir/other-wt" && -f "$wp_repo/x.txt" ]] || { echo "cleanup of issue 10 must keep unrelated work too" >&2; exit 1; }
+
+# CI runs the deterministic regression (this test), every Herdr integration test against the fake
+# (the glob keeps a new tests/test-herdr-*.sh from being forgotten), the self-skipping smoke test
+# and the manifest validation, so the suite the README lists is the suite that gates a merge.
+ci="$plugin_root/../../.github/workflows/ci.yml"
+[[ -f "$ci" ]] || { echo "missing $ci" >&2; exit 1; }
+grep -Fq 'bash plugins/issue-workflow/tests/test-issue-workflow.sh' "$ci" || { echo "CI must run the contract test" >&2; exit 1; }
+grep -Fq 'plugins/issue-workflow/tests/test-herdr*.sh' "$ci" || { echo "CI must run every tests/test-herdr*.sh" >&2; exit 1; }
+grep -Fq 'bash plugins/issue-workflow/tests/test-herdr-smoke.sh' "$ci" || { echo "CI must run the self-skipping smoke test" >&2; exit 1; }
+grep -Fq 'claude plugin validate ./plugins/issue-workflow --strict' "$ci" || { echo "CI must validate the plugin manifest" >&2; exit 1; }
+for t in tests/test-*.sh; do
+  [[ -x "$t" ]] || { echo "$t must be executable" >&2; exit 1; }
+  grep -Fq 'set -euo pipefail' "$t" || { echo "$t must fail fast" >&2; exit 1; }
+done
 
 echo "issue-workflow plugin checks passed"

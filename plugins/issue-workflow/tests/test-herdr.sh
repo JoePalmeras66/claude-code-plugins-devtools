@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+# Contract test of the Herdr CLI boundary (scripts/herdr.sh) against the
+# deterministic fake in tests/fakes/herdr. No Herdr server is needed; jq is
+# (the boundary's own prerequisite). Multi-line jq output is read through
+# `tr -d '\r'` because the Windows build of jq writes CRLF. Run from anywhere:
+#   bash plugins/issue-workflow/tests/test-herdr.sh
+set -euo pipefail
+
+plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$plugin_root"
+herdr_sh="$plugin_root/scripts/herdr.sh"
+fake="$plugin_root/tests/fakes/herdr"
+
+jq --version >/dev/null 2>&1 || { echo "jq is required to run this test" >&2; exit 1; }
+[[ -x "$herdr_sh" ]] || { echo "scripts/herdr.sh must exist and be executable" >&2; exit 1; }
+[[ -x "$fake" ]] || { echo "tests/fakes/herdr must exist and be executable" >&2; exit 1; }
+bash -n "$herdr_sh" "$fake"
+
+tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-herdr-test.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+fake_dir="$tmp/fake"
+mkdir -p "$fake_dir" "$tmp/bin" "$tmp/shim"
+cp "$fake" "$tmp/bin/herdr"
+chmod +x "$tmp/bin/herdr"
+
+# A PATH without any `herdr`, so "missing binary" does not depend on the machine.
+path_without_herdr() {
+  local d out=""
+  local IFS=:
+  for d in $PATH; do
+    [[ -x "$d/herdr" || -x "$d/herdr.exe" ]] && continue
+    out="${out:+$out:}$d"
+  done
+  printf '%s' "$out"
+}
+base_path="$(path_without_herdr)"
+export HERDR_FAKE_DIR="$fake_dir"
+unset CLAUDE_ISSUE_HERDR_BIN CLAUDE_ISSUE_HERDR_SESSION
+
+# scenario <pattern> <exit> <stdout> [<stderr>]: appends one tab-separated record to the fake's scenario.
+scenario() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >>"$fake_dir/scenario"; }
+reset_fake() { rm -f "$fake_dir/scenario" "$fake_dir/calls.jsonl"; }
+# run_bin <args...>: herdr.sh with the fake on the PATH; stdout in $out, stderr in $err, status in $rc.
+run_bin() {
+  set +e
+  PATH="$tmp/bin:$base_path" bash "$herdr_sh" "$@" >"$tmp/out" 2>"$tmp/err"
+  rc=$?
+  set -e
+  out="$(cat "$tmp/out")"
+  err="$(cat "$tmp/err")"
+}
+# run_env <VAR=value...> -- <args...>: like run_bin with extra environment and an explicit PATH.
+run_env() {
+  local vars=()
+  while [[ $# -gt 0 && "$1" != "--" ]]; do vars+=("$1"); shift; done
+  shift
+  set +e
+  env "${vars[@]}" bash "$herdr_sh" "$@" >"$tmp/out" 2>"$tmp/err"
+  rc=$?
+  set -e
+  out="$(cat "$tmp/out")"
+  err="$(cat "$tmp/err")"
+}
+last_call() { tail -n 1 "$fake_dir/calls.jsonl"; }
+
+# Usage: no command, unknown command, and `call` without arguments exit 64 with usage on stderr.
+run_bin; [[ $rc -eq 64 && "$err" == *"usage: herdr.sh"* ]] || { echo "no command must exit 64 with usage" >&2; exit 1; }
+run_bin frobnicate; [[ $rc -eq 64 && "$err" == *"usage: herdr.sh"* ]] || { echo "unknown command must exit 64" >&2; exit 1; }
+run_bin call; [[ $rc -eq 64 ]] || { echo "call without arguments must exit 64" >&2; exit 1; }
+[[ ! -f "$fake_dir/calls.jsonl" ]] || { echo "usage errors must never invoke herdr" >&2; exit 1; }
+
+# Success passthrough: the JSON that Herdr prints reaches the caller unchanged (pretty-printing included).
+reset_fake
+scenario 'agent list' 0 '{\n  "type": "agent_list",\n  "agents": []\n}\n'
+run_bin call agent list
+[[ $rc -eq 0 ]] || { echo "successful call must exit 0: $err" >&2; exit 1; }
+[[ "$out" == $'{\n  "type": "agent_list",\n  "agents": []\n}' ]] || { echo "stdout must be passed through unchanged, got: $out" >&2; exit 1; }
+[[ -z "$err" ]] || { echo "successful call must not print to stderr: $err" >&2; exit 1; }
+[[ "$(last_call)" == '["agent","list"]' ]] || { echo "argv must reach herdr verbatim: $(last_call)" >&2; exit 1; }
+
+# Fake determinism: the same call twice gives byte-identical output and identical argv records.
+run_bin call agent list; first="$out"
+run_bin call agent list
+[[ "$out" == "$first" ]] || { echo "fake must be deterministic" >&2; exit 1; }
+[[ "$(wc -l <"$fake_dir/calls.jsonl")" -eq 3 && "$(sort -u "$fake_dir/calls.jsonl" | wc -l)" -eq 1 ]] || { echo "every call must be recorded" >&2; exit 1; }
+
+# CLI envelope: the real Herdr CLI prints {"id":"cli:...","result":{...}} (seen on herdr 0.9.1);
+# the boundary unwraps it so every caller sees the bare result object, while an object that only
+# happens to carry "id" without "result" (an error-shaped success) is left alone.
+reset_fake
+scenario 'workspace get w1' 0 '{"id":"cli:workspace:get","result":{"type":"workspace_info","workspace":{"workspace_id":"w1"}}}\n'
+scenario 'workspace get w2' 0 '{"id":"cli:workspace:get","type":"workspace_info"}\n'
+run_bin call workspace get w1
+[[ $rc -eq 0 && "$out" == '{"type":"workspace_info","workspace":{"workspace_id":"w1"}}' ]] || { echo "the CLI envelope must be unwrapped to its result, got: $out" >&2; exit 1; }
+run_bin call workspace get w2
+[[ $rc -eq 0 && "$out" == '{"id":"cli:workspace:get","type":"workspace_info"}' ]] || { echo "an object without result must pass through, got: $out" >&2; exit 1; }
+[[ "$(printf '%s' "$out" | od -c | grep -c '\\r')" -eq 0 ]] || { echo "unwrapped output must not contain CR" >&2; exit 1; }
+
+# Missing binary: no CLAUDE_ISSUE_HERDR_BIN and no herdr on the PATH exit 64 with a diagnostic naming both options.
+run_env PATH="$base_path" -- call agent list
+[[ $rc -eq 64 ]] || { echo "missing herdr must exit 64, got $rc" >&2; exit 1; }
+[[ "$err" == *"CLAUDE_ISSUE_HERDR_BIN"* && "$err" == *"PATH"* ]] || { echo "missing-binary diagnostic must name CLAUDE_ISSUE_HERDR_BIN and PATH" >&2; exit 1; }
+[[ -z "$out" ]] || { echo "missing herdr must print nothing on stdout" >&2; exit 1; }
+run_env CLAUDE_ISSUE_HERDR_BIN="$tmp/does-not-exist" PATH="$tmp/bin:$base_path" -- call agent list
+[[ $rc -eq 64 && "$err" == *"not executable"* ]] || { echo "a non-executable CLAUDE_ISSUE_HERDR_BIN must exit 64 even with herdr on the PATH" >&2; exit 1; }
+
+# CLAUDE_ISSUE_HERDR_BIN wins over a herdr on the PATH: the PATH one is a decoy that must never run.
+printf '#!/usr/bin/env bash\ntouch "%s/decoy-ran"\nexit 0\n' "$tmp" >"$tmp/shim/herdr"
+chmod +x "$tmp/shim/herdr"
+reset_fake
+scenario 'agent list' 0 '{"type":"agent_list"}\n'
+run_env CLAUDE_ISSUE_HERDR_BIN="$tmp/bin/herdr" PATH="$tmp/shim:$base_path" -- call agent list
+[[ $rc -eq 0 && ! -f "$tmp/decoy-ran" && -f "$fake_dir/calls.jsonl" ]] || { echo "CLAUDE_ISSUE_HERDR_BIN must take precedence over the PATH" >&2; exit 1; }
+rm -f "$tmp/shim/herdr"
+
+# Herdr error (exit 1, JSON on stderr) is normalized to {"error":{"code","message"}} on stdout, exit 1.
+reset_fake
+scenario 'agent get *' 1 '' '{"id":"r1","error":{"code":"agent_blocked","message":"agent is waiting for approval"}}\n'
+run_bin call agent get iw7-single
+[[ $rc -eq 1 ]] || { echo "herdr error must exit 1, got $rc" >&2; exit 1; }
+[[ "$out" == '{"error":{"code":"agent_blocked","message":"agent is waiting for approval"}}' ]] || { echo "error must be normalized on stdout, got: $out" >&2; exit 1; }
+[[ "$(last_call)" == '["agent","get","iw7-single"]' ]] || { echo "argv of a failing call must still be recorded" >&2; exit 1; }
+
+# Non-JSON stderr with exit 1 is wrapped as code herdr_error with the raw text as message.
+reset_fake
+scenario 'workspace close *' 1 '' 'something went wrong\nsecond line\n'
+run_bin call workspace close ws-1
+[[ $rc -eq 1 ]] || { echo "non-JSON herdr error must still exit 1" >&2; exit 1; }
+[[ "$(printf '%s' "$out" | jq -r '.error.code')" == "herdr_error" ]] || { echo "non-JSON stderr must be wrapped as herdr_error: $out" >&2; exit 1; }
+[[ "$(printf '%s' "$out" | jq -r '.error.message' | tr -d '\r')" == $'something went wrong\nsecond line' ]] || { echo "raw stderr must become the message: $out" >&2; exit 1; }
+# JSON on stderr without an error object is wrapped the same way, never mistaken for a Herdr error.
+reset_fake
+scenario 'agent read *' 1 '' '{"warning":"x"}\n'
+run_bin call agent read a
+[[ $rc -eq 1 && "$(printf '%s' "$out" | jq -r '.error.code')" == "herdr_error" ]] || { echo "stderr JSON without .error must be wrapped" >&2; exit 1; }
+
+# CLI syntax errors (exit 2) pass Herdr's stderr through and exit 2 without JSON on stdout.
+reset_fake
+scenario '--bogus' 2 '' 'unknown option: --bogus\nrun herdr --help for usage\n'
+run_bin call --bogus
+[[ $rc -eq 2 ]] || { echo "herdr syntax error must exit 2, got $rc" >&2; exit 1; }
+[[ -z "$out" && "$err" == *"unknown option: --bogus"* ]] || { echo "syntax error must pass stderr through" >&2; exit 1; }
+
+# Any other exit status is an unexpected runtime failure: diagnostic on stderr, exit 70.
+reset_fake
+scenario 'pane run *' 137 '' 'killed\n'
+run_bin call pane run x
+[[ $rc -eq 70 ]] || { echo "unexpected herdr exit must map to 70, got $rc" >&2; exit 1; }
+[[ -z "$out" && "$err" == *"unexpected status 137"* && "$err" == *"killed"* ]] || { echo "70 must carry a diagnostic with the status and stderr" >&2; exit 1; }
+
+# Exit 0 without valid JSON on stdout (prose, JSON null) is malformed output: exit 65.
+reset_fake
+scenario 'worktree list' 0 'not json at all\n'
+scenario 'agent wait *' 0 'null\n'
+for args in 'worktree list' 'agent wait a'; do
+  # shellcheck disable=SC2086
+  run_bin call $args
+  [[ $rc -eq 65 ]] || { echo "malformed stdout for '$args' must exit 65, got $rc" >&2; exit 1; }
+  [[ -z "$out" && "$err" == *"no valid JSON"* ]] || { echo "malformed output must be reported on stderr only" >&2; exit 1; }
+done
+# Exit 0 with an empty stdout is a result-less success (herdr 0.9.1 `pane run` prints nothing).
+reset_fake
+scenario 'pane run *' 0 ''
+run_bin call pane run w1:p1 'echo hi'
+[[ $rc -eq 0 && "$out" == '{"type":"ok"}' ]] || { echo "an empty stdout on success must become {\"type\":\"ok\"}, got $rc: $out" >&2; exit 1; }
+
+# `agent read` and `pane read` print the terminal text itself (herdr 0.9.1): the boundary wraps
+# it as a pane_read result with the requested source, keeping every line and byte of the text; an
+# envelope with a pane_read result is unwrapped like any other reply.
+reset_fake
+scenario 'agent read iw9-wp-a *' 0 'line one\n  "quoted" {not: json}\n<!-- iw-delivery 9/wp-a/1 -->\n'
+scenario 'pane read w1:p1 *' 0 '{"id":"cli:pane:read","result":{"type":"pane_read","read":{"text":"from json","source":"recent"}}}\n'
+scenario 'pane read w1:p2' 0 '{"looks": "like json"}\n'
+scenario 'pane read w1:p3' 0 '{"type":"pane_read","read":{"text":"bare","source":"visible"}}\n'
+run_bin call agent read iw9-wp-a --source recent-unwrapped --lines 200
+[[ $rc -eq 0 ]] || { echo "agent read must succeed on plain text, got $rc: $err" >&2; exit 1; }
+[[ "$(printf '%s' "$out" | jq -r '.type + "|" + .read.source + "|" + .read.format')" == "pane_read|recent-unwrapped|text" ]] || { echo "plain read output must be wrapped as pane_read: $out" >&2; exit 1; }
+[[ "$(printf '%s' "$out" | jq -r '.read.text' | tr -d '\r')" == $'line one\n  "quoted" {not: json}\n<!-- iw-delivery 9/wp-a/1 -->' ]] || { echo "the wrapped text must be byte-exact: $out" >&2; exit 1; }
+run_bin call pane read w1:p1 --lines 5
+[[ $rc -eq 0 && "$out" == '{"type":"pane_read","read":{"text":"from json","source":"recent"}}' ]] || { echo "a pane_read envelope must be unwrapped: $out" >&2; exit 1; }
+run_bin call pane read w1:p2
+[[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.read.text' | tr -d '\r')" == '{"looks": "like json"}' && "$(printf '%s' "$out" | jq -r '.read.source')" == recent ]] || { echo "terminal text that happens to be JSON must still be wrapped as text: $out" >&2; exit 1; }
+run_bin call pane read w1:p3
+[[ $rc -eq 0 && "$out" == '{"type":"pane_read","read":{"text":"bare","source":"visible"}}' ]] || { echo "a bare pane_read object (the fake's shape) must pass through: $out" >&2; exit 1; }
+
+# Arguments with spaces, quotes, dollar signs, backticks, backslashes, tabs and newlines reach Herdr
+# verbatim, one argv element each.
+reset_fake
+scenario 'agent prompt *' 0 '{"type":"agent_prompted"}\n'
+weird=$'say "hi" $HOME `x` \\ back\nsecond line\t tab'
+run_bin call agent prompt iw7-single "$weird" --wait --timeout 20000
+[[ $rc -eq 0 ]] || { echo "prompt call must succeed: $err" >&2; exit 1; }
+last_call | jq -e --arg w "$weird" '. == ["agent","prompt","iw7-single",$w,"--wait","--timeout","20000"]' >/dev/null \
+  || { echo "argv must be preserved exactly: $(last_call)" >&2; exit 1; }
+
+# Session scoping: CLAUDE_ISSUE_HERDR_SESSION is prepended as `--session <name>` before every command.
+reset_fake
+scenario '--session iw-test agent list' 0 '{"type":"agent_list","agents":[]}\n'
+run_env CLAUDE_ISSUE_HERDR_SESSION=iw-test PATH="$tmp/bin:$base_path" -- call agent list
+[[ $rc -eq 0 ]] || { echo "session-scoped call must succeed: $err" >&2; exit 1; }
+[[ "$(last_call)" == '["--session","iw-test","agent","list"]' ]] || { echo "session must be the first argv pair: $(last_call)" >&2; exit 1; }
+run_bin call agent list
+[[ $rc -eq 1 && "$(last_call)" == '["agent","list"]' ]] || { echo "without the variable no --session may be sent" >&2; exit 1; }
+
+# Herdr never reads the caller's stdin: a call with stdin attached neither consumes nor forwards it.
+reset_fake
+scenario 'agent list' 0 '{"type":"agent_list"}\n'
+printf 'stdin-data\n' | PATH="$tmp/bin:$base_path" bash "$herdr_sh" call agent list >/dev/null
+[[ "$(last_call)" == '["agent","list"]' ]] || { echo "stdin must not change the call" >&2; exit 1; }
+
+# probe: {"bin","version","jq","server"} from --version and status --json; a stopped server is false, not an error.
+reset_fake
+scenario '--version' 0 'herdr 9.9.9\n'
+scenario 'status --json' 0 '{"client":{"version":"9.9.9"},"server":{"status":"not_running","running":false}}\n'
+run_bin probe
+[[ $rc -eq 0 ]] || { echo "probe must exit 0 with a stopped server: $err" >&2; exit 1; }
+printf '%s' "$out" | jq -e --arg bin "$tmp/bin/herdr" '.bin == $bin and .version == "9.9.9" and (.jq | startswith("jq-")) and .server == false' >/dev/null \
+  || { echo "probe shape/values wrong: $out" >&2; exit 1; }
+[[ "$(printf '%s' "$out" | jq -c 'keys')" == '["bin","jq","server","version"]' ]] || { echo "probe must print exactly bin/jq/server/version" >&2; exit 1; }
+[[ "$(jq -r 'join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|')" == '--version|status --json|' ]] || { echo "probe must call --version and status --json only" >&2; exit 1; }
+reset_fake
+scenario '--version' 0 'herdr 9.9.9\n'
+scenario 'status --json' 0 '{"server":{"status":"running","running":true}}\n'
+run_bin probe
+[[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.server')" == "true" ]] || { echo "probe must report a running server as true" >&2; exit 1; }
+reset_fake
+scenario '--version' 0 'herdr 9.9.9\n'
+scenario 'status --json' 1 '' '{"error":{"code":"server_not_running","message":"no server"}}\n'
+run_bin probe
+[[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.server')" == "false" ]] || { echo "a failing status must give server false, not a probe failure" >&2; exit 1; }
+run_bin probe extra; [[ $rc -eq 64 ]] || { echo "probe takes no arguments" >&2; exit 1; }
+reset_fake
+scenario '--version' 1 '' 'not herdr\n'
+run_bin probe
+[[ $rc -eq 70 && "$err" == *"--version"* ]] || { echo "a binary that cannot answer --version must exit 70" >&2; exit 1; }
+run_env PATH="$base_path" -- probe
+[[ $rc -eq 64 ]] || { echo "probe without herdr must exit 64" >&2; exit 1; }
+# probe honours the session too.
+reset_fake
+scenario '--version' 0 'herdr 9.9.9\n'
+scenario '--session iw-test status --json' 0 '{"server":{"running":true}}\n'
+run_env CLAUDE_ISSUE_HERDR_SESSION=iw-test PATH="$tmp/bin:$base_path" -- probe
+[[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.server')" == "true" ]] || { echo "probe must query the status of the configured session" >&2; exit 1; }
+
+# Missing jq: the boundary refuses with exit 64 and a diagnostic naming jq, for call and probe alike, before
+# touching Herdr. Absence is simulated by a `jq` shim that fails (herdr.sh checks `jq --version`, not the
+# mere presence of a file on the PATH), because removing the real jq from a PATH that also holds the core
+# tools is not portable between Git Bash and Linux.
+printf '#!/usr/bin/env bash\nexit 127\n' >"$tmp/shim/jq"
+chmod +x "$tmp/shim/jq"
+for sub in "call agent list" probe; do
+  reset_fake
+  # shellcheck disable=SC2086
+  run_env PATH="$tmp/shim:$tmp/bin:$base_path" -- $sub
+  [[ $rc -eq 64 ]] || { echo "herdr.sh $sub without jq must exit 64, got $rc" >&2; exit 1; }
+  [[ "$err" == *"jq is required"* ]] || { echo "no-jq diagnostic must name jq: $err" >&2; exit 1; }
+  [[ -z "$out" && ! -f "$fake_dir/calls.jsonl" ]] || { echo "without jq herdr must not be invoked" >&2; exit 1; }
+done
+rm -f "$tmp/shim/jq"
+
+# The fake itself: no HERDR_FAKE_DIR exits 70, an unmatched argv answers like a Herdr error (exit 1, JSON
+# stderr), comment and empty lines in the scenario are ignored, and the first matching record wins.
+set +e
+env -u HERDR_FAKE_DIR "$fake" agent list >/dev/null 2>&1; rc=$?
+set -e
+[[ $rc -eq 70 ]] || { echo "fake without HERDR_FAKE_DIR must exit 70" >&2; exit 1; }
+reset_fake
+printf '# comment\n\n' >>"$fake_dir/scenario"
+scenario 'agent *' 0 '{"first":true}\n'
+scenario 'agent list' 0 '{"second":true}\n'
+run_bin call agent list
+[[ $rc -eq 0 && "$out" == '{"first":true}' ]] || { echo "first matching scenario record must win" >&2; exit 1; }
+run_bin call worktree list
+[[ $rc -eq 1 && "$(printf '%s' "$out" | jq -r '.error.code')" == "fake_no_scenario" ]] || { echo "unmatched argv must become a normalized fake_no_scenario error" >&2; exit 1; }
+
+# Boundary discipline: herdr.sh never hard-codes an install path, the skill runs its implementers on
+# Herdr (ISSUE-009), and the pre-existing scripts stay jq-free.
+if grep -Eq '\.herdr/|packages/standalone|AppData' "$herdr_sh"; then
+  echo "herdr.sh must not hard-code a Herdr install path" >&2; exit 1
+fi
+grep -Fq 'herdr-agent.sh" start <number> <ctx>' skills/develop-issue/SKILL.md || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
+if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skills/develop-issue/SKILL.md; then
+  echo "skills/develop-issue/SKILL.md must not run implementers as subagents after the cutover (ISSUE-009)" >&2; exit 1
+fi
+for f in scripts/config.sh scripts/work-packages.sh scripts/run-quiet.sh scripts/outline.sh scripts/hooks/*.sh; do
+  code="$(grep -v '^[[:space:]]*#' "$f")"
+  if grep -Eq '(^|[^a-z-])jq($|[^a-z-])' <<<"$code"; then
+    echo "$f must stay jq-free; jq is a prerequisite of the Herdr scripts only" >&2; exit 1
+  fi
+done
+
+echo "herdr boundary checks passed"

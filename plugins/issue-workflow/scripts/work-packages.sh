@@ -248,7 +248,11 @@ delete_branches() {
   local force="$1" branch deleted=() kept=()
   while read -r branch; do
     [[ -n "$branch" ]] || continue
-    if [[ "$force" == "true" ]] \
+    if [[ -n "$(worktree_of_branch "$branch")" ]]; then
+      # remove_worktrees kept a dirty worktree; git refuses to delete its branch.
+      echo "keeping branch $branch: still checked out in its kept worktree" >&2
+      kept+=("$branch")
+    elif [[ "$force" == "true" ]] \
       || { branch_exists "$integration_branch" && git merge-base --is-ancestor "$branch" "$integration_branch"; }; then
       git branch -D "$branch" >/dev/null
       deleted+=("$branch")

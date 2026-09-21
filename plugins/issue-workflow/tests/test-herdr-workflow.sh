@@ -1,0 +1,548 @@
+#!/usr/bin/env bash
+# End-to-end fixture of the Herdr implementer path of develop-issue (ISSUE-009):
+# the exact script chain the skill prescribes — work-packages.sh create ->
+# herdr-context.sh open -> herdr-agent.sh start -> prompt -> wait -> herdr-result.sh
+# collect -> herdr-context.sh close -> work-packages.sh merge/finalize/cleanup —
+# runs against a disposable repository and the deterministic fake in
+# tests/fakes/herdr. The fake's on-prompt hook plays the implementer: at the
+# moment of delivery it commits into the package worktree and writes the
+# report, or does nothing, or reports BLOCKED, exactly as the scenario says.
+# Paths: normal (two waves, merged, finalized, cleaned up), blocked, stalled
+# and timed-out delivery, failed (vanished) agent with bounded continuation,
+# cleanup after failure, and single mode. Nothing here decides PASS: the
+# verifier/fixer loop stays orchestrator prose (S12/S13). No Herdr server is
+# needed; jq is. Run from anywhere:
+#   bash plugins/issue-workflow/tests/test-herdr-workflow.sh
+set -euo pipefail
+
+plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$plugin_root"
+scripts="$plugin_root/scripts"
+ctx_sh="$scripts/herdr-context.sh"
+agent_sh="$scripts/herdr-agent.sh"
+result_sh="$scripts/herdr-result.sh"
+wp_sh="$scripts/work-packages.sh"
+fake="$plugin_root/tests/fakes/herdr"
+skill="$plugin_root/skills/develop-issue/SKILL.md"
+
+jq --version >/dev/null 2>&1 || { echo "jq is required to run this test" >&2; exit 1; }
+for f in "$ctx_sh" "$agent_sh" "$result_sh" "$wp_sh" "$fake"; do
+  [[ -x "$f" ]] || { echo "$f must exist and be executable" >&2; exit 1; }
+done
+
+tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-herdr-workflow-test.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+fake_dir="$tmp/fake"
+mkdir -p "$fake_dir/effects" "$fake_dir/prompts"
+export HERDR_FAKE_DIR="$fake_dir"
+export CLAUDE_ISSUE_HERDR_BIN="$fake"
+unset CLAUDE_ISSUE_HERDR_SESSION CLAUDE_ISSUE_HERDR_AGENT_KIND CLAUDE_ISSUE_HERDR_PERMISSION_MODE \
+  CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS CLAUDE_ISSUE_HERDR_PROMPT_WAIT_MS CLAUDE_ISSUE_HERDR_WAIT_MS CLAUDE_PLUGIN_ROOT
+
+# The fake's on-prompt hook: saves the delivered text per agent and runs the effect script of
+# that agent (the simulated implementer), if the scenario installed one.
+cat >"$fake_dir/on-prompt" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+while [[ "${1:-}" == "--session" ]]; do shift 2; done
+name="$3"
+printf '%s' "$4" >"$HERDR_FAKE_DIR/prompts/$name.txt"
+if [[ -f "$HERDR_FAKE_DIR/effects/$name.sh" ]]; then
+  bash "$HERDR_FAKE_DIR/effects/$name.sh"
+fi
+HOOK
+chmod +x "$fake_dir/on-prompt"
+
+# Disposable repository: three files, one per package, ignore lines as step 0 guarantees them.
+repo="$tmp/repo"
+git -c init.defaultBranch=master init -q "$repo"
+git -C "$repo" config user.email test@example.com
+git -C "$repo" config user.name test
+git -C "$repo" config core.autocrlf false
+git -C "$repo" config commit.gpgsign false
+printf 'a\n' >"$repo/a.txt"
+printf 'b\n' >"$repo/b.txt"
+printf 'c\n' >"$repo/c.txt"
+printf '.claude/workflow/\n.claude/worktrees/\n' >"$repo/.gitignore"
+git -C "$repo" add -A
+git -C "$repo" commit -q -m base
+git -C "$repo" switch -q -c issue/9-topic
+root="$(git -C "$repo" rev-parse --show-toplevel)"
+base_sha="$(git -C "$repo" rev-parse HEAD)"
+# An unrelated branch with its own worktree that no cleanup may touch.
+git -C "$repo" branch feature/keep
+git -C "$repo" worktree add --quiet "$tmp/keep-wt" feature/keep
+
+# ---------------------------------------------------------------------------------------------
+# Fake Herdr state per context: status[ctx], prompt[ctx], wait[ctx], text[ctx]; render_scenario
+# writes the scenario file for the current issue $I from them.
+declare -A status prompt wait text
+I=9
+name_of() { if [[ "$1" == single ]]; then printf 'iw%s-single' "$I"; else printf 'iw%s-wp-%s' "$I" "$1"; fi; }
+ctx_of() { if [[ "$1" == single ]]; then printf 'single'; else printf 'wp-%s' "$1"; fi; }
+wt_of() { printf '%s/.claude/worktrees/issue-%s/wp-%s' "$root" "$I" "$1"; }
+agent_json() { printf '{"terminal_id":"t-%s","agent_status":"%s","workspace_id":"ws-%s","tab_id":"tab-%s","pane_id":"pane-%s","focused":false,"revision":3,"name":"%s","agent":"claude","display_agent":"Claude","interactive_ready":true,"launch_pending":false,"cwd":null,"state_labels":{},"tokens":{}}' "$1" "$2" "$1" "$1" "$1" "$(name_of "$1")"; }
+herdr_error() { printf '{"id":"r","error":{"code":"%s","message":"%s"}}\n' "$1" "$2"; }
+status_event() { printf '{"type":"wait_matched","event":{"event":"pane_agent_status_changed","data":{"type":"pane_agent_status_changed","pane_id":"pane-%s","workspace_id":"ws-%s","agent_status":"%s","agent":"claude","display_agent":"Claude","title":null,"state_labels":{}}}}\n' "$1" "$1" "$2"; }
+read_reply() { jq -cn --arg c "$1" --arg text "$2" '{type: "pane_read", read: {pane_id: ("pane-" + $c), workspace_id: ("ws-" + $c), tab_id: ("tab-" + $c), source: "recent_unwrapped", format: "text", text: $text, revision: 7, truncated: false}}' | tr -d '\r' | sed 's/\\/\\\\/g'; printf '\n'; }
+scenario() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >>"$fake_dir/scenario"; }
+render_scenario() {
+  local c n
+  rm -f "$fake_dir/scenario"
+  scenario 'agent list' 0 '{"type":"agent_list","agents":[]}\n'
+  for c in "$@"; do
+    n="$(name_of "$c")"
+    if [[ "$c" == single ]]; then
+      scenario 'workspace create *' 0 "{\"type\":\"workspace_created\",\"workspace\":{\"workspace_id\":\"ws-single\",\"label\":\"issue-$I\"},\"tab\":{\"tab_id\":\"tab-single\"},\"root_pane\":{\"pane_id\":\"pane-single\"}}\n"
+    else
+      scenario "worktree open --cwd * --path $(wt_of "$c") --label issue-$I/wp-$c --no-focus" 0 \
+        "{\"type\":\"worktree_opened\",\"workspace\":{\"workspace_id\":\"ws-$c\",\"label\":\"issue-$I/wp-$c\"},\"tab\":{\"tab_id\":\"tab-$c\"},\"root_pane\":{\"pane_id\":\"pane-$c\"},\"worktree\":{\"path\":\"$(wt_of "$c")\",\"branch\":\"issue/$I-wp-$c\"},\"already_open\":false}\n"
+    fi
+    scenario "workspace get ws-$c" 0 "{\"type\":\"workspace_info\",\"workspace\":{\"workspace_id\":\"ws-$c\"}}\n"
+    scenario "workspace close ws-$c" 0 "{\"type\":\"workspace_closed\",\"workspace_id\":\"ws-$c\"}\n"
+    scenario "agent start $n *" 0 "{\"type\":\"agent_started\",\"agent\":$(agent_json "$c" idle),\"argv\":[\"claude\"]}\n"
+    case "${status[$c]:-idle}" in
+      gone) scenario "agent get $n" 1 '' "$(herdr_error agent_not_found "agent target $n not found")" ;;
+      *) scenario "agent get $n" 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json "$c" "${status[$c]:-idle}")}\n" ;;
+    esac
+    case "${prompt[$c]:-idle}" in
+      stalled) scenario "agent prompt $n *" 1 '' "$(herdr_error agent_prompt_stalled 'no activity within 5 s')" ;;
+      timeout) scenario "agent prompt $n *" 1 '' "$(herdr_error timeout 'wait expired')" ;;
+      gone) scenario "agent prompt $n *" 1 '' "$(herdr_error agent_not_found "agent target $n not found")" ;;
+      *) scenario "agent prompt $n *" 0 "{\"type\":\"agent_prompted\",\"agent\":$(agent_json "$c" "${prompt[$c]:-idle}")}\n" ;;
+    esac
+    case "${wait[$c]:-idle}" in
+      timeout) scenario "agent wait $n *" 1 '' "$(herdr_error timeout 'wait expired')" ;;
+      gone) scenario "agent wait $n *" 1 '' "$(herdr_error agent_not_found "agent target $n not found")" ;;
+      *) scenario "agent wait $n *" 0 "$(status_event "$c" "${wait[$c]:-idle}")" ;;
+    esac
+    scenario "agent read $n *" 0 "$(read_reply "$c" "${text[$c]:-$'Implementing...\n'}")"
+  done
+}
+reset_calls() { rm -f "$fake_dir/calls.jsonl"; }
+calls_joined() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -r 'join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|'; fi; }
+# verbs_of <ctx>: the interesting Herdr verbs (open/start/prompt/wait/close) that touched the context, in order.
+verbs_of() {
+  local n ws p label
+  n="$(name_of "$1")"; ws="ws-$1"; p="$(wt_of "$1")"; label="issue-$I"; [[ "$1" == single ]] || label="issue-$I/wp-$1"
+  jq -r --arg n "$n" --arg ws "$ws" --arg p "$p" --arg label "$label" '
+    (if .[0] == "--session" then .[2:] else . end) as $a
+    | select(any($a[]; . == $n or . == $ws or . == $p or . == $label))
+    | ($a[0] + " " + $a[1])
+    | select(. == "worktree open" or . == "workspace create" or . == "agent start" or . == "agent prompt" or . == "agent wait" or . == "workspace close" or . == "agent send-keys")' \
+    "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|'
+}
+count_calls() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -r 'join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | grep -c "^$1" || true; else echo 0; fi; }
+
+# ---------------------------------------------------------------------------------------------
+# The script chain as the skill prescribes it (one Bash call each; the orchestrator reads exit
+# code and named fields only).
+run() {
+  set +e
+  (cd "$repo" && bash "$@") >"$tmp/out" 2>"$tmp/err"
+  rc=$?
+  set -e
+  out="$(cat "$tmp/out")"
+  err="$(cat "$tmp/err")"
+}
+field() { printf '%s' "$out" | jq -rc "$1" | tr -d '\r'; }
+wp() { run "$wp_sh" "$@"; }
+ctx_open() { run "$ctx_sh" open "$I" "$(ctx_of "$1")"; }
+ctx_close() { run "$ctx_sh" close "$I" "$(ctx_of "$1")"; }
+ctx_cleanup() { run "$ctx_sh" cleanup "$I"; }
+report_of() { if [[ "$1" == single ]]; then printf '%s/.claude/workflow/issue-%s/reports/single.md' "$root" "$I"; else printf '%s/.claude/workflow/issue-%s/reports/wp-%s.md' "$root" "$I" "$1"; fi; }
+prompt_file_of() { printf '%s/.claude/workflow/issue-%s/herdr/%s.prompt.md' "$root" "$I" "$(ctx_of "$1")"; }
+# write_prompt <ctx> <base> [CONTINUE]: the prompt file with exactly the inputs of step 4b.2 / 4a.2.
+write_prompt() {
+  local c="$1" base="${2:-}" f
+  f="$(prompt_file_of "$c")"
+  mkdir -p "$(dirname "$f")"
+  if [[ "$c" == single ]]; then
+    {
+      printf 'MODE: single\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/.claude/workflow/issue-%s/issue.json\nPLAN: %s/.claude/workflow/issue-%s/plan.md\nREPORT: %s\nBRANCH: %s\nSTATUS:\n' \
+        "$root" "$I" "$root" "$I" "$root" "$I" "$(report_of single)" "$(git -C "$repo" symbolic-ref --short HEAD)"
+      git -C "$repo" status --short
+    } >"$f"
+  else
+    printf 'MODE: package\nREPO: %s\nISSUE: %s\nPACKAGE: %s\nSPEC: %s/.claude/workflow/issue-%s/packages/wp-%s.md\nWORKTREE: %s\nBRANCH: issue/%s-wp-%s\nBASE: %s\nTEST: true\nREPORT: %s\n' \
+      "$root" "$I" "$c" "$root" "$I" "$c" "$(wt_of "$c")" "$I" "$c" "$base" "$(report_of "$c")" >"$f"
+  fi
+  [[ "${3:-}" != CONTINUE ]] || printf 'CONTINUE: yes\n' >>"$f"
+}
+agent_start() { run "$agent_sh" start "$I" "$(ctx_of "$1")"; }
+agent_prompt() { run "$agent_sh" prompt "$I" "$(ctx_of "$1")" --file "$(prompt_file_of "$1")"; }
+agent_wait() { run "$agent_sh" wait "$I" "$(ctx_of "$1")"; }
+agent_observe() { run "$agent_sh" observe "$I" "$(ctx_of "$1")"; }
+collect() { local c="$1"; shift; run "$result_sh" collect "$I" "$(ctx_of "$c")" --report "$(report_of "$c")" "$@"; }
+# effect_ready <ctx>: the simulated implementer commits a change in its worktree and reports READY.
+effect_ready() {
+  local c="$1" value="${2:-$1 2}"
+  cat >"$fake_dir/effects/$(name_of "$c").sh" <<EOF
+set -euo pipefail
+printf '%s\n' "$value" >"$(wt_of "$c")/$c.txt"
+git -C "$(wt_of "$c")" add -A
+git -C "$(wt_of "$c")" -c commit.gpgsign=false -c user.email=impl@example.com -c user.name=impl commit -q -m "feat(wp-$c): package $c"
+mkdir -p "$(dirname "$(report_of "$c")")"
+printf '# report\n## Progress\nDone: 1\nIMPLEMENTATION_STATUS: READY_FOR_MERGE\n' >"$(report_of "$c")"
+EOF
+}
+effect_blocked() {
+  cat >"$fake_dir/effects/$(name_of "$1").sh" <<EOF
+set -euo pipefail
+mkdir -p "$(dirname "$(report_of "$1")")"
+printf '# report\nIMPLEMENTATION_STATUS: BLOCKED\nBLOCKER: spec impossible\n' >"$(report_of "$1")"
+EOF
+}
+effect_none() { rm -f "$fake_dir/effects/$(name_of "$1").sh"; }
+effect_dirty() {
+  cat >"$fake_dir/effects/$(name_of "$1").sh" <<EOF
+set -euo pipefail
+printf 'half done\n' >"$(wt_of "$1")/$1.txt"
+EOF
+}
+expect_rc() { [[ $rc -eq $1 ]] || { echo "$2: expected exit $1, got $rc: $out $err" >&2; exit 1; }; }
+
+# ---------------------------------------------------------------------------------------------
+# (a) Normal path, issue 9: wave 1 = a b, wave 2 = c (depends on a and b); every implementer
+# reports READY_FOR_MERGE; merged wave by wave, finalized, cleaned up.
+I=9
+mkdir -p "$repo/.claude/workflow/issue-9"
+cat >"$repo/.claude/workflow/issue-9/packages.ini" <<'EOF'
+mode = parallel
+issue = 9
+
+[a]
+goal = Package a
+owns = a.txt
+test = true
+
+[b]
+goal = Package b
+owns = b.txt
+test = true
+
+[c]
+goal = Package c
+owns = c.txt
+depends = a b
+test = true
+EOF
+mkdir -p "$repo/.claude/workflow/issue-9/packages"
+for c in a b c; do printf '# Package %s
+' "$c" >"$repo/.claude/workflow/issue-9/packages/wp-$c.md"; done
+wp waves 9; expect_rc 0 "waves"
+[[ "$out" == *'"waves":[["a","b"],["c"]]'* ]] || { echo "waves must be [[a,b],[c]]: $out" >&2; exit 1; }
+
+wp create 9 HEAD a b; expect_rc 0 "create wave 1"
+[[ -d "$(wt_of a)" && -d "$(wt_of b)" ]] || { echo "create must make the package worktrees" >&2; exit 1; }
+status[a]=idle; status[b]=idle; prompt[a]=working; prompt[b]=working; wait[a]=idle; wait[b]=idle
+render_scenario a b
+effect_ready a; effect_ready b
+reset_calls
+# Open, write the prompt, start and prompt every context of the batch before waiting on any.
+for c in a b; do
+  ctx_open "$c"; expect_rc 0 "open wp-$c"
+  [[ "$(field .paneId)" == "pane-$c" && "$(field .path)" == "$(wt_of "$c")" ]] || { echo "the context must record Herdr's pane and the git worktree path: $out" >&2; exit 1; }
+  write_prompt "$c" "$base_sha"
+  agent_start "$c"; expect_rc 0 "start wp-$c"
+  [[ "$(field .agent.name)" == "$(name_of "$c")" && "$(field .alreadyStarted)" == false ]] || { echo "start must print the agent name: $out" >&2; exit 1; }
+  agent_prompt "$c"; expect_rc 0 "prompt wp-$c"
+  [[ "$(field .outcome)" == working && "$(field .seq)" == 1 ]] || { echo "a delivered prompt to a working agent must be outcome working: $out" >&2; exit 1; }
+  status[$c]=working
+done
+render_scenario a b
+# The delivered text is exactly the prompt file plus the marker as its last line: paths only.
+delivered="$(cat "$fake_dir/prompts/iw9-wp-a.txt")"
+[[ "$delivered" == "$(cat "$(prompt_file_of a)")"$'\n''<!-- iw-delivery 9/wp-a/1 -->' ]] || { echo "the delivered text must be the prompt file plus the marker: $delivered" >&2; exit 1; }
+for line in 'MODE: package' "REPO: $root" 'ISSUE: 9' 'PACKAGE: a' "SPEC: $root/.claude/workflow/issue-9/packages/wp-a.md" "WORKTREE: $(wt_of a)" 'BRANCH: issue/9-wp-a' "BASE: $base_sha" 'TEST: true' "REPORT: $(report_of a)"; do
+  printf '%s\n' "$delivered" | grep -Fxq "$line" || { echo "the prompt must carry the line '$line'" >&2; exit 1; }
+done
+if printf '%s' "$delivered" | grep -Eq '^(a|b|c)$|^diff |^\+\+\+ '; then echo "the prompt must never carry file contents or diffs" >&2; exit 1; fi
+# One bounded wait round per context per pass until every context of the batch settled.
+for c in a b; do
+  agent_wait "$c"; expect_rc 0 "wait wp-$c"
+  [[ "$(field .outcome)" == settled ]] || { echo "wait must settle: $out" >&2; exit 1; }
+  status[$c]=idle
+done
+render_scenario a b
+for c in a b; do
+  collect "$c" --base "$base_sha"; expect_rc 0 "collect wp-$c"
+  [[ "$(field .status)" == READY_FOR_MERGE && "$(field .evidence.commits)" == 1 && "$(field .evidence.dirty)" == false ]] || { echo "a committed READY package must collect as READY_FOR_MERGE: $out" >&2; exit 1; }
+done
+[[ "$(cat "$(wt_of a)/a.txt")" == "a 2" ]] || { echo "the simulated implementer must have committed in the worktree" >&2; exit 1; }
+# Contexts are closed before the merger touches git.
+for c in a b; do ctx_close "$c"; expect_rc 0 "close wp-$c"; done
+[[ ! -f "$repo/.claude/workflow/issue-9/herdr/wp-a.json" && ! -f "$repo/.claude/workflow/issue-9/herdr/wp-b.json" ]] || { echo "close must delete the records" >&2; exit 1; }
+for c in a b; do
+  [[ "$(verbs_of "$c")" == "worktree open|agent start|agent prompt|agent wait|workspace close|" ]] || { echo "argv sequence of wp-$c must be open, start, prompt, wait, close; got $(verbs_of "$c")" >&2; exit 1; }
+done
+[[ "$(calls_joined)" != *"send-keys"* ]] || { echo "the normal path must never send keys" >&2; exit 1; }
+[[ "$(count_calls 'agent prompt')" -eq 2 ]] || { echo "exactly one prompt per context, got $(count_calls 'agent prompt')" >&2; exit 1; }
+# worktree open used the worktree that work-packages.sh create made.
+[[ "$(jq -r --arg p "$(wt_of a)" 'select(.[0] == "worktree" and .[1] == "open" and .[5] == $p) | .[4]' "$fake_dir/calls.jsonl" | tr -d '\r')" == "--path" ]] || { echo "worktree open must use the git-created worktree path: $(calls_joined)" >&2; exit 1; }
+worktrees="$(git -C "$repo" worktree list --porcelain)"
+grep -Fxq "worktree $(wt_of a)" <<<"$worktrees" || { echo "the opened path must be a linked worktree of the repository" >&2; exit 1; }
+wp merge 9 "$base_sha" issue/9-wp-a issue/9-wp-b; expect_rc 0 "merge wave 1"
+[[ "$(field .conflict)" == false ]] || { echo "disjoint packages must merge cleanly: $out" >&2; exit 1; }
+
+# Wave 2 on top of the integration branch.
+wp create 9 issue/9-integration c; expect_rc 0 "create wave 2"
+status[c]=idle; prompt[c]=idle; wait[c]=idle
+render_scenario c
+effect_ready c
+reset_calls
+ctx_open c; expect_rc 0 "open wp-c"
+write_prompt c issue/9-integration
+agent_start c; expect_rc 0 "start wp-c"
+agent_prompt c; expect_rc 0 "prompt wp-c"
+[[ "$(field .outcome)" == settled ]] || { echo "an idle reply is settled: $out" >&2; exit 1; }
+collect c --base issue/9-integration; expect_rc 0 "collect wp-c"
+[[ "$(field .status)" == READY_FOR_MERGE && "$(field .evidence.commits)" == 1 ]] || { echo "wave-2 package must be READY_FOR_MERGE with one commit over the integration branch: $out" >&2; exit 1; }
+ctx_close c; expect_rc 0 "close wp-c"
+[[ "$(verbs_of c)" == "worktree open|agent start|agent prompt|workspace close|" ]] || { echo "argv sequence of wp-c wrong: $(verbs_of c)" >&2; exit 1; }
+wp merge 9 issue/9-integration issue/9-wp-c; expect_rc 0 "merge wave 2"
+wp finalize 9 issue/9-topic; expect_rc 0 "finalize"
+[[ "$(cat "$repo/a.txt")" == "a 2" && "$(cat "$repo/b.txt")" == "b 2" && "$(cat "$repo/c.txt")" == "c 2" ]] || { echo "finalize must stage every package's result" >&2; exit 1; }
+[[ "$(git -C "$repo" diff --cached --name-only | sort | tr '\n' ' ')" == "a.txt b.txt c.txt " ]] || { echo "the result must be staged, not committed" >&2; exit 1; }
+[[ "$(git -C "$repo" rev-parse HEAD)" == "$base_sha" ]] || { echo "finalize must not commit" >&2; exit 1; }
+[[ "$(git -C "$repo" worktree list | grep -c 'issue-9')" -eq 0 ]] || { echo "finalize must remove the package and integration worktrees" >&2; exit 1; }
+git -C "$repo" show-ref --verify --quiet refs/heads/feature/keep && [[ -d "$tmp/keep-wt" ]] || { echo "the unrelated branch and worktree must survive" >&2; exit 1; }
+ctx_cleanup; expect_rc 0 "context cleanup after finalize"
+[[ "$out" == '{"closed":0}' ]] || { echo "nothing is left to close after the normal path: $out" >&2; exit 1; }
+wp cleanup 9; expect_rc 0 "cleanup"; first="$out"
+wp cleanup 9; expect_rc 0 "cleanup twice"
+[[ "$out" == "$first" && "$out" == *'"removedWorktrees":[]'* ]] || { echo "cleanup must be an idempotent no-op after finalize: $out" >&2; exit 1; }
+git -C "$repo" reset -q --hard "$base_sha"
+git -C "$repo" switch -q -c issue/10-topic
+
+# ---------------------------------------------------------------------------------------------
+# (b) Blocked path, issue 10: a reports READY; b's implementer reports BLOCKED, and a second
+# variant of b sits at a dialog (Herdr status blocked). No key is ever sent, the contexts are
+# closed, and the non-forced cleanup keeps every package's work.
+I=10
+wp create 10 HEAD a b; expect_rc 0 "create issue 10"
+status[a]=idle; status[b]=idle; prompt[a]=idle; prompt[b]=idle; wait[a]=idle; wait[b]=idle
+render_scenario a b
+effect_ready a; effect_blocked b
+reset_calls
+for c in a b; do
+  ctx_open "$c"; expect_rc 0 "open"
+  write_prompt "$c" "$base_sha"
+  agent_start "$c"; expect_rc 0 "start"
+  agent_prompt "$c"; expect_rc 0 "prompt"
+done
+collect a --base "$base_sha"; expect_rc 0 "collect a"
+collect b --base "$base_sha"; expect_rc 7 "a BLOCKED report collects as BLOCKED (7)"
+[[ "$(field .status)" == BLOCKED && "$(field .reportStatus)" == BLOCKED ]] || { echo "collect must report BLOCKED from the report line: $out" >&2; exit 1; }
+# Variant: the agent of b is blocked at a dialog. prompt refuses (7, nothing sent), wait and
+# observe report blocked (7); blocked is distinct from settled (a) and from ambiguous/exited.
+printf 'dialog\n' >"$(wt_of b)/b.txt"
+status[b]=blocked; text[b]=$'Do you want to allow this? [y/n]\n'
+render_scenario a b
+agent_prompt b; expect_rc 7 "prompt to a blocked agent"
+[[ "$(field .outcome)" == blocked ]] || { echo "prompt to a blocked agent must be outcome blocked: $out" >&2; exit 1; }
+agent_wait b; expect_rc 7 "wait on a blocked agent"
+agent_observe b; expect_rc 7 "observe of a blocked agent"
+[[ "$(field .outcome)" == blocked && "$(field .interactive)" == true ]] || { echo "observe must report blocked with a visible dialog: $out" >&2; exit 1; }
+[[ -f "$repo/.claude/workflow/issue-10/herdr/wp-b.output.txt" ]] || { echo "observe must save the screen for the user" >&2; exit 1; }
+[[ "$(count_calls 'agent prompt')" -eq 2 ]] || { echo "a blocked agent must not receive another prompt, got $(count_calls 'agent prompt') prompts" >&2; exit 1; }
+[[ "$(calls_joined)" != *"send-keys"* ]] || { echo "the blocked path must never send keys" >&2; exit 1; }
+# The user cancels (step 4c.5): contexts closed, worktrees left for inspection.
+ctx_cleanup; expect_rc 0 "cleanup contexts"
+[[ "$out" == '{"closed":2}' ]] || { echo "cleanup must close both contexts: $out" >&2; exit 1; }
+ctx_cleanup; expect_rc 0 "cleanup contexts twice"
+[[ "$out" == '{"closed":0}' ]] || { echo "context cleanup must be idempotent: $out" >&2; exit 1; }
+[[ "$(count_calls 'workspace close')" -eq 2 ]] || { echo "each workspace is closed once" >&2; exit 1; }
+wp status 10; expect_rc 0 "status"
+[[ "$out" == *'"branch":"issue/10-wp-b"'*'"dirty":true'* ]] || { echo "status must show the dirty package: $out" >&2; exit 1; }
+wp cleanup 10; expect_rc 0 "non-forced cleanup"
+[[ -d "$(wt_of b)" && "$(cat "$(wt_of b)/b.txt")" == "dialog" ]] || { echo "non-forced cleanup must keep the dirty worktree of b" >&2; exit 1; }
+git -C "$repo" show-ref --verify --quiet refs/heads/issue/10-wp-a || { echo "non-forced cleanup must keep the unmerged branch of a" >&2; exit 1; }
+[[ "$(git -C "$(wt_of a)" log --oneline "$base_sha"..HEAD 2>/dev/null | wc -l)" -eq 1 || "$(git -C "$repo" rev-list --count "$base_sha"..issue/10-wp-a)" -eq 1 ]] || { echo "the committed work of a must survive" >&2; exit 1; }
+wp cleanup 10 --force; expect_rc 0 "forced cleanup"
+[[ ! -d "$(wt_of b)" ]] || { echo "forced cleanup removes the dirty worktree" >&2; exit 1; }
+git -C "$repo" show-ref --verify --quiet refs/heads/feature/keep && [[ -d "$tmp/keep-wt" ]] || { echo "the unrelated branch and worktree must survive every cleanup" >&2; exit 1; }
+[[ "$(cat "$repo/a.txt")" == "a" && -z "$(git -C "$repo" status --porcelain)" ]] || { echo "the main working tree must be untouched by the blocked path" >&2; exit 1; }
+
+# ---------------------------------------------------------------------------------------------
+# (c) Stalled and timed-out delivery, issue 11: a's prompt stalls (8) although the text arrived;
+# prompting again is refused (9) until observe proves delivery by the marker; then wait and
+# collect READY. b's prompt times out (working, 0), one wait round times out (working), the next
+# settles; collect READY. Neither context ever receives a second `agent prompt` for seq 1.
+I=11
+git -C "$repo" switch -q -c issue/11-topic
+wp create 11 HEAD a b; expect_rc 0 "create issue 11"
+status[a]=idle; status[b]=idle; prompt[a]=stalled; prompt[b]=timeout; wait[a]=idle; wait[b]=timeout
+render_scenario a b
+effect_ready a; effect_ready b
+reset_calls
+for c in a b; do
+  ctx_open "$c"; expect_rc 0 "open"
+  write_prompt "$c" "$base_sha"
+  agent_start "$c"; expect_rc 0 "start"
+done
+agent_prompt a; expect_rc 8 "stalled delivery"
+[[ "$(field .outcome)" == ambiguous && "$(field .recorded)" == ambiguous ]] || { echo "a stall is ambiguous, never not-delivered: $out" >&2; exit 1; }
+agent_prompt a; expect_rc 9 "duplicate refused"
+[[ "$err" == *duplicate_prompt* ]] || { echo "the second prompt must be refused as duplicate_prompt: $err" >&2; exit 1; }
+[[ "$(count_calls 'agent prompt iw11-wp-a')" -eq 1 ]] || { echo "an ambiguous prompt must never be resent" >&2; exit 1; }
+status[a]=working; text[a]=$'Working on a\n<!-- iw-delivery 11/wp-a/1 -->\nstill working\n'
+render_scenario a b
+agent_observe a; expect_rc 0 "observe after stall"
+[[ "$(field .delivered)" == true && "$(field .interactive)" == false ]] || { echo "observe must prove delivery by the marker: $out" >&2; exit 1; }
+[[ "$(jq -r '.lastPrompt.outcome' "$repo/.claude/workflow/issue-11/herdr/wp-a.json" | tr -d '\r')" == delivered ]] || { echo "observe must resolve the prompt to delivered" >&2; exit 1; }
+agent_wait a; expect_rc 0 "wait a"
+[[ "$(field .outcome)" == settled ]] || { echo "wait a must settle: $out" >&2; exit 1; }
+status[a]=idle
+render_scenario a b
+collect a --base "$base_sha"; expect_rc 0 "collect a after stall"
+[[ "$(field .status)" == READY_FOR_MERGE ]] || { echo "the stalled-but-delivered package must be READY: $out" >&2; exit 1; }
+agent_prompt b; expect_rc 0 "timed-out delivery"
+[[ "$(field .outcome)" == working && "$(field .recorded)" == delivered ]] || { echo "a timeout is delivered and working: $out" >&2; exit 1; }
+status[b]=working
+render_scenario a b
+agent_wait b; expect_rc 0 "wait round 1 (timeout)"
+[[ "$(field .outcome)" == working ]] || { echo "a timed-out wait round is working, never ambiguous: $out" >&2; exit 1; }
+wait[b]=idle
+render_scenario a b
+agent_wait b; expect_rc 0 "wait round 2"
+[[ "$(field .outcome)" == settled ]] || { echo "the second round settles: $out" >&2; exit 1; }
+status[b]=idle
+render_scenario a b
+collect b --base "$base_sha"; expect_rc 0 "collect b"
+[[ "$(field .status)" == READY_FOR_MERGE ]] || { echo "b must be READY: $out" >&2; exit 1; }
+[[ "$(count_calls 'agent prompt iw11-wp-b')" -eq 1 && "$(count_calls 'agent prompt iw11-wp-a')" -eq 1 ]] || { echo "exactly one prompt per context on the stall/timeout path" >&2; exit 1; }
+[[ "$(count_calls 'agent wait iw11-wp-b')" -eq 2 ]] || { echo "b needs two wait rounds" >&2; exit 1; }
+[[ "$(calls_joined)" != *"send-keys"* ]] || { echo "the stall path must never send keys" >&2; exit 1; }
+for c in a b; do ctx_close "$c"; expect_rc 0 "close"; done
+wp merge 11 "$base_sha" issue/11-wp-a issue/11-wp-b; expect_rc 0 "merge issue 11"
+wp finalize 11 issue/11-topic; expect_rc 0 "finalize issue 11"
+git -C "$repo" reset -q --hard "$base_sha"
+
+# ---------------------------------------------------------------------------------------------
+# (d) Failed agent, issue 12: the agent vanishes while working (wait -> exited 10), collect is
+# MISSING; the continuation closes and reopens the context and starts a fresh agent with
+# CONTINUE: yes (bounded by max_continuations = 2); it vanishes again, so the package ends
+# BLOCKED and the merger refuses it (no commits, exit 5).
+I=12
+git -C "$repo" switch -q -c issue/12-topic
+wp create 12 HEAD a; expect_rc 0 "create issue 12"
+status[a]=idle; prompt[a]=working; wait[a]=gone
+render_scenario a
+effect_none a
+reset_calls
+ctx_open a; expect_rc 0 "open"
+write_prompt a "$base_sha"
+agent_start a; expect_rc 0 "start"
+first_start="$(jq -r '.startedAt' "$repo/.claude/workflow/issue-12/herdr/wp-a.json" | tr -d '\r')"
+agent_prompt a; expect_rc 0 "prompt"
+status[a]=working
+render_scenario a
+agent_wait a; expect_rc 10 "wait on a vanished agent"
+[[ "$(field .outcome)" == exited ]] || { echo "a vanished agent is exited: $out" >&2; exit 1; }
+status[a]=gone
+render_scenario a
+collect a --base "$base_sha"; expect_rc 3 "collect after exit"
+[[ "$(field .status)" == MISSING && "$(field .evidence.agentStatus)" == gone ]] || { echo "no report after an exit is MISSING: $out" >&2; exit 1; }
+max_continuations=2
+for n in 1 2; do
+  ctx_close a; expect_rc 0 "close before continuation $n"
+  status[a]=idle; wait[a]=gone
+  render_scenario a
+  sleep 1
+  ctx_open a; expect_rc 0 "reopen for continuation $n"
+  write_prompt a "$base_sha" CONTINUE
+  agent_start a; expect_rc 0 "fresh start $n"
+  [[ "$(field .alreadyStarted)" == false ]] || { echo "the continuation must start a fresh agent" >&2; exit 1; }
+  agent_prompt a; expect_rc 0 "prompt continuation $n"
+  grep -Fxq 'CONTINUE: yes' "$fake_dir/prompts/iw12-wp-a.txt" || { echo "the continuation prompt must carry CONTINUE: yes" >&2; exit 1; }
+  status[a]=working
+  render_scenario a
+  agent_wait a; expect_rc 10 "wait continuation $n"
+  status[a]=gone
+  render_scenario a
+  collect a --base "$base_sha"; expect_rc 3 "collect continuation $n"
+  [[ "$(field .status)" == MISSING ]] || { echo "still MISSING: $out" >&2; exit 1; }
+done
+[[ "$(jq -r '.startedAt' "$repo/.claude/workflow/issue-12/herdr/wp-a.json" | tr -d '\r')" != "$first_start" ]] || { echo "the record must belong to the fresh agent" >&2; exit 1; }
+[[ "$(count_calls 'agent start iw12-wp-a')" -eq 3 && "$(count_calls 'agent prompt iw12-wp-a')" -eq 3 ]] || { echo "one start and one prompt per attempt (1 + 2 continuations)" >&2; exit 1; }
+[[ "$(count_calls 'workspace close ws-a')" -eq 2 && "$(count_calls 'worktree open')" -eq 3 ]] || { echo "each continuation closes and reopens the context" >&2; exit 1; }
+# Budget exhausted after 2 continuations -> BLOCKED: contexts closed, merge refused.
+ctx_cleanup; expect_rc 0 "cleanup after failure"
+[[ "$out" == '{"closed":1}' ]] || { echo "cleanup closes the last context: $out" >&2; exit 1; }
+wp merge 12 "$base_sha" issue/12-wp-a; expect_rc 5 "merge of a package without commits is refused"
+[[ "$err" == *"no commits"* ]] || { echo "merge must name the missing commits: $err" >&2; exit 1; }
+[[ "$(calls_joined)" != *"send-keys"* ]] || { echo "the failed-agent path must never send keys" >&2; exit 1; }
+
+# ---------------------------------------------------------------------------------------------
+# (e) Cleanup after failure: idempotent, non-destructive; dirty work, unrelated branches and
+# worktrees and untracked files survive; only --force removes the package worktree.
+printf 'unfinished\n' >"$(wt_of a)/a.txt"
+printf 'x\n' >"$repo/x.txt"
+ctx_cleanup; expect_rc 0 "context cleanup again"
+[[ "$out" == '{"closed":0}' ]] || { echo "context cleanup must be idempotent: $out" >&2; exit 1; }
+wp cleanup 12; expect_rc 0 "cleanup"
+# The refused merge had created a clean integration worktree; the first call removes it, keeps
+# the dirty package worktree and its branch, and the second call changes nothing.
+[[ "$(field .keptWorktrees)" == '["issue/12-wp-a"]' && "$(field .keptBranches)" == *'"issue/12-wp-a"'* ]] || { echo "cleanup must keep the dirty package and its branch: $out" >&2; exit 1; }
+wp cleanup 12; expect_rc 0 "cleanup twice"; first="$out"
+[[ "$(field .removedWorktrees)" == '[]' && "$(field .deletedBranches)" == '[]' ]] || { echo "the second cleanup must change nothing: $out" >&2; exit 1; }
+wp cleanup 12; expect_rc 0 "cleanup thrice"
+[[ "$out" == "$first" ]] || { echo "cleanup must be idempotent" >&2; exit 1; }
+[[ -d "$(wt_of a)" && "$(cat "$(wt_of a)/a.txt")" == "unfinished" ]] || { echo "cleanup must keep the dirty worktree" >&2; exit 1; }
+[[ -f "$repo/x.txt" ]] || { echo "cleanup must keep untracked files of the main tree" >&2; exit 1; }
+git -C "$repo" show-ref --verify --quiet refs/heads/feature/keep && [[ -d "$tmp/keep-wt" ]] || { echo "the unrelated branch and worktree must survive" >&2; exit 1; }
+wp cleanup 12 --force; expect_rc 0 "forced cleanup"; first="$out"
+wp cleanup 12 --force; expect_rc 0 "forced cleanup twice"
+[[ ! -d "$(wt_of a)" && "$out" == *'"removedWorktrees":[]'* ]] || { echo "forced cleanup must remove once and then be a no-op" >&2; exit 1; }
+[[ -f "$repo/x.txt" && -d "$tmp/keep-wt" ]] || { echo "forced cleanup must still keep unrelated things" >&2; exit 1; }
+rm -f "$repo/x.txt"
+
+# ---------------------------------------------------------------------------------------------
+# (g) Single mode, issue 13: one workspace on the main working tree, the implementer works
+# uncommitted, collect is READY_FOR_VERIFICATION although the tree is dirty (that is what the
+# verifier expects), the context is closed before the verifier.
+I=13
+git -C "$repo" switch -q -c issue/13-topic
+status[single]=idle; prompt[single]=idle
+render_scenario single
+cat >"$fake_dir/effects/iw13-single.sh" <<EOF
+set -euo pipefail
+printf 'single change\n' >"$repo/a.txt"
+mkdir -p "$(dirname "$(report_of single)")"
+printf '# report\nIMPLEMENTATION_STATUS: READY_FOR_VERIFICATION\n' >"$(report_of single)"
+EOF
+reset_calls
+ctx_open single; expect_rc 0 "open single"
+[[ "$(field .kind)" == workspace && "$(field .path)" == "$root" ]] || { echo "single mode opens a workspace on the main tree: $out" >&2; exit 1; }
+write_prompt single
+agent_start single; expect_rc 0 "start single"
+agent_prompt single; expect_rc 0 "prompt single"
+grep -Fxq 'MODE: single' "$fake_dir/prompts/iw13-single.txt" && grep -Fq "REPORT: $(report_of single)" "$fake_dir/prompts/iw13-single.txt" || { echo "the single prompt must carry MODE: single and the report path" >&2; exit 1; }
+collect single; expect_rc 0 "collect single"
+[[ "$(field .status)" == READY_FOR_VERIFICATION && "$(field .evidence.dirty)" == true ]] || { echo "single mode collects READY_FOR_VERIFICATION on a dirty main tree: $out" >&2; exit 1; }
+ctx_close single; expect_rc 0 "close single"
+[[ "$(verbs_of single)" == "workspace create|agent start|agent prompt|workspace close|" ]] || { echo "single sequence wrong: $(verbs_of single)" >&2; exit 1; }
+[[ "$(cat "$repo/a.txt")" == "single change" ]] || { echo "the single implementer's change must be in the main tree" >&2; exit 1; }
+git -C "$repo" checkout -q -- a.txt
+
+# ---------------------------------------------------------------------------------------------
+# (f) The verifier/fixer loop stays orchestrator prose and the only PASS authority: nothing in
+# the script chain emits a verdict, and the skill keeps the bounded fix loop with a fresh verifier.
+for f in "$scripts"/herdr*.sh "$wp_sh" "$fake"; do
+  if grep -Eq 'WORKFLOW_RESULT|VERIFICATION: PASS' "$f"; then echo "$f must never emit a verdict" >&2; exit 1; fi
+done
+grep -Fq 'fresh `acceptance-verifier` context' "$skill" && grep -Fq 'Never call the work complete' "$skill" \
+  && grep -Fq 'remains the only PASS authority' "$skill" || { echo "the skill must keep the verifier/fixer loop as the only PASS authority" >&2; exit 1; }
+grep -Fq 'herdr-agent.sh" start <number> <ctx>' "$skill" && grep -Fq 'herdr-result.sh" collect <number> <ctx> --report' "$skill" \
+  || { echo "the skill must run the chain this fixture exercises" >&2; exit 1; }
+# The chain never runs git commands that the skill reserves for work-packages.sh
+# (`git worktree list` is a read-only query and stays allowed).
+for f in "$ctx_sh" "$agent_sh" "$result_sh"; do
+  code="$(grep -v '^[[:space:]]*#' "$f")"
+  if grep -Eq 'git worktree (add|remove|prune|move|lock|unlock|repair)|branch -D|git switch|git checkout|git reset|git clean|git merge|git commit|git push' <<<"$code"; then
+    echo "$f must leave git to work-packages.sh" >&2; exit 1
+  fi
+done
+
+echo "herdr workflow checks passed"

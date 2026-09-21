@@ -131,7 +131,10 @@ produce() {
   done
 }
 
+# The consumer keeps reading after the cap instead of exiting, so the producer
+# never writes into a closed pipe: on runners that ignore SIGPIPE that would
+# surface as `printf: write error: Broken pipe` noise on stderr.
 produce "$@" | awk -v max="$max_lines" '
   NR <= max { print; next }
-  { printf "... capped at %d lines; call outline.sh with fewer paths or grep -n the file\n", max; exit }'
+  NR == max + 1 { printf "... capped at %d lines; call outline.sh with fewer paths or grep -n the file\n", max }'
 exit 0
