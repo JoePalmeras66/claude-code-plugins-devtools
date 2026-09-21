@@ -171,6 +171,7 @@ reset_fake
 scenario 'agent read iw9-wp-a *' 0 'line one\n  "quoted" {not: json}\n<!-- iw-delivery 9/wp-a/1 -->\n'
 scenario 'pane read w1:p1 *' 0 '{"id":"cli:pane:read","result":{"type":"pane_read","read":{"text":"from json","source":"recent"}}}\n'
 scenario 'pane read w1:p2' 0 '{"looks": "like json"}\n'
+scenario 'pane read w1:p3' 0 '{"type":"pane_read","read":{"text":"bare","source":"visible"}}\n'
 run_bin call agent read iw9-wp-a --source recent-unwrapped --lines 200
 [[ $rc -eq 0 ]] || { echo "agent read must succeed on plain text, got $rc: $err" >&2; exit 1; }
 [[ "$(printf '%s' "$out" | jq -r '.type + "|" + .read.source + "|" + .read.format')" == "pane_read|recent-unwrapped|text" ]] || { echo "plain read output must be wrapped as pane_read: $out" >&2; exit 1; }
@@ -179,6 +180,8 @@ run_bin call pane read w1:p1 --lines 5
 [[ $rc -eq 0 && "$out" == '{"type":"pane_read","read":{"text":"from json","source":"recent"}}' ]] || { echo "a pane_read envelope must be unwrapped: $out" >&2; exit 1; }
 run_bin call pane read w1:p2
 [[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.read.text' | tr -d '\r')" == '{"looks": "like json"}' && "$(printf '%s' "$out" | jq -r '.read.source')" == recent ]] || { echo "terminal text that happens to be JSON must still be wrapped as text: $out" >&2; exit 1; }
+run_bin call pane read w1:p3
+[[ $rc -eq 0 && "$out" == '{"type":"pane_read","read":{"text":"bare","source":"visible"}}' ]] || { echo "a bare pane_read object (the fake's shape) must pass through: $out" >&2; exit 1; }
 
 # Arguments with spaces, quotes, dollar signs, backticks, backslashes, tabs and newlines reach Herdr
 # verbatim, one argv element each.

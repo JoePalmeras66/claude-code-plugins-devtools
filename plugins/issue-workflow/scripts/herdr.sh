@@ -116,8 +116,9 @@ cmd_call() {
       # `agent read` and `pane read` print the terminal text itself (herdr
       # 0.9.1), not JSON: the boundary wraps it as the API's pane_read result
       # so every caller reads `.read.text`. A JSON envelope with a pane_read
-      # result is unwrapped like any other.
-      if is_read_command "$@" && ! jq -e 'type == "object" and has("id") and .result.type == "pane_read"' "$call_out" >/dev/null 2>&1; then
+      # result is unwrapped like any other; a bare pane_read object passes
+      # through unchanged.
+      if is_read_command "$@" && ! jq -e 'type == "object" and (.type == "pane_read" or .result.type == "pane_read")' "$call_out" >/dev/null 2>&1; then
         jq -Rsc --arg source "$(read_source "$@")" '{type: "pane_read", read: {source: $source, format: "text", text: .}}' "$call_out" | tr -d '\r'
         return 0
       fi
