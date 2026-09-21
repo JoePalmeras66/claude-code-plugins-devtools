@@ -510,7 +510,7 @@ scenario 'agent wait *' 1 '' "$(herdr_error server_not_running 'no server')"
 run_agent wait 9 wp-a; [[ $rc -eq 1 && "$err" == *"server_not_running"* ]] || { echo "another Herdr error on wait must exit 1, got $rc: $err" >&2; exit 1; }
 reset_fake
 scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
-scenario 'agent wait *' 0 "$(agent_info idle)"
+scenario 'agent wait *' 0 '{"type":"pane_list","panes":[]}\n'
 run_agent wait 9 wp-a; [[ $rc -eq 65 ]] || { echo "an unexpected wait reply must exit 65, got $rc" >&2; exit 1; }
 reset_fake
 scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
