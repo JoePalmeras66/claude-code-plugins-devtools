@@ -321,6 +321,20 @@ if grep -Eiq 'default profile|defaults to (gradle|java|npm)' "$setup" $scripts/c
   echo "the plugin must not carry a default tech-stack profile" >&2
   exit 1
 fi
+# Runtime diagnostics (ISSUE-010): the setup skill probes Herdr read-only and explains what a failing
+# probe means; the README names Herdr as the runtime dependency, the probe, every CLAUDE_ISSUE_HERDR_*
+# variable the scripts read, and the failure domains.
+grep -Fq 'herdr.sh" probe' "$setup" || { echo "setup must run herdr.sh probe as the runtime diagnostic" >&2; exit 1; }
+grep -Fq 'never installs or starts it' "$setup" || { echo "setup must not install or start Herdr" >&2; exit 1; }
+grep -Fq '"server":false' "$setup" && grep -Fq 'exit 64' "$setup" || { echo "setup must explain the probe outcomes" >&2; exit 1; }
+grep -Fq 'no fallback to subagent implementers' "$setup" || { echo "setup must state that there is no fallback runtime" >&2; exit 1; }
+grep -Fq 'runtime dependency' README.md && grep -Fq 'herdr.sh" probe' README.md || { echo "README.md must name Herdr as the runtime dependency and the probe diagnostic" >&2; exit 1; }
+grep -Fq 'no fallback to subagent implementers' README.md || { echo "README.md must state that there is no fallback runtime" >&2; exit 1; }
+for var in $(grep -oh 'CLAUDE_ISSUE_HERDR_[A-Z_]*' "$scripts"/*.sh | sort -u); do
+  grep -Fq "$var" README.md || { echo "README.md must document $var" >&2; exit 1; }
+  grep -Fq "$var" "$setup" || { echo "setup must name $var" >&2; exit 1; }
+done
+grep -Fq 'CLAUDE_ISSUE_HERDR_MAX_WAIT_ROUNDS' README.md || { echo "README.md must document CLAUDE_ISSUE_HERDR_MAX_WAIT_ROUNDS" >&2; exit 1; }
 
 # Architecture documentation: the diagram must exist, be Mermaid, name every agent and skill,
 # and be linked from the README, so it cannot silently go stale.
@@ -349,7 +363,9 @@ failure_domains=(
   'verifier failure'
 )
 for domain in "${failure_domains[@]}"; do
-  grep -Fq "| $domain |" "$arch" || { echo "$arch must document the failure domain '$domain'" >&2; exit 1; }
+  for doc in "$arch" README.md "$setup"; do
+    grep -Fq "| $domain |" "$doc" || { echo "$doc must document the failure domain '$domain'" >&2; exit 1; }
+  done
 done
 # The documented exit codes must be the ones the scripts use.
 for code in 64 65 70; do grep -Eq "exit $code\$" "$scripts/herdr.sh" || { echo "herdr.sh must exit $code" >&2; exit 1; }; done

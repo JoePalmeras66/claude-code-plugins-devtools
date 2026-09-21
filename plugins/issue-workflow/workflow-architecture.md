@@ -66,6 +66,7 @@ flowchart LR
     U --> S0 & S1 & S2 & S3
     S0 -- AskUserQuestion --> U
     S0 --> C1
+    S0 -- probe --> C7
     S0 -- writes --> P0
     S1 -- gate --> C0
     C0 -. reads .-> P0
@@ -248,9 +249,10 @@ flowchart LR
     S6 -- change --> S5
     S6 -- write --> S7[".claude/settings.json env CLAUDE_ISSUE_*<br/>.gitignore entries<br/>CLAUDE.md ## Verification block"]
     S7 --> S8["restart session"]
+    S8 --> S9["herdr.sh probe (read-only):<br/>bin · version · jq · server"]
 ```
 
-No value is applied without the user choosing it; the proposals are options, not defaults.
+No value is applied without the user choosing it; the proposals are options, not defaults. The Herdr runtime is probed, never configured or started, by the setup skill: a failing probe is reported with the missing piece (binary, `jq`, server) and the workflow later stops at the same probe in step 0 of `develop-issue`.
 
 ## 6. Agent contract
 

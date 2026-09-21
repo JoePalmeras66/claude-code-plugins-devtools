@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Configure the issue-workflow plugin for the current project by asking for its tech stack, verification entry point, focused-test syntax and source layout, then writing the explicit CLAUDE_ISSUE_* configuration into .claude/settings.json and a Verification section into CLAUDE.md. No values are assumed; run once per project and again with --reconfigure.
+description: Configure the issue-workflow plugin for the current project by asking for its tech stack, verification entry point, focused-test syntax and source layout, then writing the explicit CLAUDE_ISSUE_* configuration into .claude/settings.json and a Verification section into CLAUDE.md, and finally probing the Herdr runtime the implementers need. No values are assumed; run once per project and again with --reconfigure.
 argument-hint: "[--reconfigure]"
 disable-model-invocation: true
 model: inherit
@@ -31,7 +31,7 @@ The configuration contract (all seven keys are required; `"${CLAUDE_PLUGIN_ROOT}
 ## 1. Current state
 
 1. Read `.claude/settings.json` in the repository root if it exists (create nothing yet). Collect the `env` values of the seven keys.
-2. If all seven are set and `--reconfigure` was not given: print them as a table, say that `/issue-workflow:setup --reconfigure` changes them, and stop.
+2. If all seven are set and `--reconfigure` was not given: print them as a table, say that `/issue-workflow:setup --reconfigure` changes them, run the Herdr runtime check of step 8, and stop.
 
 ## 2. Evidence from the repository (read-only)
 
@@ -81,4 +81,29 @@ Show the seven resulting values in a table and ask one `AskUserQuestion`: "Write
 
 ## 7. Report
 
-Print the written paths and the seven values, and state that the `env` block takes effect in a new session: the user must restart Claude Code (or start a new session in this directory) before `/issue-workflow:develop-issue` can run. Do not run any workflow skill yourself.
+Print the written paths and the seven values, and state that the `env` block takes effect in a new session: the user must restart Claude Code (or start a new session in this directory) before `/issue-workflow:develop-issue` can run. Do not run any workflow skill yourself; continue with step 8.
+
+## 8. Herdr runtime check (read-only)
+
+`/issue-workflow:develop-issue` runs its implementers as [Herdr](https://herdr.dev) agents; Herdr is a runtime dependency, not a configuration value, so this skill never writes anything for it and never installs or starts it. After the report (also when the configuration was already complete), run one Bash call: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr.sh" probe`, and print its one JSON line `{"bin","version","jq","server"}` next to the exit code. Tell the user what is missing:
+
+- exit 64 naming the binary: install Herdr 0.9.1 or later and put `herdr` on the PATH of the Claude Code session, or set `CLAUDE_ISSUE_HERDR_BIN` to the executable (session environment or the `env` block of `.claude/settings.json`; never a hard-coded install path in the plugin);
+- exit 64 naming `jq`: install `jq` and put it on the PATH (hard prerequisite of the Herdr scripts; the pre-existing scripts and hooks stay jq-free);
+- exit 70: the binary did not answer `--version` — it is not a Herdr binary;
+- `"server":false`: no Herdr server runs for this session — start Claude Code inside a Herdr pane, or start a named server (`herdr --session <name> server`) and set `CLAUDE_ISSUE_HERDR_SESSION=<name>`.
+
+Optional runtime knobs (session environment or the same `env` block; none is required): `CLAUDE_ISSUE_HERDR_SESSION`, `CLAUDE_ISSUE_HERDR_TRUST_REPOSITORY`, `CLAUDE_ISSUE_HERDR_AGENT_KIND` (`claude`), `CLAUDE_ISSUE_HERDR_PERMISSION_MODE` (`acceptEdits`; a permission bypass is never passed), `CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS`, `CLAUDE_ISSUE_HERDR_PROMPT_WAIT_MS`, `CLAUDE_ISSUE_HERDR_WAIT_MS`, `CLAUDE_ISSUE_HERDR_MAX_WAIT_ROUNDS` (6), `CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS`. The README of the plugin lists their defaults. Remind the user to commit `.claude/settings.json`: the implementer's `claude` process reads it from the worktree it runs in, and an unconfigured worktree fails closed (every build command is blocked with exit 64).
+
+A failing probe is the failure domain "Herdr unavailable", which `develop-issue` reports apart from the configuration gate; the workflow has no fallback to subagent implementers. When the user later asks what a failure of the workflow means, use the exit codes of the plugin scripts:
+
+| Domain | Where | Exit codes |
+|---|---|---|
+| workflow / configuration / policy rejection | `config.sh`, `work-packages.sh`, usage of every `herdr-*.sh` | 64 (unconfigured, usage), 2 (precondition), 3 (invalid manifest), 7 (dirty owned paths) |
+| Herdr unavailable / runtime failure | `herdr.sh` | 64 (binary or `jq` missing), 1 (Herdr error), 65 (malformed reply), 70 (unexpected exit), 2 (CLI syntax) |
+| agent startup failure | `herdr-agent.sh start` | 4 (`agent_name_taken`), 5 (`startup_blocked`, `no_pane`, `stale_context`), 6 (`startup_timeout`) |
+| agent blocked / interactive | `herdr-agent.sh prompt`, `wait`, `observe`, `answer` | 7 (`blocked`, visible dialog), 5 (`expectation_mismatch`, `not_interactive`) |
+| prompt delivery ambiguity | `herdr-agent.sh prompt` | 8 (`ambiguous`), 9 (`duplicate_prompt`) |
+| agent execution failure / exited | `herdr-agent.sh` | 10 (`agent_gone`, `exited`) |
+| implementation not ready | `herdr-result.sh collect` | 3 (`MISSING`, `INCOMPLETE`, `AMBIGUOUS`), 7 (`BLOCKED`) |
+| package / merge / finalize safety | `work-packages.sh` | 4 (exists), 5 (not ready), 6 (merge conflict), 7 (main working tree changes) |
+| verifier failure | `acceptance-verifier` | none — `VERIFICATION: PASS`, `FAIL` or `BLOCKED` |
