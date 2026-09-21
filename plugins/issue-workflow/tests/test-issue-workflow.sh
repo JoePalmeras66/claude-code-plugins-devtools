@@ -332,6 +332,32 @@ for name in "${all_agents[@]}" "${all_skills[@]}"; do
 done
 grep -Fq 'workflow-architecture.md' README.md || { echo "README.md must link workflow-architecture.md" >&2; exit 1; }
 grep -Fq 'issue-workflow:setup' README.md || { echo "README.md must document the setup skill" >&2; exit 1; }
+# The final architecture (ISSUE-010): the document names every Herdr script, the fixed script chain
+# of the implementers, the failure domains with their exit codes, and no fallback runtime.
+for name in herdr.sh herdr-context.sh herdr-agent.sh herdr-result.sh work-packages.sh; do
+  grep -Fq "$name" "$arch" || { echo "$arch must name $name" >&2; exit 1; }
+done
+grep -Fq 'herdr.sh probe → work-packages.sh create → herdr-context.sh open → herdr-agent.sh start → prompt → wait (→ observe → answer) → herdr-result.sh collect → herdr-context.sh close → work-packages.sh merge/finalize/cleanup' "$arch" || { echo "$arch must state the Herdr script chain" >&2; exit 1; }
+failure_domains=(
+  'workflow / configuration / policy rejection'
+  'Herdr unavailable / runtime failure'
+  'agent startup failure'
+  'agent blocked / interactive'
+  'prompt delivery ambiguity'
+  'agent execution failure / exited'
+  'package / merge / finalize safety'
+  'verifier failure'
+)
+for domain in "${failure_domains[@]}"; do
+  grep -Fq "| $domain |" "$arch" || { echo "$arch must document the failure domain '$domain'" >&2; exit 1; }
+done
+# The documented exit codes must be the ones the scripts use.
+for code in 64 65 70; do grep -Eq "exit $code\$" "$scripts/herdr.sh" || { echo "herdr.sh must exit $code" >&2; exit 1; }; done
+for code in 4 5 6 7 8 9 10; do grep -Eq "(fail|exit) $code( |\$)" "$scripts/herdr-agent.sh" || { echo "herdr-agent.sh must use exit code $code" >&2; exit 1; }; done
+grep -Fq 'exit_code=3' "$scripts/herdr-result.sh" && grep -Fq 'exit_code=7' "$scripts/herdr-result.sh" || { echo "herdr-result.sh must exit 3 and 7" >&2; exit 1; }
+for code in 4 5 6 7; do grep -Eq "fail $code " "$scripts/work-packages.sh" || { echo "work-packages.sh must use exit code $code" >&2; exit 1; }; done
+grep -Fq 'Nothing of the former subagent-implementer orchestration remains as a fallback' "$arch" || { echo "$arch must state that no fallback runtime remains" >&2; exit 1; }
+grep -Fq 'the verifier as the only PASS authority' "$arch" || { echo "$arch must keep the verifier as the PASS authority" >&2; exit 1; }
 
 # Safeguard matrix: every safeguard row S<n> of safeguards.md is anchored by a [S<n>] marker in this
 # test and vice versa, so the matrix, the tests and the migration ownership cannot drift apart.
