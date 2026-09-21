@@ -366,11 +366,13 @@ set +e
 set -e
 [[ $rc -eq 0 && "$(call_n 1)" == '["--session","iw-t","agent","get","iw9-wp-a"]' ]] || { echo "session must reach Herdr: rc=$rc $(call_n 1) $(cat "$tmp/err")" >&2; exit 1; }
 
-# Contracts: the agent script never prompts, never sends keys, never runs git worktree/branch
-# commands or the Herdr binary directly, and nothing above the boundary uses Herdr yet.
-if grep -v '^[[:space:]]*#' "$agent_sh" | grep -Eq 'send-keys|send-text|agent prompt|agent wait|pane run'; then
-  echo "herdr-agent.sh must only start and resolve agents (prompting is ISSUE-006, answering ISSUE-007)" >&2; exit 1
+# Contracts: the agent script never sends keys or raw text (answering a dialog is ISSUE-007), never
+# runs git worktree/branch commands or the Herdr binary directly, and nothing above the boundary
+# uses Herdr yet. Prompting and observing are covered by tests/test-herdr-prompt.sh.
+if grep -v '^[[:space:]]*#' "$agent_sh" | grep -Eq 'send-keys|send-text|pane run|pane write'; then
+  echo "herdr-agent.sh must never send keys or raw text (answering is ISSUE-007)" >&2; exit 1
 fi
+[[ "$(calls_joined)" != *"agent prompt"* && "$(calls_joined)" != *"agent wait"* ]] || { echo "start/resolve must never prompt or wait" >&2; exit 1; }
 if grep -Eq 'git worktree|branch -D|git switch|git checkout|git reset|git clean' "$agent_sh"; then
   echo "herdr-agent.sh must never touch git worktrees or branches" >&2; exit 1
 fi

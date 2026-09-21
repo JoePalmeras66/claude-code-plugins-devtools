@@ -2,12 +2,14 @@
 # Implementer agents of the issue-workflow on Herdr: one `claude` agent per
 # execution context (see herdr-context.sh), started in the root pane of the
 # context's workspace and loaded with the issue-implementer agent definition of
-# this plugin. The script only starts and resolves agents; it never prompts
-# them and never sends keys (that is ISSUE-006/ISSUE-007), and it never touches
-# git.
+# this plugin. The script starts, resolves, prompts and observes agents; it
+# never sends keys (answering a dialog is ISSUE-007) and never touches git.
 #
 #   herdr-agent.sh start   <issue> <ctx> [--timeout <ms>] [-- <agent args...>]
 #   herdr-agent.sh resolve <issue> <ctx>
+#   herdr-agent.sh prompt  <issue> <ctx> --file <path> [--wait-timeout <ms>]
+#   herdr-agent.sh wait    <issue> <ctx> [--timeout <ms>]
+#   herdr-agent.sh observe <issue> <ctx> [--lines <n>]
 #
 # start: the context must be live (herdr-context.sh resolve); the agent is
 # named iw<issue>-<ctx> and started with `agent start` in the context's pane.
@@ -22,9 +24,53 @@
 # resolve: cross-checks the recorded agent with `agent get` (same name, same
 # pane) and prints {"agentName", "paneId", "status", "record"}.
 #
+# prompt: submits the text of --file (never argv) to the resolved agent with
+# `agent prompt --wait`. A delivery marker `<!-- iw-delivery <issue>/<ctx>/<n> -->`
+# is appended as the last line so `observe` can prove delivery from the pane
+# output. Preconditions: the agent must be idle or done (blocked -> 7, nothing
+# sent; working -> 5 busy; unknown -> 5 unresolved) and the previous prompt
+# must be resolved: a lastPrompt whose outcome is pending, ambiguous or
+# unresolved makes the next prompt exit 9 duplicate_prompt without any Herdr
+# call until `observe` has decided whether it was delivered. The record gets
+# lastPrompt {seq, marker, sentAt, outcome: pending} BEFORE Herdr is called,
+# so a crash mid-call is treated as ambiguous later. Herdr's answer maps to
+# stdout {"outcome", "status", "reason", "seq", "marker", "recorded"}:
+#   agent_prompted idle|done      settled     exit 0   recorded delivered
+#   agent_prompted working        working     exit 0   recorded delivered
+#   agent_prompted blocked        blocked     exit 7   recorded delivered
+#   agent_prompted unknown        unresolved  exit 5   recorded delivered
+#   error agent_blocked           blocked     exit 7   recorded not_delivered
+#   error agent_prompt_stalled    ambiguous   exit 8   recorded ambiguous
+#   error timeout                 working     exit 0   recorded delivered
+#   error not_found               exited      exit 10  recorded not_delivered
+#   any other error/shape         (passes through)     recorded ambiguous
+# `settled` means the lifecycle wait returned; it proves nothing about the
+# work (idle and done never prove correctness), the report and the worktree
+# do (ISSUE-008). `--wait` observes lifecycle state, not one turn.
+#
+# wait: one bounded round of `agent wait` (default idle|done|blocked). stdout
+# {"outcome": settled|working|blocked|exited|unresolved, "status", "reason"};
+# a Herdr `timeout` is `working` (exit 0), never ambiguous; blocked -> 7,
+# gone -> 10, unknown -> 5. An agent already idle/done/blocked is answered
+# from `agent get` without waiting.
+#
+# observe: `agent get` plus `agent read --source recent-unwrapped --lines <n>`
+# (default 200); the full text goes to .claude/workflow/issue-<n>/herdr/<ctx>.output.txt.
+# stdout {"outcome", "status", "delivered": true|false|null, "seq",
+# "interactive", "tail", "outputFile"}; delivered = the marker of lastPrompt is
+# in the text (null without a lastPrompt); interactive = the tail looks like a
+# dialog ([y/n], (y/N), Do you want, Press Enter, Esc to, a `❯ 1.` menu,
+# Allow/Deny). A pending or ambiguous lastPrompt becomes delivered when the
+# marker is there, not_delivered when it is missing while the agent is
+# idle/done with no dialog, and stays ambiguous otherwise. Exit 0, 7 when the
+# agent is blocked or a dialog is visible (outcome blocked|unresolved), 5 on
+# unknown status, 10 gone. observe never sends anything.
+#
 # Record fields added to .claude/workflow/issue-<n>/herdr/<ctx>.json:
 #   agentName, agentPaneId, agentKind, argv (array), startedAt, agentStatus,
-#   startupError (only when Herdr reported agent_not_ready or timeout)
+#   startupError (only when Herdr reported agent_not_ready or timeout),
+#   lastPrompt {seq, marker, promptFile, sentAt, outcome, herdrResult,
+#               observedAt}
 #
 # Environment:
 #   CLAUDE_ISSUE_HERDR_AGENT_KIND         Herdr agent kind (default claude)
@@ -32,20 +78,26 @@
 #                                         implementer (default acceptEdits)
 #   CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS   startup timeout, 3001..300000
 #                                         (default 60000; --timeout wins)
+#   CLAUDE_ISSUE_HERDR_PROMPT_WAIT_MS     lifecycle wait of `prompt`,
+#                                         5001..300000 (default 20000;
+#                                         --wait-timeout wins)
+#   CLAUDE_ISSUE_HERDR_WAIT_MS            one `wait` round, 1000..300000
+#                                         (default 300000; --timeout wins)
 #   CLAUDE_PLUGIN_ROOT                    when set, passed as --plugin-dir so
 #                                         the fresh claude process loads this
 #                                         plugin's agent definition and hooks
 #   plus everything scripts/herdr.sh reads (CLAUDE_ISSUE_HERDR_BIN, _SESSION).
 #
-# Exit codes: 64 usage or invalid name/timeout; 2 precondition (not the main
-# working tree, no context record, record without an agent on resolve);
+# Exit codes: 64 usage or invalid name/timeout/file; 2 precondition (not the
+# main working tree, no context record, record without an agent);
 # 4 agent_name_taken (the name lives in another pane); 5 stale context,
 # no_pane, startup_blocked (agent_not_ready: the agent exists but waits at a
-# startup dialog; inspect it with `herdr agent read <name>`), agent_mismatch;
-# 6 startup_timeout; 10 agent_gone; 65 unexpected reply shape; 1/64/65/70
-# pass through from herdr.sh. startup_blocked and startup_timeout still write
-# the agent fields so cleanup and inspection can find the agent; any other
-# failed start leaves the record without agent fields.
+# startup dialog; inspect it with `herdr agent read <name>`), agent_mismatch,
+# busy, unresolved; 6 startup_timeout; 7 blocked; 8 ambiguous delivery;
+# 9 duplicate_prompt; 10 agent_gone/exited; 65 unexpected reply shape;
+# 1/64/65/70 pass through from herdr.sh. startup_blocked and startup_timeout
+# still write the agent fields so cleanup and inspection can find the agent;
+# any other failed start leaves the record without agent fields.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -56,6 +108,9 @@ usage() {
   cat >&2 <<'USAGE'
 usage: herdr-agent.sh start   <issue> <ctx> [--timeout <ms>] [-- <agent args...>]
        herdr-agent.sh resolve <issue> <ctx>
+       herdr-agent.sh prompt  <issue> <ctx> --file <path> [--wait-timeout <ms>]
+       herdr-agent.sh wait    <issue> <ctx> [--timeout <ms>]
+       herdr-agent.sh observe <issue> <ctx> [--lines <n>]
 USAGE
   exit 64
 }
@@ -240,14 +295,22 @@ cmd_start() {
   esac
 }
 
-cmd_resolve() {
-  local recorded_name recorded_pane pane name status
-  [[ $# -eq 0 ]] || usage
+# load_agent_record: $record, $recorded_name and $recorded_pane from the
+# record file, without any Herdr call (2 when there is no record or no agent).
+load_agent_record() {
   [[ -f "$record_file" ]] || fail 2 "no context record for issue $issue/$ctx ($record_file); run herdr-context.sh open first"
   record="$(cat "$record_file")"
   recorded_name="$(printf '%s' "$record" | jq -r '.agentName // empty')"
   recorded_pane="$(printf '%s' "$record" | jq -r '.agentPaneId // empty')"
   [[ -n "$recorded_name" && -n "$recorded_pane" ]] || fail 2 "context $ctx of issue $issue has no started agent; run herdr-agent.sh start first"
+}
+
+# resolve_agent: load_agent_record plus a fresh `agent get` cross-checked by
+# name and pane; $agent_status holds the current status. 10 when Herdr no
+# longer knows the agent, 5 when the pane holds another agent.
+resolve_agent() {
+  local pane name
+  load_agent_record
   herdr_call agent get "$recorded_name"
   if [[ $rc -ne 0 ]]; then
     case "$(error_code)" in
@@ -259,15 +322,346 @@ cmd_resolve() {
     || fail 65 "unexpected reply to \`agent get\`: $reply"
   pane="$(printf '%s' "$reply" | jq -r '.agent.pane_id')"
   name="$(printf '%s' "$reply" | jq -r '.agent.name // ""')"
-  status="$(printf '%s' "$reply" | jq -r '.agent.agent_status // "unknown"')"
+  agent_status="$(printf '%s' "$reply" | jq -r '.agent.agent_status // "unknown"')"
   [[ "$pane" == "$recorded_pane" && "$name" == "$recorded_name" ]] \
     || fail 5 "agent_mismatch: Herdr reports agent '$name' in pane $pane, the record of $ctx expects $recorded_name in pane $recorded_pane; the pane was reused or the agent replaced"
-  jq -cn --arg name "$recorded_name" --arg pane "$pane" --arg status "$status" --argjson record "$record" \
+}
+
+cmd_resolve() {
+  [[ $# -eq 0 ]] || usage
+  resolve_agent
+  jq -cn --arg name "$recorded_name" --arg pane "$recorded_pane" --arg status "$agent_status" --argjson record "$record" \
     '{agentName: $name, paneId: $pane, status: $status, record: $record}' | tr -d '\r'
+}
+
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# validate_ms <what> <value> <min> <max>
+validate_ms() {
+  [[ "$2" =~ ^[0-9]+$ && "$2" -ge "$3" && "$2" -le "$4" ]] \
+    || fail 64 "$1 must be an integer of milliseconds between $3 and $4, got '$2'"
+}
+
+# emit_outcome <outcome> <status> <reason> [extra jq object]: one JSON line on stdout.
+emit_outcome() {
+  jq -cn --arg outcome "$1" --arg status "$2" --arg reason "$3" --argjson extra "${4:-{\}}" \
+    '{outcome: $outcome, status: $status, reason: $reason} + $extra' | tr -d '\r'
+}
+
+# set_prompt_outcome <outcome> <herdr result>: records how the last prompt ended.
+set_prompt_outcome() {
+  update_record '.lastPrompt.outcome = $outcome | .lastPrompt.herdrResult = $result | .agentStatus = $status' \
+    --arg outcome "$1" --arg result "$2" --arg status "$agent_status"
+}
+
+cmd_prompt() {
+  local file="" wait_ms="${CLAUDE_ISSUE_HERDR_PROMPT_WAIT_MS:-20000}" text seq marker last_outcome
+  local prompt_out prompt_err
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --file)
+        [[ $# -ge 2 ]] || usage
+        file="$2"
+        shift 2
+        ;;
+      --file=*)
+        file="${1#--file=}"
+        shift
+        ;;
+      --wait-timeout)
+        [[ $# -ge 2 ]] || usage
+        wait_ms="$2"
+        shift 2
+        ;;
+      --wait-timeout=*)
+        wait_ms="${1#--wait-timeout=}"
+        shift
+        ;;
+      *) usage ;;
+    esac
+  done
+  [[ -n "$file" ]] || usage
+  validate_ms "prompt wait timeout" "$wait_ms" 5001 300000
+  [[ -f "$file" ]] || fail 64 "prompt file '$file' does not exist"
+  text="$(tr -d '\r' <"$file")"
+  [[ -n "${text//[[:space:]]/}" ]] || fail 64 "prompt file '$file' is empty"
+
+  # The duplicate guard reads only the record: an unresolved previous prompt
+  # is never resent, and no Herdr call happens before the guard.
+  load_agent_record
+  last_outcome="$(printf '%s' "$record" | jq -r '.lastPrompt.outcome // empty')"
+  case "$last_outcome" in
+    pending | ambiguous | unresolved)
+      fail 9 "duplicate_prompt: the previous prompt #$(printf '%s' "$record" | jq -r '.lastPrompt.seq') of $ctx is $last_outcome; run \`herdr-agent.sh observe $issue $ctx\` to decide whether it was delivered before prompting again"
+      ;;
+  esac
+
+  resolve_agent
+  case "$agent_status" in
+    idle | done) ;;
+    blocked)
+      update_record '.agentStatus = $status' --arg status "$agent_status"
+      emit_outcome blocked "$agent_status" "the agent is waiting at a dialog; nothing was sent — inspect it with observe and ask the user"
+      exit 7
+      ;;
+    working)
+      update_record '.agentStatus = $status' --arg status "$agent_status"
+      emit_outcome busy "$agent_status" "the agent is still working; nothing was sent — wait for it to settle"
+      exit 5
+      ;;
+    *)
+      update_record '.agentStatus = $status' --arg status "$agent_status"
+      emit_outcome unresolved "$agent_status" "the agent state is unknown; nothing was sent — run observe"
+      exit 5
+      ;;
+  esac
+
+  seq="$(printf '%s' "$record" | jq -r '(.lastPrompt.seq // 0) + 1')"
+  marker="<!-- iw-delivery $issue/$ctx/$seq -->"
+  text="$text"$'\n'"$marker"
+  update_record '.lastPrompt = {seq: ($seq | tonumber), marker: $marker, promptFile: $file, sentAt: $now, outcome: "pending"}' \
+    --arg seq "$seq" --arg marker "$marker" --arg file "$file" --arg now "$(now)"
+
+  # The boundary exit codes other than 0/1 (65 malformed, 70 unexpected exit)
+  # leave the delivery unknown: record ambiguous, then pass the code through.
+  set +e
+  reply="$(bash "$herdr_sh" call agent prompt "$recorded_name" "$text" --wait --timeout "$wait_ms")"
+  rc=$?
+  set -e
+  case "$rc" in
+    0 | 1) ;;
+    *)
+      set_prompt_outcome ambiguous "boundary_exit_$rc"
+      fail "$rc" "agent prompt of $ctx ended with herdr.sh exit $rc; the delivery of prompt #$seq is unknown — run observe before prompting again"
+      ;;
+  esac
+  local extra
+  extra="$(jq -cn --arg seq "$seq" --arg marker "$marker" '{seq: ($seq | tonumber), marker: $marker}')"
+  if [[ $rc -eq 0 ]]; then
+    if ! printf '%s' "$reply" | jq -e '.type == "agent_prompted" and (.agent | type == "object")' >/dev/null 2>&1; then
+      set_prompt_outcome ambiguous unexpected_reply
+      fail 65 "unexpected reply to \`agent prompt\`: $reply"
+    fi
+    agent_status="$(printf '%s' "$reply" | jq -r '.agent.agent_status // "unknown"')"
+    set_prompt_outcome delivered agent_prompted
+    extra="$(printf '%s' "$extra" | jq -c '. + {recorded: "delivered"}')"
+    case "$agent_status" in
+      idle | done)
+        emit_outcome settled "$agent_status" "the lifecycle wait returned $agent_status — evidence (report, worktree) still required, this proves nothing about the work" "$extra"
+        return 0
+        ;;
+      working)
+        emit_outcome working "$agent_status" "the prompt was submitted and the agent is still working; continue with wait" "$extra"
+        return 0
+        ;;
+      blocked)
+        emit_outcome blocked "$agent_status" "the prompt was submitted and the agent now waits at a dialog; inspect it with observe and ask the user" "$extra"
+        exit 7
+        ;;
+      *)
+        emit_outcome unresolved "$agent_status" "the prompt was submitted but the agent state is $agent_status; run observe" "$extra"
+        exit 5
+        ;;
+    esac
+  fi
+  local code
+  code="$(error_code)"
+  case "$code" in
+    agent_blocked)
+      agent_status=blocked
+      set_prompt_outcome not_delivered "$code"
+      emit_outcome blocked blocked "Herdr rejected the prompt because the agent waits at a dialog; nothing was sent ($(error_message))" "$(printf '%s' "$extra" | jq -c '. + {recorded: "not_delivered"}')"
+      exit 7
+      ;;
+    agent_prompt_stalled)
+      agent_status=unknown
+      set_prompt_outcome ambiguous "$code"
+      emit_outcome ambiguous unknown "no agent activity within Herdr's stall window; the text may or may not have been delivered ($(error_message)) — run observe, never resend blindly" "$(printf '%s' "$extra" | jq -c '. + {recorded: "ambiguous"}')"
+      exit 8
+      ;;
+    timeout)
+      agent_status=working
+      set_prompt_outcome delivered "$code"
+      emit_outcome working working "the prompt was submitted and activity was observed, but no settled state within ${wait_ms} ms; continue with wait ($(error_message))" "$(printf '%s' "$extra" | jq -c '. + {recorded: "delivered"}')"
+      return 0
+      ;;
+    not_found | agent_not_found)
+      agent_status=unknown
+      set_prompt_outcome not_delivered "$code"
+      emit_outcome exited unknown "Herdr no longer knows agent $recorded_name; nothing was sent ($(error_message))" "$(printf '%s' "$extra" | jq -c '. + {recorded: "not_delivered"}')"
+      exit 10
+      ;;
+    *)
+      agent_status=unknown
+      set_prompt_outcome ambiguous "$code"
+      fail 1 "agent prompt of $ctx failed: $code: $(error_message); the delivery of prompt #$seq is unknown — run observe before prompting again"
+      ;;
+  esac
+}
+
+# wait_outcome <status> <reason>: maps a settled status to outcome + exit.
+wait_outcome() {
+  update_record '.agentStatus = $status' --arg status "$1"
+  case "$1" in
+    idle | done)
+      emit_outcome settled "$1" "$2 — evidence (report, worktree) still required, this proves nothing about the work"
+      return 0
+      ;;
+    blocked)
+      emit_outcome blocked "$1" "$2 — the agent waits at a dialog; inspect it with observe and ask the user"
+      exit 7
+      ;;
+    working)
+      emit_outcome working "$1" "$2"
+      return 0
+      ;;
+    *)
+      emit_outcome unresolved "$1" "$2 — run observe"
+      exit 5
+      ;;
+  esac
+}
+
+cmd_wait() {
+  local wait_ms="${CLAUDE_ISSUE_HERDR_WAIT_MS:-300000}" status
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --timeout)
+        [[ $# -ge 2 ]] || usage
+        wait_ms="$2"
+        shift 2
+        ;;
+      --timeout=*)
+        wait_ms="${1#--timeout=}"
+        shift
+        ;;
+      *) usage ;;
+    esac
+  done
+  validate_ms "wait timeout" "$wait_ms" 1000 300000
+  resolve_agent
+  case "$agent_status" in
+    idle | done | blocked)
+      wait_outcome "$agent_status" "the agent is already $agent_status"
+      return 0
+      ;;
+  esac
+  herdr_call agent wait "$recorded_name" --timeout "$wait_ms"
+  if [[ $rc -eq 0 ]]; then
+    printf '%s' "$reply" | jq -e '.type == "wait_matched"' >/dev/null 2>&1 || fail 65 "unexpected reply to \`agent wait\`: $reply"
+    if printf '%s' "$reply" | jq -e '.event.data.type == "pane_exited" or .event.data.type == "pane_closed"' >/dev/null 2>&1; then
+      update_record '.agentStatus = "unknown"'
+      emit_outcome exited unknown "the pane of $recorded_name exited or closed while waiting"
+      exit 10
+    fi
+    status="$(printf '%s' "$reply" | jq -r '.event.data.agent_status // empty')"
+    if [[ -z "$status" ]]; then
+      resolve_agent
+      status="$agent_status"
+    fi
+    wait_outcome "$status" "the agent reached $status"
+    return 0
+  fi
+  case "$(error_code)" in
+    timeout)
+      wait_outcome working "no settled state within ${wait_ms} ms; the agent is still working — wait again ($(error_message))"
+      return 0
+      ;;
+    not_found | agent_not_found)
+      update_record '.agentStatus = "unknown"'
+      emit_outcome exited unknown "Herdr no longer knows agent $recorded_name ($(error_message))"
+      exit 10
+      ;;
+    *) fail 1 "agent wait of $ctx failed: $(error_code): $(error_message)" ;;
+  esac
+}
+
+cmd_observe() {
+  local lines=200 text output_file tail delivered=null seq=null marker interactive=false last_outcome new_outcome outcome
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --lines)
+        [[ $# -ge 2 ]] || usage
+        lines="$2"
+        shift 2
+        ;;
+      --lines=*)
+        lines="${1#--lines=}"
+        shift
+        ;;
+      *) usage ;;
+    esac
+  done
+  [[ "$lines" =~ ^[1-9][0-9]*$ ]] || fail 64 "--lines must be a positive integer, got '$lines'"
+  resolve_agent
+  herdr_call agent read "$recorded_name" --source recent-unwrapped --lines "$lines"
+  if [[ $rc -ne 0 ]]; then
+    case "$(error_code)" in
+      not_found | agent_not_found) fail 10 "agent_gone: Herdr no longer knows agent $recorded_name ($(error_message))" ;;
+      *) fail 1 "agent read $recorded_name failed: $(error_code): $(error_message)" ;;
+    esac
+  fi
+  printf '%s' "$reply" | jq -e '.type == "pane_read" and (.read.text | type == "string")' >/dev/null 2>&1 \
+    || fail 65 "unexpected reply to \`agent read\`: $reply"
+  output_file=".claude/workflow/issue-$issue/herdr/$ctx.output.txt"
+  printf '%s' "$reply" | jq -r '.read.text' | tr -d '\r' >"$output_file.tmp"
+  mv "$output_file.tmp" "$output_file"
+  text="$(cat "$output_file")"
+  tail="$(printf '%s\n' "$text" | tail -n 20)"
+  # A dialog on screen: the orchestrator must ask the user (ISSUE-007 answer).
+  if printf '%s\n' "$tail" | grep -Eq '\[y/n\]|\(y/N\)|\(Y/n\)|Do you want|Press Enter|Esc to|^[[:space:]]*❯[[:space:]]*[0-9]+\.' \
+    || { printf '%s\n' "$tail" | grep -q 'Allow' && printf '%s\n' "$tail" | grep -q 'Deny'; }; then
+    interactive=true
+  fi
+  marker="$(printf '%s' "$record" | jq -r '.lastPrompt.marker // empty')"
+  if [[ -n "$marker" ]]; then
+    seq="$(printf '%s' "$record" | jq -r '.lastPrompt.seq')"
+    if printf '%s\n' "$text" | grep -Fq -- "$marker"; then delivered=true; else delivered=false; fi
+    last_outcome="$(printf '%s' "$record" | jq -r '.lastPrompt.outcome // empty')"
+    new_outcome="$last_outcome"
+    case "$last_outcome" in
+      pending | ambiguous | unresolved)
+        if [[ "$delivered" == true ]]; then
+          new_outcome=delivered
+        elif [[ "$agent_status" =~ ^(idle|done)$ && "$interactive" == false ]]; then
+          new_outcome=not_delivered
+        else
+          new_outcome=ambiguous
+        fi
+        ;;
+    esac
+    update_record '.lastPrompt.outcome = $outcome | .lastPrompt.observedAt = $now | .agentStatus = $status' \
+      --arg outcome "$new_outcome" --arg now "$(now)" --arg status "$agent_status"
+  else
+    update_record '.agentStatus = $status' --arg status "$agent_status"
+  fi
+  if [[ "$agent_status" == blocked ]]; then
+    outcome=blocked
+  elif [[ "$interactive" == true ]]; then
+    outcome=unresolved
+  else
+    case "$agent_status" in
+      idle | done) outcome=settled ;;
+      working) outcome=working ;;
+      *) outcome=unresolved ;;
+    esac
+  fi
+  jq -cn --arg outcome "$outcome" --arg status "$agent_status" --argjson delivered "$delivered" --argjson seq "$seq" \
+    --argjson interactive "$interactive" --arg tail "$tail" --arg file "$output_file" \
+    '{outcome: $outcome, status: $status, delivered: $delivered, seq: $seq, interactive: $interactive, tail: $tail, outputFile: $file}' | tr -d '\r'
+  case "$outcome" in
+    blocked | unresolved)
+      if [[ "$agent_status" == blocked || "$interactive" == true ]]; then exit 7; fi
+      exit 5
+      ;;
+  esac
 }
 
 case "$command_name" in
   start) cmd_start "$@" ;;
   resolve) cmd_resolve "$@" ;;
+  prompt) cmd_prompt "$@" ;;
+  wait) cmd_wait "$@" ;;
+  observe) cmd_observe "$@" ;;
   *) usage ;;
 esac
