@@ -123,11 +123,11 @@ reset_calls() { rm -f "$fake_dir/calls.jsonl"; }
 calls_joined() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -r 'join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|'; fi; }
 # verbs_of <ctx>: the interesting Herdr verbs (open/start/prompt/wait/close) that touched the context, in order.
 verbs_of() {
-  local n ws p
-  n="$(name_of "$1")"; ws="ws-$1"; p="$(wt_of "$1")"
-  jq -r --arg n "$n" --arg ws "$ws" --arg p "$p" '
+  local n ws p label
+  n="$(name_of "$1")"; ws="ws-$1"; p="$(wt_of "$1")"; label="issue-$I"; [[ "$1" == single ]] || label="issue-$I/wp-$1"
+  jq -r --arg n "$n" --arg ws "$ws" --arg p "$p" --arg label "$label" '
     (if .[0] == "--session" then .[2:] else . end) as $a
-    | select(any($a[]; . == $n or . == $ws or . == $p))
+    | select(any($a[]; . == $n or . == $ws or . == $p or . == $label))
     | ($a[0] + " " + $a[1])
     | select(. == "worktree open" or . == "workspace create" or . == "agent start" or . == "agent prompt" or . == "agent wait" or . == "workspace close" or . == "agent send-keys")' \
     "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|'
