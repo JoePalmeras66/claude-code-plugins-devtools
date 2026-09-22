@@ -382,6 +382,37 @@ start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","claude","--pane",
   || { echo "adapter args must precede the profile args and the caller args: $(start_call)" >&2; exit 1; }
 jq -e '.gatesEnforcedBy == "claude-agent" and .adapter == "claude-agent" and .profile.model == "sonnet"' "$records/wp-a.json" >/dev/null \
   || { echo "a claude profile keeps the adapter and its gates: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# The gated implementer on a kind without an in-plugin adapter (ISSUE-018): the profile's
+# `gates = hooks` is the owner's assertion that the runtime installs the checkers itself, so the
+# start is allowed and the record says who enforces them. The argv carries the resolver's own words
+# and nothing else — no --agent, no --permission-mode, no model and no mode composed here.
+write_profiles '[profile issue-implementer]' 'kind  = codex' 'model = gpt-6-astra' 'mode  = background' \
+  'args  = -m ${model} --profile background' 'gates = hooks'
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "${started_a//claude/codex}\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 ]] || { echo "a gated role must start on a kind whose profile asserts gates = hooks: $err" >&2; exit 1; }
+start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","codex","--pane","pane-a","--timeout","60000","--","-m","gpt-6-astra","--profile","background"]' >/dev/null \
+  || { echo "the gated implementer must start with the resolver's args only: $(start_call)" >&2; exit 1; }
+jq -e '.role == "issue-implementer" and .agentKind == "codex" and .adapter == "none"
+  and .gatesEnforcedBy == "profile:hooks" and .gates == ["run-quiet"]
+  and .profile.kind == "codex" and .profile.model == "gpt-6-astra" and .profile.mode == "background"
+  and .profile.gates == "hooks"
+  and (.argv | index("--agent")) == null and (.argv | index("--permission-mode")) == null' "$records/wp-a.json" >/dev/null \
+  || { echo "the record must name the profile runtime and profile:hooks as the gate enforcement: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# The same profile without the assertion: refused before any agent call and before any record write.
+write_profiles '[profile issue-implementer]' 'kind  = codex' 'model = gpt-6-astra' 'mode  = background' \
+  'args  = -m ${model} --profile background'
+live_context
+scenario 'agent start *' 0 "${started_a//claude/codex}\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 64 && -z "$out" && "$err" == *"gates_unenforceable"* && "$err" == *"run-quiet"* ]] \
+  || { echo "a gated role without gates = hooks must exit 64 gates_unenforceable, got $rc: $err" >&2; exit 1; }
+[[ "$err" == *"gates = hooks"* && "$err" == *"trust"* ]] \
+  || { echo "the refusal must say how to fix it (install the adapter, trust it, set gates = hooks): $err" >&2; exit 1; }
+[[ -z "$(start_call)" && "$(ncalls)" -eq 0 ]] || { echo "gates_unenforceable must refuse before any agent call: $(calls_joined)" >&2; exit 1; }
+[[ "$(record_field wp-a .role)" != "issue-implementer" ]] || { echo "gates_unenforceable must not record the role" >&2; exit 1; }
 claude_profiles
 # The removed knob is refused, never ignored (ISSUE-014).
 live_context
@@ -742,6 +773,18 @@ fi
 if grep -Eiq '(^|[^a-z])(haiku|sonnet|opus|gpt-[0-9]|gemini|codex)([^a-z]|$)' <<<"$herdr_code"; then
   echo "herdr.sh must not name a provider, a model or a foreign agent kind (ISSUE-014)" >&2; exit 1
 fi
+# ISSUE-018: no provider, model or execution-mode literal anywhere in the script, and no bypass of a
+# runtime's permission or hook-trust check — the gates are confirmed, never worked around.
+for pinned in "$agent_sh" "$plugin_root/scripts/herdr.sh"; do
+  if grep -Eiq '(^|[^a-z])(astra|background)([^a-z]|$)' "$pinned"; then
+    echo "$pinned must not name a provider model or an execution mode; both come from the profile (ISSUE-018)" >&2; exit 1
+  fi
+  if grep -Fiq 'dangerously' "$pinned"; then
+    echo "$pinned must never pass a permission or hook-trust bypass to a runtime (ISSUE-018)" >&2; exit 1
+  fi
+done
+grep -Fq 'profile:hooks' <<<"$start_body" || { echo "cmd_start must record profile:hooks when the profile asserts gates = hooks (ISSUE-018)" >&2; exit 1; }
+grep -Fq 'gates_unenforceable' <<<"$start_body" || { echo "cmd_start must keep the deterministic gates_unenforceable refusal (ISSUE-018)" >&2; exit 1; }
 grep -Fq 'herdr-agent.sh" start <number> <ctx>' skills/develop-issue/SKILL.md || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
 if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skills/develop-issue/SKILL.md; then
   echo "skills/develop-issue/SKILL.md must not run implementers as subagents after the cutover (ISSUE-009)" >&2; exit 1

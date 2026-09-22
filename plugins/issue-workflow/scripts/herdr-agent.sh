@@ -32,13 +32,20 @@
 # 64 kind_override_removed instead of being ignored silently.
 #
 # What this script does map is the role to its gates (roles.sh gates <role>)
-# and the resolved kind to the adapter that can install them: kind claude has
-# the Claude Code adapter (agents/<role>.md, whose frontmatter registers the
-# gate hooks and whose body is the portable contract roles/<role>.md byte for
-# byte), every other kind has none today. A gated role on a kind without an
-# adapter is refused with 64 gates_unenforceable BEFORE any Herdr call and any
-# record write; a gate-free role passes through on any kind. A reuse of a
-# recorded agent whose role differs from --role is refused with 5 role_mismatch.
+# and the resolved kind to what confirms that those gates are installed: kind
+# claude carries its own adapter (agents/<role>.md, whose frontmatter registers
+# the gate hooks and whose body is the portable contract roles/<role>.md byte
+# for byte) -> gatesEnforcedBy claude-agent. Every other kind has no adapter in
+# this plugin, so the only admissible confirmation is the profile's own
+# assertion `gates = hooks`: the machine owner installed that runtime's gate
+# hook adapter (the Herdr profile plugin ships one per kind it supports) and
+# trusted it there -> gatesEnforcedBy "profile:hooks". Without that assertion a
+# gated role is refused with 64 gates_unenforceable BEFORE any Herdr call and
+# any record write; a gate-free role passes through on any kind. Gate
+# enforcement is confirmed, never assumed, and never worked around: this script
+# passes no permission bypass and no hook-trust bypass to any runtime, ever.
+# A reuse of a recorded agent whose role differs from --role is refused with
+# 5 role_mismatch.
 # The argv is, in this order, the adapter's own arguments (kind claude:
 # --agent issue-workflow:<role> --permission-mode <mode>
 # [--plugin-dir "$CLAUDE_PLUGIN_ROOT"]; any other kind: none), then the
@@ -144,8 +151,10 @@
 #            and matches it, it derives no policy from it),
 #   resolvedBy ("issue-workflow.profiles": who resolved the runtime),
 #   fallbackUsed (true when --fallback started this agent),
-#   gatesEnforcedBy (claude-agent | null),
-#   adapter (claude-agent | none: what installs the role's gates in this kind),
+#   gatesEnforcedBy (claude-agent | profile:hooks | null),
+#   adapter (claude-agent | none: the in-plugin adapter of this kind; `none`
+#            with gatesEnforcedBy "profile:hooks" means the runtime's own hook
+#            adapter, asserted by the profile),
 #   gates (array: the gate ids of the role, roles.sh gates <role>),
 #   agentName, agentPaneId, agentKind, argv (array), startedAt, agentStatus,
 #   startupError (only when Herdr reported agent_not_ready or timeout),
@@ -322,7 +331,7 @@ validate_timeout() {
 
 cmd_start() {
   local timeout_ms="${CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS:-60000}" role="" kind pane existing existing_pane recorded_role
-  local adapter gates gates_json use_fallback=false profile_json profile_rc profile_record
+  local adapter gates gates_json profile_gates use_fallback=false profile_json profile_rc profile_record
   local resolved_by="issue-workflow.profiles" fallback_used=false gates_enforced_json=null profile_arg
   local -a agent_args=() argv=() start_args=() profile_args=() resolve_args=() record_args=()
   while [[ $# -gt 0 ]]; do
@@ -393,10 +402,12 @@ cmd_start() {
   profile_record="$(printf '%s' "$profile_json" \
     | jq -c '{profile, kind, model, mode, gates, args, exhausted, fallback, fallbackOf}' | tr -d '\r')"
   # The gates of the role (scripts/roles.sh) are the mechanical checkers its
-  # contract relies on. An adapter is what installs them in a runtime; kind
-  # claude has one (the agent frontmatter of agents/<role>.md, loaded through
-  # --agent), any other kind has none today. A gated role without an adapter is
-  # refused before Herdr is called instead of running unguarded.
+  # contract relies on. Something must install them in the runtime, and this
+  # script starts a gated role only when it can name that something: kind
+  # claude has the in-plugin adapter (the agent frontmatter of agents/<role>.md,
+  # loaded through --agent), any other kind has the profile's `gates = hooks`
+  # assertion and nothing else. Unconfirmed gates refuse the start before Herdr
+  # is called instead of running the role unguarded.
   gates="$(role_gates "$role")"
   if [[ -z "$gates" ]]; then
     gates_json='[]'
@@ -415,10 +426,19 @@ cmd_start() {
       argv+=(--plugin-dir "$CLAUDE_PLUGIN_ROOT")
     fi
   else
+    # No in-plugin adapter for this kind. The profile's `gates = hooks` is the
+    # machine owner's assertion that the runtime installs the checkers of
+    # scripts/hooks/ itself (its hook adapter is installed and trusted there);
+    # this script cannot verify that from the outside, but it can refuse to
+    # start a gated role without it.
     adapter="none"
     gates_enforced_json=null
-    [[ -z "$gates" ]] \
-      || fail 64 "gates_unenforceable: role '$role' needs the gates ($gates) enforced mechanically and agent kind $kind has no adapter that installs them; run it on an adapter that does, or add one (scripts/hooks/*.sh also run standalone: --command '<cmd>', --path '<file>')"
+    if [[ -n "$gates" ]]; then
+      profile_gates="$(printf '%s' "$profile_json" | jq -r '.gates // empty' | tr -d '\r')"
+      [[ "$profile_gates" == "hooks" ]] \
+        || fail 64 "gates_unenforceable: role '$role' needs the gates ($gates) enforced mechanically, and nothing confirms that agent kind $kind installs them; install the gate hook adapter the Herdr profile plugin ships for that kind, trust its hooks once in that runtime, then assert it in the role's profile with 'gates = hooks' — or run the role on a kind whose adapter this plugin ships (scripts/hooks/*.sh also run standalone: --command '<cmd>', --path '<file>')"
+      gates_enforced_json='"profile:hooks"'
+    fi
   fi
   # Adapter arguments first, then what Herdr's profile resolved, then the
   # caller's own: the runtime's own contract, the owner's configuration, the

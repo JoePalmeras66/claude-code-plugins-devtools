@@ -256,10 +256,12 @@ done
 # The architecture names the runtime of every role today and inventories the provider-specific surface.
 arch_doc=workflow-architecture.md
 grep -Fq '| Runtime today |' "$arch_doc" || { echo "$arch_doc section 6 must carry a 'Runtime today' column (ISSUE-012)" >&2; exit 1; }
-# ISSUE-017 moved the selection and planning roles onto Herdr, so four roles are subagents today.
-[[ "$(grep -c '^| `[a-z-]*` | Claude Code subagent |' "$arch_doc" || true)" -eq 4 ]] || { echo "$arch_doc must list four roles as Claude Code subagents today (ISSUE-012, ISSUE-017)" >&2; exit 1; }
-grep -Fq '| Herdr (`claude --agent issue-workflow:issue-implementer`) |' "$arch_doc" || { echo "$arch_doc must list the implementer as the Herdr role today (ISSUE-012)" >&2; exit 1; }
-grep -Fq 'Roles on Herdr today: issue-selector, issue-planner, work-package-planner (ISSUE-017, in their `role-<short>` contexts) and issue-implementer. Claude Code subagents today: implementation-merger, acceptance-verifier, implementation-fixer, issue-close.' "$arch_doc" || { echo "$arch_doc must state which roles run on Herdr and which are Claude Code subagents today (ISSUE-012, ISSUE-017)" >&2; exit 1; }
+# ISSUE-017 moved the selection and planning roles onto Herdr and ISSUE-018 the merger, so three
+# roles are subagents today.
+[[ "$(grep -c '^| `[a-z-]*` | Claude Code subagent |' "$arch_doc" || true)" -eq 3 ]] || { echo "$arch_doc must list three roles as Claude Code subagents today (ISSUE-012, ISSUE-017, ISSUE-018)" >&2; exit 1; }
+[[ "$(grep -c '^| `implementation-merger` | Herdr (`role-merge`' "$arch_doc" || true)" -eq 1 ]] || { echo "$arch_doc must run the merger on Herdr in the role-merge context (ISSUE-018)" >&2; exit 1; }
+grep -Fq '| `issue-implementer` | Herdr (`single`/`wp-<id>`, kind from the profile) |' "$arch_doc" || { echo "$arch_doc must list the implementer as a Herdr role whose kind comes from the profile (ISSUE-012, ISSUE-018)" >&2; exit 1; }
+grep -Fq 'Roles on Herdr today: issue-selector, issue-planner, work-package-planner (ISSUE-017, in their `role-<short>` contexts), issue-implementer and implementation-merger (ISSUE-018, context `role-merge`). Claude Code subagents today: acceptance-verifier, implementation-fixer, issue-close.' "$arch_doc" || { echo "$arch_doc must state which roles run on Herdr and which are Claude Code subagents today (ISSUE-012, ISSUE-017, ISSUE-018)" >&2; exit 1; }
 grep -q '^## 8\. Provider-specific surface' "$arch_doc" || { echo "$arch_doc must inventory the provider-specific surface in section 8 (ISSUE-012)" >&2; exit 1; }
 arch_section8="$(sed -n '/^## 8\. Provider-specific surface/,$p' "$arch_doc")"
 for needle in cmd_start cmd_answer no_dialog_profile looks_interactive scripts/hooks/ CLAUDE_ISSUE_HERDR_AGENT_KIND CLAUDE_ISSUE_HERDR_PERMISSION_MODE 'agents/*.md' 'skills/develop-issue/SKILL.md' 'skills/setup/SKILL.md' README.md; do
@@ -395,7 +397,9 @@ grep -Fq 'a second ambiguous delivery stops' "$skill" || { echo "an ambiguous de
 grep -Fq 'this happens before any `work-packages.sh merge`, `finalize` or `cleanup`' "$skill" || { echo "Herdr contexts must be closed before merge/finalize/cleanup" >&2; exit 1; }
 grep -Fq 'herdr-context.sh" close <number> wp-<id>' "$skill" && grep -Fq 'herdr-context.sh" close <number> single' "$skill" || { echo "workflow must close every context" >&2; exit 1; }
 grep -Fq 'Never pass `--dangerously-skip-permissions`' "$skill" || { echo "workflow must never bypass permissions" >&2; exit 1; }
-grep -Fq -e '--agent issue-workflow:issue-implementer' "$skill" && grep -Fq 'require-run-quiet.sh' "$skill" || { echo "workflow must state that the Herdr implementer loads the issue-implementer definition and its hook" >&2; exit 1; }
+# ISSUE-018: the implementer step names no adapter argument any more; it names what confirms the
+# role's gates instead, and the refusal that stops an unconfirmed one.
+grep -Fq 'gatesEnforcedBy' "$skill" && grep -Fq 'gates_unenforceable' "$skill" || { echo "workflow must state what confirms the implementer's gates and how an unconfirmed one is refused (ISSUE-018)" >&2; exit 1; }
 grep -Fq 'never run `work-packages.sh cleanup` yourself' "$skill" || { echo "workflow must leave work-packages.sh cleanup to the user" >&2; exit 1; }
 if grep -E 'dangerously-skip-permissions|bypassPermissions' "$skill" | grep -vq 'Never pass'; then
   echo "workflow must never enable a permission bypass" >&2; exit 1
@@ -644,6 +648,54 @@ for f in $scripts/herdr-context.sh $scripts/herdr-agent.sh "$result_sh"; do
   grep -Fq '|select)$' "$f" || { echo "$f must accept the literal issue select (ISSUE-017)" >&2; exit 1; }
 done
 
+# [S26] Gate enforcement is confirmed, never assumed, and the plugin builds no runtime arguments of
+# its own (ISSUE-018): the implementer step lost its Claude-specific start sentence, the merger runs
+# as the Herdr role `implementation-merger` in the context `role-merge`, and no permission or
+# hook-trust bypass is ever passed — the flags may appear in a "never" sentence and nowhere else.
+if grep -Fq 'Delegate to `implementation-merger`' <<<"$skill_text"; then
+  echo "the skill must not delegate implementation-merger to a subagent any more (ISSUE-018)" >&2; exit 1
+fi
+for forbidden in '--agent issue-workflow:issue-implementer' 'CLAUDE_ISSUE_HERDR_PERMISSION_MODE'; do
+  if grep -Fq -- "$forbidden" <<<"$skill_text"; then
+    echo "the implementer step must not name the Claude adapter's arguments any more (ISSUE-018): $forbidden" >&2; exit 1
+  fi
+done
+for needle in \
+  'role <number> role-merge --report <repo>/.claude/workflow/issue-<number>/merge-<k>.md --status-key MERGE_STATUS --accept' \
+  "'READY_FOR_VERIFICATION|READY_FOR_NEXT_WAVE'" \
+  'ROLE: implementation-merger' \
+  'CONTRACT: <plugin root>/roles/implementation-merger.md' \
+  'ISSUE_BRANCH: issue/<number>-<slug>' \
+  'a merger is never continued and never re-run' \
+  'gatesEnforcedBy' \
+  'gates_unenforceable' \
+  ; do
+  grep -Fq -- "$needle" <<<"$skill_text" || { echo "the skill must carry the merger/gate string '$needle' (ISSUE-018)" >&2; exit 1; }
+done
+# Every mention of a bypass flag, anywhere in the plugin, has to be a prohibition.
+bypass_lines="$(grep -rn 'dangerously' README.md safeguards.md workflow-architecture.md $skills $scripts roles agents || true)"
+if [[ -n "$bypass_lines" ]]; then
+  while IFS= read -r bypass_line; do
+    [[ -n "$bypass_line" ]] || continue
+    grep -Eqi '(never|not pass|no permission)' <<<"$bypass_line" \
+      || { echo "a bypass flag may only appear in a 'never' sentence (ISSUE-018): $bypass_line" >&2; exit 1; }
+  done <<<"$bypass_lines"
+fi
+# The gate adapter the profile plugin ships for a kind without an in-plugin adapter.
+codex_hooks="$plugin_root/../../herdr-plugins/issue-workflow-profiles/adapters/codex/hooks.json"
+[[ -f "$codex_hooks" ]] || { echo "the Herdr profile plugin must ship a gate hook adapter (ISSUE-018)" >&2; exit 1; }
+codex_hooks_text="$(cat "$codex_hooks")"
+for needle in '"PreToolUse"' '"matcher"' '"type": "command"' 'scripts/hooks/require-run-quiet.sh' '"timeout": 10' '<ISSUE_WORKFLOW_PLUGIN_ROOT>'; do
+  grep -Fq -- "$needle" <<<"$codex_hooks_text" || { echo "the gate hook adapter must carry '$needle' (ISSUE-018)" >&2; exit 1; }
+done
+if grep -Fq 'dangerously' <<<"$codex_hooks_text"; then
+  echo "the gate hook adapter must not bypass anything (ISSUE-018)" >&2; exit 1
+fi
+grep -Fq 'gates = hooks' "$plugin_root/../../herdr-plugins/issue-workflow-profiles/README.md" \
+  || { echo "the profile plugin README must document the gates = hooks assertion (ISSUE-018)" >&2; exit 1; }
+grep -Fq 'gate hook adapter' "$skills/setup/SKILL.md" \
+  || { echo "the setup skill must hint at the gate hook adapter for a non-claude kind (ISSUE-018)" >&2; exit 1; }
+
 # The setup skill is the only source of configuration: it asks, proposes, confirms, then writes.
 setup=$skills/setup/SKILL.md
 grep -Fq 'AskUserQuestion' "$setup" || { echo "setup must ask the user for the tech stack" >&2; exit 1; }
@@ -794,6 +846,66 @@ expect_unconfigured "require_all_config" bash -c "source '$scripts/config.sh' &&
 CLAUDE_ISSUE_VERIFY_CMD=x CLAUDE_ISSUE_BUILD_PATTERN=x CLAUDE_ISSUE_SIGNAL_PATTERN=x CLAUDE_ISSUE_SOURCE_EXT=x \
   CLAUDE_ISSUE_SOURCE_ROOTS=x CLAUDE_ISSUE_IGNORE_DIRS=x CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX=x \
   bash -c "source '$scripts/config.sh' && require_all_config" || { echo "require_all_config must pass with every key set" >&2; exit 1; }
+
+# [S15] The jq-free settings fallback (ISSUE-018): a process without a Claude session — a Herdr
+# agent of any kind and the gate hooks it runs — still finds the project's values, because
+# require_config reads <git toplevel>/.claude/settings.json itself. The environment always wins and
+# a key that is nowhere is still exit 64: the contract fails closed, it never guesses.
+cfg_repo="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-cfg-test.XXXXXX")"
+git -C "$cfg_repo" init -q
+printf '%s\n' '{' '  "env": {' \
+  '    "CLAUDE_ISSUE_VERIFY_CMD": "./gradlew build",' \
+  '    "CLAUDE_ISSUE_BUILD_PATTERN": "gradlew|mvn",' \
+  '    "CLAUDE_ISSUE_SIGNAL_PATTERN": "error:|FAILED",' \
+  '    "CLAUDE_ISSUE_SOURCE_EXT": "java kt",' \
+  '    "CLAUDE_ISSUE_SOURCE_ROOTS": "src docs",' \
+  '    "CLAUDE_ISSUE_IGNORE_DIRS": "build .gradle",' \
+  '    "CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX": "./gradlew test --tests \"X\""' \
+  '  }' '}' >"$cfg_repo/settings-body.json"
+mkdir -p "$cfg_repo/.claude"
+cp "$cfg_repo/settings-body.json" "$cfg_repo/.claude/settings.json"
+run_unconfigured() { # <cwd> <extra env assignments...> -- prints the resolved values, exits like the script
+  local dir="$1"; shift
+  (cd "$dir" && env -u CLAUDE_ISSUE_VERIFY_CMD -u CLAUDE_ISSUE_BUILD_PATTERN -u CLAUDE_ISSUE_SIGNAL_PATTERN \
+    -u CLAUDE_ISSUE_SOURCE_EXT -u CLAUDE_ISSUE_SOURCE_ROOTS -u CLAUDE_ISSUE_IGNORE_DIRS \
+    -u CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX "$@" bash -c \
+    "source '$scripts/config.sh' && require_all_config && printf '%s|%s|%s\n' \"\$CLAUDE_ISSUE_VERIFY_CMD\" \"\$CLAUDE_ISSUE_SOURCE_EXT\" \"\$CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX\"" 2>&1)
+}
+set +e
+cfg_out="$(run_unconfigured "$cfg_repo")"; cfg_rc=$?
+set -e
+[[ "$cfg_rc" -eq 0 ]] || { echo "require_all_config must read the project's settings.json without a Claude session (got $cfg_rc: $cfg_out)" >&2; exit 1; }
+[[ "$cfg_out" == './gradlew build|java kt|./gradlew test --tests "X"' ]] || { echo "the settings fallback must unescape the stored values: $cfg_out" >&2; exit 1; }
+# A subdirectory of the same repository resolves the same file (git toplevel, not the cwd).
+mkdir -p "$cfg_repo/src/deep"
+set +e
+cfg_out="$(run_unconfigured "$cfg_repo/src/deep")"; cfg_rc=$?
+set -e
+[[ "$cfg_rc" -eq 0 ]] || { echo "the settings fallback must work from any directory of the repository (got $cfg_rc: $cfg_out)" >&2; exit 1; }
+# The environment wins over the file.
+set +e
+cfg_out="$(run_unconfigured "$cfg_repo" CLAUDE_ISSUE_VERIFY_CMD=from-the-environment)"; cfg_rc=$?
+set -e
+[[ "$cfg_rc" -eq 0 && "$cfg_out" == 'from-the-environment|java kt|'* ]] || { echo "the environment must win over settings.json: $cfg_rc $cfg_out" >&2; exit 1; }
+# A malformed file is not a source of truth: the keys stay missing and the contract fails closed.
+printf '%s\n' '{ "env": { "CLAUDE_ISSUE_VERIFY_CMD": ' >"$cfg_repo/.claude/settings.json"
+set +e
+cfg_out="$(run_unconfigured "$cfg_repo")"; cfg_rc=$?
+set -e
+[[ "$cfg_rc" -eq 64 && "$cfg_out" == *"/issue-workflow:setup"* ]] || { echo "a malformed settings.json must still exit 64 with the setup hint (got $cfg_rc: $cfg_out)" >&2; exit 1; }
+# No settings file at all behaves exactly as before.
+rm -f "$cfg_repo/.claude/settings.json"
+set +e
+cfg_out="$(run_unconfigured "$cfg_repo")"; cfg_rc=$?
+set -e
+[[ "$cfg_rc" -eq 64 ]] || { echo "without a settings file the contract must still exit 64 (got $cfg_rc: $cfg_out)" >&2; exit 1; }
+# The fallback stays jq-free, because the gate hooks depend on it.
+config_code="$(grep -v '^[[:space:]]*#' "$scripts/config.sh")"
+grep -Fq 'load_settings_env' <<<"$config_code" || { echo "config.sh must offer the settings fallback (ISSUE-018)" >&2; exit 1; }
+if grep -Eq '(^|[^a-z-])jq([^a-z-]|$)' <<<"$config_code"; then
+  echo "config.sh must stay jq-free so the hooks do not depend on jq (ISSUE-018)" >&2; exit 1
+fi
+rm -rf "$cfg_repo"
 
 # The functional fixtures below run with the Gradle proposal set; a second pass with the npm set
 # proves that the scripts follow the configuration instead of a built-in stack.

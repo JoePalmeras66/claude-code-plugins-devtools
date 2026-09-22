@@ -1,0 +1,17 @@
+{
+  "description": "issue-workflow gate adapter for Codex: runs the run-quiet gate of the issue-workflow plugin before every shell call. Replace <ISSUE_WORKFLOW_PLUGIN_ROOT> with the absolute path of plugins/issue-workflow, install this file as ~/.codex/hooks.json and trust it once; only then may a role profile assert `gates = hooks`.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "shell_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash <ISSUE_WORKFLOW_PLUGIN_ROOT>/scripts/hooks/require-run-quiet.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

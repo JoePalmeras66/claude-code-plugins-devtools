@@ -25,11 +25,13 @@ wp_sh="$scripts/work-packages.sh"
 fake="$plugin_root/tests/fakes/herdr"
 skill="$plugin_root/skills/develop-issue/SKILL.md"
 contract="$plugin_root/roles/issue-implementer.md"
+merger_contract="$plugin_root/roles/implementation-merger.md"
 
 # The simulated implementer follows the portable role contract only (ISSUE-016): no Claude agent
 # frontmatter is involved anywhere in this fixture, and the status values it reports are grepped
 # from the contract instead of being hardcoded here.
 [[ -f "$contract" ]] || { echo "$contract must exist" >&2; exit 1; }
+[[ -f "$merger_contract" ]] || { echo "$merger_contract must exist" >&2; exit 1; }
 contract_text="$(cat "$contract")"
 for status_value in READY_FOR_MERGE READY_FOR_VERIFICATION BLOCKED; do
   grep -Fq "IMPLEMENTATION_STATUS: $status_value" <<<"$contract_text" \
@@ -111,7 +113,15 @@ profiles_dir="$tmp/profiles"
 mkdir -p "$profiles_dir"
 # write_profiles <line>...: the whole profiles.ini, one argument per line.
 write_profiles() { printf '%s\n' "$@" >"$profiles_dir/profiles.ini"; }
-write_profiles '[profile issue-implementer]' 'kind = claude'
+# The implementer of this fixture runs on a kind this plugin ships no adapter for (ISSUE-018):
+# agent kind, model, execution mode and the start arguments all come from the profile, and
+# `gates = hooks` is the machine owner's assertion that this runtime installs the run-quiet
+# checker itself. Without that assertion `herdr-agent.sh start` refuses the gated role.
+impl_profile=('[profile issue-implementer]' 'kind  = codex' 'model = gpt-6-astra' 'mode  = background'
+  'args  = -m ${model} --profile background' 'gates = hooks'
+  '[profile implementation-merger]' 'kind  = codex' 'model = gpt-6-astra'
+  'args  = -m ${model} --profile background')
+write_profiles "${impl_profile[@]}"
 scenario_profiles() {
   scenario 'plugin list --json' 0 "$(jq -cn --arg r "$profiles_plugin_root" \
     '{type: "plugin_list", plugins: [{plugin_id: "issue-workflow.profiles", name: "issue-workflow profiles", version: "0.1.0", enabled: true, plugin_root: $r}]}' | tr -d '\r')\n"
@@ -234,6 +244,75 @@ EOF
 }
 expect_rc() { [[ $rc -eq $1 ]] || { echo "$2: expected exit $1, got $rc: $out $err" >&2; exit 1; }; }
 
+role_agent_json() {
+  # <short> <status> <name>
+  printf '{"terminal_id":"t-%s","agent_status":"%s","workspace_id":"ws-%s","tab_id":"tab-%s","pane_id":"pane-%s","focused":false,"revision":3,"name":"%s","agent":"claude","display_agent":"Claude","interactive_ready":true,"launch_pending":false,"cwd":null,"state_labels":{},"tokens":{}}' \
+    "$1" "$2" "$1" "$1" "$1" "$3"
+}
+# role_scenarios <short> <label> <agent name>: every reply the role lifecycle needs.
+role_scenarios() {
+  local sh="$1" label="$2" n="$3"
+  scenario "workspace create --cwd * --label $label --no-focus" 0 \
+    "{\"type\":\"workspace_created\",\"workspace\":{\"workspace_id\":\"ws-$sh\",\"label\":\"$label\"},\"tab\":{\"tab_id\":\"tab-$sh\"},\"root_pane\":{\"pane_id\":\"pane-$sh\"},\"already_open\":false}\n"
+  scenario "workspace get ws-$sh" 0 "{\"type\":\"workspace_info\",\"workspace\":{\"workspace_id\":\"ws-$sh\"}}\n"
+  scenario "workspace close ws-$sh" 0 "{\"type\":\"workspace_closed\",\"workspace_id\":\"ws-$sh\"}\n"
+  scenario "agent start $n *" 0 "{\"type\":\"agent_started\",\"agent\":$(role_agent_json "$sh" idle "$n"),\"argv\":[\"claude\"]}\n"
+  scenario "agent get $n" 0 "{\"type\":\"agent_info\",\"agent\":$(role_agent_json "$sh" idle "$n")}\n"
+  scenario "agent prompt $n *" 0 "{\"type\":\"agent_prompted\",\"agent\":$(role_agent_json "$sh" idle "$n")}\n"
+  scenario "agent wait $n *" 0 "$(status_event "$sh" idle)"
+  scenario "agent read $n *" 0 "$(read_reply "$sh" $'Working...\n')"
+}
+# role_verbs <short> <agent name> <label>: the interesting verbs of one role context, in order.
+role_verbs() {
+  jq -r --arg n "$2" --arg ws "ws-$1" --arg label "$3" '
+    (if .[0] == "--session" then .[2:] else . end) as $a
+    | select(any($a[]; . == $n or . == $ws or . == $label))
+    | ($a[0] + " " + $a[1])
+    | select(. == "workspace create" or . == "agent start" or . == "agent prompt" or . == "agent wait" or . == "workspace close" or . == "agent send-keys")' \
+    "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|'
+}
+# The role lifecycle of section R, one function per phase, exactly as the skill prescribes it.
+role_open() { run "$ctx_sh" open "$1" "role-$2"; }
+role_close() { run "$ctx_sh" close "$1" "role-$2"; }
+role_start() { run "$agent_sh" start "$1" "role-$2" --role "$3"; }
+role_prompt() { run "$agent_sh" prompt "$1" "role-$2" --file "$4"; }
+
+# ---------------------------------------------------------------------------------------------
+# The merger is a Herdr role as well (ISSUE-018): the context role-merge on the repository root,
+# one prompt per wave, the MERGE_STATUS read from merge-<wave>.md by `herdr-result.sh role`, and
+# the context closed after every wave. The simulated merger does exactly what its contract
+# prescribes — all git plumbing through work-packages.sh, never git itself — and writes the report.
+merge_report_of() { printf '%s/.claude/workflow/issue-%s/merge-%s.md' "$root" "$I" "$1"; }
+merge_prompt_of() { printf '%s/.claude/workflow/issue-%s/herdr/role-merge.prompt.md' "$root" "$I"; }
+# write_merge_prompt <wave> <base-ref> <packages> <finalize yes|no>: exactly the lines of step 4b.6.
+write_merge_prompt() {
+  local f; f="$(merge_prompt_of)"
+  mkdir -p "$(dirname "$f")"
+  printf 'ROLE: implementation-merger\nCONTRACT: %s\nISSUE: %s\nISSUE_JSON: %s/.claude/workflow/issue-%s/issue.json\nPLAN: %s/.claude/workflow/issue-%s/plan.md\nREPO: %s\nISSUE_BRANCH: %s\nBASE_REF: %s\nWAVE: %s\nPACKAGES: %s\nREPORTS: %s/.claude/workflow/issue-%s/reports/\nREPORT: %s\nFINALIZE: %s\n' \
+    "$merger_contract" "$I" "$root" "$I" "$root" "$I" "$root" "$issue_branch" "$2" "$1" "$3" "$root" "$I" "$(merge_report_of "$1")" "$4" >"$f"
+}
+# effect_merge <wave> <status> <finalize yes|no> <base-ref> <branch>...
+effect_merge() {
+  local wave="$1" status="$2" fin="$3" base="$4" report
+  shift 4
+  report="$(merge_report_of "$wave")"
+  {
+    echo 'set -euo pipefail'
+    echo "cd '$repo'"
+    echo "bash '$wp_sh' merge $I '$base' $* >/dev/null"
+    [[ "$fin" != yes ]] || echo "bash '$wp_sh' finalize $I '$issue_branch' >/dev/null"
+    echo "mkdir -p '$(dirname "$report")'"
+    echo "printf '# merge report\\nMERGED: $*\\nCONFLICTS: 0\\nINTEGRATION_FIXES: no\\nMERGE_STATUS: $status\\n' > '$report'"
+  } >"$fake_dir/effects/iw$I-merge.sh"
+}
+# effect_merge_silent: a merger that settles without writing a report at all.
+effect_merge_silent() { printf 'set -euo pipefail\n:\n' >"$fake_dir/effects/iw$I-merge.sh"; }
+# merge_result <wave>: the reader of step 4b.6, with the accepted values of the contract.
+merge_result() {
+  run "$result_sh" role "$I" role-merge --report "$(merge_report_of "$1")" \
+    --status-key MERGE_STATUS --accept 'READY_FOR_VERIFICATION|READY_FOR_NEXT_WAVE'
+}
+
 # ---------------------------------------------------------------------------------------------
 # (a) Normal path, issue 9: wave 1 = a b, wave 2 = c (depends on a and b); every implementer
 # reports READY_FOR_MERGE; merged wave by wave, finalized, cleaned up.
@@ -278,6 +357,12 @@ for c in a b; do
   write_prompt "$c" "$base_sha"
   agent_start "$c"; expect_rc 0 "start wp-$c"
   [[ "$(field .agent.name)" == "$(name_of "$c")" && "$(field .alreadyStarted)" == false ]] || { echo "start must print the agent name: $out" >&2; exit 1; }
+  # The runtime is the profile's, and the gates of the implementer are confirmed by it (ISSUE-018).
+  jq -e '.agentKind == "codex" and .profile.model == "gpt-6-astra" and .profile.mode == "background"
+    and .gates == ["run-quiet"] and .gatesEnforcedBy == "profile:hooks" and .adapter == "none"
+    and .argv == ["-m","gpt-6-astra","--profile","background"]' \
+    "$root/.claude/workflow/issue-9/herdr/wp-$c.json" >/dev/null \
+    || { echo "wp-$c must run on the profile's runtime with confirmed gates: $(cat "$root/.claude/workflow/issue-9/herdr/wp-$c.json")" >&2; exit 1; }
   agent_prompt "$c"; expect_rc 0 "prompt wp-$c"
   [[ "$(field .outcome)" == working && "$(field .seq)" == 1 ]] || { echo "a delivered prompt to a working agent must be outcome working: $out" >&2; exit 1; }
   status[$c]=working
@@ -321,8 +406,30 @@ done
 [[ "$(jq -r --arg p "$(wt_of a)" 'select(.[0] == "worktree" and .[1] == "open" and .[5] == $p) | .[4]' "$fake_dir/calls.jsonl" | tr -d '\r')" == "--path" ]] || { echo "worktree open must use the git-created worktree path: $(calls_joined)" >&2; exit 1; }
 worktrees="$(git -C "$repo" worktree list --porcelain)"
 grep -Fxq "worktree $(wt_of a)" <<<"$worktrees" || { echo "the opened path must be a linked worktree of the repository" >&2; exit 1; }
-wp merge 9 "$base_sha" issue/9-wp-a issue/9-wp-b; expect_rc 0 "merge wave 1"
-[[ "$(field .conflict)" == false ]] || { echo "disjoint packages must merge cleanly: $out" >&2; exit 1; }
+# The merger of wave 1 runs as the Herdr role implementation-merger in the context role-merge
+# (ISSUE-018), after every package context was closed and before any git plumbing.
+issue_branch="issue/9-topic"
+role_scenarios merge "issue-$I/role-merge" "iw$I-merge"
+effect_merge 1 READY_FOR_NEXT_WAVE no "$base_sha" issue/9-wp-a issue/9-wp-b
+role_open "$I" merge; expect_rc 0 "open role-merge"
+[[ "$(field .kind)" == workspace && "$(field .path)" == "$root" ]] || { echo "role-merge must be a workspace on the repository root: $out" >&2; exit 1; }
+write_merge_prompt 1 "$base_sha" "a b" no
+role_start "$I" merge implementation-merger; expect_rc 0 "start iw$I-merge"
+jq -e '.role == "implementation-merger" and .agentKind == "codex" and .gates == [] and .gatesEnforcedBy == null
+  and (.argv | index("--agent")) == null' "$root/.claude/workflow/issue-$I/herdr/role-merge.json" >/dev/null \
+  || { echo "the merger record must name the role and the profile runtime: $(cat "$root/.claude/workflow/issue-$I/herdr/role-merge.json")" >&2; exit 1; }
+role_prompt "$I" merge implementation-merger "$(merge_prompt_of)"; expect_rc 0 "prompt iw$I-merge"
+merge_delivered="$(cat "$fake_dir/prompts/iw$I-merge.txt")"
+for line in 'ROLE: implementation-merger' "CONTRACT: $merger_contract" 'ISSUE: 9' "REPO: $root" \
+  "ISSUE_BRANCH: $issue_branch" "BASE_REF: $base_sha" 'WAVE: 1' 'PACKAGES: a b' \
+  "REPORTS: $root/.claude/workflow/issue-9/reports/" "REPORT: $(merge_report_of 1)" 'FINALIZE: no'; do
+  printf '%s\n' "$merge_delivered" | grep -Fxq "$line" || { echo "the merger prompt must carry the line '$line'" >&2; exit 1; }
+done
+merge_result 1; expect_rc 0 "role role-merge wave 1"
+[[ "$(field .status)" == READY_FOR_NEXT_WAVE ]] || { echo "wave 1 must be READY_FOR_NEXT_WAVE: $out" >&2; exit 1; }
+git -C "$repo" show-ref --verify --quiet refs/heads/issue/9-integration || { echo "the merger must have merged wave 1 through work-packages.sh" >&2; exit 1; }
+role_close "$I" merge; expect_rc 0 "close role-merge after wave 1"
+[[ ! -f "$root/.claude/workflow/issue-$I/herdr/role-merge.json" ]] || { echo "the merger record must be gone after close" >&2; exit 1; }
 
 # Wave 2 on top of the integration branch.
 wp create 9 issue/9-integration c; expect_rc 0 "create wave 2"
@@ -339,8 +446,17 @@ collect c --base issue/9-integration; expect_rc 0 "collect wp-c"
 [[ "$(field .status)" == READY_FOR_MERGE && "$(field .evidence.commits)" == 1 ]] || { echo "wave-2 package must be READY_FOR_MERGE with one commit over the integration branch: $out" >&2; exit 1; }
 ctx_close c; expect_rc 0 "close wp-c"
 [[ "$(verbs_of c)" == "worktree open|agent start|agent prompt|workspace close|" ]] || { echo "argv sequence of wp-c wrong: $(verbs_of c)" >&2; exit 1; }
-wp merge 9 issue/9-integration issue/9-wp-c; expect_rc 0 "merge wave 2"
-wp finalize 9 issue/9-topic; expect_rc 0 "finalize"
+# The last wave finalizes: same role, same context, FINALIZE: yes.
+role_scenarios merge "issue-$I/role-merge" "iw$I-merge"
+effect_merge 2 READY_FOR_VERIFICATION yes issue/9-integration issue/9-wp-c
+role_open "$I" merge; expect_rc 0 "reopen role-merge for wave 2"
+write_merge_prompt 2 issue/9-integration c yes
+role_start "$I" merge implementation-merger; expect_rc 0 "start iw$I-merge for wave 2"
+role_prompt "$I" merge implementation-merger "$(merge_prompt_of)"; expect_rc 0 "prompt iw$I-merge for wave 2"
+grep -Fxq 'FINALIZE: yes' "$fake_dir/prompts/iw$I-merge.txt" || { echo "the last wave must ask the merger to finalize" >&2; exit 1; }
+merge_result 2; expect_rc 0 "role role-merge wave 2"
+[[ "$(field .status)" == READY_FOR_VERIFICATION ]] || { echo "the finalizing wave must be READY_FOR_VERIFICATION: $out" >&2; exit 1; }
+role_close "$I" merge; expect_rc 0 "close role-merge after wave 2"
 [[ "$(cat "$repo/a.txt")" == "a 2" && "$(cat "$repo/b.txt")" == "b 2" && "$(cat "$repo/c.txt")" == "c 2" ]] || { echo "finalize must stage every package's result" >&2; exit 1; }
 [[ "$(git -C "$repo" diff --cached --name-only | sort | tr '\n' ' ')" == "a.txt b.txt c.txt " ]] || { echo "the result must be staged, not committed" >&2; exit 1; }
 [[ "$(git -C "$repo" rev-parse HEAD)" == "$base_sha" ]] || { echo "finalize must not commit" >&2; exit 1; }
@@ -391,7 +507,7 @@ agent_observe b; expect_rc 7 "observe of a blocked agent"
 # send-keys call. The agent stays blocked, so answer exits 7 and the orchestrator asks again; it
 # never repeats the decision on its own, so exactly one send-keys call exists afterwards.
 b_record="$repo/.claude/workflow/issue-10/herdr/wp-b.json"
-write_profiles '[profile issue-implementer]' 'kind = claude' '' '[dialog codex]' 'approve = y enter' 'reject = esc' 'cancel = esc'
+write_profiles "${impl_profile[@]}" '' '[dialog codex]' 'approve = y enter' 'reject = esc' 'cancel = esc'
 jq -c '.agentKind = "codex"' "$b_record" | tr -d '\r' >"$b_record.tmp" && mv "$b_record.tmp" "$b_record"
 render_scenario a b
 scenario 'agent send-keys *' 0 '{"type":"ok"}\n'
@@ -403,7 +519,7 @@ expect_rc 7 "an agent still blocked after the user's decision"
 send_argv="$(jq -c 'select(.[0] == "agent" and .[1] == "send-keys")' "$fake_dir/calls.jsonl" | tr -d '\r')"
 [[ "$send_argv" == '["agent","send-keys","iw10-wp-b","y","enter"]' ]] || { echo "both keys must travel in one call, got $send_argv" >&2; exit 1; }
 [[ "$(jq -rc '.lastAnswer.keys | join(",")' "$b_record" | tr -d '\r')" == "y,enter" ]] || { echo "the record must keep the keys of the answer: $(cat "$b_record")" >&2; exit 1; }
-write_profiles '[profile issue-implementer]' 'kind = claude'
+write_profiles "${impl_profile[@]}"
 # The user cancels (step 4c.5): contexts closed, worktrees left for inspection.
 ctx_cleanup; expect_rc 0 "cleanup contexts"
 [[ "$out" == '{"closed":2}' ]] || { echo "cleanup must close both contexts: $out" >&2; exit 1; }
@@ -622,38 +738,6 @@ plan_file="$issue_dir/plan.md"
 packages_report="$issue_dir/reports/packages.md"
 rm -f "$plan_file"
 
-role_agent_json() {
-  # <short> <status> <name>
-  printf '{"terminal_id":"t-%s","agent_status":"%s","workspace_id":"ws-%s","tab_id":"tab-%s","pane_id":"pane-%s","focused":false,"revision":3,"name":"%s","agent":"claude","display_agent":"Claude","interactive_ready":true,"launch_pending":false,"cwd":null,"state_labels":{},"tokens":{}}' \
-    "$1" "$2" "$1" "$1" "$1" "$3"
-}
-# role_scenarios <short> <label> <agent name>: every reply the role lifecycle needs.
-role_scenarios() {
-  local sh="$1" label="$2" n="$3"
-  scenario "workspace create --cwd * --label $label --no-focus" 0 \
-    "{\"type\":\"workspace_created\",\"workspace\":{\"workspace_id\":\"ws-$sh\",\"label\":\"$label\"},\"tab\":{\"tab_id\":\"tab-$sh\"},\"root_pane\":{\"pane_id\":\"pane-$sh\"},\"already_open\":false}\n"
-  scenario "workspace get ws-$sh" 0 "{\"type\":\"workspace_info\",\"workspace\":{\"workspace_id\":\"ws-$sh\"}}\n"
-  scenario "workspace close ws-$sh" 0 "{\"type\":\"workspace_closed\",\"workspace_id\":\"ws-$sh\"}\n"
-  scenario "agent start $n *" 0 "{\"type\":\"agent_started\",\"agent\":$(role_agent_json "$sh" idle "$n"),\"argv\":[\"claude\"]}\n"
-  scenario "agent get $n" 0 "{\"type\":\"agent_info\",\"agent\":$(role_agent_json "$sh" idle "$n")}\n"
-  scenario "agent prompt $n *" 0 "{\"type\":\"agent_prompted\",\"agent\":$(role_agent_json "$sh" idle "$n")}\n"
-  scenario "agent wait $n *" 0 "$(status_event "$sh" idle)"
-  scenario "agent read $n *" 0 "$(read_reply "$sh" $'Working...\n')"
-}
-# role_verbs <short> <agent name> <label>: the interesting verbs of one role context, in order.
-role_verbs() {
-  jq -r --arg n "$2" --arg ws "ws-$1" --arg label "$3" '
-    (if .[0] == "--session" then .[2:] else . end) as $a
-    | select(any($a[]; . == $n or . == $ws or . == $label))
-    | ($a[0] + " " + $a[1])
-    | select(. == "workspace create" or . == "agent start" or . == "agent prompt" or . == "agent wait" or . == "workspace close" or . == "agent send-keys")' \
-    "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|'
-}
-# The role lifecycle of section R, one function per phase, exactly as the skill prescribes it.
-role_open() { run "$ctx_sh" open "$1" "role-$2"; }
-role_close() { run "$ctx_sh" close "$1" "role-$2"; }
-role_start() { run "$agent_sh" start "$1" "role-$2" --role "$3"; }
-role_prompt() { run "$agent_sh" prompt "$1" "role-$2" --file "$4"; }
 
 write_profiles '[profile issue-implementer]' 'kind = claude' \
   '[profile issue-selector]' 'kind = claude' \
@@ -772,6 +856,26 @@ if grep -Fq 'agent send-keys' <<<"$(calls_joined)"; then echo "no key may be sen
 ctx_cleanup; expect_rc 0 "cleanup after the roles"
 [[ "$(field .closed)" == 0 ]] || { echo "every role context must already be closed: $out" >&2; exit 1; }
 
+# A merger that settles without writing its report is not a result (ISSUE-018): the reader exits 3
+# MISSING, the workflow stops with the report path, and the merger is never prompted again — a
+# half-merged integration worktree is not a state to resume blindly.
+I=9
+issue_branch="issue/9-topic"
+write_profiles "${impl_profile[@]}"
+rm -f "$(merge_report_of 3)"
+role_scenarios merge "issue-$I/role-merge" "iw$I-merge"
+effect_merge_silent
+reset_calls
+role_open "$I" merge; expect_rc 0 "open role-merge for the missing report"
+write_merge_prompt 3 issue/9-integration "a b" no
+role_start "$I" merge implementation-merger; expect_rc 0 "start the silent merger"
+role_prompt "$I" merge implementation-merger "$(merge_prompt_of)"; expect_rc 0 "prompt the silent merger"
+merge_result 3; expect_rc 3 "a merger without a report must exit 3"
+[[ "$(field .status)" == MISSING && "$(field .reportStatus)" == null ]] || { echo "a missing merger report must be MISSING: $out" >&2; exit 1; }
+[[ "$(field .reportFile)" == "$(merge_report_of 3)" ]] || { echo "the reader must name the report path: $out" >&2; exit 1; }
+role_close "$I" merge; expect_rc 0 "close role-merge after the missing report"
+[[ "$(count_calls "agent prompt")" -eq 1 ]] || { echo "a merger is never prompted twice: $(calls_joined)" >&2; exit 1; }
+
 # A planner profile on a kind without the gate adapter is refused before Herdr is called: the
 # planner's gates (run-quiet, bounded inspection, plan-only writes) are never dropped.
 write_profiles '[profile issue-implementer]' 'kind = claude' \
@@ -782,6 +886,6 @@ role_start "$I" plan issue-planner
 [[ $rc -eq 64 && "$err" == *gates_unenforceable* ]] || { echo "a planner on a kind without gates must be refused with 64: $rc $err" >&2; exit 1; }
 [[ "$(count_calls "agent start")" -eq 0 ]] || { echo "the refusal must happen before any agent start" >&2; exit 1; }
 role_close "$I" plan; expect_rc 0 "close role-plan after the refusal"
-write_profiles '[profile issue-implementer]' 'kind = claude'
+write_profiles "${impl_profile[@]}"
 
 echo "herdr workflow checks passed"
