@@ -36,21 +36,15 @@ if grep -Eq '\$\{?CLAUDE_ISSUE_HERDR_BIN|command -v herdr|herdr\.exe|\.herdr/' <
   echo "herdr-result.sh must reach Herdr only through scripts/herdr.sh" >&2; exit 1
 fi
 grep -Eq 'herdr(_sh|\.sh)" call' <<<"$code" || { echo "herdr-result.sh must call the boundary" >&2; exit 1; }
+# The status set comes from the portable role contract (ISSUE-016); agents/ only has to stay in sync.
 for value in READY_FOR_MERGE READY_FOR_VERIFICATION BLOCKED; do
-  grep -Fq "IMPLEMENTATION_STATUS: $value" agents/issue-implementer.md || { echo "issue-implementer.md must document $value" >&2; exit 1; }
+  grep -Fq "IMPLEMENTATION_STATUS: $value" roles/issue-implementer.md || { echo "roles/issue-implementer.md must document $value" >&2; exit 1; }
   grep -Fq "$value" <<<"$code" || { echo "herdr-result.sh must accept $value" >&2; exit 1; }
 done
-grep -Fq 'claim all acceptance criteria pass' agents/issue-implementer.md || { echo "the implementer must still not claim acceptance" >&2; exit 1; }
-grep -Fq 'Never trust the implementer' agents/acceptance-verifier.md || { echo "the verifier must still not trust the implementer" >&2; exit 1; }
+grep -Fq 'claim all acceptance criteria pass' roles/issue-implementer.md || { echo "the implementer contract must still not claim acceptance" >&2; exit 1; }
+grep -Fq 'Never trust the implementer' roles/acceptance-verifier.md || { echo "the verifier contract must still not trust the implementer" >&2; exit 1; }
+grep -Fq 'Never trust the implementer' agents/acceptance-verifier.md || { echo "the Claude adapter must stay in sync with the contract (roles.sh sync)" >&2; exit 1; }
 if grep -q 'VERIFICATION: PASS' "$result_sh"; then echo "herdr-result.sh must never emit VERIFICATION: PASS" >&2; exit 1; fi
-# ISSUE-008 changes no agent or hook: when the base branch of the stack is available, agents/ and
-# hooks/ are identical to it.
-for base_branch in issue/8-herdr-blocked-safety origin/issue/8-herdr-blocked-safety; do
-  if git rev-parse --verify --quiet "$base_branch" >/dev/null 2>&1; then
-    git diff --quiet "$base_branch" -- agents hooks scripts/hooks || { echo "ISSUE-008 must not change agents/ or hooks/" >&2; exit 1; }
-    break
-  fi
-done
 grep -Fq 'herdr-agent.sh" start <number> <ctx>' skills/develop-issue/SKILL.md || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
 if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skills/develop-issue/SKILL.md; then
   echo "skills/develop-issue/SKILL.md must not run implementers as subagents after the cutover (ISSUE-009)" >&2; exit 1
