@@ -48,6 +48,44 @@ records="$repo/.claude/workflow/issue-9/herdr"
 
 scenario() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >>"$fake_dir/scenario"; }
 reset_fake() { rm -f "$fake_dir/scenario" "$fake_dir/calls.jsonl"; }
+
+# The profile capability (ISSUE-014): the runtime of a role — agent kind, model,
+# execution mode and native start arguments — is resolved by Herdr, never by the
+# plugin. The fake answers `plugin list --json` with the REAL
+# herdr-plugins/issue-workflow-profiles of this repository, so every start below
+# runs the real resolver against the temporary profiles.ini written here; only
+# the Herdr server is faked.
+profiles_plugin_root="$(cd "$plugin_root/../.." && pwd)/herdr-plugins/issue-workflow-profiles"
+[[ -x "$profiles_plugin_root/bin/profiles.sh" ]] || { echo "$profiles_plugin_root/bin/profiles.sh must exist and be executable" >&2; exit 1; }
+profiles_dir="$tmp/profiles"
+mkdir -p "$profiles_dir"
+# write_profiles <line>...: the whole profiles.ini, one argument per line.
+write_profiles() { printf '%s\n' "$@" >"$profiles_dir/profiles.ini"; }
+# claude_profiles: every workflow role on agent kind claude and nothing else —
+# the configuration whose argv must equal the one of ISSUE-016.
+claude_profiles() {
+  local r
+  : >"$profiles_dir/profiles.ini"
+  while IFS= read -r r; do
+    printf '[profile %s]\nkind = claude\n' "$r" >>"$profiles_dir/profiles.ini"
+  done < <(bash "$plugin_root/scripts/roles.sh" list)
+}
+claude_profiles
+# scenario_profiles [enabled]: the two replies scripts/herdr.sh needs to find
+# the resolver — `plugin list --json` and the plain-text `plugin config-dir`.
+scenario_profiles() {
+  scenario 'plugin list --json' 0 "$(jq -cn --arg r "$profiles_plugin_root" --argjson e "${1:-true}" \
+    '{type: "plugin_list", plugins: [{plugin_id: "issue-workflow.profiles", name: "issue-workflow profiles", version: "0.1.0", enabled: $e, plugin_root: $r}]}' | tr -d '\r')\n"
+  scenario 'plugin config-dir issue-workflow.profiles' 0 "$profiles_dir\n"
+}
+# resolved_args <role> [--fallback]: the args the real resolver returns, as JSON.
+resolved_args() {
+  HERDR_PLUGIN_CONFIG_DIR="$profiles_dir" bash "$profiles_plugin_root/bin/profiles.sh" resolve "$@" | jq -c '.args' | tr -d '\r'
+}
+# profile_calls: the argv of the capability calls, joined like calls_joined.
+profile_calls() {
+  if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -r 'select(.[0] == "plugin") | join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|'; fi
+}
 # run_agent <args...>: herdr-agent.sh from the main working tree; stdout in $out, stderr in $err, status in $rc.
 run_agent() {
   set +e
@@ -57,10 +95,13 @@ run_agent() {
   out="$(cat "$tmp/out")"
   err="$(cat "$tmp/err")"
 }
-ncalls() { if [[ -f "$fake_dir/calls.jsonl" ]]; then wc -l <"$fake_dir/calls.jsonl" | tr -d ' '; else echo 0; fi; }
+# ncalls and calls_joined ignore the two `plugin` calls of the profile
+# capability: they precede every start by construction and are pinned once, in
+# their own block, so the sequences below stay about agents.
+ncalls() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -s '[.[] | select(.[0] != "plugin")] | length' "$fake_dir/calls.jsonl" | tr -d '\r'; else echo 0; fi; }
 call_n() { sed -n "${1}p" "$fake_dir/calls.jsonl"; }
 # calls_joined: one line per call, argv joined with spaces, lines separated by `|`.
-calls_joined() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -r 'join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|'; fi; }
+calls_joined() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -r 'select(.[0] != "plugin") | join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|'; fi; }
 # start_call: the argv of the single `agent start` call the fake saw (JSON array), or nothing.
 start_call() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -c 'select(.[0] == "agent" and .[1] == "start")' "$fake_dir/calls.jsonl" | tr -d '\r'; fi; }
 record_field() { jq -r "$2" "$records/$1.json"; }
@@ -84,6 +125,7 @@ live_context() {
   (cd "$repo" && bash "$ctx_sh" open 9 wp-a >/dev/null)
   reset_fake
   scenario 'workspace get ws-a' 0 "$info_a\n"
+  scenario_profiles
 }
 
 # Usage: missing/invalid arguments exit 64 before anything touches Herdr or the file system.
@@ -108,6 +150,7 @@ set -e
 
 # No context record: 2 (from herdr-context.sh resolve), no agent call.
 reset_fake
+scenario_profiles
 run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 2 && "$err" == *"not live"* && "$(ncalls)" -eq 0 ]] || { echo "start without a context record must exit 2 without Herdr calls, got $rc: $err" >&2; exit 1; }
 
@@ -117,6 +160,7 @@ scenario 'worktree open *' 0 "$opened_a\n"
 (cd "$repo" && bash "$ctx_sh" open 9 wp-a >/dev/null)
 reset_fake
 scenario 'workspace get ws-a' 1 '' "$not_found\n"
+scenario_profiles
 run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 5 && "$(calls_joined)" == 'workspace get ws-a|' ]] || { echo "a stale context must exit 5 after workspace get only, got $rc: $err ($(calls_joined))" >&2; exit 1; }
 [[ -z "$(record_field wp-a '.agentName // empty')" ]] || { echo "a failed start must not record an agent" >&2; exit 1; }
@@ -161,6 +205,17 @@ jq -e '.agentName == "iw9-wp-a" and .agentPaneId == "pane-a" and .agentKind == "
 [[ "$(wc -l <"$records/wp-a.json" | tr -d ' ')" -eq 1 ]] || { echo "record must stay one JSON line" >&2; exit 1; }
 if grep -q $'\r' "$records/wp-a.json"; then echo "record must not contain CR" >&2; exit 1; fi
 [[ ! -e "$records/wp-a.json.tmp" ]] || { echo "the atomic write must leave no temp file" >&2; exit 1; }
+# ISSUE-014: the runtime was resolved by Herdr before the first agent call — the two capability calls
+# come first, in this order, exactly once, and the record says who resolved what.
+[[ "$(profile_calls)" == 'plugin list --json|plugin config-dir issue-workflow.profiles|' ]] \
+  || { echo "the profile capability must be discovered through plugin list/config-dir before the start: $(profile_calls)" >&2; exit 1; }
+all_calls="$(jq -r 'join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r')"
+[[ "$(head -n 2 <<<"$all_calls" | tr '\n' '|')" == 'plugin list --json|plugin config-dir issue-workflow.profiles|' ]] \
+  || { echo "the profile must be resolved before any other Herdr call: $all_calls" >&2; exit 1; }
+jq -e '.profile.kind == "claude" and .profile.model == null and .profile.mode == null and .profile.profile == "issue-implementer"
+  and .resolvedBy == "issue-workflow.profiles" and .fallbackUsed == false and .gatesEnforcedBy == "claude-agent"
+  and .agentKind == .profile.kind' "$records/wp-a.json" >/dev/null \
+  || { echo "the record must carry the resolved profile, its resolver and the gate enforcement: $(cat "$records/wp-a.json")" >&2; exit 1; }
 
 # Logical roles (ISSUE-013): --role is required, validated before Herdr is called and before any
 # record is written, kept apart from the agent name, the pane and the kind, and only the implementer
@@ -174,6 +229,7 @@ run_agent start 9 wp-a --role
 for bad in bogus wp-a 9 iw9-wp-a single Issue-Implementer claude 'issue implementer' 'issue-implementer '; do
   reset_fake
   scenario 'workspace get ws-a' 0 "$info_a\n"
+  scenario_profiles
   run_agent start 9 wp-a --role "$bad"
   [[ $rc -eq 64 && "$err" == *"unknown role"* && "$(ncalls)" -eq 0 ]] || { echo "role '$bad' must exit 64 with 'unknown role' and without Herdr calls, got $rc: $err" >&2; exit 1; }
   jq -e 'has("role") | not' "$records/wp-a.json" >/dev/null || { echo "role '$bad' must not be recorded" >&2; exit 1; }
@@ -193,30 +249,32 @@ while IFS= read -r known_role; do
     '.role == $role and .adapter == "claude-agent" and .gates == $gates' "$records/wp-a.json" >/dev/null \
     || { echo "the record of $known_role must carry its adapter and gates: $(cat "$records/wp-a.json")" >&2; exit 1; }
 done < <(bash "$plugin_root/scripts/roles.sh" list)
-# A kind without an adapter passes a gate-free role through unchanged (ISSUE-016).
+# A kind without an adapter passes a gate-free role through unchanged (ISSUE-016): the kind now comes
+# from the role's profile, so the configuration decides it, not an environment variable (ISSUE-014).
+write_profiles '[profile acceptance-verifier]' 'kind = codex' '[profile issue-implementer]' 'kind = codex' \
+  '[profile issue-planner]' 'kind = codex'
 live_context
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "${started_a//claude/codex}\n"
-set +e
-(cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND=codex bash "$agent_sh" start 9 wp-a --role acceptance-verifier -- --full-auto) >/dev/null 2>"$tmp/err"; rc=$?
-set -e
-[[ $rc -eq 0 ]] || { echo "another kind must start a gate-free role: $(cat "$tmp/err")" >&2; exit 1; }
+run_agent start 9 wp-a --role acceptance-verifier -- --full-auto
+[[ $rc -eq 0 ]] || { echo "another kind must start a gate-free role: $err" >&2; exit 1; }
 start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","codex","--pane","pane-a","--timeout","60000","--","--full-auto"]' >/dev/null \
   || { echo "the role must not change the pass-through argv of another kind: $(start_call)" >&2; exit 1; }
-jq -e '.role == "acceptance-verifier" and .agentKind == "codex" and .adapter == "none" and .gates == []' "$records/wp-a.json" >/dev/null \
+jq -e '.role == "acceptance-verifier" and .agentKind == "codex" and .adapter == "none" and .gates == []
+  and .gatesEnforcedBy == null and .profile.kind == "codex"' "$records/wp-a.json" >/dev/null \
   || { echo "role, kind, adapter and gates must be separate record fields: $(cat "$records/wp-a.json")" >&2; exit 1; }
-# A gated role on a kind without an adapter is refused before any Herdr call and before any record write.
+# A gated role on a kind without an adapter is refused after the profile was resolved, before any
+# agent call and before any record write.
 for gated_role in issue-implementer issue-planner; do
   reset_fake
   scenario 'workspace get ws-a' 0 "$info_a\n"
-  set +e
-  (cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND=codex bash "$agent_sh" start 9 wp-a --role "$gated_role") >"$tmp/out" 2>"$tmp/err"; rc=$?
-  set -e
-  out="$(cat "$tmp/out")"; err="$(cat "$tmp/err")"
+  scenario_profiles
+  run_agent start 9 wp-a --role "$gated_role"
   [[ $rc -eq 64 && "$err" == *"gates_unenforceable"* && "$err" == *"run-quiet"* && -z "$out" && "$(ncalls)" -eq 0 ]] \
-    || { echo "gated role $gated_role on a kind without an adapter must exit 64 gates_unenforceable before any Herdr call, got $rc: $err" >&2; exit 1; }
+    || { echo "gated role $gated_role on a kind without an adapter must exit 64 gates_unenforceable before any agent call, got $rc: $err" >&2; exit 1; }
   [[ "$(record_field wp-a .role)" != "$gated_role" ]] || { echo "gates_unenforceable must not record the role" >&2; exit 1; }
 done
+claude_profiles
 # Role, agent name, pane and kind are four distinct fields.
 live_context
 scenario 'agent list' 0 "$empty_list\n"
@@ -234,6 +292,7 @@ scenario 'worktree open *' 0 "$opened_i\n"
 (cd "$repo" && bash "$ctx_sh" open 9 wp-issue-implementer >/dev/null)
 reset_fake
 scenario 'workspace get ws-i' 0 "${info_a//ws-a/ws-i}\n"
+scenario_profiles
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "{\"type\":\"agent_started\",\"agent\":$(agent_json iw9-wp-issue-implementer pane-i idle)}\n"
 run_agent start 9 wp-issue-implementer --role issue-implementer
@@ -251,12 +310,14 @@ run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 0 && "$(record_field wp-a .role)" == "issue-implementer" ]] || { echo "a reused agent must keep its role, got $rc" >&2; exit 1; }
 reset_fake
 scenario 'workspace get ws-a' 0 "$info_a\n"
+scenario_profiles
 scenario 'agent list' 0 "{\"type\":\"agent_list\",\"agents\":[$(agent_json iw9-wp-a pane-a working)]}\n"
 run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 0 && "$(record_field wp-a .role)" == "issue-implementer" ]] || { echo "a second reuse with the same role must succeed, got $rc: $err" >&2; exit 1; }
 put_record wp-a '.role = "issue-planner"'
 reset_fake
 scenario 'workspace get ws-a' 0 "$info_a\n"
+scenario_profiles
 scenario 'agent list' 0 "{\"type\":\"agent_list\",\"agents\":[$(agent_json iw9-wp-a pane-a working)]}\n"
 run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 5 && "$err" == *"role_mismatch"* && -z "$out" ]] || { echo "a reuse with another recorded role must exit 5 with role_mismatch, got $rc: $err" >&2; exit 1; }
@@ -284,31 +345,96 @@ set +e
 (cd "$repo" && CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS=4000 bash "$agent_sh" start 9 wp-a --role issue-implementer --timeout=5000) >/dev/null 2>&1; rc=$?
 set -e
 [[ $rc -eq 0 ]] && start_call | jq -e '.[8] == "5000"' >/dev/null || { echo "--timeout must win over the environment: $(start_call)" >&2; exit 1; }
-# Another kind gets only the caller's arguments and no `--` when there are none (gate-free role).
+# Another kind gets the profile's args and the caller's, and no `--` when there are none at all
+# (gate-free role). The profile of implementation-merger names a provider model; the argv tail must
+# be byte-identical to what the resolver returned, and no model may be composed by this plugin.
+write_profiles '[profile implementation-merger]' 'kind  = codex' 'model = gpt-6-astra' \
+  'args  = -m ${model} --profile background'
 live_context
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "${started_a//claude/codex}\n"
-set +e
-(cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND=codex bash "$agent_sh" start 9 wp-a --role implementation-merger -- --full-auto) >/dev/null 2>"$tmp/err"; rc=$?
-set -e
-[[ $rc -eq 0 ]] || { echo "start with another kind must succeed: $(cat "$tmp/err")" >&2; exit 1; }
-start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","codex","--pane","pane-a","--timeout","60000","--","--full-auto"]' >/dev/null \
-  || { echo "another kind must get only the caller arguments: $(start_call)" >&2; exit 1; }
+run_agent start 9 wp-a --role implementation-merger -- --full-auto
+[[ $rc -eq 0 ]] || { echo "start with another kind must succeed: $err" >&2; exit 1; }
+start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","codex","--pane","pane-a","--timeout","60000","--","-m","gpt-6-astra","--profile","background","--full-auto"]' >/dev/null \
+  || { echo "another kind must get the profile args and then the caller arguments: $(start_call)" >&2; exit 1; }
+merger_args="$(resolved_args implementation-merger)"
+jq -e --argjson args "$merger_args" '.argv[0:($args | length)] == $args and .argv[-1] == "--full-auto"' "$records/wp-a.json" >/dev/null \
+  || { echo "the recorded argv must start with the resolver's args verbatim ($merger_args): $(cat "$records/wp-a.json")" >&2; exit 1; }
 [[ "$(record_field wp-a .agentKind)" == "codex" ]] || { echo "record must carry the kind" >&2; exit 1; }
-jq -e '.adapter == "none" and .gates == []' "$records/wp-a.json" >/dev/null \
-  || { echo "a kind without an adapter must record adapter none and no gates: $(cat "$records/wp-a.json")" >&2; exit 1; }
+jq -e '.adapter == "none" and .gates == [] and .profile.model == "gpt-6-astra" and .profile.args == ["-m","gpt-6-astra","--profile","background"]' "$records/wp-a.json" >/dev/null \
+  || { echo "a kind without an adapter must record adapter none, no gates and the resolved profile: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# A profile without args and without caller arguments sends no `--` at all.
+write_profiles '[profile implementation-merger]' 'kind = codex'
 live_context
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "${started_a//claude/codex}\n"
-set +e
-(cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND=codex bash "$agent_sh" start 9 wp-a --role implementation-merger) >/dev/null 2>&1; rc=$?
-set -e
+run_agent start 9 wp-a --role implementation-merger
 [[ $rc -eq 0 ]] && start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","codex","--pane","pane-a","--timeout","60000"]' >/dev/null \
   || { echo "without arguments no -- may be sent: $(start_call)" >&2; exit 1; }
-set +e
-(cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND='Bad Kind' bash "$agent_sh" start 9 wp-a --role issue-implementer) >/dev/null 2>&1; rc=$?
-set -e
-[[ $rc -eq 64 ]] || { echo "an invalid kind must exit 64, got $rc" >&2; exit 1; }
+# A claude profile with args of its own: the adapter's arguments come first, the profile's after.
+write_profiles '[profile issue-implementer]' 'kind  = claude' 'model = sonnet' 'args  = --model ${model}'
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer -- --verbose
+[[ $rc -eq 0 ]] || { echo "a claude profile with args must start: $err" >&2; exit 1; }
+start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","claude","--pane","pane-a","--timeout","60000","--","--agent","issue-workflow:issue-implementer","--permission-mode","acceptEdits","--model","sonnet","--verbose"]' >/dev/null \
+  || { echo "adapter args must precede the profile args and the caller args: $(start_call)" >&2; exit 1; }
+jq -e '.gatesEnforcedBy == "claude-agent" and .adapter == "claude-agent" and .profile.model == "sonnet"' "$records/wp-a.json" >/dev/null \
+  || { echo "a claude profile keeps the adapter and its gates: $(cat "$records/wp-a.json")" >&2; exit 1; }
+claude_profiles
+# The removed knob is refused, never ignored (ISSUE-014).
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+for removed in codex claude '' 'Bad Kind'; do
+  reset_fake
+  scenario 'workspace get ws-a' 0 "$info_a\n"
+  scenario_profiles
+  set +e
+  (cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND="$removed" bash "$agent_sh" start 9 wp-a --role issue-implementer) >"$tmp/out" 2>"$tmp/err"; rc=$?
+  set -e
+  out="$(cat "$tmp/out")"; err="$(cat "$tmp/err")"
+  [[ $rc -eq 64 && "$err" == *"kind_override_removed"* && -z "$out" && "$(ncalls)" -eq 0 ]] \
+    || { echo "CLAUDE_ISSUE_HERDR_AGENT_KIND='$removed' must exit 64 kind_override_removed without any Herdr call, got $rc: $err" >&2; exit 1; }
+done
+
+# The profile is the only source of the runtime (ISSUE-014): an unknown profile is 3, an invalid
+# configuration is 4 and a missing capability is 64 — each before `agent list` and before any record.
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+write_profiles '[profile implementation-merger]' 'kind = claude'
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 3 && "$err" == *"unknown_profile"* && "$(ncalls)" -eq 0 ]] \
+  || { echo "a role without a profile must exit 3 unknown_profile before any agent call, got $rc: $err" >&2; exit 1; }
+jq -e 'has("agentName") | not' "$records/wp-a.json" >/dev/null || { echo "unknown_profile must not record an agent" >&2; exit 1; }
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+write_profiles '[profile issue-implementer]' 'model = sonnet'
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 4 && "$err" == *"invalid_profile"* && "$(ncalls)" -eq 0 ]] \
+  || { echo "an invalid profile must exit 4 invalid_profile before any agent call, got $rc: $err" >&2; exit 1; }
+write_profiles '[profile issue-implementer]' 'kind = claude' 'env  = FOO=1'
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 4 && "$err" == *"env_unsupported"* ]] \
+  || { echo "a profile env key must exit 4 env_unsupported (herdr 0.9.1 agent start has no --env), got $rc: $err" >&2; exit 1; }
+claude_profiles
+# Capability missing / disabled: 64 with the link hint, before any agent call.
+for enabled in false; do
+  reset_fake
+  scenario 'workspace get ws-a' 0 "$info_a\n"
+  scenario_profiles "$enabled"
+  run_agent start 9 wp-a --role issue-implementer
+  [[ $rc -eq 64 && "$err" == *"profile_capability_missing"* && "$err" == *"herdr plugin"* && "$(ncalls)" -eq 0 ]] \
+    || { echo "a disabled profile plugin must exit 64 profile_capability_missing, got $rc: $err" >&2; exit 1; }
+done
+reset_fake
+scenario 'workspace get ws-a' 0 "$info_a\n"
+scenario 'plugin list --json' 0 '{"type":"plugin_list","plugins":[]}\n'
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 64 && "$err" == *"profile_capability_missing"* && "$err" == *"herdr plugin link"* && "$err" == *"issue-workflow-profiles"* && "$(ncalls)" -eq 0 ]] \
+  || { echo "a missing profile plugin must exit 64 with the link hint, got $rc: $err" >&2; exit 1; }
 
 # Startup failures: agent_not_ready -> 5 and timeout -> 6 keep the agent fields (the name stays
 # resolvable for inspection and cleanup); any other Herdr error -> 1 without agent fields.
@@ -409,6 +535,7 @@ scenario 'workspace create *' 0 '{"type":"workspace_created","workspace":{"works
 (cd "$repo" && bash "$ctx_sh" open 9 single >/dev/null)
 reset_fake
 scenario 'workspace get ws-s' 0 "${info_a//ws-a/ws-s}\n"
+scenario_profiles
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "${started_a//iw9-wp-a/iw9-single}\n"
 run_agent start 9 single --role issue-implementer
@@ -460,6 +587,98 @@ run_agent resolve 9 wp-a
 run_agent resolve 9 wp-b
 [[ $rc -eq 2 && "$err" == *"no context record"* && "$(ncalls)" -eq 0 ]] || { echo "resolve without a record must exit 2, got $rc: $err" >&2; exit 1; }
 
+# Fallback profiles and provider exhaustion (ISSUE-014): a fallback is configured in Herdr, asked for
+# explicitly with --fallback and recorded; exhaustion is detected from the pane text against the
+# pattern of the record's profile and never answers, prompts or sends anything.
+# read_reply <text>: a pane_read reply carrying <text>; backslashes doubled so the fake's %b keeps them.
+read_reply() { jq -cn --arg text "$1" '{type: "pane_read", read: {pane_id: "pane-a", workspace_id: "ws-a", tab_id: "tab-a", source: "recent_unwrapped", format: "text", text: $text, revision: 7, truncated: false}}' | tr -d '\r' | sed 's/\\/\\\\/g'; printf '\n'; }
+fallback_profiles() {
+  write_profiles '[profile issue-implementer]' 'kind      = claude' 'model     = primary-model' \
+    'args      = --model ${model}' 'exhausted = usage limit|no available tokens' 'fallback  = implementer-fallback' \
+    '' '[profile implementer-fallback]' 'kind  = claude' 'model = fallback-model' 'args  = --model ${model}'
+}
+fallback_profiles
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 ]] || { echo "a profile with a fallback must start on its primary: $err" >&2; exit 1; }
+[[ "$(start_call)" == *'"primary-model"'* && "$(start_call)" != *fallback-model* ]] \
+  || { echo "the primary start must use the primary model and never the fallback's: $(start_call)" >&2; exit 1; }
+jq -e '.fallbackUsed == false and .profile.fallbackOf == null and .profile.fallback == "implementer-fallback"
+  and .profile.exhausted == "usage limit|no available tokens"' "$records/wp-a.json" >/dev/null \
+  || { echo "the record must carry the configured fallback and exhaustion pattern: $(cat "$records/wp-a.json")" >&2; exit 1; }
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer --fallback
+[[ $rc -eq 0 ]] || { echo "--fallback must start the configured fallback profile: $err" >&2; exit 1; }
+[[ "$(start_call)" == *'"fallback-model"'* && "$(start_call)" != *primary-model* ]] \
+  || { echo "--fallback must start with the fallback's arguments: $(start_call)" >&2; exit 1; }
+fallback_args="$(resolved_args issue-implementer --fallback)"
+jq -e --argjson a "$fallback_args" '(.argv | join(" ")) | endswith($a | join(" "))' "$records/wp-a.json" >/dev/null \
+  || { echo "the recorded argv must end with the resolver's fallback args ($fallback_args): $(cat "$records/wp-a.json")" >&2; exit 1; }
+jq -e '.role == "issue-implementer" and .fallbackUsed == true and .profile.profile == "implementer-fallback"
+  and .profile.fallbackOf == "issue-implementer" and .adapter == "claude-agent" and .gatesEnforcedBy == "claude-agent"' "$records/wp-a.json" >/dev/null \
+  || { echo "a fallback start must be recorded as one and keep the role's gates: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# Without a configured fallback there is none: 3 no_fallback, never a guessed runtime.
+claude_profiles
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer --fallback
+[[ $rc -eq 3 && "$err" == *"no_fallback"* && "$(ncalls)" -eq 0 ]] \
+  || { echo "--fallback without a configured fallback must exit 3 no_fallback before any agent call, got $rc: $err" >&2; exit 1; }
+# Exhaustion: the pane matches the profile's pattern -> outcome exhausted, exit 11, nothing sent.
+fallback_profiles
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 ]] || { echo "start before the exhaustion checks must succeed: $err" >&2; exit 1; }
+printf 'Implement package a.\n' >"$tmp/prompt.md"
+exhausted_text="$(printf 'working\nError: usage limit reached for this account\n')"
+busy_text="$(printf 'working\nstill implementing the package\n')"
+for verb in wait observe prompt; do
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a idle)}\n"
+  scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$exhausted_text")"
+  case "$verb" in
+    prompt) run_agent prompt 9 wp-a --file "$tmp/prompt.md" ;;
+    *) run_agent "$verb" 9 wp-a ;;
+  esac
+  [[ $rc -eq 11 ]] || { echo "$verb must exit 11 when the pane matches the profile's exhaustion pattern, got $rc: $err $out" >&2; exit 1; }
+  printf '%s' "$out" | jq -e '.outcome == "exhausted" and (.outputFile | type == "string")' >/dev/null \
+    || { echo "$verb must report the outcome exhausted with the pane path: $out" >&2; exit 1; }
+  [[ "$(calls_joined)" != *"send-keys"* && "$(calls_joined)" != *"agent prompt"* ]] \
+    || { echo "$verb must send nothing to an exhausted agent: $(calls_joined)" >&2; exit 1; }
+  jq -e '.exhausted.pattern == "usage limit|no available tokens"' "$records/wp-a.json" >/dev/null \
+    || { echo "$verb must record the exhaustion: $(cat "$records/wp-a.json")" >&2; exit 1; }
+  put_record wp-a 'del(.exhausted)'
+done
+# Text that does not match the pattern leaves the outcomes unchanged.
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a idle)}\n"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$busy_text")"
+run_agent wait 9 wp-a
+[[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.outcome')" == settled ]] \
+  || { echo "a pane without the exhaustion pattern must settle as before, got $rc: $out" >&2; exit 1; }
+run_agent observe 9 wp-a
+[[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.outcome')" == settled ]] \
+  || { echo "observe of a non-exhausted agent must be unchanged, got $rc: $out" >&2; exit 1; }
+jq -e 'has("exhausted") | not' "$records/wp-a.json" >/dev/null || { echo "a non-matching pane must not record an exhaustion" >&2; exit 1; }
+# A profile without an `exhausted` pattern reads no extra pane and never reports exhaustion.
+claude_profiles
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a idle)}\n"
+run_agent wait 9 wp-a
+[[ $rc -eq 0 && "$(calls_joined)" == 'agent get iw9-wp-a|' ]] \
+  || { echo "without an exhaustion pattern wait must not read the pane: $rc $(calls_joined)" >&2; exit 1; }
+
 # Session scoping reaches Herdr through the boundary on every call.
 live_context
 put_record wp-a '.agentName = "iw9-wp-a" | .agentPaneId = "pane-a"'
@@ -502,11 +721,27 @@ fi
 # --plugin-dir. Pinned exactly so that the migration to a provider-neutral start path fails here first.
 start_body="$(awk '/^cmd_start\(\)/ {inside=1; next} inside && /^}/ {inside=0} inside' "$agent_sh" | grep -v '^[[:space:]]*#')"
 [[ -n "$start_body" ]] || { echo "herdr-agent.sh must define cmd_start" >&2; exit 1; }
-grep -Fq 'kind="${CLAUDE_ISSUE_HERDR_AGENT_KIND:-claude}"' <<<"$start_body" || { echo "cmd_start must default the agent kind to claude from CLAUDE_ISSUE_HERDR_AGENT_KIND (ISSUE-012 baseline)" >&2; exit 1; }
+grep -Fq 'profile resolve' <<<"$start_body" || { echo "cmd_start must resolve the role's runtime through herdr.sh profile resolve (ISSUE-014)" >&2; exit 1; }
+grep -Fq 'kind_override_removed' <<<"$start_body" || { echo "cmd_start must refuse CLAUDE_ISSUE_HERDR_AGENT_KIND with kind_override_removed instead of ignoring it (ISSUE-014)" >&2; exit 1; }
+if grep -Eq '\$\{CLAUDE_ISSUE_HERDR_AGENT_KIND:' <<<"$agent_code"; then
+  echo "herdr-agent.sh must not read CLAUDE_ISSUE_HERDR_AGENT_KIND as a value any more (ISSUE-014)" >&2; exit 1
+fi
+if grep -Fq ':-claude' <<<"$agent_code"; then
+  echo "herdr-agent.sh must not default the agent kind to claude; the kind comes from the profile (ISSUE-014)" >&2; exit 1
+fi
 grep -Fq 'argv=(--agent "issue-workflow:$role" --permission-mode "${CLAUDE_ISSUE_HERDR_PERMISSION_MODE:-acceptEdits}")' <<<"$start_body" || { echo "cmd_start must build the claude adapter argv verbatim (ISSUE-012 baseline, generalised to the role by ISSUE-016)" >&2; exit 1; }
 grep -Fq 'argv+=(--plugin-dir "$CLAUDE_PLUGIN_ROOT")' <<<"$start_body" || { echo "cmd_start must pass the plugin root through --plugin-dir (ISSUE-012 baseline)" >&2; exit 1; }
-[[ "$(grep -c 'if \[\[ "$kind" == "claude" \]\]' <<<"$start_body" || true)" -eq 1 ]] || { echo "cmd_start must have exactly one claude kind branch (ISSUE-012 baseline)" >&2; exit 1; }
-[[ "$(grep -c '"claude"' <<<"$agent_code" || true)" -eq 1 ]] || { echo "herdr-agent.sh must compare the kind against \"claude\" in cmd_start only (ISSUE-012 baseline)" >&2; exit 1; }
+[[ "$(grep -c 'if \[\[ "$kind" == "claude" \]\]' <<<"$start_body" || true)" -eq 1 ]] || { echo "cmd_start must have exactly one claude kind branch (the adapter, not a default kind)" >&2; exit 1; }
+[[ "$(grep -c '"claude"' <<<"$agent_code" || true)" -eq 1 ]] || { echo "herdr-agent.sh must compare the resolved kind against \"claude\" in cmd_start only" >&2; exit 1; }
+# Neither the agent script nor the boundary may name a provider, a model, an execution mode or a
+# concrete agent kind other than the claude adapter branch (ISSUE-014).
+herdr_code="$(grep -v '^[[:space:]]*#' "$plugin_root/scripts/herdr.sh")"
+if grep -Eiq '(^|[^a-z])(haiku|sonnet|opus|gpt-[0-9]|gemini|codex)([^a-z]|$)' <<<"$agent_code"; then
+  echo "herdr-agent.sh must not name a provider, a model or a foreign agent kind (ISSUE-014)" >&2; exit 1
+fi
+if grep -Eiq '(^|[^a-z])(haiku|sonnet|opus|gpt-[0-9]|gemini|codex)([^a-z]|$)' <<<"$herdr_code"; then
+  echo "herdr.sh must not name a provider, a model or a foreign agent kind (ISSUE-014)" >&2; exit 1
+fi
 grep -Fq 'herdr-agent.sh" start <number> <ctx>' skills/develop-issue/SKILL.md || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
 if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skills/develop-issue/SKILL.md; then
   echo "skills/develop-issue/SKILL.md must not run implementers as subagents after the cutover (ISSUE-009)" >&2; exit 1
