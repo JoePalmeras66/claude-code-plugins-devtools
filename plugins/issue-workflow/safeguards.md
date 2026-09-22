@@ -44,6 +44,20 @@ The following safeguards live in orchestrator prose (`skills/develop-issue/SKILL
 
 Runtime enforcement of these lines stays with the model; what a script can enforce is exercised end to end by `tests/test-herdr-workflow.sh` (ISSUE-009), which runs the exact script chain the skill prescribes (S20) against a disposable repository and the fake Herdr. The list above is the complete set of prose-only rules after ISSUE-010.
 
+## Provider-neutral migration: capability dependencies (ISSUE-012)
+
+The matrix above is the baseline that the provider-neutral migration (ISSUE-013 ff.) has to preserve. The rows below the line are unchanged; this list marks, per safeguard, which Claude Code capability its implementation depends on today, so that a migration step which removes that capability has to name its replacement and its regression test first. The provider-specific surface itself is inventoried in `workflow-architecture.md` section 8 and pinned by `tests/test-issue-workflow.sh`, `tests/test-herdr-agent.sh` and `tests/test-herdr-answer.sh` (ISSUE-012 changes no production behavior).
+
+- S1: pre-execution command filtering — depends on the Claude Code `PreToolUse` hook of `issue-planner` (`hooks:` in the agent frontmatter, `scripts/hooks/require-bounded-inspection.sh` reading the hook JSON, exit 2 blocks). Without hooks the planner's context bound is prose only.
+- S2: pre-execution command filtering — depends on the same hook mechanism (`scripts/hooks/require-run-quiet.sh`) in `issue-planner` and `issue-implementer`; for the Herdr-run implementer it fires only because `--agent` loads the frontmatter of `agents/issue-implementer.md`. A different agent kind has no hook and no output isolation unless its runtime offers an equivalent.
+- S3: pre-execution write filtering — depends on the `PreToolUse` hook for `Write|Edit` of `issue-planner` (`scripts/hooks/restrict-plan-write.sh`, `tool_input.file_path` of the hook JSON).
+- S12: bounded continuations — the bound is prose in `skills/develop-issue/SKILL.md` plus the `CONTINUE: yes` protocol of the agents and, on Herdr, the wait rounds of S20; it does not depend on `maxTurns` (a subagent-only harness feature, not relied on for the Herdr-run implementer) and is therefore provider-neutral already, as long as the runtime reports a cut-off agent as exited or settled.
+- S13: verifier authority — depends on the tool restriction of `agents/acceptance-verifier.md` (`tools:` without Edit, `disallowedTools: Edit, NotebookEdit, Agent`, enforced by the Claude Code harness for subagents) plus prose; a verifier on another runtime needs an equivalent write restriction or a report-only contract that is checked from evidence.
+- S17: agent isolation — depends on the frontmatter keys `disallowedTools: Agent` and `permissionMode: default` of every agent (harness-enforced for subagents, loaded through `--agent` for the implementer) plus the rule strings; the "never push, commit or close" part is prose.
+- S18: blocked/approval never auto-answered — the only key table (`cmd_answer` of `scripts/herdr-agent.sh`) knows `claude` dialogs only (`approve` → Enter, `reject`/`cancel` → Esc) and `looks_interactive` recognizes the Claude Code TUI; any other agent kind is refused with `no_key_table` (exit 64), which fails closed. Report-based results and the user decision path are provider-neutral.
+- S19: implementer status from evidence only — already provider-neutral: `scripts/herdr-result.sh collect` reads the report file and the worktree, never the agent kind, the model or the pane text.
+- S20: Herdr runtime discipline — depends on the `--agent issue-workflow:issue-implementer` load path of `cmd_start` (kind `claude` only) to give the Herdr-run implementer its definition, hook and report protocol; the probe, prompt, wait, close-before-merge and no-bypass rules are provider-neutral, but the "no permission bypass" wording names the `claude` flag.
+
 ## Known limitations of the current safeguards
 
 - `restrict-plan-write.sh` allows `.claude/workflow/issue-<any n>/plan.md`, not only the plan of the current issue.

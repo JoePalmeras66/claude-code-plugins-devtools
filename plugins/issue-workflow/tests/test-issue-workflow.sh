@@ -210,6 +210,67 @@ grep -Fq 'CROSS_PACKAGE_NEEDS' "$implementer" || { echo "implementer must report
 grep -Fq 'never run `git worktree` or `git branch -D` yourself' $agents/implementation-merger.md || { echo "merger must leave worktrees to the script" >&2; exit 1; }
 grep -Fq 'Never commit on the issue branch' $agents/implementation-merger.md || { echo "merger must not commit on the issue branch" >&2; exit 1; }
 grep -Fq 'Do not close the issue, push, commit' "$skill" || { echo "workflow must not push or close" >&2; exit 1; }
+
+# Baseline of the Claude-specific surface (ISSUE-012): every file under agents/ is inventoried with
+# its exact model, turn budget, tool set and hook registration; the architecture names the runtime of
+# every role and the provider-specific surface; the safeguard matrix marks the capability
+# dependencies. The pins are exact on purpose: a change of the coupling must fail here first.
+[[ "$(ls "$agents"/*.md | wc -l)" -eq "${#all_agents[@]}" ]] || { echo "every file under $agents/ must be listed in all_agents (ISSUE-012 baseline)" >&2; exit 1; }
+declare -A baseline_model=(
+  [issue-selector]=haiku [issue-planner]=opus [work-package-planner]=opus [issue-implementer]=sonnet
+  [implementation-merger]=sonnet [acceptance-verifier]=sonnet [implementation-fixer]=sonnet [issue-close]=haiku
+)
+declare -A baseline_turns=(
+  [issue-selector]=6 [issue-planner]=60 [work-package-planner]=40 [issue-implementer]=60
+  [implementation-merger]=40 [acceptance-verifier]=60 [implementation-fixer]=60 [issue-close]=6
+)
+declare -A baseline_tools=(
+  [issue-selector]='Bash'
+  [issue-planner]='Read, Grep, Glob, Bash, Write, Edit'
+  [work-package-planner]='Read, Grep, Glob, Bash, Write'
+  [issue-implementer]='Read, Edit, Write, Grep, Glob, Bash'
+  [implementation-merger]='Read, Edit, Write, Grep, Glob, Bash'
+  [acceptance-verifier]='Read, Grep, Glob, Bash, Write'
+  [implementation-fixer]='Read, Edit, Write, Grep, Glob, Bash'
+  [issue-close]='Bash'
+)
+# Hook registrations (PreToolUse `type: command` entries) exist only in the planner and the implementer.
+declare -A baseline_hooks=([issue-planner]=3 [issue-implementer]=1)
+for agent in "${all_agents[@]}"; do
+  f="$agents/$agent.md"
+  frontmatter="$(awk 'NR==1 {next} /^---$/ {exit} {print}' "$f")"
+  grep -Eq '^model: (haiku|opus|sonnet)$' <<<"$frontmatter" || { echo "$agent must pin one of the baseline models haiku, opus, sonnet" >&2; exit 1; }
+  grep -q "^model: ${baseline_model[$agent]}$" <<<"$frontmatter" || { echo "$agent must keep model ${baseline_model[$agent]} (ISSUE-012 baseline)" >&2; exit 1; }
+  [[ "$(grep -c '^model: ' <<<"$frontmatter" || true)" -eq 1 ]] || { echo "$agent must pin exactly one model" >&2; exit 1; }
+  grep -q "^maxTurns: ${baseline_turns[$agent]}$" <<<"$frontmatter" || { echo "$agent must keep maxTurns ${baseline_turns[$agent]} (ISSUE-012 baseline)" >&2; exit 1; }
+  grep -Fxq "tools: ${baseline_tools[$agent]}" <<<"$frontmatter" || { echo "$agent must keep tools '${baseline_tools[$agent]}' (ISSUE-012 baseline)" >&2; exit 1; }
+  hooks_n="$(grep -c '^hooks:$' <<<"$frontmatter" || true)"
+  commands_n="$(grep -c 'type: command' <<<"$frontmatter" || true)"
+  if [[ -n "${baseline_hooks[$agent]:-}" ]]; then
+    [[ "$hooks_n" -eq 1 && "$commands_n" -eq "${baseline_hooks[$agent]}" ]] || { echo "$agent must register exactly ${baseline_hooks[$agent]} PreToolUse command hook(s) (ISSUE-012 baseline), got hooks=$hooks_n commands=$commands_n" >&2; exit 1; }
+    grep -q '^  PreToolUse:$' <<<"$frontmatter" || { echo "$agent hooks must be PreToolUse hooks" >&2; exit 1; }
+  else
+    [[ "$hooks_n" -eq 0 && "$commands_n" -eq 0 ]] || { echo "$agent must not register hooks (ISSUE-012 baseline)" >&2; exit 1; }
+  fi
+done
+# The architecture names the runtime of every role today and inventories the provider-specific surface.
+arch_doc=workflow-architecture.md
+grep -Fq '| Runtime today |' "$arch_doc" || { echo "$arch_doc section 6 must carry a 'Runtime today' column (ISSUE-012)" >&2; exit 1; }
+[[ "$(grep -c '^| `[a-z-]*` | Claude Code subagent |' "$arch_doc" || true)" -eq 7 ]] || { echo "$arch_doc must list seven roles as Claude Code subagents today (ISSUE-012)" >&2; exit 1; }
+grep -Fq '| Herdr (`claude --agent issue-workflow:issue-implementer`) |' "$arch_doc" || { echo "$arch_doc must list the implementer as the Herdr role today (ISSUE-012)" >&2; exit 1; }
+grep -Fq 'Roles on Herdr today: issue-implementer. Claude Code subagents today: issue-selector, issue-planner, work-package-planner, implementation-merger, acceptance-verifier, implementation-fixer, issue-close.' "$arch_doc" || { echo "$arch_doc must state which roles run on Herdr and which are Claude Code subagents today (ISSUE-012)" >&2; exit 1; }
+grep -q '^## 8\. Provider-specific surface' "$arch_doc" || { echo "$arch_doc must inventory the provider-specific surface in section 8 (ISSUE-012)" >&2; exit 1; }
+arch_section8="$(sed -n '/^## 8\. Provider-specific surface/,$p' "$arch_doc")"
+for needle in cmd_start cmd_answer no_key_table looks_interactive scripts/hooks/ CLAUDE_ISSUE_HERDR_AGENT_KIND CLAUDE_ISSUE_HERDR_PERMISSION_MODE 'agents/*.md' 'skills/develop-issue/SKILL.md' 'skills/setup/SKILL.md' README.md; do
+  grep -Fq "$needle" <<<"$arch_section8" || { echo "$arch_doc section 8 must name $needle (ISSUE-012)" >&2; exit 1; }
+done
+# The safeguard matrix marks the capability dependencies of the migration as a bullet list (S<n> rows
+# stay the matrix rows parsed below).
+matrix_doc=safeguards.md
+grep -q '^## Provider-neutral migration' "$matrix_doc" || { echo "$matrix_doc must carry the provider-neutral migration section (ISSUE-012)" >&2; exit 1; }
+for id in S1 S2 S3 S12 S13 S17 S18 S19 S20; do
+  grep -Eq "^- $id[: ]" "$matrix_doc" || { echo "$matrix_doc must mark the capability dependency of $id (ISSUE-012)" >&2; exit 1; }
+done
 # [S18] Blocked/approval safety on Herdr: a dialog is the user's decision; the orchestrator stops,
 # shows the screen, asks, and only then carries one decision through `herdr-agent.sh answer`
 # (the only key-sending path, pinned by tests/test-herdr-answer.sh). Idle plus a visible dialog is
