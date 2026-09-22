@@ -205,6 +205,11 @@ usage: herdr-agent.sh start   <issue> <ctx> --role <role> [--fallback] [--timeou
        herdr-agent.sh observe <issue> <ctx> [--lines <n>]
        herdr-agent.sh answer  <issue> <ctx> --decision approve|reject|cancel --expect <text> [--lines <n>]
 
+<ctx> is wp-<id>, single, or role-<short> for a workflow role that works in the
+main working tree (its agent is named iw<issue>-<short>). <issue> is a positive
+issue number or the literal `select` (only with the context role-sel), the
+selection role that runs before an issue number exists.
+
 <role> is one of the logical workflow roles (roles.sh list); it is required for
 start and says nothing about the provider, model or execution mode: Herdr
 resolves those from the role (herdr.sh profile resolve <role>). --fallback
@@ -242,8 +247,11 @@ command_name="${1:-}"
 issue="${2:-}"
 ctx="${3:-}"
 [[ -n "$command_name" ]] || usage
-[[ "$issue" =~ ^[1-9][0-9]*$ ]] || usage
-[[ "$ctx" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single)$ ]] || usage
+[[ "$issue" =~ ^([1-9][0-9]*|select)$ ]] || usage
+[[ "$ctx" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single|role-[a-z]+)$ ]] || usage
+# The literal issue `select` belongs to the selection role, which runs before an
+# issue number exists; its workflow directory is .claude/workflow/select/.
+[[ "$issue" != select || "$ctx" == role-sel ]] || usage
 shift 3
 
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail 2 "not inside a git repository"
@@ -252,8 +260,15 @@ root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail 2 "not inside a git 
 cd "$root"
 jq --version >/dev/null 2>&1 || fail 64 "jq is required by the Herdr scripts of the issue-workflow plugin"
 
-record_file=".claude/workflow/issue-$issue/herdr/$ctx.json"
-agent_name="iw$issue-$ctx"
+if [[ "$issue" == select ]]; then
+  workflow_dir=".claude/workflow/select"
+else
+  workflow_dir=".claude/workflow/issue-$issue"
+fi
+record_file="$workflow_dir/herdr/$ctx.json"
+# A role context names its agent after the role's short form (role-sel ->
+# iw9-sel); a package or single context keeps the context itself (iw9-wp-a).
+agent_name="iw$issue-${ctx#role-}"
 
 # resolve_context: $record holds the live context record (herdr-context.sh
 # resolve exits 2 without a record and 5 when Herdr no longer knows it).
@@ -547,7 +562,7 @@ read_pane_soft() {
   set -e
   [[ $soft_rc -eq 0 ]] || return 1
   printf '%s' "$soft_reply" | jq -e '.type == "pane_read" and (.read.text | type == "string")' >/dev/null 2>&1 || return 1
-  output_file=".claude/workflow/issue-$issue/herdr/$ctx.output.txt"
+  output_file="$workflow_dir/herdr/$ctx.output.txt"
   printf '%s' "$soft_reply" | jq -r '.read.text' | tr -d '\r' >"$output_file.tmp"
   mv "$output_file.tmp" "$output_file"
   text="$(cat "$output_file")"
@@ -828,7 +843,7 @@ read_pane() {
   fi
   printf '%s' "$reply" | jq -e '.type == "pane_read" and (.read.text | type == "string")' >/dev/null 2>&1 \
     || fail 65 "unexpected reply to \`agent read\`: $reply"
-  output_file=".claude/workflow/issue-$issue/herdr/$ctx.output.txt"
+  output_file="$workflow_dir/herdr/$ctx.output.txt"
   printf '%s' "$reply" | jq -r '.read.text' | tr -d '\r' >"$output_file.tmp"
   mv "$output_file.tmp" "$output_file"
   text="$(cat "$output_file")"

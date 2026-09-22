@@ -416,4 +416,131 @@ git -C "$repo" checkout -q -- a.txt
 rm -f "$repo/new.txt"
 (cd "$repo" && bash "$wp_sh" status 9 >/dev/null)
 
+# ---------------------------------------------------------------------------------------------
+# `role` (ISSUE-017): the result of a workflow role that owns no worktree comes from its report
+# file alone. The key may contain a space, the LAST matching line decides, `fields` carries the
+# last value of every `^[A-Z][A-Z_ ]*:` line, the agent evidence is best effort and decides
+# nothing, and no git command runs at all.
+role_reports="$repo/.claude/workflow/issue-9/reports"
+mkdir -p "$role_reports"
+role_report="$role_reports/packages.md"
+role_result="$records/role-wpp.result.json"
+wpp_accept='single|[0-9]+ packages in [0-9]+ waves'
+run_role() { run_collect role 9 role-wpp --report "$role_report" --status-key 'WORK PACKAGES' --accept "$wpp_accept" "$@"; }
+
+# Usage errors exit 64 before anything is read.
+reset_fake
+run_collect role 9 role-wpp --report "$role_report" --accept 'x'
+[[ $rc -eq 64 ]] || { echo "role without --status-key must exit 64, got $rc" >&2; exit 1; }
+run_collect role 9 role-wpp --report "$role_report" --status-key 'WORK PACKAGES'
+[[ $rc -eq 64 ]] || { echo "role without --accept must exit 64, got $rc" >&2; exit 1; }
+run_collect role select wp-a --report "$role_report" --status-key A --accept 'x'
+[[ $rc -eq 64 ]] || { echo "the issue select must only run role-sel, got $rc" >&2; exit 1; }
+run_collect role 9 Role-Wpp --report "$role_report" --status-key A --accept 'x'
+[[ $rc -eq 64 ]] || { echo "an invalid role context must exit 64, got $rc" >&2; exit 1; }
+run_collect role 9 role-wpp --report "$role_report" --status-key 'work packages' --accept 'x'
+[[ $rc -eq 64 ]] || { echo "a lowercase status key must exit 64, got $rc" >&2; exit 1; }
+[[ "$(ncalls)" -eq 0 ]] || { echo "usage errors must never call Herdr" >&2; exit 1; }
+
+# A missing report is MISSING (exit 3), and nothing but the report was consulted.
+reset_fake
+rm -f "$role_report"
+run_role
+[[ $rc -eq 3 ]] || { echo "a missing role report must exit 3, got $rc: $out $err" >&2; exit 1; }
+out_check '.status == "MISSING" and .reportStatus == null and .fields == {}' "a missing report must be MISSING"
+[[ "$(cat "$role_result")" == "$out" ]] || { echo "the role result file must equal stdout" >&2; exit 1; }
+
+# Accepted value, a key with a space, the last line winning, and the named fields.
+reset_fake
+printf 'WORK PACKAGES: BLOCKED\nMANIFEST: .claude/workflow/issue-9/packages.ini\nWAVES: [["a"],["b"]]\nDIRTY_OWNED_PATHS: no\n- a (wave 1): goal | owns 2 paths | test: true\nWORK PACKAGES: 3 packages in 2 waves\n' >"$role_report"
+run_role
+[[ $rc -eq 0 ]] || { echo "an accepted role status must exit 0, got $rc: $out $err" >&2; exit 1; }
+out_check '.status == "3 packages in 2 waves" and .statusKey == "WORK PACKAGES" and .ctx == "role-wpp"' "the last WORK PACKAGES line must decide"
+out_check '.fields["WORK PACKAGES"] == "3 packages in 2 waves"' "fields must carry the last value of a key with a space"
+out_check '.fields.MANIFEST == ".claude/workflow/issue-9/packages.ini" and .fields.WAVES == "[[\"a\"],[\"b\"]]" and .fields.DIRTY_OWNED_PATHS == "no"' "fields must carry every uppercase line"
+out_check '.evidence.agentStatus == "unstarted" and .evidence.herdrError == null' "without a record there is no agent evidence"
+[[ "$(ncalls)" -eq 0 ]] || { echo "a role result without a context record must not call Herdr, got $(ncalls)" >&2; exit 1; }
+
+# `single` is accepted by the same pattern, and a later line never loses to an earlier one.
+reset_fake
+printf 'WORK PACKAGES: 3 packages in 2 waves\nWORK PACKAGES: single\n' >"$role_report"
+run_role
+[[ $rc -eq 0 ]] || { echo "single must be accepted, got $rc: $out" >&2; exit 1; }
+out_check '.status == "single"' "the last line must win"
+
+# The blocked value exits 7 and stays the status; BLOCKER is available as a field.
+reset_fake
+printf 'WORK PACKAGES: BLOCKED\nBLOCKER: the plan names no files\n' >"$role_report"
+run_role
+[[ $rc -eq 7 ]] || { echo "a blocked role status must exit 7, got $rc: $out" >&2; exit 1; }
+out_check '.status == "BLOCKED" and .fields.BLOCKER == "the plan names no files"' "BLOCKED must stay the status"
+
+# An unexpected value and a missing key line are MALFORMED (exit 3), never guessed.
+reset_fake
+printf 'WORK PACKAGES: almost ready\n' >"$role_report"
+run_role
+[[ $rc -eq 3 ]] || { echo "an unexpected value must exit 3, got $rc: $out" >&2; exit 1; }
+out_check '.status == "MALFORMED" and .reportStatus == "almost ready"' "an unexpected value must be MALFORMED"
+reset_fake
+printf '# report\nMANIFEST: x\n' >"$role_report"
+run_role
+[[ $rc -eq 3 ]] || { echo "a report without the key must exit 3, got $rc: $out" >&2; exit 1; }
+out_check '.status == "MALFORMED" and .reportStatus == null and .fields.MANIFEST == "x"' "a missing key line must be MALFORMED"
+
+# The planner path: PLAN_STATUS as the last line of plan.md, and the interrupted plan (no status
+# line at all) as the exit 3 that starts a bounded continuation.
+plan_file="$repo/.claude/workflow/issue-9/plan.md"
+reset_fake
+printf '# Plan for issue #9\n\n## Progress\n\nNext: section 3\n' >"$plan_file"
+run_collect role 9 role-plan --report "$plan_file" --status-key PLAN_STATUS --accept 'READY'
+[[ $rc -eq 3 ]] || { echo "an interrupted planner must exit 3, got $rc: $out" >&2; exit 1; }
+out_check '.status == "MALFORMED"' "an interrupted plan has no PLAN_STATUS line"
+reset_fake
+printf '# Plan for issue #9\n\nSTEPS: 7\nFILES: 12\nPLAN_STATUS: READY\n' >"$plan_file"
+run_collect role 9 role-plan --report "$plan_file" --status-key PLAN_STATUS --accept 'READY'
+[[ $rc -eq 0 ]] || { echo "a finished plan must exit 0, got $rc: $out" >&2; exit 1; }
+out_check '.status == "READY" and .fields.STEPS == "7" and .fields.FILES == "12"' "the planner result must carry its summary fields"
+
+# With a context record the agent is consulted — best effort: a Herdr failure lands in
+# evidence.herdrError and changes no status, and the role of the record is reported.
+reset_fake
+jq -cn '{issue: 9, ctx: "role-plan", kind: "workspace", path: ".", branch: "issue/9-topic",
+  workspaceId: "ws-plan", paneId: "pane-a", agentName: "iw9-plan", role: "issue-planner"}' \
+  | tr -d '\r' >"$records/role-plan.json"
+scenario 'agent get iw9-plan' 1 '' "$(herdr_error herdr_error 'server not running')"
+run_collect role 9 role-plan --report "$plan_file" --status-key PLAN_STATUS --accept 'READY'
+[[ $rc -eq 0 ]] || { echo "a Herdr failure must not change the role status, got $rc: $out" >&2; exit 1; }
+out_check '.status == "READY" and .evidence.agentStatus == "unavailable" and .evidence.herdrError.code == "herdr_error"' "a Herdr failure belongs in evidence only"
+out_check '.role == "issue-planner"' "the role of the record must be reported"
+out_check '.reasons | any(test("proves nothing"))' "the reasons must say that the agent state proves nothing"
+# A settled agent with a report that has no status is still exit 3: idle never completes a role.
+reset_fake
+scenario 'agent get iw9-plan' 0 "$(printf '{"type":"agent_info","agent":%s}\n' "$(agent_json iw9-plan pane-a idle)")"
+scenario 'agent read iw9-plan *' 0 "$(read_reply 'PLAN_STATUS: READY')"
+printf '# Plan for issue #9\n\n## Progress\n' >"$plan_file"
+run_collect role 9 role-plan --report "$plan_file" --status-key PLAN_STATUS --accept 'READY'
+[[ $rc -eq 3 ]] || { echo "an idle agent must not complete a role, got $rc: $out" >&2; exit 1; }
+out_check '.status == "MALFORMED" and .evidence.agentStatus == "idle"' "the pane text must never become a status"
+[[ -f "$repo/.claude/workflow/issue-9/logs/role-plan/herdr-agent.txt" ]] || { echo "the role pane text must be saved under logs/role-plan" >&2; exit 1; }
+if grep -Eq 'send-keys|agent prompt|agent start|agent wait' <<<"$(calls_joined)"; then
+  echo "the role reader must only read the agent, never act on it: $(calls_joined)" >&2; exit 1
+fi
+
+# The selector runs before an issue number exists: its result lives under workflow/select/.
+reset_fake
+mkdir -p "$repo/.claude/workflow/select"
+printf 'ISSUE_SELECTION: READY\nISSUE_NUMBER: 42\nISSUE_JSON: %s/.claude/workflow/issue-42/issue.json\nTITLE: something\n' "$root" >"$repo/.claude/workflow/select/select.md"
+run_collect role select role-sel --report "$repo/.claude/workflow/select/select.md" --status-key ISSUE_SELECTION --accept 'READY'
+[[ $rc -eq 0 ]] || { echo "the selector result must exit 0, got $rc: $out $err" >&2; exit 1; }
+out_check '.status == "READY" and .fields.ISSUE_NUMBER == "42" and (.fields.TITLE == "something")' "the selector result must carry the issue number"
+[[ -f "$repo/.claude/workflow/select/herdr/role-sel.result.json" ]] || { echo "the selector result file must live under workflow/select/herdr" >&2; exit 1; }
+
+# The role reader touches no git state at all: it only locates the repository root.
+role_body="$(awk '/^cmd_role\(\) \{/, /^\}/' "$result_sh" | grep -v '^[[:space:]]*#' || true)"
+[[ -n "$role_body" ]] || { echo "cmd_role must exist in herdr-result.sh" >&2; exit 1; }
+if grep -Eq 'git (-C [^ ]+ )?(status|diff|log|rev-list|merge-base|show|commit|add|checkout|switch|reset|clean|worktree|branch|push)' <<<"$role_body"; then
+  echo "herdr-result.sh role must run no git command but the repository-root lookup" >&2; exit 1
+fi
+[[ "$(git -C "$repo" rev-parse HEAD)" == "$main_head" ]] || { echo "the role reader must leave git alone" >&2; exit 1; }
+
 echo "herdr result checks passed"

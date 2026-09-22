@@ -119,9 +119,9 @@ sequenceDiagram
     autonumber
     actor U as User
     participant O as develop-issue (orchestrator)
-    participant SEL as issue-selector
-    participant PL as issue-planner
-    participant WP as work-package-planner
+    participant SEL as issue-selector (role-sel on Herdr)
+    participant PL as issue-planner (role-plan on Herdr)
+    participant WP as work-package-planner (role-wpp on Herdr)
     participant H as Herdr (herdr-*.sh)
     participant IMPL as issue-implementer ×N (claude on Herdr)
     participant MRG as implementation-merger
@@ -132,22 +132,28 @@ sequenceDiagram
     U->>O: /issue-workflow:develop-issue [next|n]
     O->>O: 0. config gate: require_all_config (exit 64 → "run /issue-workflow:setup")
     O->>H: 0. herdr.sh probe → "server":true (else stop: Herdr unavailable)
-    O->>SEL: selector
+    O->>H: 1. context open select role-sel → agent start --role issue-selector → prompt → wait
+    H->>SEL: SELECTOR, WORKFLOW_DIR, REPORT (prompt file, paths only)
     SEL->>GH: select-issue.sh (gh issue list/view)
-    SEL-->>O: ISSUE_SELECTION + ISSUE_JSON
-    O->>O: save .claude/workflow/issue-n/issue.json
-    O->>PL: REPO, ISSUE, ISSUE_JSON, PLAN
-    Note over PL: writes plan.md section by section<br/>hooks: run-quiet · bounded inspection · plan-only writes
-    PL-->>O: PLAN_STATUS: READY | BLOCKED (≤10 lines)
-    alt no PLAN_STATUS line (turn budget hit)
-        O->>PL: same inputs + CONTINUE: yes (≤ CLAUDE_ISSUE_MAX_CONTINUATIONS)
+    SEL->>SEL: saves issue.json + select/select.md
+    O->>H: herdr-result.sh role select role-sel --status-key ISSUE_SELECTION --accept READY
+    H-->>O: exit 0 + fields.ISSUE_NUMBER / ISSUE_JSON (7 BLOCKED, 3 MISSING|MALFORMED) → context close
+    O->>H: 2. context open n role-plan → agent start --role issue-planner → prompt → wait
+    H->>PL: REPO, ISSUE, ISSUE_JSON, PLAN, REPORT (= PLAN)
+    Note over PL: writes plan.md section by section<br/>gates: run-quiet · bounded inspection · plan-only writes<br/>PLAN_STATUS is the last line of plan.md
+    O->>H: herdr-result.sh role n role-plan --status-key PLAN_STATUS --accept READY
+    H-->>O: exit 0 READY (7 BLOCKED) → context close
+    alt exit 3 MISSING|MALFORMED (turn budget hit)
+        O->>H: close + reopen role-plan, fresh agent, same inputs + CONTINUE: yes (≤ CLAUDE_ISSUE_MAX_CONTINUATIONS)
     end
     O->>U: plan path + summary
     U-->>O: approve
     O->>O: branch issue/n-slug
-    O->>WP: issue, plan.md, issue.json, HEAD
+    O->>H: 3. context open n role-wpp → agent start --role work-package-planner → prompt → wait
+    H->>WP: ISSUE, ISSUE_JSON, PLAN, HEAD, REPORT (reports/packages.md)
     WP->>WP: work-packages.sh waves (validates packages.ini)
-    WP-->>O: WORK PACKAGES: k packages in w waves | single
+    O->>H: herdr-result.sh role n role-wpp --status-key 'WORK PACKAGES' --accept 'single|k packages in w waves'
+    H-->>O: exit 0 + fields (7 BLOCKED, 3 MISSING|MALFORMED) → context close
     O->>O: work-packages.sh waves → JSON (ids, owns, test, waves)
     loop each wave
         O->>O: work-packages.sh create n base-ref ids…
@@ -260,9 +266,9 @@ No value is applied without the user choosing it; the proposals are options, not
 
 | Role | Inputs | Writes | Gates | Status line |
 |---|---|---|---|---|
-| `issue-selector` | one selector: `next` or a positive issue number | nothing | – | `ISSUE_SELECTION:` |
-| `issue-planner` | `REPO`, `ISSUE`, `ISSUE_JSON`, `PLAN`, optionally `CONTINUE: yes` | `plan.md` only | run-quiet, bounded-inspection, plan-write | `PLAN_STATUS:` |
-| `work-package-planner` | issue number, paths of `plan.md` and `issue.json`, current HEAD | `packages.ini`, one spec per package under `packages/` | – | `WORK PACKAGES:` |
+| `issue-selector` | `SELECTOR` (`next` or a positive issue number), `WORKFLOW_DIR`, `REPORT` | `issue-<n>/issue.json` (the command's JSON, unchanged) and `REPORT` (`select/select.md`) | – | `ISSUE_SELECTION:` |
+| `issue-planner` | `REPO`, `ISSUE`, `ISSUE_JSON`, `PLAN`, `REPORT` (= `PLAN`), optionally `CONTINUE: yes` | `plan.md` only (`PLAN_STATUS:` is its last line) | run-quiet, bounded-inspection, plan-write | `PLAN_STATUS:` |
+| `work-package-planner` | `ISSUE`, paths of `plan.md` and `issue.json`, `HEAD`, `REPORT` (`reports/packages.md`) | `packages.ini`, one spec per package under `packages/`, `REPORT` | – | `WORK PACKAGES:` |
 | `issue-implementer` | `MODE`, `REPO`, `SPEC` or `plan.md`, `WORKTREE`, `BRANCH`, `BASE`, `TEST`, `REPORT`, optionally `CONTINUE: yes` | owned paths inside the worktree (single mode: the plan's scope in the main working tree), `REPORT`, logs | run-quiet | `IMPLEMENTATION_STATUS:` |
 | `implementation-merger` | `ISSUE`, paths of `issue.json` and `plan.md`, `BASE_REF`, `WAVE`, `PACKAGES`, `REPORTS`, `REPORT`, `FINALIZE` | conflict resolutions and commits inside the integration worktree, `REPORT` | – | `MERGE_STATUS:` |
 | `acceptance-verifier` | paths of `issue.json`, `plan.md`, the last implementation or merge report, `REPORT` | `REPORT` only | – | `VERIFICATION:` |
@@ -275,9 +281,9 @@ No value is applied without the user choosing it; the proposals are options, not
 
 | Agent | Runtime today | Model | maxTurns | Tools | Hooks (PreToolUse) | Writes | Returns |
 |---|---|---|---|---|---|---|---|
-| `issue-selector` | Claude Code subagent | haiku | 6 | Bash | – | – | `ISSUE_JSON` block, `ISSUE_SELECTION: BLOCKED` on error |
-| `issue-planner` | Claude Code subagent | opus | 60 | Read, Grep, Glob, Bash, Write, Edit | require-run-quiet, require-bounded-inspection, restrict-plan-write | `plan.md` only | `PLAN_STATUS: READY \| BLOCKED` |
-| `work-package-planner` | Claude Code subagent | opus | 40 | Read, Grep, Glob, Bash, Write | – | `packages.ini`, `packages/wp-<id>.md` | `WORK PACKAGES: single \| k packages in w waves \| BLOCKED` |
+| `issue-selector` | Herdr (`role-sel`, kind from the profile) | haiku | 6 | Bash | – | – | `ISSUE_JSON` block, `ISSUE_SELECTION: BLOCKED` on error |
+| `issue-planner` | Herdr (`role-plan`, kind from the profile) | opus | 60 | Read, Grep, Glob, Bash, Write, Edit | require-run-quiet, require-bounded-inspection, restrict-plan-write | `plan.md` only | `PLAN_STATUS: READY \| BLOCKED` |
+| `work-package-planner` | Herdr (`role-wpp`, kind from the profile) | opus | 40 | Read, Grep, Glob, Bash, Write | – | `packages.ini`, `packages/wp-<id>.md` | `WORK PACKAGES: single \| k packages in w waves \| BLOCKED` |
 | `issue-implementer` (Herdr: `claude --agent`, `acceptEdits`) | Herdr (`claude --agent issue-workflow:issue-implementer`) | sonnet | 60 (subagent budget; on Herdr bounded by wait rounds and continuations instead) | Read, Edit, Write, Grep, Glob, Bash | require-run-quiet (fires in the `--agent` main session too) | worktree commits, `reports/wp-<id>.md` or `reports/single.md`, logs | `IMPLEMENTATION_STATUS: READY_FOR_MERGE \| READY_FOR_VERIFICATION \| BLOCKED` — read by `herdr-result.sh collect` from the report file |
 | `implementation-merger` | Claude Code subagent | sonnet | 40 | Read, Edit, Write, Grep, Glob, Bash | – | integration commits, staged issue branch, `merge-<wave>.md` | `MERGE_STATUS: READY_FOR_VERIFICATION \| READY_FOR_NEXT_WAVE \| BLOCKED` |
 | `acceptance-verifier` | Claude Code subagent | sonnet | 60 | Read, Grep, Glob, Bash, Write | – | `verification-<attempt>.md` only | `VERIFICATION: PASS \| FAIL \| BLOCKED` |
@@ -288,13 +294,13 @@ No value is applied without the user choosing it; the proposals are options, not
 
 Role ID = agent name: since ISSUE-013 every row of this table has exactly one stable, provider-neutral role id, and it is the name in the first column. The canonical list lives in `scripts/roles.sh` (`roles.sh list`, `roles.sh check <role>`, `roles.sh contract <role>`, `roles.sh gates <role>`), not in `agents/`, which is the Claude Code adapter of those roles. A role says which work is done; the execution context (`<issue>/<ctx>`), the Herdr agent name (`iw<issue>-<ctx>`) and the agent kind (`CLAUDE_ISSUE_HERDR_AGENT_KIND`) are separate fields, and `herdr-agent.sh start` takes the role as a required `--role <role>` and records it as `role`. The plugin maps no role to a provider, a model or an execution mode — that resolution is Herdr's. On agent kind `claude` every role has a start path, and it is the same one for all of them: `--agent issue-workflow:<role> --permission-mode <mode>`, which loads the role's adapter and with it the gates of section 6a. On any other kind a role that declares gates is refused with exit 64 `gates_unenforceable` before any Herdr call and before any record write – no adapter, no gate, so the role is not run unguarded; a gate-free role passes through unchanged. The context record therefore carries `adapter` (`claude-agent` or `none`) and `gates` (the declared gate ids) next to `role`, `agentName`, `agentPaneId` and `agentKind`.
 
-Roles on Herdr today: issue-implementer. Claude Code subagents today: issue-selector, issue-planner, work-package-planner, implementation-merger, acceptance-verifier, implementation-fixer, issue-close. A Claude Code subagent is spawned by the `develop-issue` or `close-issue` skill inside the orchestrator's session (the harness applies `model`, `maxTurns`, `tools` and the frontmatter hooks); the Herdr role is a separate `claude` process that `scripts/herdr-agent.sh start` asks Herdr to run, which loads the same agent definition through `--agent`. Section 8 lists every place where this coupling to Claude lives.
+Roles on Herdr today: issue-selector, issue-planner, work-package-planner (ISSUE-017, in their `role-<short>` contexts) and issue-implementer. Claude Code subagents today: implementation-merger, acceptance-verifier, implementation-fixer, issue-close. A Claude Code subagent is spawned by the `develop-issue` or `close-issue` skill inside the orchestrator's session (the harness applies `model`, `maxTurns`, `tools` and the frontmatter hooks); the Herdr role is a separate `claude` process that `scripts/herdr-agent.sh start` asks Herdr to run, which loads the same agent definition through `--agent`. Section 8 lists every place where this coupling to Claude lives.
 
 Every agent has `permissionMode: default` and `disallowedTools: Agent` (no nested orchestration). The values mirror the agent frontmatter under `agents/`; `tests/test-issue-workflow.sh` pins the turn budgets and hook registrations, and since ISSUE-012 the exact `model`, `maxTurns`, `tools` and `hooks` values of every agent file, so that a change of the coupling is a visible test failure, never a silent drift. The implementer's Herdr process is started with `--permission-mode acceptEdits` (`CLAUDE_ISSUE_HERDR_PERMISSION_MODE`), never with a permission bypass; a dialog it shows is answered only through `herdr-agent.sh answer` after the user decided (safeguards S18 and S24), whose keys are not the plugin's but come from the Herdr profile of the agent kind (`herdr.sh profile respond <kind> <decision>`), and `tests/test-herdr-workflow.sh` runs the whole script chain of the sequence above against a disposable repository.
 
 ## 7. Herdr script chain and failure domains
 
-The implementers are the only part of the workflow that runs outside the Claude Code session. Everything the orchestrator does with them goes through one fixed chain of plugin scripts; the skill never calls the `herdr` binary, never sends keys or text to a pane and never answers a dialog without the user. Each script prints one JSON line and a fixed exit code, and every script reaches Herdr only through `herdr.sh`, so binary resolution (`CLAUDE_ISSUE_HERDR_BIN`, then `herdr` on the PATH), session scoping (`CLAUDE_ISSUE_HERDR_SESSION`) and reply validation exist exactly once.
+The selection and planning roles (`role-sel`, `role-plan`, `role-wpp`) and the implementers run outside the Claude Code session. Everything the orchestrator does with them goes through one fixed chain of plugin scripts; the skill never calls the `herdr` binary, never sends keys or text to a pane and never answers a dialog without the user. Each script prints one JSON line and a fixed exit code, and every script reaches Herdr only through `herdr.sh`, so binary resolution (`CLAUDE_ISSUE_HERDR_BIN`, then `herdr` on the PATH), session scoping (`CLAUDE_ISSUE_HERDR_SESSION`) and reply validation exist exactly once.
 
 ```mermaid
 flowchart LR
@@ -314,7 +320,7 @@ flowchart LR
     M --> V["acceptance-verifier ⇄ implementation-fixer<br/>(unchanged PASS authority)"]
 ```
 
-The chain is `herdr.sh probe → roles.sh profiles → work-packages.sh create → herdr-context.sh open → herdr-agent.sh start → prompt → wait (→ observe → answer) → herdr-result.sh collect → herdr-context.sh close → work-packages.sh merge/finalize/cleanup`; single mode opens the workspace on the main working tree and skips `create`, `merge` and `finalize`. `tests/test-herdr-workflow.sh` runs exactly this chain against a disposable repository and the fake Herdr and pins the argv sequence per context; `tests/test-herdr-smoke.sh` runs the same chain against a real Herdr on explicit opt-in. `herdr.sh probe` and `roles.sh profiles` are both step 0: the first says whether Herdr and the role-runtime resolver exist, the second resolves every role through `herdr.sh profile resolve <role>` so that a missing capability (64), an unknown profile (3) or an invalid configuration (4) is seen before the first agent instead of in the middle of a wave. `herdr-agent.sh start --role` therefore no longer knows an agent kind at all: it asks `herdr.sh profile resolve <role>` before the first Herdr call and takes kind, model, execution mode and the native start arguments from that answer, so no mapping from a role to a provider, a model or a mode exists anywhere in the plugin. It is given the logical role (`--role <role>`) and resolves its adapter from the resolved kind: on agent kind `claude` it builds `--agent issue-workflow:<role> --permission-mode <mode>` for every role, so the role's contract and its gates come from the adapter `agents/<role>.md`; on any other kind it refuses a role that declares gates with exit 64 `gates_unenforceable` before the first Herdr call and passes a gate-free role through unchanged.
+The chain is `herdr.sh probe → roles.sh profiles → work-packages.sh create → herdr-context.sh open → herdr-agent.sh start → prompt → wait (→ observe → answer) → herdr-result.sh collect → herdr-context.sh close → work-packages.sh merge/finalize/cleanup`; the selection and planning roles run the same chain without `work-packages.sh` and with `herdr-result.sh role` in place of `collect` (`herdr-context.sh open <n|select> role-<short> → herdr-agent.sh start --role <role> → prompt → wait → herdr-result.sh role … --status-key <KEY> --accept <ERE> → herdr-context.sh close`, the close also on every failure path); single mode opens the workspace on the main working tree and skips `create`, `merge` and `finalize`. `tests/test-herdr-workflow.sh` runs exactly this chain against a disposable repository and the fake Herdr and pins the argv sequence per context; `tests/test-herdr-smoke.sh` runs the same chain against a real Herdr on explicit opt-in. `herdr.sh probe` and `roles.sh profiles` are both step 0: the first says whether Herdr and the role-runtime resolver exist, the second resolves every role through `herdr.sh profile resolve <role>` so that a missing capability (64), an unknown profile (3) or an invalid configuration (4) is seen before the first agent instead of in the middle of a wave. `herdr-agent.sh start --role` therefore no longer knows an agent kind at all: it asks `herdr.sh profile resolve <role>` before the first Herdr call and takes kind, model, execution mode and the native start arguments from that answer, so no mapping from a role to a provider, a model or a mode exists anywhere in the plugin. It is given the logical role (`--role <role>`) and resolves its adapter from the resolved kind: on agent kind `claude` it builds `--agent issue-workflow:<role> --permission-mode <mode>` for every role, so the role's contract and its gates come from the adapter `agents/<role>.md`; on any other kind it refuses a role that declares gates with exit 64 `gates_unenforceable` before the first Herdr call and passes a gate-free role through unchanged.
 
 Every failure has one domain, so that a Herdr outage, a dialog, an undelivered prompt and a failed verification are never confused with one another. The exit codes are fixed by the scripts (`tests/test-herdr*.sh` pin them):
 
@@ -329,6 +335,7 @@ Every failure has one domain, so that a Herdr outage, a dialog, an undelivered p
 | prompt delivery ambiguity | `herdr-agent.sh prompt` | 8 (`ambiguous`: stall or timeout, never proof of non-delivery), 9 (`duplicate_prompt`: refused until `observe` decided) | `observe` first; one more `prompt` only after `not_delivered`; a second ambiguous delivery stops |
 | agent execution failure / exited | `herdr-agent.sh` (`agent_gone`, `exited`); `herdr-result.sh` records it as evidence | 10 | collect what is left; `MISSING`/`INCOMPLETE` consume one continuation |
 | implementation not ready | `herdr-result.sh collect` | 3 (`MISSING`, `INCOMPLETE`, `AMBIGUOUS`), 7 (`BLOCKED`) | continuation within `CLAUDE_ISSUE_MAX_CONTINUATIONS`, `observe` for `AMBIGUOUS`, stop on `BLOCKED` |
+| role result not ready | `herdr-result.sh role` (selector, planner, work-package planner) | 3 (`MISSING`: no report file, `MALFORMED`: no `<KEY>:` line or an unexpected value), 7 (the blocked value of the role's status key) | the planner is continued with a fresh agent within `CLAUDE_ISSUE_MAX_CONTINUATIONS`; the selector and the work-package planner stop with the report path; `BLOCKED` always stops |
 | package / merge / finalize safety | `work-packages.sh create`, `merge`, `finalize` | 4 (branch or path exists), 5 (not ready: dirty worktree, no commits, unresolved integration), 6 (merge conflict, left inside the integration worktree), 7 (main working tree has staged or overlapping changes) | the merger resolves conflicts in the integration worktree; everything else stops with the message |
 | verifier failure | `acceptance-verifier` | none — `VERIFICATION: PASS`, `FAIL` or `BLOCKED` in its report and return lines | `FAIL` enters the fix loop (≤ `CLAUDE_ISSUE_MAX_FIX_ATTEMPTS`), `BLOCKED` stops; never mixed with a Herdr failure |
 

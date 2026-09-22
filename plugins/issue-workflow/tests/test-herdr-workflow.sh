@@ -602,4 +602,186 @@ for f in "$ctx_sh" "$agent_sh" "$result_sh"; do
   fi
 done
 
+# ---------------------------------------------------------------------------------------------
+# (g) The selection and planning roles on Herdr (ISSUE-017): selector -> planner -> work-package
+# planner, each in its own role context, each result read from the report file the role wrote.
+# The planner's first run is cut off before it writes its status line, so the reader exits 3 and
+# the orchestrator closes the context, reopens it and starts ONE fresh agent with CONTINUE: yes.
+I=9
+sel_contract="$plugin_root/roles/issue-selector.md"
+plan_contract="$plugin_root/roles/issue-planner.md"
+wpp_contract="$plugin_root/roles/work-package-planner.md"
+for f in "$sel_contract" "$plan_contract" "$wpp_contract"; do
+  [[ -f "$f" ]] || { echo "$f must exist" >&2; exit 1; }
+done
+select_dir="$root/.claude/workflow/select"
+issue_dir="$root/.claude/workflow/issue-$I"
+rm -rf "$select_dir" "$issue_dir/herdr" "$issue_dir/reports"
+select_report="$select_dir/select.md"
+plan_file="$issue_dir/plan.md"
+packages_report="$issue_dir/reports/packages.md"
+rm -f "$plan_file"
+
+role_agent_json() {
+  # <short> <status> <name>
+  printf '{"terminal_id":"t-%s","agent_status":"%s","workspace_id":"ws-%s","tab_id":"tab-%s","pane_id":"pane-%s","focused":false,"revision":3,"name":"%s","agent":"claude","display_agent":"Claude","interactive_ready":true,"launch_pending":false,"cwd":null,"state_labels":{},"tokens":{}}' \
+    "$1" "$2" "$1" "$1" "$1" "$3"
+}
+# role_scenarios <short> <label> <agent name>: every reply the role lifecycle needs.
+role_scenarios() {
+  local sh="$1" label="$2" n="$3"
+  scenario "workspace create --cwd * --label $label --no-focus" 0 \
+    "{\"type\":\"workspace_created\",\"workspace\":{\"workspace_id\":\"ws-$sh\",\"label\":\"$label\"},\"tab\":{\"tab_id\":\"tab-$sh\"},\"root_pane\":{\"pane_id\":\"pane-$sh\"},\"already_open\":false}\n"
+  scenario "workspace get ws-$sh" 0 "{\"type\":\"workspace_info\",\"workspace\":{\"workspace_id\":\"ws-$sh\"}}\n"
+  scenario "workspace close ws-$sh" 0 "{\"type\":\"workspace_closed\",\"workspace_id\":\"ws-$sh\"}\n"
+  scenario "agent start $n *" 0 "{\"type\":\"agent_started\",\"agent\":$(role_agent_json "$sh" idle "$n"),\"argv\":[\"claude\"]}\n"
+  scenario "agent get $n" 0 "{\"type\":\"agent_info\",\"agent\":$(role_agent_json "$sh" idle "$n")}\n"
+  scenario "agent prompt $n *" 0 "{\"type\":\"agent_prompted\",\"agent\":$(role_agent_json "$sh" idle "$n")}\n"
+  scenario "agent wait $n *" 0 "$(status_event "$sh" idle)"
+  scenario "agent read $n *" 0 "$(read_reply "$sh" $'Working...\n')"
+}
+# role_verbs <short> <agent name> <label>: the interesting verbs of one role context, in order.
+role_verbs() {
+  jq -r --arg n "$2" --arg ws "ws-$1" --arg label "$3" '
+    (if .[0] == "--session" then .[2:] else . end) as $a
+    | select(any($a[]; . == $n or . == $ws or . == $label))
+    | ($a[0] + " " + $a[1])
+    | select(. == "workspace create" or . == "agent start" or . == "agent prompt" or . == "agent wait" or . == "workspace close" or . == "agent send-keys")' \
+    "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|'
+}
+# The role lifecycle of section R, one function per phase, exactly as the skill prescribes it.
+role_open() { run "$ctx_sh" open "$1" "role-$2"; }
+role_close() { run "$ctx_sh" close "$1" "role-$2"; }
+role_start() { run "$agent_sh" start "$1" "role-$2" --role "$3"; }
+role_prompt() { run "$agent_sh" prompt "$1" "role-$2" --file "$4"; }
+
+write_profiles '[profile issue-implementer]' 'kind = claude' \
+  '[profile issue-selector]' 'kind = claude' \
+  '[profile issue-planner]' 'kind = claude' \
+  '[profile work-package-planner]' 'kind = claude'
+
+rm -f "$fake_dir/scenario"
+scenario_profiles
+scenario 'agent list' 0 '{"type":"agent_list","agents":[]}\n'
+role_scenarios sel "select/role-sel" iwselect-sel
+role_scenarios plan "issue-$I/role-plan" "iw$I-plan"
+role_scenarios wpp "issue-$I/role-wpp" "iw$I-wpp"
+reset_calls
+
+# The simulated roles: each writes its report file at the moment the prompt is delivered.
+cat >"$fake_dir/effects/iwselect-sel.sh" <<EOF
+set -euo pipefail
+mkdir -p "$issue_dir" "$select_dir"
+printf '{"number":$I,"title":"topic"}\n' >"$issue_dir/issue.json"
+printf 'ISSUE_SELECTION: READY\nISSUE_NUMBER: $I\nISSUE_JSON: $issue_dir/issue.json\nTITLE: topic\n' >"$select_report"
+EOF
+# The planner is cut off in its first run: it writes the checkpoint but no PLAN_STATUS line.
+cat >"$fake_dir/effects/iw$I-plan.sh" <<EOF
+set -euo pipefail
+mkdir -p "$issue_dir"
+if [[ -f "$plan_file" ]]; then
+  printf '# Plan for issue #$I\n\nSTEPS: 3\nFILES: 4\nPLAN_STATUS: READY\n' >"$plan_file"
+else
+  printf '# Plan for issue #$I\n\n## Progress\n\nNext: section 2\n' >"$plan_file"
+fi
+EOF
+cat >"$fake_dir/effects/iw$I-wpp.sh" <<EOF
+set -euo pipefail
+mkdir -p "$issue_dir/reports"
+printf 'WORK PACKAGES: 2 packages in 1 waves\nMANIFEST: .claude/workflow/issue-$I/packages.ini\nWAVES: [["a","b"]]\n' >"$packages_report"
+EOF
+
+# 1. Select: the literal issue `select`, the context role-sel, the report under workflow/select/.
+role_open select sel; expect_rc 0 "open select role-sel"
+[[ "$(field .kind)" == workspace && "$(field .path)" == "$root" && "$(field .ctx)" == "role-sel" ]] \
+  || { echo "role-sel must be a workspace on the repository root: $out" >&2; exit 1; }
+sel_prompt="$select_dir/herdr/role-sel.prompt.md"
+mkdir -p "$(dirname "$sel_prompt")"
+printf 'ROLE: issue-selector\nCONTRACT: %s\nSELECTOR: next\nWORKFLOW_DIR: %s/.claude/workflow\nREPORT: %s\n' \
+  "$sel_contract" "$root" "$select_report" >"$sel_prompt"
+role_start select sel issue-selector; expect_rc 0 "start iwselect-sel"
+role_prompt select sel issue-selector "$sel_prompt"; expect_rc 0 "prompt iwselect-sel"
+grep -Fxq "CONTRACT: $sel_contract" "$fake_dir/prompts/iwselect-sel.txt" \
+  && grep -Fxq "REPORT: $select_report" "$fake_dir/prompts/iwselect-sel.txt" \
+  || { echo "the selector prompt must carry the contract and the report path" >&2; exit 1; }
+run "$result_sh" role select role-sel --report "$select_report" --status-key ISSUE_SELECTION --accept 'READY'
+expect_rc 0 "role select role-sel"
+[[ "$(field .status)" == READY && "$(field .fields.ISSUE_NUMBER)" == "$I" ]] || { echo "the selector result is wrong: $out" >&2; exit 1; }
+[[ "$(field .fields.ISSUE_JSON)" == "$issue_dir/issue.json" && -f "$issue_dir/issue.json" ]] || { echo "the selector must save issue.json: $out" >&2; exit 1; }
+role_close select sel; expect_rc 0 "close select role-sel"
+[[ "$(role_verbs sel iwselect-sel "select/role-sel")" == "workspace create|agent start|agent prompt|workspace close|" ]] \
+  || { echo "the selector sequence is wrong: $(role_verbs sel iwselect-sel "select/role-sel")" >&2; exit 1; }
+[[ ! -f "$select_dir/herdr/role-sel.json" ]] || { echo "the selector record must be gone after close" >&2; exit 1; }
+
+# 2. Plan: the first run writes no PLAN_STATUS line -> exit 3, one bounded continuation with a
+# fresh agent (close, reopen, CONTINUE: yes) -> READY. The planner writes nothing but the plan.
+plan_prompt="$issue_dir/herdr/role-plan.prompt.md"
+write_plan_prompt() {
+  mkdir -p "$(dirname "$plan_prompt")"
+  printf 'ROLE: issue-planner\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/issue.json\nPLAN: %s\nREPORT: %s\n' \
+    "$plan_contract" "$root" "$I" "$issue_dir" "$plan_file" "$plan_file" >"$plan_prompt"
+  [[ "${1:-}" != CONTINUE ]] || printf 'CONTINUE: yes\n' >>"$plan_prompt"
+}
+role_open "$I" plan; expect_rc 0 "open role-plan"
+write_plan_prompt
+role_start "$I" plan issue-planner; expect_rc 0 "start iw$I-plan"
+jq -e '.role == "issue-planner" and .adapter == "claude-agent" and (.gates | index("plan-write"))' "$issue_dir/herdr/role-plan.json" >/dev/null \
+  || { echo "the planner record must name its role, adapter and gates: $(cat "$issue_dir/herdr/role-plan.json")" >&2; exit 1; }
+role_prompt "$I" plan issue-planner "$plan_prompt"; expect_rc 0 "prompt iw$I-plan"
+run "$result_sh" role "$I" role-plan --report "$plan_file" --status-key PLAN_STATUS --accept 'READY'
+[[ $rc -eq 3 && "$(field .status)" == MALFORMED ]] || { echo "an interrupted planner must exit 3: $rc $out" >&2; exit 1; }
+role_close "$I" plan; expect_rc 0 "close role-plan after the interruption"
+# The continuation: a fresh agent, the same inputs plus CONTINUE: yes, within the bound.
+role_open "$I" plan; expect_rc 0 "reopen role-plan"
+write_plan_prompt CONTINUE
+role_start "$I" plan issue-planner; expect_rc 0 "start the continuation of iw$I-plan"
+role_prompt "$I" plan issue-planner "$plan_prompt"; expect_rc 0 "prompt the continuation of iw$I-plan"
+grep -Fxq 'CONTINUE: yes' "$fake_dir/prompts/iw$I-plan.txt" || { echo "the continuation must carry CONTINUE: yes" >&2; exit 1; }
+run "$result_sh" role "$I" role-plan --report "$plan_file" --status-key PLAN_STATUS --accept 'READY'
+expect_rc 0 "role role-plan after the continuation"
+[[ "$(field .status)" == READY && "$(field .fields.STEPS)" == 3 ]] || { echo "the continued planner must be READY: $out" >&2; exit 1; }
+# The gate of the plan presentation, unchanged: no ## Progress block, PLAN_STATUS: READY last.
+progress_lines="$(grep -c '^## Progress' "$plan_file" || true)"
+[[ "$progress_lines" -eq 0 ]] || { echo "the finished plan must carry no ## Progress block" >&2; exit 1; }
+[[ "$(tail -n 1 "$plan_file" | tr -d '\r')" == 'PLAN_STATUS: READY' ]] || { echo "PLAN_STATUS: READY must be the last line of the plan" >&2; exit 1; }
+role_close "$I" plan; expect_rc 0 "close role-plan"
+[[ "$(count_calls "agent start iw$I-plan")" -eq 2 ]] || { echo "the planner must have been started exactly twice, got $(count_calls "agent start iw$I-plan")" >&2; exit 1; }
+[[ "$(role_verbs plan "iw$I-plan" "issue-$I/role-plan")" == "workspace create|agent start|agent prompt|workspace close|workspace create|agent start|agent prompt|workspace close|" ]] \
+  || { echo "the planner sequence is wrong: $(role_verbs plan "iw$I-plan" "issue-$I/role-plan")" >&2; exit 1; }
+[[ ! -f "$issue_dir/herdr/role-plan.json" ]] || { echo "the planner record must be gone after close" >&2; exit 1; }
+# The planner wrote nothing but the plan: no report of its own, no source change.
+[[ ! -f "$issue_dir/reports/plan.md" ]] || { echo "the planner must write no second report file" >&2; exit 1; }
+
+# 3. Split: the work-package planner reports into reports/packages.md, with a key that has a space.
+wpp_prompt="$issue_dir/herdr/role-wpp.prompt.md"
+role_open "$I" wpp; expect_rc 0 "open role-wpp"
+mkdir -p "$(dirname "$wpp_prompt")"
+printf 'ROLE: work-package-planner\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/issue.json\nPLAN: %s\nHEAD: %s\nREPORT: %s\n' \
+  "$wpp_contract" "$root" "$I" "$issue_dir" "$plan_file" "$(git -C "$repo" rev-parse HEAD)" "$packages_report" >"$wpp_prompt"
+role_start "$I" wpp work-package-planner; expect_rc 0 "start iw$I-wpp"
+role_prompt "$I" wpp work-package-planner "$wpp_prompt"; expect_rc 0 "prompt iw$I-wpp"
+run "$result_sh" role "$I" role-wpp --report "$packages_report" --status-key 'WORK PACKAGES' --accept 'single|[0-9]+ packages in [0-9]+ waves'
+expect_rc 0 "role role-wpp"
+[[ "$(field .status)" == "2 packages in 1 waves" ]] || { echo "the work-package planner result is wrong: $out" >&2; exit 1; }
+role_close "$I" wpp; expect_rc 0 "close role-wpp"
+[[ "$(role_verbs wpp "iw$I-wpp" "issue-$I/role-wpp")" == "workspace create|agent start|agent prompt|workspace close|" ]] \
+  || { echo "the work-package planner sequence is wrong: $(role_verbs wpp "iw$I-wpp" "issue-$I/role-wpp")" >&2; exit 1; }
+[[ ! -f "$issue_dir/herdr/role-wpp.json" ]] || { echo "the work-package planner record must be gone after close" >&2; exit 1; }
+# No key was ever sent to a role agent, and cleanup finds nothing left to close.
+if grep -Fq 'agent send-keys' <<<"$(calls_joined)"; then echo "no key may be sent to a role agent" >&2; exit 1; fi
+ctx_cleanup; expect_rc 0 "cleanup after the roles"
+[[ "$(field .closed)" == 0 ]] || { echo "every role context must already be closed: $out" >&2; exit 1; }
+
+# A planner profile on a kind without the gate adapter is refused before Herdr is called: the
+# planner's gates (run-quiet, bounded inspection, plan-only writes) are never dropped.
+write_profiles '[profile issue-implementer]' 'kind = claude' \
+  '[profile issue-planner]' 'kind = codex' 'args = --model gpt-x'
+reset_calls
+role_open "$I" plan; expect_rc 0 "open role-plan for the refusal"
+role_start "$I" plan issue-planner
+[[ $rc -eq 64 && "$err" == *gates_unenforceable* ]] || { echo "a planner on a kind without gates must be refused with 64: $rc $err" >&2; exit 1; }
+[[ "$(count_calls "agent start")" -eq 0 ]] || { echo "the refusal must happen before any agent start" >&2; exit 1; }
+role_close "$I" plan; expect_rc 0 "close role-plan after the refusal"
+write_profiles '[profile issue-implementer]' 'kind = claude'
+
 echo "herdr workflow checks passed"

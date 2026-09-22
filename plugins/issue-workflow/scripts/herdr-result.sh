@@ -9,6 +9,12 @@
 # only decides whether there is something to hand to it.
 #
 #   herdr-result.sh collect <issue> <ctx> --report <path> [--base <ref>] [--lines <n>]
+#   herdr-result.sh role    <issue|select> <ctx> --report <path> --status-key <KEY>
+#                           --accept <ERE> [--blocked <ERE>] [--lines <n>]
+#
+# `collect` is the implementer path below; `role` (see cmd_role) reads the
+# result of a non-implementer workflow role from its report file alone and runs
+# no git command.
 #
 # <ctx> is wp-<id> (package mode: the implementer committed on its package
 # branch inside .claude/worktrees/issue-<n>/wp-<id>) or single (the implementer
@@ -78,6 +84,8 @@ herdr_sh="$script_dir/herdr.sh"
 usage() {
   cat >&2 <<'USAGE'
 usage: herdr-result.sh collect <issue> <ctx> --report <path> [--base <ref>] [--lines <n>]
+       herdr-result.sh role    <issue|select> <ctx> --report <path> --status-key <KEY>
+                               --accept <ERE> [--blocked <ERE>] [--lines <n>]
 USAGE
   exit 64
 }
@@ -89,7 +97,196 @@ fail() {
   exit "$code"
 }
 
+# --- role results (ISSUE-017) ---------------------------------------------
+# `role` is the result reader of the non-implementer workflow roles (selector,
+# planner, work-package planner, ...). They own no worktree, so there is no git
+# evidence to weigh: the status comes from the report file the role wrote and
+# from nothing else. This command runs no git command at all, sends nothing to
+# a pane and never derives a status from the agent state or the pane text.
+#
+#   herdr-result.sh role <issue|select> <ctx> --report <path> --status-key <KEY>
+#                        --accept <ERE> [--blocked <ERE>] [--lines <n>]
+#
+# The LAST line of the report whose prefix is exactly `<KEY>:` decides (the key
+# may contain spaces, e.g. `WORK PACKAGES`). Its value, trimmed:
+#   matches --blocked (default BLOCKED)  -> that value, exit 7
+#   matches --accept                     -> that value, exit 0
+#   anything else, or no such line       -> MALFORMED, exit 3
+#   no report file                       -> MISSING, exit 3
+# `fields` carries the last value of every `^[A-Z][A-Z_ ]*:` line of the report
+# so the orchestrator reads named values instead of the file. The agent
+# evidence (`agent get`, `agent read`) is best effort and decides nothing: a
+# Herdr failure lands in evidence.herdrError and changes no status.
+cmd_role() {
+  local issue ctx report="" status_key="" accept="" blocked="BLOCKED" lines=200
+  issue="${1:-}"
+  ctx="${2:-}"
+  [[ "$issue" =~ ^([1-9][0-9]*|select)$ ]] || usage
+  [[ "$ctx" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single|role-[a-z]+)$ ]] || usage
+  [[ "$issue" != select || "$ctx" == role-sel ]] || usage
+  shift 2
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --report) [[ $# -ge 2 ]] || usage; report="$2"; shift 2 ;;
+      --report=*) report="${1#--report=}"; shift ;;
+      --status-key) [[ $# -ge 2 ]] || usage; status_key="$2"; shift 2 ;;
+      --status-key=*) status_key="${1#--status-key=}"; shift ;;
+      --accept) [[ $# -ge 2 ]] || usage; accept="$2"; shift 2 ;;
+      --accept=*) accept="${1#--accept=}"; shift ;;
+      --blocked) [[ $# -ge 2 ]] || usage; blocked="$2"; shift 2 ;;
+      --blocked=*) blocked="${1#--blocked=}"; shift ;;
+      --lines) [[ $# -ge 2 ]] || usage; lines="$2"; shift 2 ;;
+      --lines=*) lines="${1#--lines=}"; shift ;;
+      *) usage ;;
+    esac
+  done
+  [[ -n "$report" && -n "$status_key" && -n "$accept" ]] || usage
+  [[ "$status_key" =~ ^[A-Z][A-Z_\ ]*$ ]] || fail 64 "--status-key must match [A-Z][A-Z_ ]*, got '$status_key'"
+  [[ "$lines" =~ ^[1-9][0-9]*$ ]] || fail 64 "--lines must be a positive integer, got '$lines'"
+
+  local root
+  root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail 2 "not inside a git repository"
+  [[ "$(git rev-parse --git-dir)" == "$(git rev-parse --git-common-dir)" ]] \
+    || fail 2 "run herdr-result.sh from the main working tree, not from a linked worktree"
+  cd "$root"
+  jq --version >/dev/null 2>&1 || fail 64 "jq is required by the Herdr scripts of the issue-workflow plugin"
+
+  local workflow_dir
+  if [[ "$issue" == select ]]; then workflow_dir=".claude/workflow/select"; else workflow_dir=".claude/workflow/issue-$issue"; fi
+
+  local reasons=()
+  role_reason() { reasons+=("$1"); }
+
+  # --- report evidence (the only decisive input) ---------------------------
+  local status="" report_status=null fields='{}' line value prefix
+  prefix="$status_key:"
+  if [[ -f "$report" ]]; then
+    line="$(tr -d '\r' <"$report" | awk -v p="$prefix" 'index($0, p) == 1' | tail -n 1 || true)"
+    fields="$(tr -d '\r' <"$report" | awk '
+      match($0, /^[A-Z][A-Z_ ]*:/) {
+        k = substr($0, 1, RLENGTH - 1)
+        v = substr($0, RLENGTH + 1)
+        sub(/^[ \t]+/, "", v)
+        sub(/[ \t]+$/, "", v)
+        printf "%s\t%s\n", k, v
+      }' | jq -R -s '
+        split("\n") | map(select(length > 0) | split("\t") | {(.[0]): (.[1:] | join("\t"))}) | (add // {})' | tr -d '\r')"
+    if [[ -z "$line" ]]; then
+      status=MALFORMED
+      role_reason "report $report has no '$status_key:' line"
+    else
+      value="${line#"$prefix"}"
+      value="${value#"${value%%[![:space:]]*}"}"
+      value="${value%"${value##*[![:space:]]}"}"
+      report_status="$(jq -cn --arg v "$value" '$v' | tr -d '\r')"
+      if [[ -z "$value" ]]; then
+        status=MALFORMED
+        role_reason "the '$status_key:' line of $report carries no value"
+      elif grep -Eq -- "^($blocked)\$" <<<"$value"; then
+        status="$value"
+        role_reason "the role reported $status_key: $value"
+      elif grep -Eq -- "^($accept)\$" <<<"$value"; then
+        status="$value"
+      else
+        status=MALFORMED
+        role_reason "the '$status_key:' line of $report carries the unexpected value '$value'"
+      fi
+    fi
+  else
+    status=MISSING
+    role_reason "report file $report does not exist; the role wrote no result"
+  fi
+
+  # --- agent evidence (best effort, never decisive) ------------------------
+  local agent_status=unstarted herdr_error=null output_file=null record="" record_file agent_name role_value=null
+  record_file="$workflow_dir/herdr/$ctx.json"
+  if [[ -f "$record_file" ]]; then
+    record="$(cat "$record_file")"
+    agent_name="$(printf '%s' "$record" | jq -r '.agentName // empty' 2>/dev/null || echo "")"
+    role_value="$(printf '%s' "$record" | jq -c '.role // null' 2>/dev/null | tr -d '\r' || echo null)"
+  else
+    agent_name=""
+    role_reason "no context record for $ctx ($record_file); the report is the whole evidence"
+  fi
+  herdr_call() {
+    set +e
+    reply="$(bash "$herdr_sh" call "$@" 2>"$herdr_err_file")"
+    rc=$?
+    set -e
+  }
+  set_herdr_error() {
+    if [[ "$herdr_error" == null ]]; then
+      herdr_error="$(jq -cn --arg code "$1" --arg message "$2" '{code: $code, message: $message}' | tr -d '\r')"
+    fi
+  }
+  herdr_err_file="$(mktemp "${TMPDIR:-/tmp}/herdr-result.XXXXXX")"
+  trap 'rm -f "$herdr_err_file"' EXIT
+  if [[ -n "$agent_name" ]]; then
+    herdr_call agent get "$agent_name"
+    case "$rc" in
+      0) agent_status="$(printf '%s' "$reply" | jq -r '.agent.agent_status // "unknown"' 2>/dev/null || echo unknown)" ;;
+      1)
+        code="$(printf '%s' "$reply" | jq -r '.error.code // "herdr_error"' 2>/dev/null || echo herdr_error)"
+        message="$(printf '%s' "$reply" | jq -r '.error.message // ""' 2>/dev/null || echo "")"
+        case "$code" in
+          not_found | agent_not_found) agent_status=gone ;;
+          *) agent_status=unavailable; set_herdr_error "$code" "$message" ;;
+        esac
+        ;;
+      *)
+        agent_status=unavailable
+        set_herdr_error "boundary_exit_$rc" "$(tr -d '\r' <"$herdr_err_file" | tail -n 1)"
+        ;;
+    esac
+    if [[ "$agent_status" != gone && "$agent_status" != unavailable ]]; then
+      herdr_call agent read "$agent_name" --source recent-unwrapped --lines "$lines"
+      if [[ "$rc" -eq 0 ]] && printf '%s' "$reply" | jq -e '.type == "pane_read" and (.read.text | type == "string")' >/dev/null 2>&1; then
+        local log_dir="$workflow_dir/logs/$ctx"
+        mkdir -p "$log_dir"
+        printf '%s' "$reply" | jq -r '.read.text' | tr -d '\r' >"$log_dir/herdr-agent.txt.tmp"
+        mv "$log_dir/herdr-agent.txt.tmp" "$log_dir/herdr-agent.txt"
+        output_file="$(jq -cn --arg f "$log_dir/herdr-agent.txt" '$f' | tr -d '\r')"
+      elif [[ "$rc" -eq 1 ]]; then
+        set_herdr_error "$(printf '%s' "$reply" | jq -r '.error.code // "herdr_error"' 2>/dev/null || echo herdr_error)" \
+          "$(printf '%s' "$reply" | jq -r '.error.message // ""' 2>/dev/null || echo "")"
+      else
+        set_herdr_error "boundary_exit_$rc" "$(tr -d '\r' <"$herdr_err_file" | tail -n 1)"
+      fi
+    fi
+    if [[ "$herdr_error" != null ]]; then
+      role_reason "Herdr could not be consulted ($(printf '%s' "$herdr_error" | jq -r '.code')); this is a runtime failure, not a verdict on the work"
+    fi
+  fi
+  role_reason "agent state '$agent_status' proves nothing about the work; only the report does"
+
+  local exit_code
+  case "$status" in
+    MISSING | MALFORMED) exit_code=3 ;;
+    *) if grep -Eq -- "^($blocked)\$" <<<"$status"; then exit_code=7; else exit_code=0; fi ;;
+  esac
+
+  local result result_file
+  result="$(jq -cn \
+    --arg status "$status" --argjson reportStatus "$report_status" --arg reportFile "$report" \
+    --arg ctx "$ctx" --arg statusKey "$status_key" --argjson role "$role_value" --argjson fields "$fields" \
+    --arg agentStatus "$agent_status" --argjson herdrError "$herdr_error" --argjson outputFile "$output_file" \
+    --args '{status: $status, reportStatus: $reportStatus, reportFile: $reportFile, ctx: $ctx,
+      statusKey: $statusKey, role: $role, fields: $fields,
+      evidence: {agentStatus: $agentStatus, herdrError: $herdrError, outputFile: $outputFile},
+      reasons: $ARGS.positional}' -- "${reasons[@]}" | tr -d '\r')"
+  result_file="$workflow_dir/herdr/$ctx.result.json"
+  mkdir -p "$(dirname "$result_file")"
+  printf '%s\n' "$result" >"$result_file.tmp"
+  mv "$result_file.tmp" "$result_file"
+  printf '%s\n' "$result"
+  exit "$exit_code"
+}
+
 command_name="${1:-}"
+if [[ "$command_name" == role ]]; then
+  shift
+  cmd_role "$@"
+fi
 issue="${2:-}"
 ctx="${3:-}"
 [[ "$command_name" == collect ]] || usage

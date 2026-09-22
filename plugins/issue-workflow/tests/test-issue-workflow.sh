@@ -256,9 +256,10 @@ done
 # The architecture names the runtime of every role today and inventories the provider-specific surface.
 arch_doc=workflow-architecture.md
 grep -Fq '| Runtime today |' "$arch_doc" || { echo "$arch_doc section 6 must carry a 'Runtime today' column (ISSUE-012)" >&2; exit 1; }
-[[ "$(grep -c '^| `[a-z-]*` | Claude Code subagent |' "$arch_doc" || true)" -eq 7 ]] || { echo "$arch_doc must list seven roles as Claude Code subagents today (ISSUE-012)" >&2; exit 1; }
+# ISSUE-017 moved the selection and planning roles onto Herdr, so four roles are subagents today.
+[[ "$(grep -c '^| `[a-z-]*` | Claude Code subagent |' "$arch_doc" || true)" -eq 4 ]] || { echo "$arch_doc must list four roles as Claude Code subagents today (ISSUE-012, ISSUE-017)" >&2; exit 1; }
 grep -Fq '| Herdr (`claude --agent issue-workflow:issue-implementer`) |' "$arch_doc" || { echo "$arch_doc must list the implementer as the Herdr role today (ISSUE-012)" >&2; exit 1; }
-grep -Fq 'Roles on Herdr today: issue-implementer. Claude Code subagents today: issue-selector, issue-planner, work-package-planner, implementation-merger, acceptance-verifier, implementation-fixer, issue-close.' "$arch_doc" || { echo "$arch_doc must state which roles run on Herdr and which are Claude Code subagents today (ISSUE-012)" >&2; exit 1; }
+grep -Fq 'Roles on Herdr today: issue-selector, issue-planner, work-package-planner (ISSUE-017, in their `role-<short>` contexts) and issue-implementer. Claude Code subagents today: implementation-merger, acceptance-verifier, implementation-fixer, issue-close.' "$arch_doc" || { echo "$arch_doc must state which roles run on Herdr and which are Claude Code subagents today (ISSUE-012, ISSUE-017)" >&2; exit 1; }
 grep -q '^## 8\. Provider-specific surface' "$arch_doc" || { echo "$arch_doc must inventory the provider-specific surface in section 8 (ISSUE-012)" >&2; exit 1; }
 arch_section8="$(sed -n '/^## 8\. Provider-specific surface/,$p' "$arch_doc")"
 for needle in cmd_start cmd_answer no_dialog_profile looks_interactive scripts/hooks/ CLAUDE_ISSUE_HERDR_AGENT_KIND CLAUDE_ISSUE_HERDR_PERMISSION_MODE 'agents/*.md' 'skills/develop-issue/SKILL.md' 'skills/setup/SKILL.md' README.md; do
@@ -378,7 +379,9 @@ fi
 grep -Fq 'herdr-context.sh" open <number> single' "$skill" && grep -Fq 'herdr-context.sh" open <number> wp-<id>' "$skill" || { echo "workflow must open a Herdr context per implementer" >&2; exit 1; }
 grep -Fq 'herdr-agent.sh" start <number> <ctx>' "$skill" || { echo "workflow must start implementers through herdr-agent.sh" >&2; exit 1; }
 grep -Fq 'herdr-agent.sh" prompt <number> <ctx> --file <prompt file>' "$skill" || { echo "workflow must prompt from a file" >&2; exit 1; }
-[[ "$(grep -c 'herdr-agent.sh" prompt' "$skill")" -eq 1 ]] || { echo "prompt must be invoked from exactly one place of the skill" >&2; exit 1; }
+# Exactly one prompt call site per lifecycle: the implementer's (4e.2) and, since ISSUE-017, the
+# role lifecycle of section R. A prompt is never sent from anywhere else.
+[[ "$(grep -c 'herdr-agent.sh" prompt' "$skill")" -eq 2 ]] || { echo "prompt must be invoked from exactly one place per lifecycle of the skill" >&2; exit 1; }
 grep -Fq 'herdr/single.prompt.md' "$skill" && grep -Fq 'herdr/wp-<id>.prompt.md' "$skill" || { echo "workflow must name the prompt files" >&2; exit 1; }
 for line in 'MODE: package' 'ROLE: issue-implementer' 'REPO: <main repository path>' 'ISSUE: <number>' 'PACKAGE: <id>' 'SPEC: <absolute spec path>' 'WORKTREE: <absolute worktree path>' 'BRANCH: issue/<number>-wp-<id>' 'BASE: <base-ref>' 'TEST: <test command>' 'REPORT: <repo>/.claude/workflow/issue-<number>/reports/wp-<id>.md' 'MODE: single' 'REPORT: <repo>/.claude/workflow/issue-<number>/reports/single.md'; do
   grep -Fq "\`$line\`" "$skill" || { echo "the implementer prompt must carry $line" >&2; exit 1; }
@@ -585,6 +588,60 @@ grep -Fq 'nothing was read and nothing was sent, the dialog stays **unresolved**
 # does not describe with its own deterministic code.
 for needle in 'respond) cmd_respond' 'dialog_unsupported'; do
   grep -Fq "$needle" "$profiles_plugin/bin/profiles.sh" || { echo "$profiles_plugin/bin/profiles.sh must offer '$needle' (ISSUE-015)" >&2; exit 1; }
+done
+
+# [S25] Selection and planning roles run on Herdr and report into files (ISSUE-017): the skill
+# runs `issue-selector`, `issue-planner` and `work-package-planner` through the role lifecycle of
+# section R instead of delegating to a subagent, and their status comes from the report file only,
+# read by `herdr-result.sh role` — never from the pane text and never from the agent state. The
+# planner still writes nothing but the plan, its continuation stays bounded and starts a fresh
+# agent, and the user's plan approval stays mandatory.
+skill_text="$(cat "$skill")"
+for role_id in issue-selector issue-planner work-package-planner; do
+  if grep -Fq "Delegate to \`$role_id\`" <<<"$skill_text"; then
+    echo "the skill must not delegate $role_id to a subagent any more (ISSUE-017)" >&2; exit 1
+  fi
+done
+grep -Fq '## R. Role lifecycle' <<<"$skill_text" || { echo "the skill must document the role lifecycle as section R (ISSUE-017)" >&2; exit 1; }
+for needle in \
+  'herdr-context.sh" open <number> role-<short>' \
+  'open select role-sel' \
+  'herdr-agent.sh" start <number> role-<short> --role <role>' \
+  'herdr-result.sh" role <number> role-<short> --report <report path> --status-key <KEY>' \
+  'role select role-sel --report <repo>/.claude/workflow/select/select.md --status-key ISSUE_SELECTION --accept' \
+  'role <number> role-plan --report <plan path> --status-key PLAN_STATUS --accept' \
+  "--status-key 'WORK PACKAGES' --accept 'single|[0-9]+ packages in [0-9]+ waves'" \
+  'Close the context, always' \
+  'fields.ISSUE_NUMBER' \
+  ; do
+  grep -Fq -- "$needle" <<<"$skill_text" || { echo "the skill must carry the role lifecycle string '$needle' (ISSUE-017)" >&2; exit 1; }
+done
+# The planner continuation: bounded, never resumed, always a fresh agent, and the plan gate intact.
+for needle in \
+  'is interrupted, not failed. Never resume that agent' \
+  'start a fresh `issue-planner` agent with exactly the same inputs plus `CONTINUE: yes`' \
+  'planner turn budget exhausted after <n> continuations' \
+  'CLAUDE_ISSUE_MAX_CONTINUATIONS' \
+  'obtain approval before source changes' \
+  ; do
+  grep -Fq "$needle" <<<"$skill_text" || { echo "the planner gate must keep '$needle' (ISSUE-017)" >&2; exit 1; }
+done
+# The planner writes only the plan: its contract names one file and reports inside it.
+planner_contract="$(cat roles/issue-planner.md)"
+grep -Fq 'The only file you write is `PLAN`' <<<"$planner_contract" || { echo "roles/issue-planner.md must keep its single-file write confinement (ISSUE-017)" >&2; exit 1; }
+grep -Fq '`PLAN_STATUS:` is its very last line' <<<"$planner_contract" || { echo "roles/issue-planner.md must end the plan with PLAN_STATUS (ISSUE-017)" >&2; exit 1; }
+grep -Fq 'ISSUE_SELECTION: READY | BLOCKED' roles/issue-selector.md || { echo "roles/issue-selector.md must report ISSUE_SELECTION into its report file (ISSUE-017)" >&2; exit 1; }
+grep -Fq 'reports/packages.md' roles/work-package-planner.md || { echo "roles/work-package-planner.md must write reports/packages.md (ISSUE-017)" >&2; exit 1; }
+# The reader itself: the report decides, the agent evidence never does, and it runs no git command.
+result_code="$(grep -v '^[[:space:]]*#' "$result_sh" || true)"
+grep -Fq 'cmd_role()' <<<"$result_code" || { echo "herdr-result.sh must offer the role command (ISSUE-017)" >&2; exit 1; }
+for needle in '--status-key' '--accept' 'MALFORMED' 'MISSING'; do
+  grep -Fq -- "$needle" <<<"$result_code" || { echo "herdr-result.sh role must know '$needle' (ISSUE-017)" >&2; exit 1; }
+done
+# role-<short> contexts and the literal issue `select` exist in all three scripts.
+for f in $scripts/herdr-context.sh $scripts/herdr-agent.sh "$result_sh"; do
+  grep -Fq 'role-[a-z]+' "$f" || { echo "$f must accept role-<short> contexts (ISSUE-017)" >&2; exit 1; }
+  grep -Fq '|select)$' "$f" || { echo "$f must accept the literal issue select (ISSUE-017)" >&2; exit 1; }
 done
 
 # The setup skill is the only source of configuration: it asks, proposes, confirms, then writes.
