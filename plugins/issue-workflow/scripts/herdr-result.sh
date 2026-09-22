@@ -53,6 +53,8 @@
 #   anything else                                           -> AMBIGUOUS
 #
 # stdout: one JSON object {"status", "reportStatus", "reportFile", "mode",
+# "role" (the logical workflow role of the record, null when the agent was
+# started before roles existed; diagnostic only, it decides nothing),
 # "evidence": {"dirty", "untracked", "modified", "commits", "base", "branch",
 # "branchMismatch", "agentStatus", "herdrError", "outputFile"}, "reasons": [...]},
 # also written to .claude/workflow/issue-<n>/herdr/<ctx>.result.json.
@@ -220,6 +222,10 @@ agent_status=unstarted
 herdr_error=null
 output_file=null
 agent_name="$(printf '%s' "$record" | jq -r '.agentName // empty')"
+# The logical workflow role the agent was started for (herdr-agent.sh start
+# --role); diagnostic only — no status of this script depends on it, and a
+# record written before roles existed simply has none (null).
+role_value="$(printf '%s' "$record" | jq -c '.role // null' | tr -d '\r')"
 # herdr_call: like the boundary, but no exit status ends this script; the
 # failure lands in evidence.herdrError instead.
 herdr_call() {
@@ -325,7 +331,8 @@ result="$(jq -cn \
   --argjson dirty "$dirty" --argjson untracked "$untracked" --argjson modified "$modified" --argjson commits "$commits" \
   --argjson base "$base_used" --arg branch "$current_branch" --argjson branchMismatch "$branch_mismatch" \
   --arg agentStatus "$agent_status" --argjson herdrError "$herdr_error" --argjson outputFile "$output_file" \
-  --args '{status: $status, reportStatus: $reportStatus, reportFile: $reportFile, mode: $mode,
+  --argjson role "$role_value" \
+  --args '{status: $status, reportStatus: $reportStatus, reportFile: $reportFile, mode: $mode, role: $role,
     evidence: {dirty: $dirty, untracked: $untracked, modified: $modified, commits: $commits, base: $base,
       branch: $branch, branchMismatch: $branchMismatch, agentStatus: $agentStatus, herdrError: $herdrError,
       outputFile: $outputFile},

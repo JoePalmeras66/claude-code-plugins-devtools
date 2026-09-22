@@ -36,21 +36,15 @@ if grep -Eq '\$\{?CLAUDE_ISSUE_HERDR_BIN|command -v herdr|herdr\.exe|\.herdr/' <
   echo "herdr-result.sh must reach Herdr only through scripts/herdr.sh" >&2; exit 1
 fi
 grep -Eq 'herdr(_sh|\.sh)" call' <<<"$code" || { echo "herdr-result.sh must call the boundary" >&2; exit 1; }
+# The status set comes from the portable role contract (ISSUE-016); agents/ only has to stay in sync.
 for value in READY_FOR_MERGE READY_FOR_VERIFICATION BLOCKED; do
-  grep -Fq "IMPLEMENTATION_STATUS: $value" agents/issue-implementer.md || { echo "issue-implementer.md must document $value" >&2; exit 1; }
+  grep -Fq "IMPLEMENTATION_STATUS: $value" roles/issue-implementer.md || { echo "roles/issue-implementer.md must document $value" >&2; exit 1; }
   grep -Fq "$value" <<<"$code" || { echo "herdr-result.sh must accept $value" >&2; exit 1; }
 done
-grep -Fq 'claim all acceptance criteria pass' agents/issue-implementer.md || { echo "the implementer must still not claim acceptance" >&2; exit 1; }
-grep -Fq 'Never trust the implementer' agents/acceptance-verifier.md || { echo "the verifier must still not trust the implementer" >&2; exit 1; }
+grep -Fq 'claim all acceptance criteria pass' roles/issue-implementer.md || { echo "the implementer contract must still not claim acceptance" >&2; exit 1; }
+grep -Fq 'Never trust the implementer' roles/acceptance-verifier.md || { echo "the verifier contract must still not trust the implementer" >&2; exit 1; }
+grep -Fq 'Never trust the implementer' agents/acceptance-verifier.md || { echo "the Claude adapter must stay in sync with the contract (roles.sh sync)" >&2; exit 1; }
 if grep -q 'VERIFICATION: PASS' "$result_sh"; then echo "herdr-result.sh must never emit VERIFICATION: PASS" >&2; exit 1; fi
-# ISSUE-008 changes no agent or hook: when the base branch of the stack is available, agents/ and
-# hooks/ are identical to it.
-for base_branch in issue/8-herdr-blocked-safety origin/issue/8-herdr-blocked-safety; do
-  if git rev-parse --verify --quiet "$base_branch" >/dev/null 2>&1; then
-    git diff --quiet "$base_branch" -- agents hooks scripts/hooks || { echo "ISSUE-008 must not change agents/ or hooks/" >&2; exit 1; }
-    break
-  fi
-done
 grep -Fq 'herdr-agent.sh" start <number> <ctx>' skills/develop-issue/SKILL.md || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
 if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skills/develop-issue/SKILL.md; then
   echo "skills/develop-issue/SKILL.md must not run implementers as subagents after the cutover (ISSUE-009)" >&2; exit 1
@@ -130,7 +124,7 @@ reset_fake
 scenario 'workspace get ws-a' 0 "$info_a\n"
 scenario 'agent list' 0 '{"type":"agent_list","agents":[]}\n'
 scenario 'agent start *' 0 "{\"type\":\"agent_started\",\"agent\":$(agent_json iw9-wp-a pane-a idle),\"argv\":[\"claude\"]}\n"
-(cd "$repo" && bash "$agent_sh" start 9 wp-a >/dev/null)
+(cd "$repo" && bash "$agent_sh" start 9 wp-a --role issue-implementer >/dev/null)
 reset_fake
 put_record '.lastPrompt = {seq: 1, marker: "<!-- iw-delivery 9/wp-a/1 -->", promptFile: "p.md", sentAt: "2026-01-01T00:00:00Z", outcome: "delivered", herdrResult: "agent_prompted"}'
 clean_record="$(cat "$record")"
@@ -192,6 +186,14 @@ out_check '.reportStatus == "READY_FOR_MERGE"' "reportStatus must be READY_FOR_M
 out_check '.evidence.dirty == false and .evidence.untracked == 0 and .evidence.modified == 0' "a clean worktree must be reported clean"
 out_check '.evidence.commits == 1 and .evidence.base == "'"$main_head"'"' "commits must be counted against the merge base"
 out_check '.evidence.branch == "issue/9-wp-a" and .evidence.branchMismatch == false' "the branch must match the record"
+# The logical role is carried through for diagnosis and decides nothing (ISSUE-013): a record written
+# before roles existed simply has none, and the status is the same either way.
+out_check '.role == "issue-implementer"' "the result must carry the role of the record"
+put_record 'del(.role)'
+idle_agent
+collect; expect_status READY_FOR_MERGE 0
+out_check '.role == null' "a record without a role must collect with role null"
+reset_record
 # The last IMPLEMENTATION_STATUS line wins.
 write_report 'IMPLEMENTATION_STATUS: BLOCKED' 'BLOCKER: superseded' 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
 idle_agent
@@ -365,7 +367,7 @@ run_collect collect 9 wp-b --report "$report_b"
 reset_fake
 scenario 'workspace create *' 0 '{"type":"workspace_created","workspace":{"workspace_id":"ws-s","number":3,"label":"issue-9","focused":false,"pane_count":1,"tab_count":1,"active_tab_id":"tab-s","agent_status":"unknown"},"tab":{"tab_id":"tab-s","workspace_id":"ws-s","number":1,"label":"","focused":true,"pane_count":1,"agent_status":"unknown"},"root_pane":{"pane_id":"pane-s","terminal_id":"t","workspace_id":"ws-s","tab_id":"tab-s","focused":true,"agent_status":"unknown","revision":1}}\n'
 (cd "$repo" && bash "$ctx_sh" open 9 single >/dev/null)
-jq -c '.agentName = "iw9-single" | .agentPaneId = "pane-s" | .agentKind = "claude"' "$records/single.json" | tr -d '\r' >"$records/single.json.tmp" && mv "$records/single.json.tmp" "$records/single.json"
+jq -c '.role = "issue-implementer" | .agentName = "iw9-single" | .agentPaneId = "pane-s" | .agentKind = "claude"' "$records/single.json" | tr -d '\r' >"$records/single.json.tmp" && mv "$records/single.json.tmp" "$records/single.json"
 report_s="$reports/single.md"
 printf 'IMPLEMENTATION_STATUS: READY_FOR_VERIFICATION\n' >"$report_s"
 printf 'edited\n' >>"$repo/a.txt"
@@ -376,6 +378,7 @@ scenario 'agent read iw9-single *' 0 "$(read_reply 'single')"
 run_collect collect 9 single --report "$report_s"
 [[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.status == "READY_FOR_VERIFICATION" and .mode == "single" and .evidence.dirty == true and .evidence.modified == 1 and .evidence.untracked == 1 and .evidence.commits == null and .evidence.branch == "issue/9-topic" and .evidence.branchMismatch == false' >/dev/null \
   || { echo "single mode must accept a dirty main tree: $rc $out" >&2; exit 1; }
+printf '%s' "$out" | jq -e '.role == "issue-implementer"' >/dev/null || { echo "the result must carry the logical role of the record (ISSUE-013): $out" >&2; exit 1; }
 [[ "$(cat "$records/single.result.json")" == "$out" ]] || { echo "the single result file must equal stdout" >&2; exit 1; }
 [[ -f "$repo/.claude/workflow/issue-9/logs/single/herdr-agent.txt" ]] || { echo "the single pane text must be saved under logs/single" >&2; exit 1; }
 # With --base the commits are counted; a branch mismatch still downgrades single mode.

@@ -271,6 +271,42 @@ grep -q '^## Provider-neutral migration' "$matrix_doc" || { echo "$matrix_doc mu
 for id in S1 S2 S3 S12 S13 S17 S18 S19 S20; do
   grep -Eq "^- $id[: ]" "$matrix_doc" || { echo "$matrix_doc must mark the capability dependency of $id (ISSUE-012)" >&2; exit 1; }
 done
+# [S21] Logical role identity (ISSUE-013): scripts/roles.sh is the canonical, provider-neutral list of
+# the workflow roles. Its ids are exactly the agent names, they are independent of issue and package
+# ids, unknown roles are refused deterministically, and nothing under scripts/ names a provider, a
+# model or an execution mode: resolving a role to a runtime is Herdr's job, never the plugin's.
+roles_sh=$scripts/roles.sh
+[[ -x "$roles_sh" ]] || { echo "missing or non-executable $roles_sh" >&2; exit 1; }
+bash -n "$roles_sh"
+expected_roles=$'issue-selector\nissue-planner\nwork-package-planner\nissue-implementer\nimplementation-merger\nacceptance-verifier\nimplementation-fixer\nissue-close'
+roles_listed="$(bash "$roles_sh" list)"
+[[ "$roles_listed" == "$expected_roles" ]] || { echo "roles.sh list must print the eight workflow roles in workflow order (ISSUE-013), got: $roles_listed" >&2; exit 1; }
+agent_ids="$(ls "$agents" | sed 's/\.md$//' | sort)"
+[[ "$(printf '%s\n' "$roles_listed" | sort)" == "$agent_ids" ]] || { echo "the role ids must be exactly the agent names under $agents/ (ISSUE-013)" >&2; exit 1; }
+while IFS= read -r role; do
+  bash "$roles_sh" check "$role" >/dev/null 2>&1 || { echo "roles.sh check $role must exit 0 (ISSUE-013)" >&2; exit 1; }
+done <<<"$roles_listed"
+for bad in bogus wp-a 9 iw9-wp-a single Issue-Implementer claude ''; do
+  set +e; bash "$roles_sh" check "$bad" >/dev/null 2>&1; role_rc=$?; set -e
+  [[ "$role_rc" -eq 64 ]] || { echo "roles.sh check '$bad' must exit 64, got $role_rc (ISSUE-013)" >&2; exit 1; }
+done
+for bad_usage in "" "list extra" "check" "frob"; do
+  set +e; bash "$roles_sh" $bad_usage >/dev/null 2>&1; role_rc=$?; set -e
+  [[ "$role_rc" -eq 64 ]] || { echo "roles.sh '$bad_usage' must exit 64, got $role_rc (ISSUE-013)" >&2; exit 1; }
+done
+if grep -rEiq '(^|[^a-z])(haiku|sonnet|opus|gpt-[0-9]|gemini)([^a-z]|$)' "$scripts"; then
+  echo "scripts/ must not carry a provider or model catalogue; roles map to no provider, model or mode (ISSUE-013)" >&2
+  exit 1
+fi
+grep -Fq 'herdr-agent.sh" start <number> <ctx> --role issue-implementer' "$skill" || { echo "the skill must start its implementer by logical role (ISSUE-013)" >&2; exit 1; }
+grep -Fq 'roles.sh' "$skill" || { echo "the skill must name scripts/roles.sh as the role list (ISSUE-013)" >&2; exit 1; }
+for doc in README.md $skills/setup/SKILL.md; do
+  grep -Fq 'roles.sh' "$doc" || { echo "$doc must name scripts/roles.sh (ISSUE-013)" >&2; exit 1; }
+  grep -Fq -- '--role' "$doc" || { echo "$doc must document the --role flag (ISSUE-013)" >&2; exit 1; }
+done
+grep -Fq -- '--role' $scripts/herdr-agent.sh || { echo "herdr-agent.sh must take the role per call (ISSUE-013)" >&2; exit 1; }
+grep -Fq 'roles.sh' $scripts/herdr-agent.sh || { echo "herdr-agent.sh must validate roles through roles.sh (ISSUE-013)" >&2; exit 1; }
+
 # [S18] Blocked/approval safety on Herdr: a dialog is the user's decision; the orchestrator stops,
 # shows the screen, asks, and only then carries one decision through `herdr-agent.sh answer`
 # (the only key-sending path, pinned by tests/test-herdr-answer.sh). Idle plus a visible dialog is
@@ -344,7 +380,7 @@ grep -Fq 'herdr-agent.sh" start <number> <ctx>' "$skill" || { echo "workflow mus
 grep -Fq 'herdr-agent.sh" prompt <number> <ctx> --file <prompt file>' "$skill" || { echo "workflow must prompt from a file" >&2; exit 1; }
 [[ "$(grep -c 'herdr-agent.sh" prompt' "$skill")" -eq 1 ]] || { echo "prompt must be invoked from exactly one place of the skill" >&2; exit 1; }
 grep -Fq 'herdr/single.prompt.md' "$skill" && grep -Fq 'herdr/wp-<id>.prompt.md' "$skill" || { echo "workflow must name the prompt files" >&2; exit 1; }
-for line in 'MODE: package' 'REPO: <main repository path>' 'ISSUE: <number>' 'PACKAGE: <id>' 'SPEC: <absolute spec path>' 'WORKTREE: <absolute worktree path>' 'BRANCH: issue/<number>-wp-<id>' 'BASE: <base-ref>' 'TEST: <test command>' 'REPORT: <repo>/.claude/workflow/issue-<number>/reports/wp-<id>.md' 'MODE: single' 'REPORT: <repo>/.claude/workflow/issue-<number>/reports/single.md'; do
+for line in 'MODE: package' 'ROLE: issue-implementer' 'REPO: <main repository path>' 'ISSUE: <number>' 'PACKAGE: <id>' 'SPEC: <absolute spec path>' 'WORKTREE: <absolute worktree path>' 'BRANCH: issue/<number>-wp-<id>' 'BASE: <base-ref>' 'TEST: <test command>' 'REPORT: <repo>/.claude/workflow/issue-<number>/reports/wp-<id>.md' 'MODE: single' 'REPORT: <repo>/.claude/workflow/issue-<number>/reports/single.md'; do
   grep -Fq "\`$line\`" "$skill" || { echo "the implementer prompt must carry $line" >&2; exit 1; }
 done
 grep -Fq 'paths only, never file contents' "$skill" || { echo "the prompt file must carry paths only" >&2; exit 1; }
@@ -367,6 +403,90 @@ grep -Fq 'herdr workflow checks passed' "$workflow_test" || { echo "$workflow_te
 smoke_test=tests/test-herdr-smoke.sh
 [[ -x "$smoke_test" ]] || { echo "missing or non-executable $smoke_test" >&2; exit 1; }
 grep -Fq 'CLAUDE_ISSUE_HERDR_SMOKE' "$smoke_test" || { echo "$smoke_test must be opt-in" >&2; exit 1; }
+
+# [S22] Portable role contracts (ISSUE-016): roles/<role>.md is the provider-neutral contract of a
+# role — purpose, inputs, writes, gates, report protocol and rules, with no frontmatter, no runtime
+# metadata and no model name. agents/<role>.md is the Claude Code adapter: its frontmatter is
+# hand-maintained, its body is the contract byte for byte (roles.sh sync, proven by check-sync). The
+# gates a role needs are declared by roles.sh gates and are mechanical checkers that run standalone
+# as well as PreToolUse hooks, so a runtime without hooks can enforce them and one that cannot is
+# refused (gates_unenforceable) instead of running the role unguarded.
+roles_dir=roles
+[[ -d "$roles_dir" ]] || { echo "missing $roles_dir/ (ISSUE-016)" >&2; exit 1; }
+[[ "$(ls "$roles_dir"/*.md | wc -l)" -eq "${#all_agents[@]}" ]] || { echo "$roles_dir/ must hold exactly one contract per role (ISSUE-016)" >&2; exit 1; }
+declare -A contract_status=(
+  [issue-selector]='ISSUE_SELECTION:' [issue-planner]='PLAN_STATUS:' [work-package-planner]='WORK PACKAGES:'
+  [issue-implementer]='IMPLEMENTATION_STATUS:' [implementation-merger]='MERGE_STATUS:'
+  [acceptance-verifier]='VERIFICATION:' [implementation-fixer]='FIX_STATUS:' [issue-close]='ISSUE_CLOSE:'
+)
+for role in "${all_agents[@]}"; do
+  contract="$roles_dir/$role.md"
+  [[ -f "$contract" ]] || { echo "missing $contract (ISSUE-016)" >&2; exit 1; }
+  [[ "$(sed -n '1p' "$contract")" == "# Role: $role" ]] || { echo "$contract must start with '# Role: $role' (ISSUE-016)" >&2; exit 1; }
+  for heading in '## Purpose' '## Inputs' '## Writes' '## Gates' '## Report protocol'; do
+    grep -Fxq "$heading" "$contract" || { echo "$contract must carry the section '$heading' (ISSUE-016)" >&2; exit 1; }
+  done
+  if grep -Eq '^(model|maxTurns|permissionMode|disallowedTools|tools|hooks|name|description):' "$contract"; then
+    echo "$contract must carry no agent frontmatter key: runtime metadata belongs to the adapter (ISSUE-016)" >&2
+    exit 1
+  fi
+  if grep -Eiq '(^|[^a-z])(haiku|sonnet|opus|gpt-[0-9]|gemini)([^a-z]|$)' "$contract"; then
+    echo "$contract must not name a model (ISSUE-016)" >&2
+    exit 1
+  fi
+  grep -Fq "${contract_status[$role]}" "$contract" || { echo "$contract must pin its status line '${contract_status[$role]}' (ISSUE-016)" >&2; exit 1; }
+  # The adapter is the frontmatter plus the contract, byte for byte.
+  agent_body="$(sed '1,/^---$/d' "$agents/$role.md" | tail -n +2)"
+  [[ "$agent_body" == "$(cat "$contract")" ]] || { echo "$agents/$role.md body must be $contract byte for byte; run 'bash scripts/roles.sh sync' (ISSUE-016)" >&2; exit 1; }
+done
+# roles.sh contract | gates | render | sync | check-sync.
+[[ "$(bash "$roles_sh" contract issue-implementer)" == *"/roles/issue-implementer.md" ]] || { echo "roles.sh contract must print the contract path (ISSUE-016)" >&2; exit 1; }
+declare -A role_gates_expected=(
+  [issue-selector]='' [issue-planner]=$'run-quiet\nbounded-inspection\nplan-write' [work-package-planner]=''
+  [issue-implementer]='run-quiet' [implementation-merger]='' [acceptance-verifier]=''
+  [implementation-fixer]='' [issue-close]=''
+)
+for role in "${all_agents[@]}"; do
+  gates_out="$(bash "$roles_sh" gates "$role")"
+  [[ "$gates_out" == "${role_gates_expected[$role]}" ]] || { echo "roles.sh gates $role must print '${role_gates_expected[$role]}', got '$gates_out' (ISSUE-016)" >&2; exit 1; }
+done
+for bad_usage in "gates" "gates bogus" "contract bogus" "render bogus" "check-sync extra" "sync bogus"; do
+  set +e; bash "$roles_sh" $bad_usage >/dev/null 2>&1; role_rc=$?; set -e
+  [[ "$role_rc" -eq 64 ]] || { echo "roles.sh '$bad_usage' must exit 64, got $role_rc (ISSUE-016)" >&2; exit 1; }
+done
+bash "$roles_sh" check-sync >/dev/null || { echo "roles.sh check-sync must exit 0 for this tree (ISSUE-016)" >&2; exit 1; }
+# Drift is reported with exit 1 naming the role, and sync repairs it (proven on a throw-away copy).
+sync_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-roles-sync-test.XXXXXX")"
+mkdir -p "$sync_dir/scripts" "$sync_dir/agents" "$sync_dir/roles"
+cp "$roles_sh" "$sync_dir/scripts/roles.sh"
+cp "$roles_dir"/*.md "$sync_dir/roles/"
+cp "$agents"/*.md "$sync_dir/agents/"
+bash "$sync_dir/scripts/roles.sh" check-sync >/dev/null || { echo "a copy of the tree must be in sync (ISSUE-016)" >&2; exit 1; }
+printf '\nA sentence that the contract does not carry.\n' >>"$sync_dir/agents/issue-implementer.md"
+set +e
+sync_out="$(bash "$sync_dir/scripts/roles.sh" check-sync 2>&1)"; sync_rc=$?
+set -e
+[[ "$sync_rc" -eq 1 && "$sync_out" == *"issue-implementer"* ]] || { echo "roles.sh check-sync must exit 1 naming the drifted role, got $sync_rc: $sync_out (ISSUE-016)" >&2; exit 1; }
+bash "$sync_dir/scripts/roles.sh" sync issue-implementer >/dev/null
+bash "$sync_dir/scripts/roles.sh" check-sync >/dev/null || { echo "roles.sh sync must repair the drift (ISSUE-016)" >&2; exit 1; }
+rm -rf "$sync_dir"
+# The contract travels to the implementer as a path, next to the other paths-only prompt lines, and
+# the skill explains contract versus adapter and the refusal of a gated role without an adapter.
+[[ "$(grep -c 'CONTRACT: <plugin root>/roles/issue-implementer.md' "$skill")" -eq 2 ]] || { echo "both implementer prompt files must carry the CONTRACT path (ISSUE-016)" >&2; exit 1; }
+grep -Fq 'gates_unenforceable' "$skill" || { echo "the skill must name the gates_unenforceable refusal (ISSUE-016)" >&2; exit 1; }
+grep -Fq 'gates_unenforceable' README.md || { echo "README.md must document the gates_unenforceable refusal (ISSUE-016)" >&2; exit 1; }
+grep -Fq 'gates_unenforceable' $scripts/herdr-agent.sh || { echo "herdr-agent.sh must refuse a gated role without an adapter (ISSUE-016)" >&2; exit 1; }
+grep -Fq 'roles.sh' README.md && grep -Fq 'check-sync' README.md || { echo "README.md must document roles.sh check-sync (ISSUE-016)" >&2; exit 1; }
+# The architecture separates the portable contract from the host-specific adapter.
+grep -q '^### 6a\.' "$arch_doc" || { echo "$arch_doc must carry section 6a for the portable role contracts (ISSUE-016)" >&2; exit 1; }
+grep -q '^### 6b\.' "$arch_doc" || { echo "$arch_doc must carry section 6b for the Claude Code adapter (ISSUE-016)" >&2; exit 1; }
+grep -Fq 'roles/' "$arch_doc" || { echo "$arch_doc must name the roles/ directory (ISSUE-016)" >&2; exit 1; }
+# The end-to-end Herdr fixture runs the implementer without any Claude agent frontmatter at all.
+if grep -q 'agents/' "$workflow_test"; then
+  echo "$workflow_test must run without the Claude agent definitions (ISSUE-016)" >&2
+  exit 1
+fi
+grep -Fq 'roles/issue-implementer.md' "$workflow_test" || { echo "$workflow_test must drive its fake implementer from the portable contract (ISSUE-016)" >&2; exit 1; }
 
 # The setup skill is the only source of configuration: it asks, proposes, confirms, then writes.
 setup=$skills/setup/SKILL.md
@@ -473,7 +593,7 @@ if grep -Eq 'RAG-[0-9]' "$matrix"; then
   exit 1
 fi
 
-bash -n $scripts/work-packages.sh $scripts/select-issue.sh $scripts/close-issue.sh $scripts/config.sh $scripts/stack-proposals.sh
+bash -n $scripts/work-packages.sh $scripts/select-issue.sh $scripts/close-issue.sh $scripts/config.sh $scripts/stack-proposals.sh $scripts/roles.sh
 bash -n "$plugin_root/tests/test-issue-workflow.sh"
 
 # stack-proposals.sh prints every key of the contract for every known stack and rejects others.
@@ -598,6 +718,40 @@ expect_write_rc 2 "$(write_json Edit .claude/workflow/issue-14/packages.ini)"
 expect_write_rc 2 "$(write_json Write .claude/workflow/issue-14/plan.md.bak)"
 expect_write_rc 2 "$(write_json Write .claude/workflow/issue-14/reports/plan.md)"
 expect_write_rc 2 '{"tool_name":"Write","tool_input":{"content":"x"}}'
+
+# [S22] The same three checkers, called provider-independently: `--command '<cmd>'` and
+# `--path '<file>'` synthesise the hook JSON themselves, so a runtime without tool-call hooks can
+# enforce the gates of a role (roles.sh gates <role>) with the identical exit codes.
+expect_checker_rc() { # <checker> <expected-rc> <flag> <value>
+  local rc
+  set +e
+  bash "$1" "$3" "$4" >/dev/null 2>&1 </dev/null
+  rc=$?
+  set -e
+  [[ "$rc" -eq "$2" ]] || { echo "$(basename "$1") must exit $2 for $3 '$4' (got $rc)" >&2; exit 1; }
+}
+expect_checker_rc "$rq_hook" 2 --command 'make verify'
+expect_checker_rc "$rq_hook" 2 --command 'cd /wt && ./gradlew --console=plain test'
+expect_checker_rc "$rq_hook" 0 --command 'bash /plugin/scripts/run-quiet.sh /repo/.claude/workflow/issue-9/logs/wp-a/01-test.log ./gradlew test'
+expect_checker_rc "$rq_hook" 0 --command 'git -C /wt status --short'
+expect_checker_rc "$bi_hook" 2 --command 'git log -p'
+expect_checker_rc "$bi_hook" 2 --command 'git show abc123:src/main/java/Foo.java'
+expect_checker_rc "$bi_hook" 0 --command 'git diff --stat'
+expect_checker_rc "$bi_hook" 0 --command 'git log --oneline -n 20 -- src/'
+expect_checker_rc "$pw_hook" 2 --path 'src/x.java'
+expect_checker_rc "$pw_hook" 2 --path '.claude/workflow/issue-14/reports/plan.md'
+expect_checker_rc "$pw_hook" 0 --path '.claude/workflow/issue-14/plan.md'
+expect_checker_rc "$pw_hook" 0 --path '/c/repo/.claude/workflow/issue-14/plan.md'
+# A command that quotes a double quote or a backslash is escaped, never misparsed into an allow.
+expect_checker_rc "$rq_hook" 2 --command 'make verify -Dmsg="a \ b"'
+# The checkers refuse an unknown flag with the usage exit code instead of reading stdin.
+for checker in "$rq_hook" "$bi_hook" "$pw_hook"; do
+  set +e
+  bash "$checker" --frobnicate x >/dev/null 2>&1 </dev/null
+  hook_rc=$?
+  set -e
+  [[ "$hook_rc" -eq 64 ]] || { echo "$(basename "$checker") must exit 64 for an unknown flag (got $hook_rc)" >&2; exit 1; }
+done
 
 # outline.sh prints declaration-level lines of Java files (signatures with continuation lines,
 # fields, nested types) and never bodies, imports, comments or marker annotations.

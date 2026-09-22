@@ -24,6 +24,20 @@ result_sh="$scripts/herdr-result.sh"
 wp_sh="$scripts/work-packages.sh"
 fake="$plugin_root/tests/fakes/herdr"
 skill="$plugin_root/skills/develop-issue/SKILL.md"
+contract="$plugin_root/roles/issue-implementer.md"
+
+# The simulated implementer follows the portable role contract only (ISSUE-016): no Claude agent
+# frontmatter is involved anywhere in this fixture, and the status values it reports are grepped
+# from the contract instead of being hardcoded here.
+[[ -f "$contract" ]] || { echo "$contract must exist" >&2; exit 1; }
+contract_text="$(cat "$contract")"
+for status_value in READY_FOR_MERGE READY_FOR_VERIFICATION BLOCKED; do
+  grep -Fq "IMPLEMENTATION_STATUS: $status_value" <<<"$contract_text" \
+    || { echo "roles/issue-implementer.md must document IMPLEMENTATION_STATUS: $status_value" >&2; exit 1; }
+done
+ready_merge="$(grep -oE 'IMPLEMENTATION_STATUS: READY_FOR_MERGE' <<<"$contract_text" | sort -u)"
+ready_verify="$(grep -oE 'IMPLEMENTATION_STATUS: READY_FOR_VERIFICATION' <<<"$contract_text" | sort -u)"
+blocked_status="$(grep -oE 'IMPLEMENTATION_STATUS: BLOCKED' <<<"$contract_text" | sort -u)"
 
 jq --version >/dev/null 2>&1 || { echo "jq is required to run this test" >&2; exit 1; }
 for f in "$ctx_sh" "$agent_sh" "$result_sh" "$wp_sh" "$fake"; do
@@ -159,17 +173,17 @@ write_prompt() {
   mkdir -p "$(dirname "$f")"
   if [[ "$c" == single ]]; then
     {
-      printf 'MODE: single\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/.claude/workflow/issue-%s/issue.json\nPLAN: %s/.claude/workflow/issue-%s/plan.md\nREPORT: %s\nBRANCH: %s\nSTATUS:\n' \
-        "$root" "$I" "$root" "$I" "$root" "$I" "$(report_of single)" "$(git -C "$repo" symbolic-ref --short HEAD)"
+      printf 'MODE: single\nROLE: issue-implementer\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/.claude/workflow/issue-%s/issue.json\nPLAN: %s/.claude/workflow/issue-%s/plan.md\nREPORT: %s\nBRANCH: %s\nSTATUS:\n' \
+        "$contract" "$root" "$I" "$root" "$I" "$root" "$I" "$(report_of single)" "$(git -C "$repo" symbolic-ref --short HEAD)"
       git -C "$repo" status --short
     } >"$f"
   else
-    printf 'MODE: package\nREPO: %s\nISSUE: %s\nPACKAGE: %s\nSPEC: %s/.claude/workflow/issue-%s/packages/wp-%s.md\nWORKTREE: %s\nBRANCH: issue/%s-wp-%s\nBASE: %s\nTEST: true\nREPORT: %s\n' \
-      "$root" "$I" "$c" "$root" "$I" "$c" "$(wt_of "$c")" "$I" "$c" "$base" "$(report_of "$c")" >"$f"
+    printf 'MODE: package\nROLE: issue-implementer\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nPACKAGE: %s\nSPEC: %s/.claude/workflow/issue-%s/packages/wp-%s.md\nWORKTREE: %s\nBRANCH: issue/%s-wp-%s\nBASE: %s\nTEST: true\nREPORT: %s\n' \
+      "$contract" "$root" "$I" "$c" "$root" "$I" "$c" "$(wt_of "$c")" "$I" "$c" "$base" "$(report_of "$c")" >"$f"
   fi
   [[ "${3:-}" != CONTINUE ]] || printf 'CONTINUE: yes\n' >>"$f"
 }
-agent_start() { run "$agent_sh" start "$I" "$(ctx_of "$1")"; }
+agent_start() { run "$agent_sh" start "$I" "$(ctx_of "$1")" --role issue-implementer; }
 agent_prompt() { run "$agent_sh" prompt "$I" "$(ctx_of "$1")" --file "$(prompt_file_of "$1")"; }
 agent_wait() { run "$agent_sh" wait "$I" "$(ctx_of "$1")"; }
 agent_observe() { run "$agent_sh" observe "$I" "$(ctx_of "$1")"; }
@@ -183,14 +197,14 @@ printf '%s\n' "$value" >"$(wt_of "$c")/$c.txt"
 git -C "$(wt_of "$c")" add -A
 git -C "$(wt_of "$c")" -c commit.gpgsign=false -c user.email=impl@example.com -c user.name=impl commit -q -m "feat(wp-$c): package $c"
 mkdir -p "$(dirname "$(report_of "$c")")"
-printf '# report\n## Progress\nDone: 1\nIMPLEMENTATION_STATUS: READY_FOR_MERGE\n' >"$(report_of "$c")"
+printf '# report\n## Progress\nDone: 1\n%s\n' "$ready_merge" >"$(report_of "$c")"
 EOF
 }
 effect_blocked() {
   cat >"$fake_dir/effects/$(name_of "$1").sh" <<EOF
 set -euo pipefail
 mkdir -p "$(dirname "$(report_of "$1")")"
-printf '# report\nIMPLEMENTATION_STATUS: BLOCKED\nBLOCKER: spec impossible\n' >"$(report_of "$1")"
+printf '# report\n%s\nBLOCKER: spec impossible\n' "$blocked_status" >"$(report_of "$1")"
 EOF
 }
 effect_none() { rm -f "$fake_dir/effects/$(name_of "$1").sh"; }
@@ -254,10 +268,14 @@ render_scenario a b
 # The delivered text is exactly the prompt file plus the marker as its last line: paths only.
 delivered="$(cat "$fake_dir/prompts/iw9-wp-a.txt")"
 [[ "$delivered" == "$(cat "$(prompt_file_of a)")"$'\n''<!-- iw-delivery 9/wp-a/1 -->' ]] || { echo "the delivered text must be the prompt file plus the marker: $delivered" >&2; exit 1; }
-for line in 'MODE: package' "REPO: $root" 'ISSUE: 9' 'PACKAGE: a' "SPEC: $root/.claude/workflow/issue-9/packages/wp-a.md" "WORKTREE: $(wt_of a)" 'BRANCH: issue/9-wp-a' "BASE: $base_sha" 'TEST: true' "REPORT: $(report_of a)"; do
+for line in 'MODE: package' 'ROLE: issue-implementer' "CONTRACT: $contract" "REPO: $root" 'ISSUE: 9' 'PACKAGE: a' "SPEC: $root/.claude/workflow/issue-9/packages/wp-a.md" "WORKTREE: $(wt_of a)" 'BRANCH: issue/9-wp-a' "BASE: $base_sha" 'TEST: true' "REPORT: $(report_of a)"; do
   printf '%s\n' "$delivered" | grep -Fxq "$line" || { echo "the prompt must carry the line '$line'" >&2; exit 1; }
 done
 if printf '%s' "$delivered" | grep -Eq '^(a|b|c)$|^diff |^\+\+\+ '; then echo "the prompt must never carry file contents or diffs" >&2; exit 1; fi
+# The contract travels as a path, never as text: not one of its sections may be in the prompt.
+if printf '%s' "$delivered" | grep -Eq '^## Gates|^# Role: |^## Report protocol'; then
+  echo "the prompt must carry the CONTRACT path, never the contract text" >&2; exit 1
+fi
 # One bounded wait round per context per pass until every context of the batch settled.
 for c in a b; do
   agent_wait "$c"; expect_rc 0 "wait wp-$c"
@@ -268,6 +286,9 @@ render_scenario a b
 for c in a b; do
   collect "$c" --base "$base_sha"; expect_rc 0 "collect wp-$c"
   [[ "$(field .status)" == READY_FOR_MERGE && "$(field .evidence.commits)" == 1 && "$(field .evidence.dirty)" == false ]] || { echo "a committed READY package must collect as READY_FOR_MERGE: $out" >&2; exit 1; }
+  # The logical role of the started agent travels into the collected result (ISSUE-013, diagnostic only).
+  [[ "$(field .role)" == issue-implementer ]] || { echo "the collected result of wp-$c must carry the role it was started with: $out" >&2; exit 1; }
+  [[ "$(jq -r '.role' "$repo/.claude/workflow/issue-$I/herdr/wp-$c.json" | tr -d '\r')" == issue-implementer ]] || { echo "the record of wp-$c must carry the role" >&2; exit 1; }
 done
 [[ "$(cat "$(wt_of a)/a.txt")" == "a 2" ]] || { echo "the simulated implementer must have committed in the worktree" >&2; exit 1; }
 # Contexts are closed before the merger touches git.
@@ -510,7 +531,7 @@ cat >"$fake_dir/effects/iw13-single.sh" <<EOF
 set -euo pipefail
 printf 'single change\n' >"$repo/a.txt"
 mkdir -p "$(dirname "$(report_of single)")"
-printf '# report\nIMPLEMENTATION_STATUS: READY_FOR_VERIFICATION\n' >"$(report_of single)"
+printf '# report\n%s\n' "$ready_verify" >"$(report_of single)"
 EOF
 reset_calls
 ctx_open single; expect_rc 0 "open single"
@@ -518,7 +539,7 @@ ctx_open single; expect_rc 0 "open single"
 write_prompt single
 agent_start single; expect_rc 0 "start single"
 agent_prompt single; expect_rc 0 "prompt single"
-grep -Fxq 'MODE: single' "$fake_dir/prompts/iw13-single.txt" && grep -Fq "REPORT: $(report_of single)" "$fake_dir/prompts/iw13-single.txt" || { echo "the single prompt must carry MODE: single and the report path" >&2; exit 1; }
+grep -Fxq 'MODE: single' "$fake_dir/prompts/iw13-single.txt" && grep -Fxq 'ROLE: issue-implementer' "$fake_dir/prompts/iw13-single.txt" && grep -Fxq "CONTRACT: $contract" "$fake_dir/prompts/iw13-single.txt" && grep -Fq "REPORT: $(report_of single)" "$fake_dir/prompts/iw13-single.txt" || { echo "the single prompt must carry MODE: single, the contract path and the report path" >&2; exit 1; }
 collect single; expect_rc 0 "collect single"
 [[ "$(field .status)" == READY_FOR_VERIFICATION && "$(field .evidence.dirty)" == true ]] || { echo "single mode collects READY_FOR_VERIFICATION on a dirty main tree: $out" >&2; exit 1; }
 ctx_close single; expect_rc 0 "close single"
