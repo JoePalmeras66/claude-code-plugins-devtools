@@ -7,7 +7,8 @@
 # main working tree, and run `close`/`cleanup` before `work-packages.sh
 # finalize|cleanup` so Herdr does not hold on to a worktree that git removes.
 #
-#   herdr-context.sh open    <issue> wp-<id>|single   open (or re-resolve) a context
+#   herdr-context.sh open    <issue> wp-<id>|single|role-<short>
+#                                                     open (or re-resolve) a context
 #   herdr-context.sh resolve <issue> <ctx>            print the record if Herdr still has it
 #   herdr-context.sh close   <issue> <ctx>            close the workspace, delete the record
 #   herdr-context.sh cleanup <issue>                  close every context of the issue
@@ -15,7 +16,15 @@
 #                                                   <ctx>.result.json of herdr-result.sh
 #                                                   and other files there are left alone)
 #
+# A role-<short> context is a workspace on the repository root, like single: it
+# runs one non-implementer workflow role (selector, planner, work-package
+# planner, ...) that works in the main working tree and owns no worktree. The
+# literal issue `select` is the one context that exists before an issue number
+# does — the selector — and its workflow directory is .claude/workflow/select/;
+# it is accepted with the context role-sel only.
+#
 # Records: .claude/workflow/issue-<n>/herdr/<ctx>.json
+#          (.claude/workflow/select/herdr/role-sel.json for `select`)
 #   {issue, ctx, kind: worktree|workspace, path, branch, workspaceId, tabId,
 #    paneId, label, openedAt, alreadyOpen}
 #
@@ -38,10 +47,13 @@ herdr_sh="$script_dir/herdr.sh"
 
 usage() {
   cat >&2 <<'USAGE'
-usage: herdr-context.sh open    <issue> wp-<id>|single
+usage: herdr-context.sh open    <issue> wp-<id>|single|role-<short>
        herdr-context.sh resolve <issue> <ctx>
        herdr-context.sh close   <issue> <ctx>
        herdr-context.sh cleanup <issue>
+
+<issue> is a positive issue number, or the literal `select` for the selection
+role that runs before an issue number exists (context role-sel only).
 USAGE
   exit 64
 }
@@ -83,7 +95,7 @@ physical_path() { (cd "$1" 2>/dev/null && pwd -P); }
 command_name="${1:-}"
 issue="${2:-}"
 [[ -n "$command_name" ]] || usage
-[[ "$issue" =~ ^[1-9][0-9]*$ ]] || usage
+[[ "$issue" =~ ^([1-9][0-9]*|select)$ ]] || usage
 shift 2
 
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail 2 "not inside a git repository"
@@ -92,10 +104,20 @@ root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail 2 "not inside a git 
 cd "$root"
 jq --version >/dev/null 2>&1 || fail 64 "jq is required by the Herdr scripts of the issue-workflow plugin"
 
-record_dir=".claude/workflow/issue-$issue/herdr"
+if [[ "$issue" == select ]]; then
+  workflow_dir=".claude/workflow/select"
+  label_base="select"
+else
+  workflow_dir=".claude/workflow/issue-$issue"
+  label_base="issue-$issue"
+fi
+record_dir="$workflow_dir/herdr"
 
 check_ctx() {
-  [[ "$1" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single)$ ]] || fail 64 "context '$1' must be wp-<id> (id matching [a-z0-9]+(-[a-z0-9]+)*) or single"
+  [[ "$1" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single|role-[a-z]+)$ ]] \
+    || fail 64 "context '$1' must be wp-<id> (id matching [a-z0-9]+(-[a-z0-9]+)*), single or role-<short> (short matching [a-z]+)"
+  [[ "$issue" != select || "$1" == role-sel ]] \
+    || fail 64 "the issue 'select' runs only the selection role: context '$1' needs an issue number"
 }
 
 record_of() { printf '%s/%s.json' "$record_dir" "$1"; }
@@ -112,11 +134,13 @@ workspace_is_live() {
 }
 
 write_record() {
-  local ctx="$1" kind="$2" path="$3" branch="$4" label="$5" file
+  local ctx="$1" kind="$2" path="$3" branch="$4" label="$5" file issue_json
   file="$(record_of "$ctx")"
+  # The issue is a number, or the string "select" for the selection role.
+  if [[ "$issue" =~ ^[0-9]+$ ]]; then issue_json="$issue"; else issue_json="\"$issue\""; fi
   mkdir -p "$record_dir"
   printf '%s' "$reply" | jq -c \
-    --argjson issue "$issue" --arg ctx "$ctx" --arg kind "$kind" --arg path "$path" \
+    --argjson issue "$issue_json" --arg ctx "$ctx" --arg kind "$kind" --arg path "$path" \
     --arg branch "$branch" --arg label "$label" --arg openedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     '{
       issue: $issue, ctx: $ctx, kind: $kind, path: $path, branch: $branch,
@@ -144,9 +168,10 @@ cmd_open() {
     rm -f "$file"
   fi
 
-  if [[ "$ctx" == "single" ]]; then
+  if [[ "$ctx" == "single" || "$ctx" == role-* ]]; then
     branch="$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)"
-    label="issue-$issue"
+    label="$label_base"
+    [[ "$ctx" == "single" ]] || label="$label_base/$ctx"
     herdr_call workspace create --cwd "$root" --label "$label" --no-focus
     [[ $rc -eq 0 ]] || fail 1 "workspace create failed: $(error_code): $(error_message)"
     printf '%s' "$reply" | jq -e '.type == "workspace_created" and (.workspace.workspace_id | type == "string")' >/dev/null 2>&1 \
@@ -157,7 +182,7 @@ cmd_open() {
 
   branch="issue/$issue-$ctx"
   path="$root/.claude/worktrees/issue-$issue/$ctx"
-  label="issue-$issue/$ctx"
+  label="$label_base/$ctx"
   [[ -d "$path" ]] || fail 2 "package worktree $path does not exist; run work-packages.sh create first"
   actual="$(worktree_of_branch "$branch")"
   [[ -n "$actual" ]] || fail 2 "no linked worktree is checked out on $branch; run work-packages.sh create first"
@@ -220,7 +245,7 @@ cmd_cleanup() {
       [[ -f "$file" ]] || continue
       ctx="$(basename "$file" .json)"
       # Only context records: herdr-result.sh keeps <ctx>.result.json next to them.
-      [[ "$ctx" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single)$ ]] || continue
+      [[ "$ctx" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single|role-[a-z]+)$ ]] || continue
       close_record "$ctx"
       closed=$((closed + 1))
     done

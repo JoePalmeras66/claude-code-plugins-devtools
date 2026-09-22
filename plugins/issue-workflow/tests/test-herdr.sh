@@ -17,7 +17,7 @@ jq --version >/dev/null 2>&1 || { echo "jq is required to run this test" >&2; ex
 bash -n "$herdr_sh" "$fake"
 
 tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-herdr-test.XXXXXX")"
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" || true' EXIT
 fake_dir="$tmp/fake"
 mkdir -p "$fake_dir" "$tmp/bin" "$tmp/shim"
 cp "$fake" "$tmp/bin/herdr"

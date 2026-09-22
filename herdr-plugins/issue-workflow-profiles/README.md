@@ -75,6 +75,47 @@ nothing but `${model}` is expanded — `$HOME`, backticks and `$(…)` stay lite
 Herdr 0.9.1 `agent start` cannot hand environment variables to an agent, so a profile that needs one
 is rejected with exit 4 `env_unsupported` instead of starting an agent that silently lacks it.
 
+## Gate adapters (`gates = hooks`)
+
+Two roles need mechanical gates: `issue-implementer` needs `run-quiet`, `issue-planner` needs
+`run-quiet`, `bounded-inspection` and `plan-write` (`bash ../../plugins/issue-workflow/scripts/roles.sh
+gates <role>` is authoritative). On `kind = claude` the workflow plugin installs them itself through
+its agent definitions. On every other kind it cannot, so `herdr-agent.sh start` refuses a gated role
+with exit 64 `gates_unenforceable` unless the profile says `gates = hooks` — the machine owner's
+assertion that this runtime installs the checkers of `plugins/issue-workflow/scripts/hooks/` itself.
+The workflow cannot verify that assertion from the outside; asserting it without installing the
+adapter runs the role unguarded, which is exactly what the refusal exists to prevent. The workflow
+never passes a permission bypass or a hook-trust bypass (`--dangerously-bypass-hook-trust` and its
+kin) to any runtime, so trusting the hooks once is the owner's job, not the workflow's.
+
+### Codex
+
+`adapters/codex/hooks.json` is the ready-made adapter:
+
+1. Copy it to `~/.codex/hooks.json` (merge it into an existing file by hand — keep your other
+   matcher groups) and replace `<ISSUE_WORKFLOW_PLUGIN_ROOT>` with the absolute path of
+   `plugins/issue-workflow` of the repository you run the workflow from.
+2. Start `codex` once and trust the hooks when it asks (Codex persists a trust hash per hook file
+   and refuses untrusted hooks silently otherwise). Re-trust after every edit of the file.
+3. Only then add `gates = hooks` to `[profile issue-implementer]` (and to any other gated role you
+   run on Codex).
+
+The hook is a `PreToolUse` matcher group for the shell tool (`shell_command`) with a 10 s timeout
+that calls `bash <plugin root>/scripts/hooks/require-run-quiet.sh`. Codex passes the same hook input
+as Claude Code (`tool_name`, `tool_input`, `cwd`, …) and treats exit 2 as "blocked, show stderr to
+the agent", which is what the checker returns; the checker itself is jq-free and reads the project's
+`CLAUDE_ISSUE_*` values from `<repo>/.claude/settings.json` when the process has no Claude session.
+**Assumption** (verified against the strings of `codex-cli 0.147.0`, not against a live hook run):
+the shell tool's `tool_name` is `shell_command`. If your Codex build names it differently, change the
+`matcher` — the checker matches the whole hook input, so it blocks correctly either way, but a
+matcher that never fires means no gate at all. `codex --help` documents no hook listing command, so
+verify with a throw-away build call in a scratch repository before trusting the setup.
+
+`mode` is opaque to the workflow and is mapped by `args` alone: for Codex, `mode = background` is
+documentation for the human and `args = -m ${model} --profile background` is what actually starts a
+background profile (`codex -p <name>` layers `$CODEX_HOME/<name>.config.toml` on the base config).
+Nothing in the workflow reads `mode`; it is recorded and reported only.
+
 `fallback` and `exhausted` belong together: the workflow starts the fallback profile only after it
 saw `exhausted` in the agent's pane, only once per attempt, and it records and reports that it did.
 An exhaustion message this pattern does not match looks like an ordinary exit or block and is

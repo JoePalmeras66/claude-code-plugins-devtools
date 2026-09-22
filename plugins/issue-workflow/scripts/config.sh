@@ -31,9 +31,44 @@ ISSUE_WORKFLOW_CONFIG_KEYS=(
   CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX
 )
 
+# load_settings_env : fill unset CLAUDE_ISSUE_* keys from the project's
+# .claude/settings.json ("env" block), which is where /issue-workflow:setup
+# writes them. A Claude Code session exports them itself, but a hook or a
+# script started by another runtime (a Herdr agent of any kind) has no such
+# session, so without this fallback every gate would refuse to run there.
+# The environment always wins: only a key that is unset or empty is read.
+# jq-free on purpose — the hooks must not depend on it — and never evaluated:
+# grep/sed only, one "KEY": "value" pair per match, \" \\ \n \t unescaped.
+# A missing or unreadable file is silent; require_config still fails closed.
+load_settings_env() {
+  local top settings var value needed=false
+  for var in "$@"; do
+    [[ -n "${!var:-}" ]] || { needed=true; break; }
+  done
+  [[ "$needed" == true ]] || return 0
+  top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+  [[ -n "$top" ]] || return 0
+  settings="$top/.claude/settings.json"
+  [[ -r "$settings" ]] || return 0
+  for var in "$@"; do
+    [[ -z "${!var:-}" ]] || continue
+    value="$(grep -oE "\"$var\"[[:space:]]*:[[:space:]]*\"([^\"\\\\]|\\\\.)*\"" "$settings" 2>/dev/null | tail -n 1 || true)"
+    [[ -n "$value" ]] || continue
+    value="${value#*:}"
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value#\"}"
+    value="${value%\"}"
+    value="$(printf '%s' "$value" | sed -e 's/\\n/\n/g' -e 's/\\t/\t/g' -e 's/\\"/"/g' -e 's/\\\\/\\/g')"
+    [[ -n "$value" ]] || continue
+    export "$var=$value"
+  done
+}
+
 # require_config VAR... : exit 64 when any named variable is unset or empty.
+# Unset keys are looked up once in the project's settings file first.
 require_config() {
   local var missing=()
+  load_settings_env "$@"
   for var in "$@"; do
     [[ -n "${!var:-}" ]] || missing+=("$var")
   done

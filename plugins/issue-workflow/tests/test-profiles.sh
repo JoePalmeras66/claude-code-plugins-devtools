@@ -31,7 +31,7 @@ eval_hits="$(grep -c -w eval <<<"$code" || true)"
 [[ "$eval_hits" -eq 0 ]] || { echo "profiles.sh must never use eval on an owner-supplied value" >&2; exit 1; }
 
 tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-profiles-test.XXXXXX")"
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" || true' EXIT
 config_dir="$tmp/config"
 mkdir -p "$config_dir"
 config="$config_dir/profiles.ini"

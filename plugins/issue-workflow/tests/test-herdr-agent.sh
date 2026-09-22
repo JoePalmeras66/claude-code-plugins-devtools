@@ -21,7 +21,7 @@ jq --version >/dev/null 2>&1 || { echo "jq is required to run this test" >&2; ex
 bash -n "$agent_sh"
 
 tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-herdr-agent-test.XXXXXX")"
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" || true' EXIT
 fake_dir="$tmp/fake"
 mkdir -p "$fake_dir"
 export HERDR_FAKE_DIR="$fake_dir"
@@ -382,6 +382,66 @@ start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","claude","--pane",
   || { echo "adapter args must precede the profile args and the caller args: $(start_call)" >&2; exit 1; }
 jq -e '.gatesEnforcedBy == "claude-agent" and .adapter == "claude-agent" and .profile.model == "sonnet"' "$records/wp-a.json" >/dev/null \
   || { echo "a claude profile keeps the adapter and its gates: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# The gated implementer on a kind without an in-plugin adapter (ISSUE-018): the profile's
+# `gates = hooks` is the owner's assertion that the runtime installs the checkers itself, so the
+# start is allowed and the record says who enforces them. The argv carries the resolver's own words
+# and nothing else — no --agent, no --permission-mode, no model and no mode composed here.
+write_profiles '[profile issue-implementer]' 'kind  = codex' 'model = gpt-6-astra' 'mode  = background' \
+  'args  = -m ${model} --profile background' 'gates = hooks'
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "${started_a//claude/codex}\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 ]] || { echo "a gated role must start on a kind whose profile asserts gates = hooks: $err" >&2; exit 1; }
+start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","codex","--pane","pane-a","--timeout","60000","--","-m","gpt-6-astra","--profile","background"]' >/dev/null \
+  || { echo "the gated implementer must start with the resolver's args only: $(start_call)" >&2; exit 1; }
+jq -e '.role == "issue-implementer" and .agentKind == "codex" and .adapter == "none"
+  and .gatesEnforcedBy == "profile:hooks" and .gates == ["run-quiet"]
+  and .profile.kind == "codex" and .profile.model == "gpt-6-astra" and .profile.mode == "background"
+  and .profile.gates == "hooks"
+  and (.argv | index("--agent")) == null and (.argv | index("--permission-mode")) == null' "$records/wp-a.json" >/dev/null \
+  || { echo "the record must name the profile runtime and profile:hooks as the gate enforcement: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# The same profile without the assertion: refused before any agent call and before any record write.
+write_profiles '[profile issue-implementer]' 'kind  = codex' 'model = gpt-6-astra' 'mode  = background' \
+  'args  = -m ${model} --profile background'
+live_context
+scenario 'agent start *' 0 "${started_a//claude/codex}\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 64 && -z "$out" && "$err" == *"gates_unenforceable"* && "$err" == *"run-quiet"* ]] \
+  || { echo "a gated role without gates = hooks must exit 64 gates_unenforceable, got $rc: $err" >&2; exit 1; }
+[[ "$err" == *"gates = hooks"* && "$err" == *"trust"* ]] \
+  || { echo "the refusal must say how to fix it (install the adapter, trust it, set gates = hooks): $err" >&2; exit 1; }
+[[ -z "$(start_call)" && "$(ncalls)" -eq 0 ]] || { echo "gates_unenforceable must refuse before any agent call: $(calls_joined)" >&2; exit 1; }
+[[ "$(record_field wp-a .role)" != "issue-implementer" ]] || { echo "gates_unenforceable must not record the role" >&2; exit 1; }
+claude_profiles
+# The fixer and the verifier are Herdr roles too (ISSUE-019), and both are gate-free: the profile is
+# the only source of kind, model and execution mode, and the argv tail is the resolver's own words.
+# The fixer's target configuration of issue #30 — another provider, a provider model, background
+# mode — is resolved, never composed here and never stored in this plugin.
+write_profiles '[profile implementation-fixer]' 'kind  = codex' 'model = gpt-6-astra' 'mode  = background'   'args  = -m ${model} --profile background'
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "${started_a//claude/codex}\n"
+run_agent start 9 wp-a --role implementation-fixer
+[[ $rc -eq 0 ]] || { echo "the fixer must start on the kind its profile resolves: $err" >&2; exit 1; }
+start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","codex","--pane","pane-a","--timeout","60000","--","-m","gpt-6-astra","--profile","background"]' >/dev/null   || { echo "the fixer must start with the resolver's args only: $(start_call)" >&2; exit 1; }
+fixer_args="$(resolved_args implementation-fixer)"
+jq -e --argjson args "$fixer_args" '.role == "implementation-fixer" and .agentKind == "codex"
+  and .adapter == "none" and .gates == [] and .gatesEnforcedBy == null
+  and .profile.kind == "codex" and .profile.model == "gpt-6-astra" and .profile.mode == "background"
+  and .argv == $args
+  and (.argv | index("--agent")) == null and (.argv | index("--permission-mode")) == null' "$records/wp-a.json" >/dev/null   || { echo "the fixer record must carry the resolved kind, model and mode and no adapter argument: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# A gate-free role needs no `gates = hooks`: the verifier starts on yet another kind with nothing but
+# its profile's arguments, and this plugin never adds a model, a mode or an adapter flag of its own.
+write_profiles '[profile acceptance-verifier]' 'kind  = gemini' 'model = provider-model-x'   'args  = --model ${model}'
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "${started_a//claude/gemini}\n"
+run_agent start 9 wp-a --role acceptance-verifier
+[[ $rc -eq 0 ]] || { echo "a gate-free verifier must start on any kind its profile names: $err" >&2; exit 1; }
+start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","gemini","--pane","pane-a","--timeout","60000","--","--model","provider-model-x"]' >/dev/null   || { echo "the verifier must start with the profile args only: $(start_call)" >&2; exit 1; }
+jq -e '.role == "acceptance-verifier" and .agentKind == "gemini" and .adapter == "none"
+  and .gates == [] and .gatesEnforcedBy == null and .profile.mode == null' "$records/wp-a.json" >/dev/null   || { echo "the verifier record must name the profile runtime and no gates: $(cat "$records/wp-a.json")" >&2; exit 1; }
 claude_profiles
 # The removed knob is refused, never ignored (ISSUE-014).
 live_context
@@ -716,9 +776,10 @@ grep -Fq 'require_role' "$agent_sh" || { echo "herdr-agent.sh must validate the 
 if grep -Eiq '(^|[^a-z])(haiku|sonnet|opus|gpt-[0-9]|gemini)([^a-z]|$)' <<<"$agent_code"; then
   echo "herdr-agent.sh must not name a provider or model (ISSUE-013)" >&2; exit 1
 fi
-# Baseline of the Claude-specific start logic (ISSUE-012): the kind defaults to claude, the claude argv
-# is built verbatim in exactly one kind branch of cmd_start, and the plugin root is passed through
-# --plugin-dir. Pinned exactly so that the migration to a provider-neutral start path fails here first.
+# The start path is provider-neutral (ISSUE-020): cmd_start resolves the runtime through the profile,
+# refuses the removed kind override and has exactly one adapter branch, which delegates the only
+# runtime flags this plugin composes to the single function claude_adapter_argv. The literal argv line
+# that ISSUE-012 froze inside cmd_start is gone on purpose - it described the old coupling.
 start_body="$(awk '/^cmd_start\(\)/ {inside=1; next} inside && /^}/ {inside=0} inside' "$agent_sh" | grep -v '^[[:space:]]*#')"
 [[ -n "$start_body" ]] || { echo "herdr-agent.sh must define cmd_start" >&2; exit 1; }
 grep -Fq 'profile resolve' <<<"$start_body" || { echo "cmd_start must resolve the role's runtime through herdr.sh profile resolve (ISSUE-014)" >&2; exit 1; }
@@ -729,8 +790,22 @@ fi
 if grep -Fq ':-claude' <<<"$agent_code"; then
   echo "herdr-agent.sh must not default the agent kind to claude; the kind comes from the profile (ISSUE-014)" >&2; exit 1
 fi
-grep -Fq 'argv=(--agent "issue-workflow:$role" --permission-mode "${CLAUDE_ISSUE_HERDR_PERMISSION_MODE:-acceptEdits}")' <<<"$start_body" || { echo "cmd_start must build the claude adapter argv verbatim (ISSUE-012 baseline, generalised to the role by ISSUE-016)" >&2; exit 1; }
-grep -Fq 'argv+=(--plugin-dir "$CLAUDE_PLUGIN_ROOT")' <<<"$start_body" || { echo "cmd_start must pass the plugin root through --plugin-dir (ISSUE-012 baseline)" >&2; exit 1; }
+grep -Fq 'claude_adapter_argv "$role"' <<<"$start_body" || { echo "cmd_start must take the adapter argv from claude_adapter_argv (ISSUE-020)" >&2; exit 1; }
+if grep -Eq -- '(--agent|--permission-mode|--plugin-dir)' <<<"$start_body"; then
+  echo "cmd_start must not compose a runtime flag itself any more; claude_adapter_argv does (ISSUE-020)" >&2; exit 1
+fi
+adapter_body="$(awk '/^claude_adapter_argv\(\)/ {inside=1; next} inside && /^}/ {inside=0} inside' "$agent_sh" | grep -v '^[[:space:]]*#')"
+[[ -n "$adapter_body" ]] || { echo "herdr-agent.sh must define claude_adapter_argv (ISSUE-020)" >&2; exit 1; }
+grep -Fq -- '--agent' <<<"$adapter_body" && grep -Fq 'issue-workflow:$role' <<<"$adapter_body" || { echo "claude_adapter_argv must load the role's adapter through --agent (ISSUE-020)" >&2; exit 1; }
+grep -Fq -- '--permission-mode "${CLAUDE_ISSUE_HERDR_PERMISSION_MODE:-acceptEdits}"' <<<"$adapter_body" || { echo "claude_adapter_argv must take the permission mode from CLAUDE_ISSUE_HERDR_PERMISSION_MODE, default acceptEdits (ISSUE-020)" >&2; exit 1; }
+grep -Fq -- '--plugin-dir "$CLAUDE_PLUGIN_ROOT"' <<<"$adapter_body" || { echo "claude_adapter_argv must pass the plugin root through --plugin-dir (ISSUE-020)" >&2; exit 1; }
+# ... and it is the ONLY place in the script that names a runtime flag (comments aside).
+outside_adapter="$(awk '/^claude_adapter_argv\(\)/ {skip=1} skip && /^}/ {skip=0; next} !skip' "$agent_sh" | grep -v '^[[:space:]]*#')"
+if grep -Eq -- '(--agent|--permission-mode|--plugin-dir)' <<<"$outside_adapter"; then
+  echo "no code outside claude_adapter_argv may compose a runtime flag (ISSUE-020)" >&2
+  grep -En -- '(--agent|--permission-mode|--plugin-dir)' <<<"$outside_adapter" >&2
+  exit 1
+fi
 [[ "$(grep -c 'if \[\[ "$kind" == "claude" \]\]' <<<"$start_body" || true)" -eq 1 ]] || { echo "cmd_start must have exactly one claude kind branch (the adapter, not a default kind)" >&2; exit 1; }
 [[ "$(grep -c '"claude"' <<<"$agent_code" || true)" -eq 1 ]] || { echo "herdr-agent.sh must compare the resolved kind against \"claude\" in cmd_start only" >&2; exit 1; }
 # Neither the agent script nor the boundary may name a provider, a model, an execution mode or a
@@ -742,6 +817,18 @@ fi
 if grep -Eiq '(^|[^a-z])(haiku|sonnet|opus|gpt-[0-9]|gemini|codex)([^a-z]|$)' <<<"$herdr_code"; then
   echo "herdr.sh must not name a provider, a model or a foreign agent kind (ISSUE-014)" >&2; exit 1
 fi
+# ISSUE-018: no provider, model or execution-mode literal anywhere in the script, and no bypass of a
+# runtime's permission or hook-trust check — the gates are confirmed, never worked around.
+for pinned in "$agent_sh" "$plugin_root/scripts/herdr.sh"; do
+  if grep -Eiq '(^|[^a-z])(astra|background)([^a-z]|$)' "$pinned"; then
+    echo "$pinned must not name a provider model or an execution mode; both come from the profile (ISSUE-018)" >&2; exit 1
+  fi
+  if grep -Fiq 'dangerously' "$pinned"; then
+    echo "$pinned must never pass a permission or hook-trust bypass to a runtime (ISSUE-018)" >&2; exit 1
+  fi
+done
+grep -Fq 'profile:hooks' <<<"$start_body" || { echo "cmd_start must record profile:hooks when the profile asserts gates = hooks (ISSUE-018)" >&2; exit 1; }
+grep -Fq 'gates_unenforceable' <<<"$start_body" || { echo "cmd_start must keep the deterministic gates_unenforceable refusal (ISSUE-018)" >&2; exit 1; }
 grep -Fq 'herdr-agent.sh" start <number> <ctx>' skills/develop-issue/SKILL.md || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
 if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skills/develop-issue/SKILL.md; then
   echo "skills/develop-issue/SKILL.md must not run implementers as subagents after the cutover (ISSUE-009)" >&2; exit 1

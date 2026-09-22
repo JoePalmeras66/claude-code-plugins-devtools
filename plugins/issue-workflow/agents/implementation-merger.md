@@ -3,7 +3,6 @@ name: implementation-merger
 description: Merge the parallel work-package branches of one issue into a single implementation, resolve conflicts, and hand the result to verification.
 tools: Read, Edit, Write, Grep, Glob, Bash
 disallowedTools: Agent
-model: sonnet
 permissionMode: default
 maxTurns: 40
 ---

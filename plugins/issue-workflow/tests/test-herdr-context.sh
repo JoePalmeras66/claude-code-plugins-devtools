@@ -19,7 +19,7 @@ jq --version >/dev/null 2>&1 || { echo "jq is required to run this test" >&2; ex
 bash -n "$ctx_sh"
 
 tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-herdr-ctx-test.XXXXXX")"
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" || true' EXIT
 fake_dir="$tmp/fake"
 mkdir -p "$fake_dir"
 export HERDR_FAKE_DIR="$fake_dir"
@@ -306,6 +306,67 @@ set +e
 (cd "$repo" && CLAUDE_ISSUE_HERDR_SESSION=iw-t bash "$ctx_sh" close 9 wp-a) >/dev/null 2>"$tmp/err"; rc=$?
 set -e
 [[ $rc -eq 0 && "$(call_n 1)" == '["--session","iw-t","workspace","close","ws-a"]' ]] || { echo "session must reach Herdr: rc=$rc $(call_n 1) $(cat "$tmp/err")" >&2; exit 1; }
+
+# Role contexts (ISSUE-017): role-<short> opens a workspace on the repository root, exactly like
+# single, and is closed by close/cleanup. The literal issue `select` runs the selection role before
+# an issue number exists and keeps its records under .claude/workflow/select/.
+role_records="$repo/.claude/workflow/issue-9/herdr"
+select_records="$repo/.claude/workflow/select/herdr"
+created_plan='{"type":"workspace_created","workspace":{"workspace_id":"ws-plan","number":3,"label":"issue-9/role-plan","focused":false,"pane_count":1,"tab_count":1,"active_tab_id":"tab-plan","agent_status":"unknown"},"tab":{"tab_id":"tab-plan"},"root_pane":{"pane_id":"pane-plan"},"already_open":false}'
+created_sel='{"type":"workspace_created","workspace":{"workspace_id":"ws-sel","number":4,"label":"select/role-sel","focused":false,"pane_count":1,"tab_count":1,"active_tab_id":"tab-sel","agent_status":"unknown"},"tab":{"tab_id":"tab-sel"},"root_pane":{"pane_id":"pane-sel"},"already_open":false}'
+
+# Invalid role contexts and the misuse of `select` are refused with 64, before any Herdr call.
+reset_fake
+for bad in role- role-Sel role-plan1 role-a_b ROLE-sel; do
+  run_ctx open 9 "$bad"; [[ $rc -eq 64 ]] || { echo "context '$bad' must be rejected with 64, got $rc" >&2; exit 1; }
+done
+run_ctx open select wp-a; [[ $rc -eq 64 ]] || { echo "the issue 'select' must be refused with a package context, got $rc" >&2; exit 1; }
+run_ctx open select single; [[ $rc -eq 64 ]] || { echo "the issue 'select' must be refused with the single context, got $rc" >&2; exit 1; }
+run_ctx open select role-plan; [[ $rc -eq 64 ]] || { echo "the issue 'select' must only run role-sel, got $rc" >&2; exit 1; }
+run_ctx open selected role-sel; [[ $rc -eq 64 ]] || { echo "only the exact literal 'select' is an issue, got $rc" >&2; exit 1; }
+[[ "$(ncalls)" -eq 0 ]] || { echo "refused role contexts must never call Herdr" >&2; exit 1; }
+
+# open 9 role-plan: a workspace on the repository root, like single, with its own label and record.
+reset_fake
+scenario 'workspace create *' 0 "$created_plan\n"
+run_ctx open 9 role-plan
+[[ $rc -eq 0 ]] || { echo "open 9 role-plan must succeed: $err" >&2; exit 1; }
+call_n 1 | jq -e --arg root "$root" '. == ["workspace","create","--cwd",$root,"--label","issue-9/role-plan","--no-focus"]' >/dev/null \
+  || { echo "role-plan must open a workspace on the repository root: $(call_n 1)" >&2; exit 1; }
+jq -e --arg root "$root" '.issue == 9 and .ctx == "role-plan" and .kind == "workspace" and .path == $root and .workspaceId == "ws-plan" and .label == "issue-9/role-plan"' \
+  "$role_records/role-plan.json" >/dev/null || { echo "the role-plan record is wrong: $(cat "$role_records/role-plan.json")" >&2; exit 1; }
+
+# open select role-sel: the selection role before an issue number exists, under workflow/select/.
+reset_fake
+scenario 'workspace create *' 0 "$created_sel\n"
+run_ctx open select role-sel
+[[ $rc -eq 0 ]] || { echo "open select role-sel must succeed: $err" >&2; exit 1; }
+call_n 1 | jq -e --arg root "$root" '. == ["workspace","create","--cwd",$root,"--label","select/role-sel","--no-focus"]' >/dev/null \
+  || { echo "role-sel must open a workspace on the repository root: $(call_n 1)" >&2; exit 1; }
+[[ -f "$select_records/role-sel.json" ]] || { echo "the selector record must live under .claude/workflow/select/herdr" >&2; exit 1; }
+jq -e '.issue == "select" and .ctx == "role-sel" and .kind == "workspace" and .workspaceId == "ws-sel"' "$select_records/role-sel.json" >/dev/null \
+  || { echo "the role-sel record is wrong: $(cat "$select_records/role-sel.json")" >&2; exit 1; }
+
+# resolve and close work for both; close deletes the record and closes the workspace.
+reset_fake
+scenario 'workspace get ws-sel' 0 '{"type":"workspace_info","workspace":{"workspace_id":"ws-sel"}}\n'
+run_ctx resolve select role-sel
+[[ $rc -eq 0 ]] || { echo "resolve select role-sel must succeed: $err" >&2; exit 1; }
+reset_fake
+scenario 'workspace close ws-sel' 0 '{"type":"workspace_closed","workspace_id":"ws-sel"}\n'
+run_ctx close select role-sel
+[[ $rc -eq 0 && ! -f "$select_records/role-sel.json" ]] || { echo "close select role-sel must close the workspace and delete the record: $rc $err" >&2; exit 1; }
+
+# cleanup closes leftover role-* records of an issue next to the package contexts.
+reset_fake
+scenario 'workspace close ws-plan' 0 '{"type":"workspace_closed","workspace_id":"ws-plan"}\n'
+printf '%s\n' '{"note":"not a context record"}' >"$role_records/role-plan.result.json"
+run_ctx cleanup 9
+[[ $rc -eq 0 ]] || { echo "cleanup 9 must succeed: $err" >&2; exit 1; }
+[[ ! -f "$role_records/role-plan.json" ]] || { echo "cleanup must close leftover role contexts" >&2; exit 1; }
+[[ -f "$role_records/role-plan.result.json" ]] || { echo "cleanup must leave <ctx>.result.json alone" >&2; exit 1; }
+rm -f "$role_records/role-plan.result.json"
+[[ "$(calls_joined)" == *"workspace close ws-plan"* ]] || { echo "cleanup must close the role workspace: $(calls_joined)" >&2; exit 1; }
 
 # Contracts: the context script never runs destructive git commands or the Herdr binary directly, and
 # the skill runs its implementers on Herdr (ISSUE-009).

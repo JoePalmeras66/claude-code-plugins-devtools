@@ -32,19 +32,26 @@
 # 64 kind_override_removed instead of being ignored silently.
 #
 # What this script does map is the role to its gates (roles.sh gates <role>)
-# and the resolved kind to the adapter that can install them: kind claude has
-# the Claude Code adapter (agents/<role>.md, whose frontmatter registers the
-# gate hooks and whose body is the portable contract roles/<role>.md byte for
-# byte), every other kind has none today. A gated role on a kind without an
-# adapter is refused with 64 gates_unenforceable BEFORE any Herdr call and any
-# record write; a gate-free role passes through on any kind. A reuse of a
-# recorded agent whose role differs from --role is refused with 5 role_mismatch.
-# The argv is, in this order, the adapter's own arguments (kind claude:
-# --agent issue-workflow:<role> --permission-mode <mode>
-# [--plugin-dir "$CLAUDE_PLUGIN_ROOT"]; any other kind: none), then the
-# profile's args as Herdr resolved them, then the caller's <agent args...>;
-# the role's contract is delivered to an agent without an adapter through the
-# prompt's CONTRACT: path.
+# and the resolved kind to what confirms that those gates are installed: kind
+# claude carries its own adapter (agents/<role>.md, whose frontmatter registers
+# the gate hooks and whose body is the portable contract roles/<role>.md byte
+# for byte) -> gatesEnforcedBy claude-agent. Every other kind has no adapter in
+# this plugin, so the only admissible confirmation is the profile's own
+# assertion `gates = hooks`: the machine owner installed that runtime's gate
+# hook adapter (the Herdr profile plugin ships one per kind it supports) and
+# trusted it there -> gatesEnforcedBy "profile:hooks". Without that assertion a
+# gated role is refused with 64 gates_unenforceable BEFORE any Herdr call and
+# any record write; a gate-free role passes through on any kind. Gate
+# enforcement is confirmed, never assumed, and never worked around: this script
+# passes no permission bypass and no hook-trust bypass to any runtime, ever.
+# A reuse of a recorded agent whose role differs from --role is refused with
+# 5 role_mismatch.
+# The argv is, in this order, the adapter's own arguments (kind claude: what
+# claude_adapter_argv prints, the single function of this plugin that composes
+# a runtime's own flags; any other kind: none), then the profile's args as
+# Herdr resolved them, then the caller's <agent args...>; the role's contract
+# is delivered to an agent without an adapter through the prompt's CONTRACT:
+# path.
 #
 # --fallback starts the role on the fallback profile its primary profile names
 # (`profile resolve <role> --fallback`, 3 no_fallback when it names none). It
@@ -144,8 +151,10 @@
 #            and matches it, it derives no policy from it),
 #   resolvedBy ("issue-workflow.profiles": who resolved the runtime),
 #   fallbackUsed (true when --fallback started this agent),
-#   gatesEnforcedBy (claude-agent | null),
-#   adapter (claude-agent | none: what installs the role's gates in this kind),
+#   gatesEnforcedBy (claude-agent | profile:hooks | null),
+#   adapter (claude-agent | none: the in-plugin adapter of this kind; `none`
+#            with gatesEnforcedBy "profile:hooks" means the runtime's own hook
+#            adapter, asserted by the profile),
 #   gates (array: the gate ids of the role, roles.sh gates <role>),
 #   agentName, agentPaneId, agentKind, argv (array), startedAt, agentStatus,
 #   startupError (only when Herdr reported agent_not_ready or timeout),
@@ -205,6 +214,11 @@ usage: herdr-agent.sh start   <issue> <ctx> --role <role> [--fallback] [--timeou
        herdr-agent.sh observe <issue> <ctx> [--lines <n>]
        herdr-agent.sh answer  <issue> <ctx> --decision approve|reject|cancel --expect <text> [--lines <n>]
 
+<ctx> is wp-<id>, single, or role-<short> for a workflow role that works in the
+main working tree (its agent is named iw<issue>-<short>). <issue> is a positive
+issue number or the literal `select` (only with the context role-sel), the
+selection role that runs before an issue number exists.
+
 <role> is one of the logical workflow roles (roles.sh list); it is required for
 start and says nothing about the provider, model or execution mode: Herdr
 resolves those from the role (herdr.sh profile resolve <role>). --fallback
@@ -242,8 +256,11 @@ command_name="${1:-}"
 issue="${2:-}"
 ctx="${3:-}"
 [[ -n "$command_name" ]] || usage
-[[ "$issue" =~ ^[1-9][0-9]*$ ]] || usage
-[[ "$ctx" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single)$ ]] || usage
+[[ "$issue" =~ ^([1-9][0-9]*|select)$ ]] || usage
+[[ "$ctx" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single|role-[a-z]+)$ ]] || usage
+# The literal issue `select` belongs to the selection role, which runs before an
+# issue number exists; its workflow directory is .claude/workflow/select/.
+[[ "$issue" != select || "$ctx" == role-sel ]] || usage
 shift 3
 
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail 2 "not inside a git repository"
@@ -252,8 +269,15 @@ root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail 2 "not inside a git 
 cd "$root"
 jq --version >/dev/null 2>&1 || fail 64 "jq is required by the Herdr scripts of the issue-workflow plugin"
 
-record_file=".claude/workflow/issue-$issue/herdr/$ctx.json"
-agent_name="iw$issue-$ctx"
+if [[ "$issue" == select ]]; then
+  workflow_dir=".claude/workflow/select"
+else
+  workflow_dir=".claude/workflow/issue-$issue"
+fi
+record_file="$workflow_dir/herdr/$ctx.json"
+# A role context names its agent after the role's short form (role-sel ->
+# iw9-sel); a package or single context keeps the context itself (iw9-wp-a).
+agent_name="iw$issue-${ctx#role-}"
 
 # resolve_context: $record holds the live context record (herdr-context.sh
 # resolve exits 2 without a record and 5 when Herdr no longer knows it).
@@ -305,9 +329,23 @@ validate_timeout() {
     || fail 64 "startup timeout must be an integer of milliseconds greater than 3000 and at most 300000, got '$1'"
 }
 
+# claude_adapter_argv <role>: the native start arguments of the in-plugin
+# adapter, NUL separated. This is the single place in the whole plugin that
+# builds a runtime's own command-line arguments, and it exists only because
+# agents/<role>.md is the adapter that installs the role's gates in that one
+# runtime. It is reached only after the Herdr profile resolved the role to the
+# kind this adapter belongs to; provider, model, execution mode and every other
+# argument stay the profile's answer.
+claude_adapter_argv() {
+  local role="$1"
+  printf '%s\0' --agent "issue-workflow:$role" \
+    --permission-mode "${CLAUDE_ISSUE_HERDR_PERMISSION_MODE:-acceptEdits}"
+  [[ -z "${CLAUDE_PLUGIN_ROOT:-}" ]] || printf '%s\0' --plugin-dir "$CLAUDE_PLUGIN_ROOT"
+}
+
 cmd_start() {
   local timeout_ms="${CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS:-60000}" role="" kind pane existing existing_pane recorded_role
-  local adapter gates gates_json use_fallback=false profile_json profile_rc profile_record
+  local adapter gates gates_json profile_gates use_fallback=false profile_json profile_rc profile_record adapter_arg
   local resolved_by="issue-workflow.profiles" fallback_used=false gates_enforced_json=null profile_arg
   local -a agent_args=() argv=() start_args=() profile_args=() resolve_args=() record_args=()
   while [[ $# -gt 0 ]]; do
@@ -378,10 +416,12 @@ cmd_start() {
   profile_record="$(printf '%s' "$profile_json" \
     | jq -c '{profile, kind, model, mode, gates, args, exhausted, fallback, fallbackOf}' | tr -d '\r')"
   # The gates of the role (scripts/roles.sh) are the mechanical checkers its
-  # contract relies on. An adapter is what installs them in a runtime; kind
-  # claude has one (the agent frontmatter of agents/<role>.md, loaded through
-  # --agent), any other kind has none today. A gated role without an adapter is
-  # refused before Herdr is called instead of running unguarded.
+  # contract relies on. Something must install them in the runtime, and this
+  # script starts a gated role only when it can name that something: kind
+  # claude has the in-plugin adapter (the agent frontmatter of agents/<role>.md,
+  # loaded through --agent), any other kind has the profile's `gates = hooks`
+  # assertion and nothing else. Unconfirmed gates refuse the start before Herdr
+  # is called instead of running the role unguarded.
   gates="$(role_gates "$role")"
   if [[ -z "$gates" ]]; then
     gates_json='[]'
@@ -395,15 +435,23 @@ cmd_start() {
     # portable contract (roles/<role>.md) byte for byte.
     adapter="claude-agent"
     gates_enforced_json='"claude-agent"'
-    argv=(--agent "issue-workflow:$role" --permission-mode "${CLAUDE_ISSUE_HERDR_PERMISSION_MODE:-acceptEdits}")
-    if [[ -n "${CLAUDE_PLUGIN_ROOT:-}" ]]; then
-      argv+=(--plugin-dir "$CLAUDE_PLUGIN_ROOT")
-    fi
+    while IFS= read -r -d '' adapter_arg; do
+      argv+=("$adapter_arg")
+    done < <(claude_adapter_argv "$role")
   else
+    # No in-plugin adapter for this kind. The profile's `gates = hooks` is the
+    # machine owner's assertion that the runtime installs the checkers of
+    # scripts/hooks/ itself (its hook adapter is installed and trusted there);
+    # this script cannot verify that from the outside, but it can refuse to
+    # start a gated role without it.
     adapter="none"
     gates_enforced_json=null
-    [[ -z "$gates" ]] \
-      || fail 64 "gates_unenforceable: role '$role' needs the gates ($gates) enforced mechanically and agent kind $kind has no adapter that installs them; run it on an adapter that does, or add one (scripts/hooks/*.sh also run standalone: --command '<cmd>', --path '<file>')"
+    if [[ -n "$gates" ]]; then
+      profile_gates="$(printf '%s' "$profile_json" | jq -r '.gates // empty' | tr -d '\r')"
+      [[ "$profile_gates" == "hooks" ]] \
+        || fail 64 "gates_unenforceable: role '$role' needs the gates ($gates) enforced mechanically, and nothing confirms that agent kind $kind installs them; install the gate hook adapter the Herdr profile plugin ships for that kind, trust its hooks once in that runtime, then assert it in the role's profile with 'gates = hooks' — or run the role on a kind whose adapter this plugin ships (scripts/hooks/*.sh also run standalone: --command '<cmd>', --path '<file>')"
+      gates_enforced_json='"profile:hooks"'
+    fi
   fi
   # Adapter arguments first, then what Herdr's profile resolved, then the
   # caller's own: the runtime's own contract, the owner's configuration, the
@@ -547,7 +595,7 @@ read_pane_soft() {
   set -e
   [[ $soft_rc -eq 0 ]] || return 1
   printf '%s' "$soft_reply" | jq -e '.type == "pane_read" and (.read.text | type == "string")' >/dev/null 2>&1 || return 1
-  output_file=".claude/workflow/issue-$issue/herdr/$ctx.output.txt"
+  output_file="$workflow_dir/herdr/$ctx.output.txt"
   printf '%s' "$soft_reply" | jq -r '.read.text' | tr -d '\r' >"$output_file.tmp"
   mv "$output_file.tmp" "$output_file"
   text="$(cat "$output_file")"
@@ -828,7 +876,7 @@ read_pane() {
   fi
   printf '%s' "$reply" | jq -e '.type == "pane_read" and (.read.text | type == "string")' >/dev/null 2>&1 \
     || fail 65 "unexpected reply to \`agent read\`: $reply"
-  output_file=".claude/workflow/issue-$issue/herdr/$ctx.output.txt"
+  output_file="$workflow_dir/herdr/$ctx.output.txt"
   printf '%s' "$reply" | jq -r '.read.text' | tr -d '\r' >"$output_file.tmp"
   mv "$output_file.tmp" "$output_file"
   text="$(cat "$output_file")"
