@@ -1,0 +1,12 @@
+id = "issue-workflow.profiles"
+name = "issue-workflow profiles"
+version = "0.1.0"
+min_herdr_version = "0.9.1"
+description = "Resolves the logical roles of the issue-workflow plugin to a Herdr agent kind, model, mode and start arguments, and maps approve/reject/cancel to keys per kind. Config: HERDR_PLUGIN_CONFIG_DIR/profiles.ini"
+platforms = ["linux", "macos", "windows"]
+
+[[actions]]
+id = "doctor"
+title = "Validate issue-workflow profiles.ini"
+contexts = ["workspace"]
+command = ["bash", "bin/profiles.sh", "doctor"]

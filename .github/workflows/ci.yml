@@ -22,6 +22,8 @@ jobs:
           done
       - name: Herdr smoke test (self-skipping without a real Herdr; opt in with CLAUDE_ISSUE_HERDR_SMOKE=1)
         run: bash plugins/issue-workflow/tests/test-herdr-smoke.sh
+      - name: Unit test of the issue-workflow.profiles resolver (herdr-plugins/issue-workflow-profiles; no Herdr, jq required)
+        run: bash plugins/issue-workflow/tests/test-profiles.sh
       - name: Manifest validation
         run: |
           npm install -g @anthropic-ai/claude-code
@@ -29,7 +31,7 @@ jobs:
           claude plugin validate .
       - name: Executable bits and LF line endings
         run: |
-          missing="$(git ls-files -s plugins/*/scripts plugins/*/tests | awk '$1 != "100755" {print $4}')"
+          missing="$(git ls-files -s plugins/*/scripts plugins/*/tests herdr-plugins/*/bin | awk '$1 != "100755" {print $4}')"
           if [ -n "$missing" ]; then echo "scripts and tests without executable bit:"; echo "$missing"; exit 1; fi
           crlf="$(git ls-files --eol | awk '$1 != "i/lf" && $1 != "i/none" {print $NF}')"
           if [ -n "$crlf" ]; then echo "files not stored with LF:"; echo "$crlf"; exit 1; fi

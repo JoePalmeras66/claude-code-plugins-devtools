@@ -56,7 +56,10 @@
 # "role" (the logical workflow role of the record, null when the agent was
 # started before roles existed; diagnostic only, it decides nothing),
 # "evidence": {"dirty", "untracked", "modified", "commits", "base", "branch",
-# "branchMismatch", "agentStatus", "herdrError", "outputFile"}, "reasons": [...]},
+# "branchMismatch", "agentStatus", "herdrError", "exhausted" (true when the
+# saved pane text matches the `exhausted` pattern of the record's profile,
+# false when it does not, null when the profile declares none — it never
+# changes the status), "outputFile"}, "reasons": [...]},
 # also written to .claude/workflow/issue-<n>/herdr/<ctx>.result.json.
 #
 # Exit codes: 0 READY_FOR_MERGE or READY_FOR_VERIFICATION (hand over to the
@@ -286,6 +289,30 @@ else
 fi
 reason "agent state '$agent_status' proves nothing about the work; only the report and the worktree do"
 
+# --- exhaustion evidence (diagnostic, never a status) ---------------------
+# The profile of the record may carry an `exhausted` pattern (Herdr's
+# configuration, see herdr-agent.sh): when the saved pane text matches it, the
+# provider of that profile reported no usage left. That is reported here and
+# changes nothing — the status still comes from the report and the worktree,
+# and the decision to restart the role on its fallback profile stays with the
+# orchestrator.
+exhausted_evidence=null
+exhausted_pattern="$(printf '%s' "$record" | jq -r '.profile.exhausted // empty')"
+if [[ -n "$exhausted_pattern" ]]; then
+  exhausted_evidence=false
+  if [[ "$output_file" != null ]]; then
+    saved_output="$(printf '%s' "$output_file" | jq -r '.')"
+    if [[ -f "$saved_output" ]] && grep -Eq -- "$exhausted_pattern" "$saved_output"; then
+      exhausted_evidence=true
+    fi
+  fi
+  if [[ "$exhausted_evidence" == false ]] && printf '%s' "$record" | jq -e '.exhausted | type == "object"' >/dev/null 2>&1; then
+    exhausted_evidence=true
+  fi
+  [[ "$exhausted_evidence" == false ]] \
+    || reason "the pane of $ctx matches the exhaustion pattern of its profile; the provider reports no usage left (a runtime state, not a verdict on the work)"
+fi
+
 # --- decision (evidence only) ---------------------------------------------
 last_prompt_outcome="$(printf '%s' "$record" | jq -r '.lastPrompt.outcome // empty')"
 last_answer="$(printf '%s' "$record" | jq -r '.lastAnswer.decision // empty')"
@@ -331,11 +358,11 @@ result="$(jq -cn \
   --argjson dirty "$dirty" --argjson untracked "$untracked" --argjson modified "$modified" --argjson commits "$commits" \
   --argjson base "$base_used" --arg branch "$current_branch" --argjson branchMismatch "$branch_mismatch" \
   --arg agentStatus "$agent_status" --argjson herdrError "$herdr_error" --argjson outputFile "$output_file" \
-  --argjson role "$role_value" \
+  --argjson role "$role_value" --argjson exhausted "$exhausted_evidence" \
   --args '{status: $status, reportStatus: $reportStatus, reportFile: $reportFile, mode: $mode, role: $role,
     evidence: {dirty: $dirty, untracked: $untracked, modified: $modified, commits: $commits, base: $base,
       branch: $branch, branchMismatch: $branchMismatch, agentStatus: $agentStatus, herdrError: $herdrError,
-      outputFile: $outputFile},
+      exhausted: $exhausted, outputFile: $outputFile},
     reasons: $ARGS.positional}' -- "${reasons[@]}" | tr -d '\r')"
 result_file=".claude/workflow/issue-$issue/herdr/$ctx.result.json"
 printf '%s\n' "$result" >"$result_file.tmp"

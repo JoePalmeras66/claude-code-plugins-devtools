@@ -6,7 +6,27 @@
 # callers (herdr-context.sh, herdr-agent.sh, herdr-result.sh).
 #
 #   herdr.sh call <herdr args...>   run one Herdr command, print its JSON result
-#   herdr.sh probe                  print {"bin","version","jq","server"} as JSON
+#   herdr.sh probe                  print {"bin","version","jq","server","profiles"}
+#   herdr.sh profile <sub> [args]   ask Herdr which runtime a logical role gets
+#
+# profile is the plugin's only way to learn an agent kind, a model, an
+# execution mode or the native start arguments of a role: that mapping lives in
+# the Herdr plugin `issue-workflow.profiles` (this repository's
+# herdr-plugins/issue-workflow-profiles) and in its owner-maintained
+# profiles.ini, never here. The plugin is discovered through
+# `herdr plugin list --json` and run with the configuration directory that
+# `herdr plugin config-dir issue-workflow.profiles` prints — never with a
+# repository path and never with CLAUDE_PLUGIN_ROOT:
+#   herdr.sh profile capabilities                 {"plugin","protocol",...}
+#   herdr.sh profile resolve <role> [--fallback]  {"kind","model","mode","args",...}
+#   herdr.sh profile respond <kind> <decision>    {"kind","decision","keys"}
+# Exit codes of profile: 0 with one JSON line; 3 and 4 pass the resolver's
+# answer through ({"error":{"code","message"}} on stdout: 3 unknown_profile,
+# dialog_unsupported, no_fallback; 4 invalid_profile, env_unsupported,
+# config_missing); 64 profile_capability_missing when the plugin is not linked,
+# disabled or incomplete (with the `herdr plugin link` hint); 65 when the
+# resolver answered a shape this boundary does not accept; 70 for anything
+# else. There is no default profile and no fallback to a hard-coded kind.
 #
 # Resolution (never a hard-coded install path):
 #   CLAUDE_ISSUE_HERDR_BIN       explicit binary, must be executable
@@ -35,10 +55,17 @@
 # again or compare it byte by byte.
 set -euo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The Herdr plugin that resolves a logical workflow role to a runtime.
+profiles_plugin_id="issue-workflow.profiles"
+
 usage() {
   cat >&2 <<'USAGE'
 usage: herdr.sh call <herdr args...>
        herdr.sh probe
+       herdr.sh profile capabilities
+       herdr.sh profile resolve <role> [--fallback]
+       herdr.sh profile respond <kind> approve|reject|cancel
 USAGE
   exit 64
 }
@@ -81,6 +108,10 @@ if [[ -n "${CLAUDE_ISSUE_HERDR_SESSION:-}" ]]; then
   session_args=(--session "$CLAUDE_ISSUE_HERDR_SESSION")
 fi
 
+# is_config_dir_command <herdr args...>: `plugin config-dir <plugin id>`.
+is_config_dir_command() {
+  [[ $# -ge 3 && "$1" == plugin && "$2" == config-dir ]]
+}
 # is_read_command <herdr args...>: `agent read` or `pane read`.
 is_read_command() {
   [[ $# -ge 2 && ( "$1" == agent || "$1" == pane ) && "$2" == read ]]
@@ -113,6 +144,15 @@ cmd_call() {
   set -e
   case "$rc" in
     0)
+      # `plugin config-dir <id>` prints the directory itself (herdr 0.9.1), not
+      # JSON: the boundary wraps it so callers read `.path` like every other
+      # field. Whether the plugin is installed or enabled is never derived from
+      # this call — `plugin list --json` answers that.
+      if is_config_dir_command "$@" && ! jq -e 'type == "object" and (.type == "plugin_config_dir" or .result.type == "plugin_config_dir")' "$call_out" >/dev/null 2>&1; then
+        jq -Rsc --arg id "$3" '{type: "plugin_config_dir", plugin_id: $id,
+          path: (gsub("\r"; "") | sub("^\\s+"; "") | sub("\\s+$"; ""))}' "$call_out" | tr -d '\r'
+        return 0
+      fi
       # `agent read` and `pane read` print the terminal text itself (herdr
       # 0.9.1), not JSON: the boundary wraps it as the API's pane_read result
       # so every caller reads `.read.text`. A JSON envelope with a pane_read
@@ -167,6 +207,187 @@ cmd_call() {
   esac
 }
 
+# --- the profile capability -----------------------------------------------
+# to_posix_path <path>: Herdr prints native paths; a Windows one (`C:\a\b`) is
+# not a path any bash builtin can use. Everything else is passed through.
+to_posix_path() {
+  local p="${1:-}"
+  if [[ "$p" =~ ^[A-Za-z]:[\\/] ]]; then
+    p="${p//\\//}"
+  fi
+  printf '%s' "$p"
+}
+
+# capability_hint: how to make the resolver available on this machine.
+capability_hint() {
+  local dir
+  dir="$(cd "$script_dir/../../.." 2>/dev/null && pwd)/herdr-plugins/issue-workflow-profiles"
+  if [[ -f "$dir/herdr-plugin.toml" ]]; then
+    printf 'link it with `herdr plugin link %s` and put a profiles.ini into `herdr plugin config-dir %s`' "$dir" "$profiles_plugin_id"
+  else
+    printf 'clone the repository and link its herdr-plugins/issue-workflow-profiles with `herdr plugin link <absolute path>`, then put a profiles.ini into `herdr plugin config-dir %s`' "$profiles_plugin_id"
+  fi
+}
+
+# capability_missing <reason>: exit 64 with the code and the link hint. The
+# workflow stops here instead of guessing a kind, a model or a mode.
+capability_missing() {
+  echo "herdr.sh: profile_capability_missing: $1; the Herdr plugin $profiles_plugin_id resolves every workflow role to its runtime — $(capability_hint)" >&2
+  exit 64
+}
+
+# profile_call <herdr args...>: one boundary call whose failure is the caller's
+# ($profile_reply holds stdout, $profile_rc the status).
+profile_call() {
+  set +e
+  profile_reply="$(cmd_call "$@")"
+  profile_rc=$?
+  set -e
+}
+
+# plugin_entry <plugin list reply>: the plugin's record, or nothing. `enabled`
+# is read with has(), never with `//`: jq's alternative operator treats `false`
+# like a missing key, and a disabled plugin must not look enabled.
+plugin_entry() {
+  printf '%s' "$1" | jq -c --arg id "$profiles_plugin_id" '
+    (if type == "array" then . elif (type == "object" and (.plugins | type == "array")) then .plugins else [] end)
+    | map(select((.plugin_id // .id // "") == $id)) | first // empty' 2>/dev/null || true
+}
+plugin_enabled() { printf '%s' "$1" | jq -r 'if has("enabled") then (.enabled | tostring) else "true" end' 2>/dev/null || printf 'false'; }
+plugin_root_of() { to_posix_path "$(printf '%s' "$1" | jq -r '.plugin_root // .root // .path // ""' 2>/dev/null || true)"; }
+
+# profile_plugin_root: sets $profile_root, or ends the script with the
+# capability diagnostic. Never called in a command substitution: its refusals
+# must end the script, not a subshell. Installed and enabled come from
+# `plugin list --json` only, never from `plugin config-dir`.
+profile_plugin_root() {
+  local entry
+  profile_call plugin list --json
+  if [[ $profile_rc -ne 0 ]]; then
+    [[ $profile_rc -ne 1 ]] || printf '%s\n' "$profile_reply"
+    exit "$profile_rc"
+  fi
+  entry="$(plugin_entry "$profile_reply")"
+  [[ -n "$entry" ]] || capability_missing "Herdr does not know a plugin $profiles_plugin_id"
+  [[ "$(plugin_enabled "$entry")" == true ]] \
+    || capability_missing "the plugin $profiles_plugin_id is installed but disabled (\`herdr plugin enable $profiles_plugin_id\`)"
+  profile_root="$(plugin_root_of "$entry")"
+  [[ -n "$profile_root" ]] || capability_missing "Herdr reports no plugin_root for $profiles_plugin_id"
+  [[ -f "$profile_root/bin/profiles.sh" ]] \
+    || capability_missing "the plugin root $profile_root of $profiles_plugin_id has no bin/profiles.sh"
+}
+
+# profile_config_dir: sets $profile_config from Herdr's own answer — never a
+# repository path, never CLAUDE_PLUGIN_ROOT.
+profile_config_dir() {
+  profile_call plugin config-dir "$profiles_plugin_id"
+  if [[ $profile_rc -ne 0 ]]; then
+    [[ $profile_rc -ne 1 ]] || printf '%s\n' "$profile_reply"
+    exit "$profile_rc"
+  fi
+  profile_config="$(to_posix_path "$(printf '%s' "$profile_reply" | jq -r '.path // ""')")"
+  [[ -n "$profile_config" ]] || {
+    echo "herdr.sh: \`plugin config-dir $profiles_plugin_id\` answered no path: $profile_reply" >&2
+    exit 65
+  }
+}
+
+cmd_profile() {
+  [[ $# -ge 1 ]] || usage
+  local sub="$1" out rc
+  case "$sub" in
+    capabilities) [[ $# -eq 1 ]] || usage ;;
+    resolve)
+      [[ $# -eq 2 || ($# -eq 3 && "$3" == "--fallback") ]] || usage
+      [[ "$2" =~ ^[a-z][a-z0-9-]*$ ]] || usage
+      ;;
+    respond)
+      [[ $# -eq 3 ]] || usage
+      [[ "$3" =~ ^(approve|reject|cancel)$ ]] || usage
+      ;;
+    *) usage ;;
+  esac
+  require_jq
+  profile_plugin_root
+  profile_config_dir
+  # Not local: the EXIT trap runs after the function returned.
+  profile_err="$(mktemp "${TMPDIR:-/tmp}/herdr-profile.XXXXXX")"
+  trap 'rm -f "$profile_err"' EXIT
+  set +e
+  out="$(cd "$profile_root" && HERDR_PLUGIN_ID="$profiles_plugin_id" HERDR_PLUGIN_ROOT="$profile_root" \
+    HERDR_PLUGIN_CONFIG_DIR="$profile_config" bash "$profile_root/bin/profiles.sh" "$@" </dev/null 2>"$profile_err")"
+  rc=$?
+  set -e
+  case "$rc" in
+    0)
+      local shape
+      case "$sub" in
+        resolve) shape='(.kind | type == "string" and test("^[a-z][a-z0-9_-]*$")) and (.args | type == "array" and all(type == "string"))' ;;
+        respond) shape='(.keys | type == "array" and length > 0 and all(type == "string"))' ;;
+        *) shape='(.protocol | type == "number")' ;;
+      esac
+      printf '%s' "$out" | jq -e "type == \"object\" and ($shape)" >/dev/null 2>&1 || {
+        echo "herdr.sh: the profile resolver answered a shape this boundary does not accept (profile $*): $out" >&2
+        exit 65
+      }
+      printf '%s\n' "$out" | tr -d '\r'
+      ;;
+    3 | 4)
+      # unknown_profile / dialog_unsupported / no_fallback (3) and
+      # invalid_profile / env_unsupported / config_missing (4) are answers, not
+      # crashes: they pass through with the resolver's own code.
+      if jq -e '.error | type == "object"' "$profile_err" >/dev/null 2>&1; then
+        jq -c '{error: {code: (.error.code // "profile_error"), message: (.error.message // "")}}' "$profile_err" | tr -d '\r'
+      else
+        jq -Rsc '{error: {code: "profile_error", message: rtrimstr("\n")}}' "$profile_err" | tr -d '\r'
+      fi
+      exit "$rc"
+      ;;
+    *)
+      {
+        echo "herdr.sh: the profile resolver $profile_root/bin/profiles.sh exited $rc (profile $*)"
+        cat "$profile_err"
+      } >&2
+      exit 70
+      ;;
+  esac
+}
+
+# probe_profiles: the profile capability as probe evidence, best effort and
+# without a running server; every unknown value is null/false, never a guess.
+probe_profiles() {
+  local list entry installed=false enabled=false root=null config=null protocol=null path caps
+  set +e
+  list="$(cmd_call plugin list --json 2>/dev/null)"
+  set -e
+  entry="$(plugin_entry "$list")"
+  if [[ -n "$entry" ]]; then
+    installed=true
+    [[ "$(plugin_enabled "$entry")" != true ]] || enabled=true
+    path="$(plugin_root_of "$entry")"
+    [[ -z "$path" ]] || root="$(jq -cn --arg p "$path" '$p' | tr -d '\r')"
+    if [[ "$enabled" == true && -n "$path" && -f "$path/bin/profiles.sh" ]]; then
+      set +e
+      caps="$(cmd_call plugin config-dir "$profiles_plugin_id" 2>/dev/null)"
+      set -e
+      caps="$(printf '%s' "$caps" | jq -r '.path // ""' 2>/dev/null || true)"
+      if [[ -n "$caps" ]]; then
+        caps="$(to_posix_path "$caps")"
+        config="$(jq -cn --arg p "$caps" '$p' | tr -d '\r')"
+        set +e
+        caps="$(cd "$path" && HERDR_PLUGIN_ID="$profiles_plugin_id" HERDR_PLUGIN_ROOT="$path" \
+          HERDR_PLUGIN_CONFIG_DIR="$caps" bash "$path/bin/profiles.sh" capabilities </dev/null 2>/dev/null)"
+        set -e
+        protocol="$(printf '%s' "$caps" | jq -c '.protocol // null' 2>/dev/null || printf 'null')"
+        [[ -n "$protocol" ]] || protocol=null
+      fi
+    fi
+  fi
+  jq -cn --arg plugin "$profiles_plugin_id" --argjson installed "$installed" --argjson enabled "$enabled" \
+    --argjson root "$root" --argjson config "$config" --argjson protocol "$protocol" \
+    '{plugin: $plugin, installed: $installed, enabled: $enabled, root: $root, config: $config, protocol: $protocol}' | tr -d '\r'
+}
+
 cmd_probe() {
   [[ $# -eq 0 ]] || usage
   local bin version jq_version server=false
@@ -183,7 +404,8 @@ cmd_probe() {
     server=true
   fi
   jq -cn --arg bin "$bin" --arg version "$version" --arg jq "$jq_version" --argjson server "$server" \
-    '{bin: $bin, version: $version, jq: $jq, server: $server}' | tr -d '\r'
+    --argjson profiles "$(probe_profiles)" \
+    '{bin: $bin, version: $version, jq: $jq, server: $server, profiles: $profiles}' | tr -d '\r'
 }
 
 [[ $# -ge 1 ]] || usage
@@ -192,5 +414,6 @@ shift
 case "$cmd" in
   call) cmd_call "$@" ;;
   probe) cmd_probe "$@" ;;
+  profile) cmd_profile "$@" ;;
   *) usage ;;
 esac

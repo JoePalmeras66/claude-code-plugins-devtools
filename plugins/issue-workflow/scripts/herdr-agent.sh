@@ -5,7 +5,7 @@
 # this plugin. The script starts, resolves, prompts and observes agents and,
 # only on an explicit user decision, answers a dialog; it never touches git.
 #
-#   herdr-agent.sh start   <issue> <ctx> --role <role> [--timeout <ms>] [-- <agent args...>]
+#   herdr-agent.sh start   <issue> <ctx> --role <role> [--fallback] [--timeout <ms>] [-- <agent args...>]
 #   herdr-agent.sh resolve <issue> <ctx>
 #   herdr-agent.sh prompt  <issue> <ctx> --file <path> [--wait-timeout <ms>]
 #   herdr-agent.sh wait    <issue> <ctx> [--timeout <ms>]
@@ -17,27 +17,46 @@
 # --role names the logical workflow role the agent is started for (the ids of
 # scripts/roles.sh); it is required, per call, and validated before any Herdr
 # call and before any record write (64 on an unknown role). The role is the
-# WHAT; the execution context (<issue>/<ctx>), the Herdr agent name
-# (iw<issue>-<ctx>) and the Herdr agent kind (CLAUDE_ISSUE_HERDR_AGENT_KIND)
-# are separate fields and none of them is derived from the role: this script
-# maps no role to a provider, a model or an execution mode. What it does map
-# is the role to its gates (roles.sh gates <role>) and the agent kind to the
-# adapter that can install them: kind claude has the Claude Code adapter
-# (agents/<role>.md, whose frontmatter registers the gate hooks and whose body
-# is the portable contract roles/<role>.md byte for byte), every other kind has
-# none today. A gated role on a kind without an adapter is refused with 64
-# gates_unenforceable BEFORE any Herdr call and any record write; a gate-free
-# role passes through on any kind. A reuse of a recorded agent whose role
-# differs from --role is refused with 5 role_mismatch.
-# For kind claude the argv is
-#   --agent issue-workflow:<role> --permission-mode <mode>
-#   [--plugin-dir "$CLAUDE_PLUGIN_ROOT"] <agent args...>
-# and for every other kind only the caller's <agent args...>; the role's
-# contract is delivered to such an agent through the prompt's CONTRACT: path.
-# An agent of that
-# name that already lives in the context's pane is reused (alreadyStarted);
-# one in any other pane is a collision. On success (or an already started
-# agent) stdout carries {"alreadyStarted", "agent", "record"}.
+# WHAT; the execution context (<issue>/<ctx>) and the Herdr agent name
+# (iw<issue>-<ctx>) say where and which agent, and none of them is derived from
+# another.
+#
+# The HOW — agent kind, model, execution mode and the native start arguments of
+# that runtime — is resolved by Herdr alone: `herdr.sh profile resolve <role>`
+# asks the Herdr plugin issue-workflow.profiles, whose owner-maintained
+# profiles.ini is the only place a provider or a model is named. This script
+# holds no mapping table, no default kind and no fallback to one: an unknown
+# role profile (3), an invalid configuration (4) and a missing profile
+# capability (64) stop the start before the first Herdr call and before any
+# record write. The removed knob CLAUDE_ISSUE_HERDR_AGENT_KIND is refused with
+# 64 kind_override_removed instead of being ignored silently.
+#
+# What this script does map is the role to its gates (roles.sh gates <role>)
+# and the resolved kind to the adapter that can install them: kind claude has
+# the Claude Code adapter (agents/<role>.md, whose frontmatter registers the
+# gate hooks and whose body is the portable contract roles/<role>.md byte for
+# byte), every other kind has none today. A gated role on a kind without an
+# adapter is refused with 64 gates_unenforceable BEFORE any Herdr call and any
+# record write; a gate-free role passes through on any kind. A reuse of a
+# recorded agent whose role differs from --role is refused with 5 role_mismatch.
+# The argv is, in this order, the adapter's own arguments (kind claude:
+# --agent issue-workflow:<role> --permission-mode <mode>
+# [--plugin-dir "$CLAUDE_PLUGIN_ROOT"]; any other kind: none), then the
+# profile's args as Herdr resolved them, then the caller's <agent args...>;
+# the role's contract is delivered to an agent without an adapter through the
+# prompt's CONTRACT: path.
+#
+# --fallback starts the role on the fallback profile its primary profile names
+# (`profile resolve <role> --fallback`, 3 no_fallback when it names none). It
+# is explicit, never automatic: the orchestrator passes it only after an
+# `exhausted` outcome (exit 11), at most once per attempt, and the record keeps
+# `fallbackUsed: true` and `profile.fallbackOf` so the run can be reported.
+# The adapter and gate rules apply to the fallback's kind exactly as to a
+# primary one.
+#
+# An agent of that name that already lives in the context's pane is reused
+# (alreadyStarted); one in any other pane is a collision. On success (or an
+# already started agent) stdout carries {"alreadyStarted", "agent", "record"}.
 #
 # resolve: cross-checks the recorded agent with `agent get` (same name, same
 # pane) and prints {"agentName", "paneId", "status", "record"}.
@@ -99,9 +118,24 @@
 # again — answer never loops). lastPrompt is left untouched; the context stays
 # open in every path.
 #
+# Provider exhaustion (a runtime state, never a verdict on the work): when the
+# profile of the record declares `exhausted` — an ERE that Herdr's configuration
+# owns, e.g. a usage-limit message — `start` (after a startup failure), `prompt`,
+# `wait` and `observe` match it against the pane tail they read. A match is the
+# outcome `exhausted` with exit 11, its own failure domain next to blocked (7),
+# ambiguous (8) and exited (10); nothing is sent to the pane and no fallback is
+# chosen here. The orchestrator reopens the context and starts once more with
+# --fallback.
+#
 # Record fields added to .claude/workflow/issue-<n>/herdr/<ctx>.json:
 #   role (the logical workflow role of --role, stored apart from agentName,
 #         agentPaneId, agentKind and the context itself),
+#   profile {profile, kind, model, mode, gates, args, exhausted, fallback,
+#            fallbackOf} as Herdr resolved it (diagnostic: the workflow reports
+#            and matches it, it derives no policy from it),
+#   resolvedBy ("issue-workflow.profiles": who resolved the runtime),
+#   fallbackUsed (true when --fallback started this agent),
+#   gatesEnforcedBy (claude-agent | null),
 #   adapter (claude-agent | none: what installs the role's gates in this kind),
 #   gates (array: the gate ids of the role, roles.sh gates <role>),
 #   agentName, agentPaneId, agentKind, argv (array), startedAt, agentStatus,
@@ -111,9 +145,8 @@
 #   lastAnswer {decision, key, expect, at, statusAfter}
 #
 # Environment:
-#   CLAUDE_ISSUE_HERDR_AGENT_KIND         Herdr agent kind (default claude)
 #   CLAUDE_ISSUE_HERDR_PERMISSION_MODE    --permission-mode of the claude
-#                                         adapter (default acceptEdits)
+#                                         adapter only (default acceptEdits)
 #   CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS   startup timeout, 3001..300000
 #                                         (default 60000; --timeout wins)
 #   CLAUDE_ISSUE_HERDR_PROMPT_WAIT_MS     lifecycle wait of `prompt`,
@@ -130,7 +163,11 @@
 #   plus everything scripts/herdr.sh reads (CLAUDE_ISSUE_HERDR_BIN, _SESSION).
 #
 # Exit codes: 64 usage or invalid name/timeout/file/decision, unknown role,
-# no_start_path, no_key_table;
+# kind_override_removed, gates_unenforceable, profile_capability_missing,
+# no_key_table;
+# 3 unknown_profile/no_fallback and 4 invalid_profile/config_missing from the
+# profile resolver (passed through with the resolver's code in the message);
+# 11 exhausted (the provider of the resolved profile reported no usage left);
 # 2 precondition (not the main working tree, no context record, record
 # without an agent); 4 agent_name_taken (the name lives in another pane);
 # 5 stale context, no_pane, startup_blocked (agent_not_ready: the agent
@@ -152,7 +189,7 @@ source "$script_dir/roles.sh"
 
 usage() {
   cat >&2 <<'USAGE'
-usage: herdr-agent.sh start   <issue> <ctx> --role <role> [--timeout <ms>] [-- <agent args...>]
+usage: herdr-agent.sh start   <issue> <ctx> --role <role> [--fallback] [--timeout <ms>] [-- <agent args...>]
        herdr-agent.sh resolve <issue> <ctx>
        herdr-agent.sh prompt  <issue> <ctx> --file <path> [--wait-timeout <ms>]
        herdr-agent.sh wait    <issue> <ctx> [--timeout <ms>]
@@ -160,7 +197,10 @@ usage: herdr-agent.sh start   <issue> <ctx> --role <role> [--timeout <ms>] [-- <
        herdr-agent.sh answer  <issue> <ctx> --decision approve|reject|cancel --expect <text> [--lines <n>]
 
 <role> is one of the logical workflow roles (roles.sh list); it is required for
-start and says nothing about the provider, model or execution mode.
+start and says nothing about the provider, model or execution mode: Herdr
+resolves those from the role (herdr.sh profile resolve <role>). --fallback
+starts the role on the fallback profile its profile names, and only after an
+`exhausted` outcome (exit 11).
 USAGE
   exit 64
 }
@@ -258,8 +298,9 @@ validate_timeout() {
 
 cmd_start() {
   local timeout_ms="${CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS:-60000}" role="" kind pane existing existing_pane recorded_role
-  local adapter gates gates_json
-  local -a agent_args=() argv=() start_args=()
+  local adapter gates gates_json use_fallback=false profile_json profile_rc profile_record
+  local resolved_by="issue-workflow.profiles" fallback_used=false gates_enforced_json=null profile_arg
+  local -a agent_args=() argv=() start_args=() profile_args=() resolve_args=() record_args=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --role)
@@ -269,6 +310,11 @@ cmd_start() {
         ;;
       --role=*)
         role="${1#--role=}"
+        shift
+        ;;
+      --fallback)
+        use_fallback=true
+        fallback_used=true
         shift
         ;;
       --timeout)
@@ -295,8 +341,33 @@ cmd_start() {
   # never reaches Herdr and never lands in a record.
   [[ -n "$role" ]] || fail 64 "start requires --role <role>; known workflow roles: ${ISSUE_WORKFLOW_ROLES[*]}"
   require_role "$role"
-  kind="${CLAUDE_ISSUE_HERDR_AGENT_KIND:-claude}"
-  [[ "$kind" =~ ^[a-z][a-z0-9_-]*$ ]] || fail 64 "CLAUDE_ISSUE_HERDR_AGENT_KIND must be a Herdr agent kind, got '$kind'"
+  # The runtime of the role is Herdr's answer, never this script's: kind, model,
+  # execution mode and the native start arguments all come from the profile and
+  # are resolved before the first Herdr call of the start and before any record
+  # write. There is no default kind to fall back to, so the removed override is
+  # refused instead of ignored.
+  [[ -z "${CLAUDE_ISSUE_HERDR_AGENT_KIND+x}" ]] \
+    || fail 64 "kind_override_removed: CLAUDE_ISSUE_HERDR_AGENT_KIND is set, but the agent kind of a role is resolved by the Herdr plugin $resolved_by; unset the variable and configure the role's profile there"
+  resolve_args=(profile resolve "$role")
+  [[ "$use_fallback" == false ]] || resolve_args+=(--fallback)
+  set +e
+  profile_json="$(bash "$herdr_sh" "${resolve_args[@]}")"
+  profile_rc=$?
+  set -e
+  case "$profile_rc" in
+    0) ;;
+    3 | 4)
+      fail "$profile_rc" "$(printf '%s' "$profile_json" | jq -r '.error.code // "profile_error"'): Herdr resolves no runtime for role '$role'$([[ "$use_fallback" == true ]] && printf ' (--fallback)' || true); $(printf '%s' "$profile_json" | jq -r '.error.message // ""')"
+      ;;
+    *) exit "$profile_rc" ;;
+  esac
+  kind="$(printf '%s' "$profile_json" | jq -r '.kind')"
+  [[ "$kind" =~ ^[a-z][a-z0-9_-]*$ ]] || fail 65 "the profile of role '$role' resolved to the invalid agent kind '$kind'"
+  while IFS= read -r -d '' profile_arg; do
+    profile_args+=("$profile_arg")
+  done < <(printf '%s' "$profile_json" | jq -j '.args[] + "\u0000"')
+  profile_record="$(printf '%s' "$profile_json" \
+    | jq -c '{profile, kind, model, mode, gates, args, exhausted, fallback, fallbackOf}' | tr -d '\r')"
   # The gates of the role (scripts/roles.sh) are the mechanical checkers its
   # contract relies on. An adapter is what installs them in a runtime; kind
   # claude has one (the agent frontmatter of agents/<role>.md, loaded through
@@ -314,16 +385,24 @@ cmd_start() {
     # that installs the role's gates as PreToolUse hooks, and its body is the
     # portable contract (roles/<role>.md) byte for byte.
     adapter="claude-agent"
+    gates_enforced_json='"claude-agent"'
     argv=(--agent "issue-workflow:$role" --permission-mode "${CLAUDE_ISSUE_HERDR_PERMISSION_MODE:-acceptEdits}")
     if [[ -n "${CLAUDE_PLUGIN_ROOT:-}" ]]; then
       argv+=(--plugin-dir "$CLAUDE_PLUGIN_ROOT")
     fi
   else
     adapter="none"
+    gates_enforced_json=null
     [[ -z "$gates" ]] \
       || fail 64 "gates_unenforceable: role '$role' needs the gates ($gates) enforced mechanically and agent kind $kind has no adapter that installs them; run it on an adapter that does, or add one (scripts/hooks/*.sh also run standalone: --command '<cmd>', --path '<file>')"
   fi
+  # Adapter arguments first, then what Herdr's profile resolved, then the
+  # caller's own: the runtime's own contract, the owner's configuration, the
+  # call site — in that order and never mixed.
+  argv+=(${profile_args[@]+"${profile_args[@]}"})
   argv+=("${agent_args[@]}")
+  record_args=(--argjson profile "$profile_record" --arg resolvedBy "$resolved_by"
+    --argjson fallbackUsed "$fallback_used" --argjson gatesEnforcedBy "$gates_enforced_json")
 
   resolve_context
   pane="$(pane_of_context)"
@@ -343,9 +422,9 @@ cmd_start() {
     recorded_role="$(printf '%s' "$record" | jq -r '.role // empty')"
     [[ -z "$recorded_role" || "$recorded_role" == "$role" ]] \
       || fail 5 "role_mismatch: the agent $agent_name of $ctx was started for role $recorded_role, not for $role; close the context or start the other role in its own context"
-    update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: (.agentKind // $kind), adapter: $adapter, gates: $gates, argv: (.argv // $ARGS.positional), startedAt: (.startedAt // $now), agentStatus: $status} | del(.startupError)' \
+    update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: (.agentKind // $kind), adapter: $adapter, gates: $gates, profile: $profile, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: (.argv // $ARGS.positional), startedAt: (.startedAt // $now), agentStatus: $status} | del(.startupError)' \
       --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-      --arg status "$(printf '%s' "$existing" | jq -r '.agent_status // "unknown"')" --args -- "${argv[@]}"
+      --arg status "$(printf '%s' "$existing" | jq -r '.agent_status // "unknown"')" "${record_args[@]}" --args -- "${argv[@]}"
     jq -cn --argjson agent "$existing" --argjson record "$record" '{alreadyStarted: true, agent: $agent, record: $record}' | tr -d '\r'
     return 0
   fi
@@ -358,22 +437,28 @@ cmd_start() {
   if [[ $rc -eq 0 ]]; then
     printf '%s' "$reply" | jq -e '.type == "agent_started" and (.agent.pane_id | type == "string")' >/dev/null 2>&1 \
       || fail 65 "unexpected reply to \`agent start\`: $reply"
-    update_record '. + {role: $role, agentName: $name, agentPaneId: $agent.pane_id, agentKind: $kind, adapter: $adapter, gates: $gates, argv: $ARGS.positional, startedAt: $now, agentStatus: ($agent.agent_status // "unknown")} | del(.startupError)' \
+    update_record '. + {role: $role, agentName: $name, agentPaneId: $agent.pane_id, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: ($agent.agent_status // "unknown")} | del(.startupError)' \
       --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-      --argjson agent "$(printf '%s' "$reply" | jq -c '.agent')" --args -- "${argv[@]}"
+      --argjson agent "$(printf '%s' "$reply" | jq -c '.agent')" "${record_args[@]}" --args -- "${argv[@]}"
     jq -cn --argjson agent "$(printf '%s' "$reply" | jq -c '.agent')" --argjson record "$record" \
       '{alreadyStarted: false, agent: $agent, record: $record}' | tr -d '\r'
     return 0
   fi
   case "$(error_code)" in
     agent_not_ready)
-      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, argv: $ARGS.positional, startedAt: $now, agentStatus: "blocked", startupError: "agent_not_ready"}' \
-        --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --args -- "${argv[@]}"
+      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "blocked", startupError: "agent_not_ready"}' \
+        --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${record_args[@]}" --args -- "${argv[@]}"
+      recorded_name="$agent_name"
+      agent_status=blocked
+      check_exhausted startup
       fail 5 "startup_blocked: $agent_name is waiting at a dialog during startup in pane $pane ($(error_message)); inspect it with \`herdr agent read $agent_name\` and ask the user before answering"
       ;;
     timeout)
-      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, argv: $ARGS.positional, startedAt: $now, agentStatus: "unknown", startupError: "timeout"}' \
-        --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --args -- "${argv[@]}"
+      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "unknown", startupError: "timeout"}' \
+        --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${record_args[@]}" --args -- "${argv[@]}"
+      recorded_name="$agent_name"
+      agent_status=unknown
+      check_exhausted startup
       fail 6 "startup_timeout: Herdr did not detect a ready $kind agent in pane $pane within ${timeout_ms} ms ($(error_message)); inspect the pane with \`herdr agent read $agent_name\` or \`herdr pane read $pane\` before starting again"
       ;;
     *)
@@ -435,6 +520,52 @@ emit_outcome() {
     '{outcome: $outcome, status: $status, reason: $reason} + $extra' | tr -d '\r'
 }
 
+# --- provider exhaustion ---------------------------------------------------
+# The pattern is Herdr's, not this script's: it comes from the `exhausted` key
+# of the profile the role was started with and lives in the record. Without a
+# pattern no pane is read and no exhaustion exists; with one, a match is the
+# outcome `exhausted` (exit 11) and nothing is ever sent to the pane.
+exhaustion_pattern() { printf '%s' "$record" | jq -r '.profile.exhausted // empty'; }
+
+# read_pane_soft <lines>: like read_pane, but a Herdr failure only returns
+# non-zero instead of ending the script — an exhaustion check must never turn a
+# diagnosis into a new failure.
+read_pane_soft() {
+  local soft_reply soft_rc
+  set +e
+  soft_reply="$(bash "$herdr_sh" call agent read "$recorded_name" --source recent-unwrapped --lines "$1" 2>/dev/null)"
+  soft_rc=$?
+  set -e
+  [[ $soft_rc -eq 0 ]] || return 1
+  printf '%s' "$soft_reply" | jq -e '.type == "pane_read" and (.read.text | type == "string")' >/dev/null 2>&1 || return 1
+  output_file=".claude/workflow/issue-$issue/herdr/$ctx.output.txt"
+  printf '%s' "$soft_reply" | jq -r '.read.text' | tr -d '\r' >"$output_file.tmp"
+  mv "$output_file.tmp" "$output_file"
+  text="$(cat "$output_file")"
+  tail="$(printf '%s\n' "$text" | tail -n 20)"
+  return 0
+}
+
+# check_exhausted <where> [pane-already-read]: exits 11 when the pane tail
+# matches the profile's exhaustion pattern. The caller passes a second argument
+# when $tail already holds a fresh read.
+check_exhausted() {
+  local pattern where="$1" reuse="${2:-}"
+  pattern="$(exhaustion_pattern)"
+  [[ -n "$pattern" ]] || return 0
+  if [[ -z "$reuse" ]]; then
+    read_pane_soft 200 || return 0
+  fi
+  grep -Eq -- "$pattern" <<<"$tail" || return 0
+  update_record '.agentStatus = $status | .exhausted = {at: $now, where: $where, pattern: $pattern, outputFile: $file}' \
+    --arg status "${agent_status:-unknown}" --arg now "$(now)" --arg where "$where" --arg pattern "$pattern" --arg file "$output_file"
+  emit_outcome exhausted "${agent_status:-unknown}" \
+    "the pane of $recorded_name matches the exhaustion pattern of its profile ($where): the provider reports no usage left; nothing was sent — close the context, reopen it and start once with --fallback" \
+    "$(jq -cn --arg file "$output_file" --arg tail "$tail" --arg profile "$(printf '%s' "$record" | jq -r '.profile.profile // ""')" \
+      '{outputFile: $file, tail: $tail, profile: $profile}' | tr -d '\r')"
+  exit 11
+}
+
 # set_prompt_outcome <outcome> <herdr result>: records how the last prompt ended.
 set_prompt_outcome() {
   update_record '.lastPrompt.outcome = $outcome | .lastPrompt.herdrResult = $result | .agentStatus = $status' \
@@ -484,6 +615,8 @@ cmd_prompt() {
   esac
 
   resolve_agent
+  # Before anything is sent: a provider that ran out of usage gets no prompt.
+  check_exhausted prompt
   case "$agent_status" in
     idle | done) ;;
     blocked)
@@ -589,6 +722,8 @@ cmd_prompt() {
 # wait_outcome <status> <reason>: maps a settled status to outcome + exit.
 wait_outcome() {
   update_record '.agentStatus = $status' --arg status "$1"
+  agent_status="$1"
+  check_exhausted wait
   case "$1" in
     idle | done)
       emit_outcome settled "$1" "$2 — evidence (report, worktree) still required, this proves nothing about the work"
@@ -718,6 +853,9 @@ cmd_observe() {
   [[ "$lines" =~ ^[1-9][0-9]*$ ]] || fail 64 "--lines must be a positive integer, got '$lines'"
   resolve_agent
   read_pane "$lines"
+  # The pane is already in $tail: an exhausted provider is decided from it
+  # before anything else, and observe never sends anything anyway.
+  check_exhausted observe pane-already-read
   # A dialog on screen: the orchestrator must ask the user (answer).
   if looks_interactive "$tail"; then interactive=true; fi
   marker="$(printf '%s' "$record" | jq -r '.lastPrompt.marker // empty')"

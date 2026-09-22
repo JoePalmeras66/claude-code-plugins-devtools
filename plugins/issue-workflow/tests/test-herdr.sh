@@ -216,8 +216,12 @@ run_bin probe
 [[ $rc -eq 0 ]] || { echo "probe must exit 0 with a stopped server: $err" >&2; exit 1; }
 printf '%s' "$out" | jq -e --arg bin "$tmp/bin/herdr" '.bin == $bin and .version == "9.9.9" and (.jq | startswith("jq-")) and .server == false' >/dev/null \
   || { echo "probe shape/values wrong: $out" >&2; exit 1; }
-[[ "$(printf '%s' "$out" | jq -c 'keys')" == '["bin","jq","server","version"]' ]] || { echo "probe must print exactly bin/jq/server/version" >&2; exit 1; }
-[[ "$(jq -r 'join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|')" == '--version|status --json|' ]] || { echo "probe must call --version and status --json only" >&2; exit 1; }
+[[ "$(printf '%s' "$out" | jq -c 'keys')" == '["bin","jq","profiles","server","version"]' ]] || { echo "probe must print exactly bin/jq/profiles/server/version" >&2; exit 1; }
+# The profile capability is probe evidence, best effort: without a `plugin list` reply it is simply absent.
+printf '%s' "$out" | jq -e '.profiles.plugin == "issue-workflow.profiles" and .profiles.installed == false and .profiles.enabled == false
+  and .profiles.root == null and .profiles.config == null and .profiles.protocol == null' >/dev/null \
+  || { echo "probe must report an unknown profile capability as not installed: $out" >&2; exit 1; }
+[[ "$(jq -r 'join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|')" == '--version|status --json|plugin list --json|' ]] || { echo "probe must call --version, status --json and plugin list --json only" >&2; exit 1; }
 reset_fake
 scenario '--version' 0 'herdr 9.9.9\n'
 scenario 'status --json' 0 '{"server":{"status":"running","running":true}}\n'
@@ -272,6 +276,158 @@ run_bin call agent list
 [[ $rc -eq 0 && "$out" == '{"first":true}' ]] || { echo "first matching scenario record must win" >&2; exit 1; }
 run_bin call worktree list
 [[ $rc -eq 1 && "$(printf '%s' "$out" | jq -r '.error.code')" == "fake_no_scenario" ]] || { echo "unmatched argv must become a normalized fake_no_scenario error" >&2; exit 1; }
+
+# --- the profile capability (ISSUE-014) ------------------------------------------------------
+# The runtime of a logical role — agent kind, model, execution mode, native start arguments — is
+# resolved by the Herdr plugin issue-workflow.profiles and by nothing in this repository's plugin.
+# The fake answers `plugin list --json` with the REAL herdr-plugins/issue-workflow-profiles, so the
+# real resolver runs here against a temporary profiles.ini; only the Herdr server is faked.
+profiles_plugin_root="$(cd "$plugin_root/../.." && pwd)/herdr-plugins/issue-workflow-profiles"
+[[ -x "$profiles_plugin_root/bin/profiles.sh" ]] || { echo "$profiles_plugin_root/bin/profiles.sh must exist and be executable" >&2; exit 1; }
+profiles_dir="$tmp/profiles"
+mkdir -p "$profiles_dir"
+write_profiles() { printf '%s\n' "$@" >"$profiles_dir/profiles.ini"; }
+scenario_profiles() {
+  scenario 'plugin list --json' 0 "$(jq -cn --arg r "$profiles_plugin_root" --argjson e "${1:-true}" \
+    '{type: "plugin_list", plugins: [{plugin_id: "issue-workflow.profiles", name: "issue-workflow profiles", version: "0.1.0", enabled: $e, plugin_root: $r}]}' | tr -d '\r')\n"
+  scenario 'plugin config-dir issue-workflow.profiles' 0 "$profiles_dir\n"
+}
+write_profiles '[profile issue-implementer]' 'kind      = codex' 'model     = gpt-6-astra' 'mode      = background' \
+  'args      = -m ${model} --profile background' 'gates     = hooks' 'exhausted = usage limit|quota' \
+  'fallback  = implementer-fallback' \
+  '' '[profile implementer-fallback]' 'kind  = claude' 'model = sonnet' 'args  = --model ${model}' \
+  '' '[dialog codex]' 'approve = y enter' 'reject  = n enter' 'cancel  = esc'
+
+# `plugin config-dir <id>` answers plain text (herdr 0.9.1): the boundary wraps it like `agent read`,
+# and installed/enabled is never derived from it.
+reset_fake
+scenario 'plugin config-dir issue-workflow.profiles' 0 "  $profiles_dir  \n"
+run_bin call plugin config-dir issue-workflow.profiles
+[[ $rc -eq 0 ]] || { echo "plugin config-dir must succeed on plain text: $err" >&2; exit 1; }
+# The path is compared in the shell, not with `jq --arg`: Git Bash rewrites a POSIX path in an
+# argument of a native jq into its Windows form, which would make the comparison lie.
+[[ "$(printf '%s' "$out" | jq -r '.type + "|" + .plugin_id')" == 'plugin_config_dir|issue-workflow.profiles' ]] \
+  && [[ "$(printf '%s' "$out" | jq -r '.path')" == "$profiles_dir" ]] \
+  || { echo "plugin config-dir must be wrapped with a trimmed path: $out" >&2; exit 1; }
+[[ "$(last_call)" == '["plugin","config-dir","issue-workflow.profiles"]' ]] || { echo "config-dir argv wrong: $(last_call)" >&2; exit 1; }
+
+# The happy path: the boundary's answer is byte-identical to the resolver's own, and the resolver saw
+# exactly the configuration directory Herdr named (never a repository path).
+reset_fake
+scenario_profiles
+run_bin profile resolve issue-implementer
+[[ $rc -eq 0 ]] || { echo "profile resolve must succeed: $err" >&2; exit 1; }
+direct="$(HERDR_PLUGIN_CONFIG_DIR="$profiles_dir" bash "$profiles_plugin_root/bin/profiles.sh" resolve issue-implementer | tr -d '\r')"
+[[ "$out" == "$direct" ]] || { echo "the boundary must pass the resolver's answer through unchanged: $out vs $direct" >&2; exit 1; }
+printf '%s' "$out" | jq -e '.kind == "codex" and .args == ["-m","gpt-6-astra","--profile","background"] and .gates == "hooks"
+  and .fallback == "implementer-fallback" and .exhausted == "usage limit|quota"' >/dev/null \
+  || { echo "resolve must carry kind, expanded args, gates, fallback and the exhaustion pattern: $out" >&2; exit 1; }
+[[ "$(jq -r 'join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|')" == 'plugin list --json|plugin config-dir issue-workflow.profiles|' ]] \
+  || { echo "the resolver must be discovered through plugin list and plugin config-dir only: $(jq -r 'join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|')" >&2; exit 1; }
+reset_fake
+scenario_profiles
+run_bin profile resolve issue-implementer --fallback
+[[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.profile + "|" + .kind + "|" + .fallbackOf')" == "implementer-fallback|claude|issue-implementer" ]] \
+  || { echo "--fallback must resolve the configured fallback profile: $rc $out" >&2; exit 1; }
+reset_fake
+scenario_profiles
+run_bin profile respond codex approve
+[[ $rc -eq 0 && "$(printf '%s' "$out" | jq -c '.keys')" == '["y","enter"]' ]] || { echo "respond must return the configured keys: $rc $out" >&2; exit 1; }
+reset_fake
+scenario_profiles
+run_bin profile capabilities
+[[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.plugin')" == "issue-workflow.profiles" && "$(printf '%s' "$out" | jq -r '.protocol')" == "1" ]] \
+  || { echo "capabilities must describe the resolver: $rc $out" >&2; exit 1; }
+# A stub resolver proves that HERDR_PLUGIN_CONFIG_DIR is exactly the config-dir reply and that the
+# plugin root comes from Herdr, not from this repository.
+stub_root="$tmp/stub-plugin"
+mkdir -p "$stub_root/bin"
+cat >"$stub_root/bin/profiles.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$HERDR_PLUGIN_CONFIG_DIR" >"$STUB_SEEN"
+jq -cn --arg root "$HERDR_PLUGIN_ROOT" --arg id "$HERDR_PLUGIN_ID" '{kind: "claude", args: [], root: $root, id: $id}'
+STUB
+chmod +x "$stub_root/bin/profiles.sh"
+reset_fake
+scenario 'plugin list --json' 0 "$(jq -cn --arg r "$stub_root" '{type: "plugin_list", plugins: [{plugin_id: "issue-workflow.profiles", enabled: true, plugin_root: $r}]}' | tr -d '\r')\n"
+scenario 'plugin config-dir issue-workflow.profiles' 0 "$profiles_dir\n"
+run_env STUB_SEEN="$tmp/stub-seen" PATH="$tmp/bin:$base_path" HERDR_FAKE_DIR="$fake_dir" -- profile resolve issue-implementer
+[[ $rc -eq 0 ]] || { echo "the boundary must run the plugin root Herdr named: $err" >&2; exit 1; }
+[[ "$(cat "$tmp/stub-seen")" == "$profiles_dir" ]] || { echo "HERDR_PLUGIN_CONFIG_DIR must be the config-dir reply, got $(cat "$tmp/stub-seen")" >&2; exit 1; }
+[[ "$(printf '%s' "$out" | jq -r '.root')" == *stub-plugin && "$(printf '%s' "$out" | jq -r '.id')" == "issue-workflow.profiles" ]] \
+  || { echo "the resolver must see HERDR_PLUGIN_ROOT and HERDR_PLUGIN_ID: $out" >&2; exit 1; }
+# A shape the boundary cannot accept is 65, never a silently wrong runtime.
+printf '#!/usr/bin/env bash\nprintf %s "{\\"kind\\":42}"\n' >"$stub_root/bin/profiles.sh"
+chmod +x "$stub_root/bin/profiles.sh"
+run_env PATH="$tmp/bin:$base_path" HERDR_FAKE_DIR="$fake_dir" -- profile resolve issue-implementer
+[[ $rc -eq 65 ]] || { echo "an unusable resolver answer must exit 65, got $rc: $err" >&2; exit 1; }
+
+# Unknown profile -> 3, invalid configuration -> 4, both with the resolver's own code on stdout.
+reset_fake
+scenario_profiles
+run_bin profile resolve issue-close
+[[ $rc -eq 3 && "$(printf '%s' "$out" | jq -r '.error.code')" == "unknown_profile" ]] || { echo "an unknown profile must exit 3 unknown_profile, got $rc: $out" >&2; exit 1; }
+reset_fake
+scenario_profiles
+run_bin profile resolve implementer-fallback --fallback
+[[ $rc -eq 3 && "$(printf '%s' "$out" | jq -r '.error.code')" == "no_fallback" ]] || { echo "a profile without a fallback must exit 3 no_fallback, got $rc: $out" >&2; exit 1; }
+reset_fake
+scenario_profiles
+run_bin profile respond gemini approve
+[[ $rc -eq 3 && "$(printf '%s' "$out" | jq -r '.error.code')" == "dialog_unsupported" ]] || { echo "an unknown dialog kind must exit 3 dialog_unsupported, got $rc: $out" >&2; exit 1; }
+write_profiles '[profile issue-implementer]' 'model = x'
+reset_fake
+scenario_profiles
+run_bin profile resolve issue-implementer
+[[ $rc -eq 4 && "$(printf '%s' "$out" | jq -r '.error.code')" == "invalid_profile" ]] || { echo "an invalid profile must exit 4 invalid_profile, got $rc: $out" >&2; exit 1; }
+rm -f "$profiles_dir/profiles.ini"
+reset_fake
+scenario_profiles
+run_bin profile resolve issue-implementer
+[[ $rc -eq 4 && "$(printf '%s' "$out" | jq -r '.error.code')" == "config_missing" ]] || { echo "a missing profiles.ini must exit 4 config_missing, got $rc: $out" >&2; exit 1; }
+
+# No capability: not installed, disabled, or a plugin root without the resolver — always 64
+# profile_capability_missing with the link hint, never a default runtime.
+reset_fake
+scenario 'plugin list --json' 0 '{"type":"plugin_list","plugins":[]}\n'
+run_bin profile resolve issue-implementer
+[[ $rc -eq 64 && "$err" == *"profile_capability_missing"* && "$err" == *"herdr plugin link"* && "$err" == *"issue-workflow-profiles"* && -z "$out" ]] \
+  || { echo "a missing profile plugin must exit 64 with the link hint, got $rc: $err" >&2; exit 1; }
+[[ "$(last_call)" == '["plugin","list","--json"]' ]] || { echo "a missing capability must be decided from plugin list alone: $(last_call)" >&2; exit 1; }
+reset_fake
+scenario_profiles false
+run_bin profile resolve issue-implementer
+[[ $rc -eq 64 && "$err" == *"profile_capability_missing"* && "$err" == *"disabled"* ]] || { echo "a disabled profile plugin must exit 64, got $rc: $err" >&2; exit 1; }
+reset_fake
+scenario 'plugin list --json' 0 "$(jq -cn --arg r "$tmp/no-such-plugin" '{type: "plugin_list", plugins: [{plugin_id: "issue-workflow.profiles", enabled: true, plugin_root: $r}]}' | tr -d '\r')\n"
+run_bin profile resolve issue-implementer
+[[ $rc -eq 64 && "$err" == *"bin/profiles.sh"* ]] || { echo "a plugin root without bin/profiles.sh must exit 64, got $rc: $err" >&2; exit 1; }
+# Usage of the subcommand itself.
+for bad_profile in "profile" "profile bogus" "profile resolve" "profile resolve a b" "profile respond claude" "profile respond claude maybe" "profile capabilities x"; do
+  reset_fake
+  # shellcheck disable=SC2086
+  run_bin $bad_profile
+  [[ $rc -eq 64 && "$err" == *"usage: herdr.sh"* ]] || { echo "\`$bad_profile\` must exit 64 with usage, got $rc" >&2; exit 1; }
+  [[ ! -f "$fake_dir/calls.jsonl" ]] || { echo "\`$bad_profile\` must not call herdr" >&2; exit 1; }
+done
+# probe reports the capability when it is there, with the config directory Herdr named.
+write_profiles '[profile issue-implementer]' 'kind = claude'
+reset_fake
+scenario '--version' 0 'herdr 9.9.9\n'
+scenario 'status --json' 0 '{"server":{"running":true}}\n'
+scenario_profiles
+run_bin probe
+[[ $rc -eq 0 ]] || { echo "probe with a linked profile plugin must succeed: $err" >&2; exit 1; }
+printf '%s' "$out" | jq -e '.profiles.installed == true and .profiles.enabled == true and .profiles.protocol == 1
+  and (.profiles.root | endswith("herdr-plugins/issue-workflow-profiles")) and (.profiles.config | endswith("/profiles"))' >/dev/null \
+  || { echo "probe must report the linked profile capability: $out" >&2; exit 1; }
+reset_fake
+scenario '--version' 0 'herdr 9.9.9\n'
+scenario 'status --json' 0 '{"server":{"running":true}}\n'
+scenario_profiles false
+run_bin probe
+[[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.profiles.installed')" == true && "$(printf '%s' "$out" | jq -r '.profiles.enabled')" == false ]] \
+  || { echo "probe must report a disabled plugin as installed but not enabled: $out" >&2; exit 1; }
 
 # Boundary discipline: herdr.sh never hard-codes an install path, the skill runs its implementers on
 # Herdr (ISSUE-009), and the pre-existing scripts stay jq-free.

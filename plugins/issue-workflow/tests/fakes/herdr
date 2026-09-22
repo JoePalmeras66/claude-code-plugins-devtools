@@ -24,6 +24,21 @@
 #                                at the moment of delivery. A failing hook is a
 #                                fixture bug and ends the fake with exit 70.
 #
+# The profile capability (ISSUE-014) needs exactly two records, which every
+# test writes through its own `scenario_profiles <config dir> [enabled]` helper:
+#
+#   plugin list --json        {"type":"plugin_list","plugins":[{"plugin_id":
+#                             "issue-workflow.profiles","enabled":true,
+#                             "plugin_root":"<repo>/herdr-plugins/issue-workflow-profiles"}]}
+#   plugin config-dir issue-workflow.profiles
+#                             the plain text of a temporary directory (herdr
+#                             0.9.1 prints the path itself, not JSON)
+#
+# The plugin_root deliberately points at the REAL Herdr plugin of this
+# repository, so `herdr.sh profile` runs the real bin/profiles.sh against the
+# temporary profiles.ini the test wrote — the fake stands in for the Herdr
+# server, never for the resolver.
+#
 # No matching record: stderr {"error":{"code":"fake_no_scenario",...}}, exit 1
 # (the shape of a real Herdr error). Missing HERDR_FAKE_DIR: exit 70.
 set -euo pipefail
