@@ -261,7 +261,7 @@ grep -Fq '| Herdr (`claude --agent issue-workflow:issue-implementer`) |' "$arch_
 grep -Fq 'Roles on Herdr today: issue-implementer. Claude Code subagents today: issue-selector, issue-planner, work-package-planner, implementation-merger, acceptance-verifier, implementation-fixer, issue-close.' "$arch_doc" || { echo "$arch_doc must state which roles run on Herdr and which are Claude Code subagents today (ISSUE-012)" >&2; exit 1; }
 grep -q '^## 8\. Provider-specific surface' "$arch_doc" || { echo "$arch_doc must inventory the provider-specific surface in section 8 (ISSUE-012)" >&2; exit 1; }
 arch_section8="$(sed -n '/^## 8\. Provider-specific surface/,$p' "$arch_doc")"
-for needle in cmd_start cmd_answer no_key_table looks_interactive scripts/hooks/ CLAUDE_ISSUE_HERDR_AGENT_KIND CLAUDE_ISSUE_HERDR_PERMISSION_MODE 'agents/*.md' 'skills/develop-issue/SKILL.md' 'skills/setup/SKILL.md' README.md; do
+for needle in cmd_start cmd_answer no_dialog_profile looks_interactive scripts/hooks/ CLAUDE_ISSUE_HERDR_AGENT_KIND CLAUDE_ISSUE_HERDR_PERMISSION_MODE 'agents/*.md' 'skills/develop-issue/SKILL.md' 'skills/setup/SKILL.md' README.md; do
   grep -Fq "$needle" <<<"$arch_section8" || { echo "$arch_doc section 8 must name $needle (ISSUE-012)" >&2; exit 1; }
 done
 # The safeguard matrix marks the capability dependencies of the migration as a bullet list (S<n> rows
@@ -556,6 +556,36 @@ for domain in 'role runtime resolution' 'provider exhausted'; do
 done
 profiles_test=tests/test-profiles.sh
 [[ -x "$profiles_test" ]] || { echo "missing or non-executable $profiles_test (ISSUE-014)" >&2; exit 1; }
+
+# [S24] Semantic dialog answers, no key table in the plugin (ISSUE-015): `answer` carries the user's
+# approve/reject/cancel and asks the Herdr profile of the recorded agent kind how that decision is
+# expressed (`herdr.sh profile respond <kind> <decision>`); the plugin holds no key literal and no
+# table per agent kind. A record without an agent kind, and a kind whose dialogs no profile
+# describes, are refused with exit 64 `no_dialog_profile` before the pane is read and without
+# sending anything, so that dialog stays unresolved and is answered by hand in the pane.
+for needle in 'profile respond' 'no_dialog_profile'; do
+  grep -Fq "$needle" "$agent_sh" || { echo "herdr-agent.sh must name '$needle' in cmd_answer (ISSUE-015)" >&2; exit 1; }
+done
+if grep -Fq 'no_key_table' "$agent_sh"; then
+  echo "herdr-agent.sh must not carry the removed key-table refusal any more (ISSUE-015)" >&2
+  exit 1
+fi
+agent_sh_code="$(grep -v '^[[:space:]]*#' "$agent_sh" || true)"
+if grep -Fq 'key=enter' <<<"$agent_sh_code"; then
+  echo "herdr-agent.sh must hold no dialog key literal; the keys come from the Herdr profile (ISSUE-015)" >&2
+  exit 1
+fi
+# Step 4c pins the semantics: the keys of a decision come from the profile of the agent kind, and
+# the refusal leaves the dialog unresolved for the user's own hand (the single `answer` call site is
+# already pinned by [S18] and is not repeated here).
+grep -Fq 'come from the Herdr profile of the agent kind, never from you and never from the workflow' "$skill" || { echo "step 4c must take the keys of a decision from the Herdr profile of the agent kind (ISSUE-015)" >&2; exit 1; }
+grep -Fq 'exit 64 `no_dialog_profile` means no Herdr profile describes the dialogs of that agent kind' "$skill" || { echo "step 4c must document the no_dialog_profile refusal (ISSUE-015)" >&2; exit 1; }
+grep -Fq 'nothing was read and nothing was sent, the dialog stays **unresolved**, and the user answers it by hand in the pane' "$skill" || { echo "step 4c must leave an unsupported dialog unresolved and answered by hand in the pane (ISSUE-015)" >&2; exit 1; }
+# The resolver side of that boundary: the Herdr plugin answers `respond` and refuses a dialog it
+# does not describe with its own deterministic code.
+for needle in 'respond) cmd_respond' 'dialog_unsupported'; do
+  grep -Fq "$needle" "$profiles_plugin/bin/profiles.sh" || { echo "$profiles_plugin/bin/profiles.sh must offer '$needle' (ISSUE-015)" >&2; exit 1; }
+done
 
 # The setup skill is the only source of configuration: it asks, proposes, confirms, then writes.
 setup=$skills/setup/SKILL.md
