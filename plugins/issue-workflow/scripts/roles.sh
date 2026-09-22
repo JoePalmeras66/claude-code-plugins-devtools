@@ -4,9 +4,10 @@
 # is to be done, never by which provider, model or execution mode. The plugin
 # therefore contains no mapping from a role to an agent kind, a provider, a
 # model or a background/foreground mode: resolving a role to a runtime is
-# Herdr's job (profiles of the Herdr plugin `issue-workflow.profiles`), and
-# until that resolver exists the Herdr agent kind stays the explicit knob
-# `CLAUDE_ISSUE_HERDR_AGENT_KIND` of scripts/herdr-agent.sh.
+# Herdr's job, done by the Herdr plugin `issue-workflow.profiles` and its
+# owner-maintained profiles.ini (see `roles.sh profiles` below and
+# `herdr.sh profile resolve <role>`). There is no environment knob and no
+# default: an unresolvable role stops the workflow.
 #
 # Sourced like scripts/config.sh:
 #   source "${CLAUDE_PLUGIN_ROOT}/scripts/roles.sh"
@@ -21,6 +22,12 @@
 #   roles.sh render <role>      prints the Claude adapter file of the role
 #   roles.sh sync [<role>...]   writes the rendered adapter files under agents/
 #   roles.sh check-sync         exit 1 listing adapters that drifted
+#   roles.sh profiles           resolves every role through Herdr and prints
+#                               {"ok","profiles":{<role>:{kind,model,mode,gates}
+#                               |{error:{code,message}}}} — the preflight of the
+#                               develop-issue skill (exit 0, 3 when a role has
+#                               no profile, 4 when the configuration is invalid,
+#                               64 when the Herdr profile capability is missing)
 #
 # A role id is independent of any issue number, work-package id, Herdr agent
 # name (iw<issue>-<ctx>), pane or execution context: the same role runs in many
@@ -124,10 +131,50 @@ role_render() {
       print }'
 }
 
+# roles_profiles: the preflight of the workflow. It asks Herdr — the only
+# resolver of kind, model and mode — for the runtime of every role and reports
+# them together, so a missing capability, an unknown role profile or an invalid
+# configuration is seen before the first agent start instead of in the middle of
+# a wave. This function decides nothing: it neither picks a runtime nor falls
+# back to one.
+roles_profiles() {
+  local herdr_sh entries=() role reply rc worst=0 line
+  herdr_sh="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/herdr.sh"
+  jq --version >/dev/null 2>&1 || {
+    echo "issue-workflow: jq is required by roles.sh profiles (it reads the Herdr profile answers)" >&2
+    exit 64
+  }
+  for role in "${ISSUE_WORKFLOW_ROLES[@]}"; do
+    set +e
+    reply="$(bash "$herdr_sh" profile resolve "$role")"
+    rc=$?
+    set -e
+    case "$rc" in
+      0)
+        line="$(printf '%s' "$reply" | jq -c '{kind: .kind, model: .model, mode: .mode, gates: .gates, fallback: .fallback}' | tr -d '\r')"
+        ;;
+      3 | 4)
+        line="$(printf '%s' "$reply" | jq -c '{error: {code: (.error.code // "profile_error"), message: (.error.message // "")}}' | tr -d '\r')"
+        [[ "$rc" -le "$worst" ]] || worst="$rc"
+        ;;
+      *)
+        # 64 (the capability itself is missing) and every boundary failure are
+        # global: herdr.sh has printed the diagnostic, and there is nothing to
+        # report per role.
+        exit "$rc"
+        ;;
+    esac
+    entries+=("$(jq -cn --arg role "$role" --argjson value "$line" '{key: $role, value: $value}' | tr -d '\r')")
+  done
+  printf '%s\n' "${entries[@]}" \
+    | jq -sc --argjson ok "$([[ $worst -eq 0 ]] && echo true || echo false)" '{ok: $ok, profiles: from_entries}' | tr -d '\r'
+  [[ $worst -eq 0 ]] || exit "$worst"
+}
+
 # CLI, only when executed directly (sourcing must not consume the caller's $@).
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   set -u
-  usage_line="usage: roles.sh list | check <role> | contract <role> | gates <role> | render <role> | sync [<role>...] | check-sync"
+  usage_line="usage: roles.sh list | check <role> | contract <role> | gates <role> | render <role> | sync [<role>...] | check-sync | profiles"
   case "${1:-}" in
     list)
       [[ $# -eq 1 ]] || { echo "$usage_line" >&2; exit 64; }
@@ -165,6 +212,10 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
         mv "$target.tmp" "$target"
         printf 'synced %s\n' "$target"
       done
+      ;;
+    profiles)
+      [[ $# -eq 1 ]] || { echo "$usage_line" >&2; exit 64; }
+      roles_profiles
       ;;
     check-sync)
       [[ $# -eq 1 ]] || { echo "$usage_line" >&2; exit 64; }

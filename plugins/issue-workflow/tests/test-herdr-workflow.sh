@@ -100,9 +100,27 @@ herdr_error() { printf '{"id":"r","error":{"code":"%s","message":"%s"}}\n' "$1" 
 status_event() { printf '{"type":"wait_matched","event":{"event":"pane_agent_status_changed","data":{"type":"pane_agent_status_changed","pane_id":"pane-%s","workspace_id":"ws-%s","agent_status":"%s","agent":"claude","display_agent":"Claude","title":null,"state_labels":{}}}}\n' "$1" "$1" "$2"; }
 read_reply() { jq -cn --arg c "$1" --arg text "$2" '{type: "pane_read", read: {pane_id: ("pane-" + $c), workspace_id: ("ws-" + $c), tab_id: ("tab-" + $c), source: "recent_unwrapped", format: "text", text: $text, revision: 7, truncated: false}}' | tr -d '\r' | sed 's/\\/\\\\/g'; printf '\n'; }
 scenario() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >>"$fake_dir/scenario"; }
+# The profile capability (ISSUE-014): every `herdr-agent.sh start` of this fixture first asks Herdr
+# which runtime the role gets. The fake points `plugin list --json` at the REAL
+# herdr-plugins/issue-workflow-profiles of this repository, so the real resolver runs against the
+# temporary profiles.ini below — the chain the skill prescribes is exercised end to end, resolver
+# included, while only the Herdr server is faked.
+profiles_plugin_root="$(cd "$plugin_root/../.." && pwd)/herdr-plugins/issue-workflow-profiles"
+[[ -x "$profiles_plugin_root/bin/profiles.sh" ]] || { echo "$profiles_plugin_root/bin/profiles.sh must exist and be executable" >&2; exit 1; }
+profiles_dir="$tmp/profiles"
+mkdir -p "$profiles_dir"
+# write_profiles <line>...: the whole profiles.ini, one argument per line.
+write_profiles() { printf '%s\n' "$@" >"$profiles_dir/profiles.ini"; }
+write_profiles '[profile issue-implementer]' 'kind = claude'
+scenario_profiles() {
+  scenario 'plugin list --json' 0 "$(jq -cn --arg r "$profiles_plugin_root" \
+    '{type: "plugin_list", plugins: [{plugin_id: "issue-workflow.profiles", name: "issue-workflow profiles", version: "0.1.0", enabled: true, plugin_root: $r}]}' | tr -d '\r')\n"
+  scenario 'plugin config-dir issue-workflow.profiles' 0 "$profiles_dir\n"
+}
 render_scenario() {
   local c n
   rm -f "$fake_dir/scenario"
+  scenario_profiles
   scenario 'agent list' 0 '{"type":"agent_list","agents":[]}\n'
   for c in "$@"; do
     n="$(name_of "$c")"

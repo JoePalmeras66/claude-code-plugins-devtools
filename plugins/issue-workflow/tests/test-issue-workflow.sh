@@ -488,6 +488,75 @@ if grep -q 'agents/' "$workflow_test"; then
 fi
 grep -Fq 'roles/issue-implementer.md' "$workflow_test" || { echo "$workflow_test must drive its fake implementer from the portable contract (ISSUE-016)" >&2; exit 1; }
 
+# [S23] Role → runtime resolved by Herdr only (ISSUE-014): the agent kind, the provider, the model
+# and the execution mode of a workflow role come from the Herdr plugin issue-workflow.profiles and
+# from nowhere else. A missing capability, an unknown profile or an invalid configuration stops the
+# run before any `agent start`; there is no default kind, no hard-coded fallback and no mapping table
+# in the plugin. A fallback is started only after an `exhausted` outcome (exit 11), only on the
+# profile the Herdr configuration names, and is reported to the user.
+profiles_plugin=../../herdr-plugins/issue-workflow-profiles
+[[ -f "$profiles_plugin/herdr-plugin.toml" ]] || { echo "missing $profiles_plugin/herdr-plugin.toml (ISSUE-014)" >&2; exit 1; }
+[[ -x "$profiles_plugin/bin/profiles.sh" ]] || { echo "missing or non-executable $profiles_plugin/bin/profiles.sh (ISSUE-014)" >&2; exit 1; }
+[[ -f "$profiles_plugin/README.md" ]] || { echo "missing $profiles_plugin/README.md (ISSUE-014)" >&2; exit 1; }
+grep -Fq 'id = "issue-workflow.profiles"' "$profiles_plugin/herdr-plugin.toml" || { echo "$profiles_plugin/herdr-plugin.toml must carry the plugin id issue-workflow.profiles (ISSUE-014)" >&2; exit 1; }
+grep -Fq 'min_herdr_version = "0.9.1"' "$profiles_plugin/herdr-plugin.toml" || { echo "$profiles_plugin/herdr-plugin.toml must require Herdr 0.9.1 (ISSUE-014)" >&2; exit 1; }
+bash -n "$profiles_plugin/bin/profiles.sh"
+# The boundary reaches the resolver through Herdr's own answers only: the plugin is discovered with
+# `plugin list --json`, run with the directory `plugin config-dir` reports, and a missing capability
+# is exit 64 with a link hint — never a repository path and never CLAUDE_PLUGIN_ROOT.
+herdr_sh=$scripts/herdr.sh
+for needle in 'profile resolve' cmd_profile 'plugin list --json' 'plugin config-dir' profile_capability_missing; do
+  grep -Fq "$needle" "$herdr_sh" || { echo "herdr.sh must name '$needle' (ISSUE-014)" >&2; exit 1; }
+done
+herdr_sh_code="$(grep -v '^[[:space:]]*#' "$herdr_sh" || true)"
+if grep -Fq 'CLAUDE_PLUGIN_ROOT' <<<"$herdr_sh_code"; then
+  echo "herdr.sh must run the resolver with Herdr's own config dir, never with CLAUDE_PLUGIN_ROOT (ISSUE-014)" >&2
+  exit 1
+fi
+# The removed agent-kind knob survives only as the refusal of herdr-agent.sh; no other script reads
+# it (the provider/model grep over $scripts is [S21] and is not repeated here).
+agent_sh=$scripts/herdr-agent.sh
+grep -Fq 'kind_override_removed' "$agent_sh" || { echo "herdr-agent.sh must refuse a set agent-kind override with kind_override_removed (ISSUE-014)" >&2; exit 1; }
+kind_hits="$(grep -c 'CLAUDE_ISSUE_HERDR_AGENT_KIND' "$agent_sh" || true)"
+[[ "$kind_hits" -le 3 ]] || { echo "herdr-agent.sh must mention the removed knob only as its refusal, got $kind_hits occurrences (ISSUE-014)" >&2; exit 1; }
+for script_file in "$scripts"/*.sh; do
+  if [[ "$script_file" == "$agent_sh" ]]; then continue; fi
+  script_code="$(grep -v '^[[:space:]]*#' "$script_file" || true)"
+  if grep -Fq 'CLAUDE_ISSUE_HERDR_AGENT_KIND' <<<"$script_code"; then
+    echo "$script_file must not read the removed agent-kind knob (ISSUE-014)" >&2
+    exit 1
+  fi
+done
+grep -Fq 'profiles' "$roles_sh" || { echo "roles.sh must offer the profiles preflight (ISSUE-014)" >&2; exit 1; }
+# Step 0 resolves every role before the first agent, as its own failure domain; the lifecycle
+# handles an exhausted provider with exactly one fallback start.
+skill_step0="$(sed -n '/^## 0\. Configuration gate/,/^## 1\. Select/p' "$skill")"
+grep -Fq 'roles.sh" profiles' <<<"$skill_step0" || { echo "the skill must run roles.sh profiles as the step-0 preflight (ISSUE-014)" >&2; exit 1; }
+grep -Fq 'Herdr profile capability missing' <<<"$skill_step0" || { echo "the skill must name the failure domain 'Herdr profile capability missing' in step 0 (ISSUE-014)" >&2; exit 1; }
+grep -Fq 'herdr plugin link' <<<"$skill_step0" || { echo "step 0 must print the herdr plugin link hint (ISSUE-014)" >&2; exit 1; }
+grep -Fq 'never fall back to a default agent kind or model' "$skill" || { echo "the skill must never fall back to a default kind or model (ISSUE-014)" >&2; exit 1; }
+grep -Fq 'Provider exhausted, exit 11' "$skill" || { echo "the skill must handle the exhausted outcome as exit 11 (ISSUE-014)" >&2; exit 1; }
+grep -Fq 'start <number> <ctx> --role <role> --fallback' "$skill" || { echo "the skill must start the fallback profile with --fallback (ISSUE-014)" >&2; exit 1; }
+grep -Fq 'never counts as a continuation of `max_continuations`' "$skill" || { echo "an exhausted provider must not consume a continuation (ISSUE-014)" >&2; exit 1; }
+grep -Fq 'ran on the fallback profile' "$skill" || { echo "the skill must report a used fallback profile to the user (ISSUE-014)" >&2; exit 1; }
+# --fallback is never a general retry: every line that names it also names the exhausted outcome.
+while IFS= read -r fallback_line; do
+  grep -Eq 'exhausted|exit 11' <<<"$fallback_line" || { echo "the skill may name --fallback only for an exhausted outcome (ISSUE-014): $fallback_line" >&2; exit 1; }
+done < <(grep -F -- '--fallback' "$skill")
+# The removed knob is documented nowhere any more.
+for doc in "$skill" "$skills/setup/SKILL.md" README.md; do
+  kind_hits="$(grep -c 'AGENT_KIND' "$doc" || true)"
+  [[ "$kind_hits" -eq 0 ]] || { echo "$doc must not document the removed agent-kind knob (ISSUE-014)" >&2; exit 1; }
+done
+# The two new failure domains are documented where the other domains are.
+for domain in 'role runtime resolution' 'provider exhausted'; do
+  for doc in "$arch_doc" README.md "$skills/setup/SKILL.md"; do
+    grep -Fq "| $domain |" "$doc" || { echo "$doc must document the failure domain '$domain' (ISSUE-014)" >&2; exit 1; }
+  done
+done
+profiles_test=tests/test-profiles.sh
+[[ -x "$profiles_test" ]] || { echo "missing or non-executable $profiles_test (ISSUE-014)" >&2; exit 1; }
+
 # The setup skill is the only source of configuration: it asks, proposes, confirms, then writes.
 setup=$skills/setup/SKILL.md
 grep -Fq 'AskUserQuestion' "$setup" || { echo "setup must ask the user for the tech stack" >&2; exit 1; }
@@ -511,7 +580,10 @@ grep -Fq '"server":false' "$setup" && grep -Fq 'exit 64' "$setup" || { echo "set
 grep -Fq 'no fallback to subagent implementers' "$setup" || { echo "setup must state that there is no fallback runtime" >&2; exit 1; }
 grep -Fq 'runtime dependency' README.md && grep -Fq 'herdr.sh" probe' README.md || { echo "README.md must name Herdr as the runtime dependency and the probe diagnostic" >&2; exit 1; }
 grep -Fq 'no fallback to subagent implementers' README.md || { echo "README.md must state that there is no fallback runtime" >&2; exit 1; }
-for var in $(grep -oh 'CLAUDE_ISSUE_HERDR_[A-Z_]*' "$scripts"/*.sh | sort -u); do
+# CLAUDE_ISSUE_HERDR_AGENT_KIND is excluded: ISSUE-014 removed the knob, so it survives in
+# herdr-agent.sh only as the refusal kind_override_removed ([S23]) and must not be documented as a
+# knob any more.
+for var in $(grep -oh 'CLAUDE_ISSUE_HERDR_[A-Z_]*' "$scripts"/*.sh | sort -u | grep -Fvx 'CLAUDE_ISSUE_HERDR_AGENT_KIND'); do
   grep -Fq "$var" README.md || { echo "README.md must document $var" >&2; exit 1; }
   grep -Fq "$var" "$setup" || { echo "setup must name $var" >&2; exit 1; }
 done
@@ -532,7 +604,7 @@ grep -Fq 'issue-workflow:setup' README.md || { echo "README.md must document the
 for name in herdr.sh herdr-context.sh herdr-agent.sh herdr-result.sh work-packages.sh; do
   grep -Fq "$name" "$arch" || { echo "$arch must name $name" >&2; exit 1; }
 done
-grep -Fq 'herdr.sh probe → work-packages.sh create → herdr-context.sh open → herdr-agent.sh start → prompt → wait (→ observe → answer) → herdr-result.sh collect → herdr-context.sh close → work-packages.sh merge/finalize/cleanup' "$arch" || { echo "$arch must state the Herdr script chain" >&2; exit 1; }
+grep -Fq 'herdr.sh probe → roles.sh profiles → work-packages.sh create → herdr-context.sh open → herdr-agent.sh start → prompt → wait (→ observe → answer) → herdr-result.sh collect → herdr-context.sh close → work-packages.sh merge/finalize/cleanup' "$arch" || { echo "$arch must state the Herdr script chain" >&2; exit 1; }
 failure_domains=(
   'workflow / configuration / policy rejection'
   'Herdr unavailable / runtime failure'

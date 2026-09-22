@@ -84,6 +84,20 @@ log_file="$repo/.claude/workflow/issue-9/logs/wp-a/herdr-agent.txt"
 mkdir -p "$reports"
 
 scenario() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >>"$fake_dir/scenario"; }
+# scenario_profiles <config dir> [enabled]: the two replies scripts/herdr.sh
+# needs to find the profile capability (ISSUE-014). plugin_root points at the
+# REAL herdr-plugins/issue-workflow-profiles of this repository, so the real
+# resolver runs against the temporary profiles.ini below; only the Herdr server
+# is faked.
+profiles_plugin_root="$(cd "$plugin_root/../.." && pwd)/herdr-plugins/issue-workflow-profiles"
+profiles_dir="$tmp/profiles"
+mkdir -p "$profiles_dir"
+printf '[profile issue-implementer]\nkind = claude\n' >"$profiles_dir/profiles.ini"
+scenario_profiles() {
+  scenario 'plugin list --json' 0 "$(jq -cn --arg r "$profiles_plugin_root" --argjson e "${2:-true}" \
+    '{type: "plugin_list", plugins: [{plugin_id: "issue-workflow.profiles", name: "issue-workflow profiles", version: "0.1.0", enabled: $e, plugin_root: $r}]}' | tr -d '\r')\n"
+  scenario 'plugin config-dir issue-workflow.profiles' 0 "$1\n"
+}
 reset_fake() { rm -f "$fake_dir/scenario" "$fake_dir/calls.jsonl"; }
 run_collect() {
   set +e
@@ -124,6 +138,7 @@ reset_fake
 scenario 'workspace get ws-a' 0 "$info_a\n"
 scenario 'agent list' 0 '{"type":"agent_list","agents":[]}\n'
 scenario 'agent start *' 0 "{\"type\":\"agent_started\",\"agent\":$(agent_json iw9-wp-a pane-a idle),\"argv\":[\"claude\"]}\n"
+scenario_profiles "$profiles_dir"
 (cd "$repo" && bash "$agent_sh" start 9 wp-a --role issue-implementer >/dev/null)
 reset_fake
 put_record '.lastPrompt = {seq: 1, marker: "<!-- iw-delivery 9/wp-a/1 -->", promptFile: "p.md", sentAt: "2026-01-01T00:00:00Z", outcome: "delivered", herdrResult: "agent_prompted"}'

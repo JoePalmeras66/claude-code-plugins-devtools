@@ -1,0 +1,418 @@
+#!/usr/bin/env bash
+# Unit test of the Herdr plugin `issue-workflow.profiles`, the single resolver
+# that turns a logical workflow role into a runtime (agent kind, model, mode,
+# native start arguments) and a semantic dialog decision into agent keys:
+# herdr-plugins/issue-workflow-profiles/bin/profiles.sh.
+#
+# It pins the contract the Claude Code plugin depends on: the shape and exit
+# code of every command, the quote-aware `args` splitting with `${model}`
+# expansion and without any shell evaluation, the fallback/exhausted keys, and
+# every error code as {"error":{"code","message"}} on stderr with an empty
+# stdout. No Herdr binary, no server and no linked plugin are involved: the
+# resolver is run directly with HERDR_PLUGIN_CONFIG_DIR pointing at a temporary
+# configuration directory this test writes. jq is required (the resolver's own
+# prerequisite); its Windows build writes CRLF, so every command is also checked
+# to be free of CR. Run from anywhere:
+#   bash plugins/issue-workflow/tests/test-profiles.sh
+set -euo pipefail
+
+plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$plugin_root"
+repo_root="$(cd "$plugin_root/../.." && pwd)"
+profiles_sh="$repo_root/herdr-plugins/issue-workflow-profiles/bin/profiles.sh"
+
+jq --version >/dev/null 2>&1 || { echo "jq is required to run this test" >&2; exit 1; }
+[[ -f "$profiles_sh" ]] || { echo "herdr-plugins/issue-workflow-profiles/bin/profiles.sh must exist" >&2; exit 1; }
+bash -n "$profiles_sh"
+
+# The owner's `args` are split, never evaluated: no `eval` outside the comments.
+code="$(grep -v '^[[:space:]]*#' "$profiles_sh")"
+eval_hits="$(grep -c -w eval <<<"$code" || true)"
+[[ "$eval_hits" -eq 0 ]] || { echo "profiles.sh must never use eval on an owner-supplied value" >&2; exit 1; }
+
+tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-profiles-test.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+config_dir="$tmp/config"
+mkdir -p "$config_dir"
+config="$config_dir/profiles.ini"
+export HERDR_PLUGIN_CONFIG_DIR="$config_dir"
+# The resolver names "$HERDR_PLUGIN_CONFIG_DIR/profiles.ini" in its output, and
+# it builds that string with jq. jq is a native Windows program under Git Bash,
+# so MSYS rewrites an absolute POSIX path handed to it as a `--arg`; the same
+# round trip gives the string the resolver really prints (a no-op elsewhere).
+expected_config="$(jq -rn --arg config "$config" '$config' | tr -d '\r')"
+
+# write_config: the heredoc on stdin becomes the whole profiles.ini.
+write_config() { cat >"$config"; }
+
+# write_good_config: the example configuration of the plugin README.
+write_good_config() {
+  write_config <<'INI'
+[profile issue-implementer]
+kind      = codex
+model     = gpt-6-astra
+mode      = background
+args      = -m ${model} --profile background
+gates     = hooks        # owner installed adapters/codex/hooks.json and trusted it
+exhausted = usage limit|quota|rate limit|no available tokens
+fallback  = implementer-sonnet
+
+[profile implementation-fixer]
+kind      = codex
+model     = gpt-6-astra
+mode      = background
+args      = -m ${model} --profile background
+exhausted = usage limit|quota|rate limit|no available tokens
+fallback  = fixer-sonnet
+
+[profile implementer-sonnet]
+kind  = claude
+model = sonnet
+args  = --model ${model}
+
+[profile fixer-sonnet]
+kind  = claude
+model = sonnet
+args  = --model ${model}
+
+[profile issue-selector]
+kind = claude
+
+[dialog codex]
+approve = y enter
+reject  = n enter
+cancel  = esc
+
+[dialog claude]
+approve = enter
+reject  = esc
+cancel  = esc
+INI
+}
+
+# run_profiles <args...>: stdout in $out, stderr in $err, status in $rc.
+run_profiles() {
+  set +e
+  bash "$profiles_sh" "$@" >"$tmp/out" 2>"$tmp/err"
+  rc=$?
+  set -e
+  out="$(cat "$tmp/out")"
+  err="$(cat "$tmp/err")"
+}
+
+# no_cr <file> <what>: nothing this resolver prints may carry a CR. The bytes
+# are counted through `od -c`, because the text-mode grep of Git Bash strips a
+# CR from the line ending before it can ever match one.
+no_cr() {
+  local count
+  count="$(od -c <"$1" | grep -c '\\r' || true)"
+  [[ "$count" -eq 0 ]] || { echo "$2 must not contain CR" >&2; exit 1; }
+}
+
+# assert_ok <what>: exit 0, empty stderr, exactly one CR-free JSON object on stdout.
+assert_ok() {
+  local what="$1" lines
+  [[ $rc -eq 0 ]] || { echo "$what must exit 0, got $rc: $err" >&2; exit 1; }
+  [[ -z "$err" ]] || { echo "$what must not print to stderr: $err" >&2; exit 1; }
+  lines="$(wc -l <"$tmp/out")"
+  [[ "$lines" -eq 1 ]] || { echo "$what must print exactly one line, got $lines" >&2; exit 1; }
+  no_cr "$tmp/out" "$what"
+  jq -e 'type == "object"' <<<"$out" >/dev/null || { echo "$what must print one JSON object, got: $out" >&2; exit 1; }
+}
+
+# assert_error <what> <exit> <code>: the error shape on stderr, stdout empty.
+assert_error() {
+  local what="$1" want_rc="$2" want_code="$3" lines got
+  [[ $rc -eq "$want_rc" ]] || { echo "$what must exit $want_rc, got $rc ($err)" >&2; exit 1; }
+  [[ ! -s "$tmp/out" ]] || { echo "$what must leave stdout empty, got: $out" >&2; exit 1; }
+  lines="$(wc -l <"$tmp/err")"
+  [[ "$lines" -eq 1 ]] || { echo "$what must print exactly one error line, got $lines: $err" >&2; exit 1; }
+  no_cr "$tmp/err" "$what error"
+  jq -e '(type == "object") and (.error | type == "object") and (.error | has("code")) and ((.error.message // "") | length > 0)' <<<"$err" >/dev/null \
+    || { echo "$what must print an {\"error\":{\"code\",\"message\"}} line, got: $err" >&2; exit 1; }
+  got="$(jq -r '.error.code' <<<"$err")"
+  [[ "$got" == "$want_code" ]] || { echo "$what must report code $want_code, got $got" >&2; exit 1; }
+}
+
+# assert_usage <what>: a usage error is exit 64, a diagnostic on stderr, no stdout.
+assert_usage() {
+  local what="$1"
+  [[ $rc -eq 64 ]] || { echo "$what must exit 64, got $rc ($err)" >&2; exit 1; }
+  [[ ! -s "$tmp/out" ]] || { echo "$what must leave stdout empty, got: $out" >&2; exit 1; }
+  [[ -n "$err" ]] || { echo "$what must print a diagnostic on stderr" >&2; exit 1; }
+}
+
+# --- capabilities ----------------------------------------------------------
+# The capability answer is the plugin's handshake: it must work before anything
+# is configured, so Herdr can list the plugin and the workflow refuse early.
+[[ ! -f "$config" ]] || { echo "the test must start without a profiles.ini" >&2; exit 1; }
+run_profiles capabilities
+assert_ok "capabilities without a profiles.ini"
+jq -e --arg config "$expected_config" \
+  '. == {plugin: "issue-workflow.profiles", protocol: 1, resolve: true, respond: true, config: $config}' <<<"$out" >/dev/null \
+  || { echo "capabilities shape wrong, got: $out" >&2; exit 1; }
+[[ "$(jq -c 'keys_unsorted' <<<"$out")" == '["plugin","protocol","resolve","respond","config"]' ]] \
+  || { echo "capabilities must print plugin/protocol/resolve/respond/config in that order: $out" >&2; exit 1; }
+run_profiles capabilities extra
+assert_usage "capabilities with an argument"
+
+# Every other command needs the configuration: a missing file is never a default.
+run_profiles resolve issue-implementer
+assert_error "resolve without a profiles.ini" 4 config_missing
+run_profiles doctor
+[[ $rc -eq 4 ]] || { echo "doctor without a profiles.ini must exit 4, got $rc" >&2; exit 1; }
+[[ "$(jq -r '.errors[0].code' <<<"$out")" == "config_missing" ]] || { echo "doctor must report config_missing, got: $out" >&2; exit 1; }
+
+# --- resolve: the README example -------------------------------------------
+write_good_config
+run_profiles resolve issue-implementer
+assert_ok "resolve issue-implementer"
+jq -e '. == {profile: "issue-implementer", kind: "codex", model: "gpt-6-astra", mode: "background",
+             args: ["-m", "gpt-6-astra", "--profile", "background"], gates: "hooks",
+             fallback: "implementer-sonnet",
+             exhausted: "usage limit|quota|rate limit|no available tokens", fallbackOf: null}' <<<"$out" >/dev/null \
+  || { echo "resolve issue-implementer must match the README example, got: $out" >&2; exit 1; }
+[[ "$(jq -c '.args' <<<"$out")" == '["-m","gpt-6-astra","--profile","background"]' ]] \
+  || { echo "the args must be split with \${model} expanded, got: $out" >&2; exit 1; }
+[[ "$(jq -r '.gates' <<<"$out")" == "hooks" ]] || { echo "gates must survive the trailing comment: $out" >&2; exit 1; }
+
+run_profiles resolve implementation-fixer
+assert_ok "resolve implementation-fixer"
+jq -e '. == {profile: "implementation-fixer", kind: "codex", model: "gpt-6-astra", mode: "background",
+             args: ["-m", "gpt-6-astra", "--profile", "background"], gates: null,
+             fallback: "fixer-sonnet",
+             exhausted: "usage limit|quota|rate limit|no available tokens", fallbackOf: null}' <<<"$out" >/dev/null \
+  || { echo "resolve implementation-fixer must match the README example, got: $out" >&2; exit 1; }
+[[ "$(jq -r '.gates' <<<"$out")" == "null" ]] || { echo "a profile without gates must report null: $out" >&2; exit 1; }
+
+# A profile without model/mode/args reports null and an empty argument list.
+run_profiles resolve issue-selector
+assert_ok "resolve issue-selector"
+jq -e '. == {profile: "issue-selector", kind: "claude", model: null, mode: null, args: [],
+             gates: null, fallback: null, exhausted: null, fallbackOf: null}' <<<"$out" >/dev/null \
+  || { echo "a bare profile must report nulls and an empty args array, got: $out" >&2; exit 1; }
+
+# --- fallback and exhausted ------------------------------------------------
+# Both are returned by the plain resolve, so the workflow can watch the pane for
+# the exhaustion pattern and knows there is somewhere to go.
+run_profiles resolve issue-implementer --fallback
+assert_ok "resolve issue-implementer --fallback"
+jq -e '. == {profile: "implementer-sonnet", kind: "claude", model: "sonnet", mode: null,
+             args: ["--model", "sonnet"], gates: null, fallback: null, exhausted: null,
+             fallbackOf: "issue-implementer"}' <<<"$out" >/dev/null \
+  || { echo "--fallback must return the fallback profile itself, got: $out" >&2; exit 1; }
+run_profiles resolve implementation-fixer --fallback
+assert_ok "resolve implementation-fixer --fallback"
+[[ "$(jq -r '.profile + "|" + .kind + "|" + .model + "|" + .fallbackOf' <<<"$out")" == "fixer-sonnet|claude|sonnet|implementation-fixer" ]] \
+  || { echo "--fallback must carry the asked role in fallbackOf, got: $out" >&2; exit 1; }
+# A profile without a fallback deliberately says so; it never invents one.
+run_profiles resolve issue-selector --fallback
+assert_error "resolve issue-selector --fallback" 3 no_fallback
+
+# An unknown role is a deterministic "not configured", with nothing on stdout.
+run_profiles resolve nobody-configured-this
+assert_error "resolve of an unknown role" 3 unknown_profile
+
+# --- fallback graphs that cannot be trusted --------------------------------
+write_config <<'INI'
+[profile alpha]
+kind     = codex
+fallback = beta
+
+[profile beta]
+kind     = codex
+fallback = alpha
+INI
+run_profiles resolve alpha
+assert_error "a fallback cycle" 4 invalid_profile
+
+write_config <<'INI'
+[profile alpha]
+kind     = codex
+fallback = alpha
+INI
+run_profiles resolve alpha
+assert_error "a self-referencing fallback" 4 invalid_profile
+
+write_config <<'INI'
+[profile alpha]
+kind     = codex
+fallback = nowhere
+INI
+run_profiles resolve alpha
+assert_error "a fallback naming no profile" 4 invalid_profile
+
+write_config <<'INI'
+[profile alpha]
+kind     = codex
+fallback = beta
+
+[profile beta]
+kind     = codex
+fallback = gamma
+
+[profile gamma]
+kind = codex
+INI
+run_profiles resolve alpha
+assert_error "a fallback chain deeper than one level" 4 invalid_profile
+
+# --- configurations that cannot be trusted ---------------------------------
+write_config <<'INI'
+[profile issue-implementer]
+model = gpt-6-astra
+INI
+run_profiles resolve issue-implementer
+assert_error "a profile without kind" 4 invalid_profile
+
+write_config <<'INI'
+[profile issue-implementer]
+kind   = codex
+modell = gpt-6-astra
+INI
+run_profiles resolve issue-implementer
+assert_error "an unknown profile key" 4 invalid_profile
+
+write_config <<'INI'
+[profile issue-implementer]
+kind = codex
+env  = OPENAI_API_KEY=secret
+INI
+run_profiles resolve issue-implementer
+assert_error "an env key" 4 env_unsupported
+
+write_config <<'INI'
+[bogus x]
+INI
+run_profiles resolve issue-implementer
+assert_error "an unknown section" 4 invalid_profile
+
+write_config <<'INI'
+[profile Bad]
+INI
+run_profiles resolve issue-implementer
+assert_error "a section name that is no role id" 4 invalid_profile
+
+write_config <<'INI'
+[profile issue-implementer]
+kind      = codex
+exhausted = [unclosed
+INI
+run_profiles resolve issue-implementer
+assert_error "an exhausted pattern that is no ERE" 4 invalid_profile
+
+write_config <<'INI'
+[profile issue-implementer]
+kind = codex
+args = -m "gpt-6-astra
+INI
+run_profiles resolve issue-implementer
+assert_error "args with an unbalanced quote" 4 invalid_profile
+
+rm -f "$config"
+run_profiles respond codex approve
+assert_error "respond without a profiles.ini" 4 config_missing
+
+# --- args are split, never evaluated ---------------------------------------
+# A quoted word stays one argument and the quotes are removed, but nothing
+# inside it is expanded: $HOME, the inner quotes and the spaces stay literal.
+write_config <<'INI'
+[profile quoted]
+kind  = codex
+model = gpt-6-astra
+args  = --say "say $HOME 'x'" --model ${model}
+INI
+run_profiles resolve quoted
+assert_ok "resolve of a profile with quoted args"
+want_args="$(jq -cn '$ARGS.positional' --args -- '--say' "say \$HOME 'x'" '--model' 'gpt-6-astra' | tr -d '\r')"
+jq -e --argjson want "$want_args" '.args == $want' <<<"$out" >/dev/null \
+  || { echo "a quoted arg must stay one literal element, got: $out (want $want_args)" >&2; exit 1; }
+[[ "$(jq '.args | length' <<<"$out")" -eq 4 ]] || { echo "these args must split into four words: $out" >&2; exit 1; }
+[[ "$out" == *'$HOME'* ]] || { echo "\$HOME must stay literal in the args, got: $out" >&2; exit 1; }
+home_value="${HOME:-}"
+if [[ ${#home_value} -gt 4 ]]; then
+  [[ "$out" != *"$home_value"* ]] || { echo "\$HOME must never be expanded, got: $out" >&2; exit 1; }
+fi
+
+# --- respond ---------------------------------------------------------------
+write_good_config
+run_profiles respond codex approve
+assert_ok "respond codex approve"
+jq -e '. == {kind: "codex", decision: "approve", keys: ["y", "enter"]}' <<<"$out" >/dev/null \
+  || { echo "respond codex approve must map to y enter, got: $out" >&2; exit 1; }
+run_profiles respond codex reject
+assert_ok "respond codex reject"
+[[ "$(jq -c '.keys' <<<"$out")" == '["n","enter"]' ]] || { echo "respond codex reject wrong: $out" >&2; exit 1; }
+run_profiles respond claude cancel
+assert_ok "respond claude cancel"
+[[ "$(jq -c '.keys' <<<"$out")" == '["esc"]' ]] || { echo "respond claude cancel wrong: $out" >&2; exit 1; }
+# An agent kind without a [dialog] section must be answered by hand, not guessed.
+run_profiles respond gemini approve
+assert_error "respond for an unknown agent kind" 3 dialog_unsupported
+# Only the three semantic decisions exist; anything else is a usage error.
+run_profiles respond codex maybe
+assert_usage "respond with a decision that is not approve/reject/cancel"
+run_profiles respond codex
+assert_usage "respond without a decision"
+
+# --- doctor ----------------------------------------------------------------
+run_profiles doctor
+assert_ok "doctor on a good configuration"
+[[ "$(jq -c '.errors' <<<"$out")" == '[]' ]] || { echo "doctor must report no errors on a good configuration: $out" >&2; exit 1; }
+[[ "$(jq -c '.profiles' <<<"$out")" == '["issue-implementer","implementation-fixer","implementer-sonnet","fixer-sonnet","issue-selector"]' ]] \
+  || { echo "doctor must list every [profile] section name: $out" >&2; exit 1; }
+[[ "$(jq -c '.dialogs' <<<"$out")" == '["codex","claude"]' ]] || { echo "doctor must list every [dialog] section name: $out" >&2; exit 1; }
+[[ "$(jq -r '.config' <<<"$out")" == "$expected_config" ]] || { echo "doctor must name the configuration file: $out" >&2; exit 1; }
+run_profiles doctor extra
+assert_usage "doctor with an argument"
+
+write_config <<'INI'
+[profile issue-implementer]
+model = gpt-6-astra
+
+[dialog codex]
+approve = y enter
+INI
+run_profiles doctor
+[[ $rc -eq 4 ]] || { echo "doctor on a broken configuration must exit 4, got $rc" >&2; exit 1; }
+[[ -z "$err" ]] || { echo "doctor must report through its own stdout report, not stderr: $err" >&2; exit 1; }
+[[ "$(wc -l <"$tmp/out")" -eq 1 ]] || { echo "doctor must print exactly one line" >&2; exit 1; }
+no_cr "$tmp/out" "doctor on a broken configuration"
+jq -e '(.errors | length) > 0 and (.errors[0].code == "invalid_profile") and ((.errors[0].message // "") | length > 0)' <<<"$out" >/dev/null \
+  || { echo "doctor must list the problems it found: $out" >&2; exit 1; }
+[[ "$(jq -c '.profiles' <<<"$out")" == '["issue-implementer"]' ]] || { echo "doctor must still list the profile sections it saw: $out" >&2; exit 1; }
+[[ "$(jq -c '.dialogs' <<<"$out")" == '["codex"]' ]] || { echo "doctor must still list the dialog sections it saw: $out" >&2; exit 1; }
+
+# --- usage errors ----------------------------------------------------------
+write_good_config
+run_profiles
+assert_usage "no arguments"
+[[ "$err" == *"usage: profiles.sh"* ]] || { echo "a usage error must print the usage: $err" >&2; exit 1; }
+run_profiles frobnicate
+assert_usage "an unknown subcommand"
+run_profiles resolve
+assert_usage "resolve without a role"
+run_profiles resolve --fallback
+assert_usage "resolve with only a flag"
+run_profiles resolve issue-implementer --bogus
+assert_usage "resolve with an unknown flag"
+
+# Herdr sets HERDR_PLUGIN_CONFIG_DIR for every plugin command; without it the
+# resolver refuses instead of guessing a path.
+set +e
+env -u HERDR_PLUGIN_CONFIG_DIR bash "$profiles_sh" capabilities >"$tmp/out" 2>"$tmp/err"
+rc=$?
+set -e
+out="$(cat "$tmp/out")"
+err="$(cat "$tmp/err")"
+assert_usage "an unset HERDR_PLUGIN_CONFIG_DIR"
+[[ "$err" == *"HERDR_PLUGIN_CONFIG_DIR"* ]] || { echo "the diagnostic must name HERDR_PLUGIN_CONFIG_DIR: $err" >&2; exit 1; }
+set +e
+env -u HERDR_PLUGIN_CONFIG_DIR bash "$profiles_sh" resolve issue-implementer >"$tmp/out" 2>"$tmp/err"
+rc=$?
+set -e
+out="$(cat "$tmp/out")"
+err="$(cat "$tmp/err")"
+assert_usage "resolve without HERDR_PLUGIN_CONFIG_DIR"
+
+echo "profiles resolver checks passed"
