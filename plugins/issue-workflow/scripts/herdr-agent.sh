@@ -20,15 +20,21 @@
 # WHAT; the execution context (<issue>/<ctx>), the Herdr agent name
 # (iw<issue>-<ctx>) and the Herdr agent kind (CLAUDE_ISSUE_HERDR_AGENT_KIND)
 # are separate fields and none of them is derived from the role: this script
-# maps no role to a provider, a model or an execution mode. Until Herdr
-# resolves roles itself, the only role with a start path on kind claude is
-# issue-implementer (64 no_start_path for every other role; other kinds pass
-# through as before). A reuse of a recorded agent whose role differs from
-# --role is refused with 5 role_mismatch.
+# maps no role to a provider, a model or an execution mode. What it does map
+# is the role to its gates (roles.sh gates <role>) and the agent kind to the
+# adapter that can install them: kind claude has the Claude Code adapter
+# (agents/<role>.md, whose frontmatter registers the gate hooks and whose body
+# is the portable contract roles/<role>.md byte for byte), every other kind has
+# none today. A gated role on a kind without an adapter is refused with 64
+# gates_unenforceable BEFORE any Herdr call and any record write; a gate-free
+# role passes through on any kind. A reuse of a recorded agent whose role
+# differs from --role is refused with 5 role_mismatch.
 # For kind claude the argv is
-#   --agent issue-workflow:issue-implementer --permission-mode <mode>
+#   --agent issue-workflow:<role> --permission-mode <mode>
 #   [--plugin-dir "$CLAUDE_PLUGIN_ROOT"] <agent args...>
-# and for every other kind only the caller's <agent args...>. An agent of that
+# and for every other kind only the caller's <agent args...>; the role's
+# contract is delivered to such an agent through the prompt's CONTRACT: path.
+# An agent of that
 # name that already lives in the context's pane is reused (alreadyStarted);
 # one in any other pane is a collision. On success (or an already started
 # agent) stdout carries {"alreadyStarted", "agent", "record"}.
@@ -96,6 +102,8 @@
 # Record fields added to .claude/workflow/issue-<n>/herdr/<ctx>.json:
 #   role (the logical workflow role of --role, stored apart from agentName,
 #         agentPaneId, agentKind and the context itself),
+#   adapter (claude-agent | none: what installs the role's gates in this kind),
+#   gates (array: the gate ids of the role, roles.sh gates <role>),
 #   agentName, agentPaneId, agentKind, argv (array), startedAt, agentStatus,
 #   startupError (only when Herdr reported agent_not_ready or timeout),
 #   lastPrompt {seq, marker, promptFile, sentAt, outcome, herdrResult,
@@ -105,7 +113,7 @@
 # Environment:
 #   CLAUDE_ISSUE_HERDR_AGENT_KIND         Herdr agent kind (default claude)
 #   CLAUDE_ISSUE_HERDR_PERMISSION_MODE    --permission-mode of the claude
-#                                         implementer (default acceptEdits)
+#                                         adapter (default acceptEdits)
 #   CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS   startup timeout, 3001..300000
 #                                         (default 60000; --timeout wins)
 #   CLAUDE_ISSUE_HERDR_PROMPT_WAIT_MS     lifecycle wait of `prompt`,
@@ -250,6 +258,7 @@ validate_timeout() {
 
 cmd_start() {
   local timeout_ms="${CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS:-60000}" role="" kind pane existing existing_pane recorded_role
+  local adapter gates gates_json
   local -a agent_args=() argv=() start_args=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -288,15 +297,31 @@ cmd_start() {
   require_role "$role"
   kind="${CLAUDE_ISSUE_HERDR_AGENT_KIND:-claude}"
   [[ "$kind" =~ ^[a-z][a-z0-9_-]*$ ]] || fail 64 "CLAUDE_ISSUE_HERDR_AGENT_KIND must be a Herdr agent kind, got '$kind'"
+  # The gates of the role (scripts/roles.sh) are the mechanical checkers its
+  # contract relies on. An adapter is what installs them in a runtime; kind
+  # claude has one (the agent frontmatter of agents/<role>.md, loaded through
+  # --agent), any other kind has none today. A gated role without an adapter is
+  # refused before Herdr is called instead of running unguarded.
+  gates="$(role_gates "$role")"
+  if [[ -z "$gates" ]]; then
+    gates_json='[]'
+  else
+    gates_json="[$(printf '"%s",' $gates)"
+    gates_json="${gates_json%,}]"
+  fi
   if [[ "$kind" == "claude" ]]; then
-    # Temporary compatibility path (ISSUE-013): only the implementer has a
-    # start path here; every other role waits for Herdr to resolve its profile.
-    [[ "$role" == issue-implementer ]] \
-      || fail 64 "no_start_path: role '$role' has no start path on agent kind $kind yet; only issue-implementer has one until Herdr resolves the role profiles"
-    argv=(--agent issue-workflow:issue-implementer --permission-mode "${CLAUDE_ISSUE_HERDR_PERMISSION_MODE:-acceptEdits}")
+    # Claude Code adapter: the wrapper agents/<role>.md carries the frontmatter
+    # that installs the role's gates as PreToolUse hooks, and its body is the
+    # portable contract (roles/<role>.md) byte for byte.
+    adapter="claude-agent"
+    argv=(--agent "issue-workflow:$role" --permission-mode "${CLAUDE_ISSUE_HERDR_PERMISSION_MODE:-acceptEdits}")
     if [[ -n "${CLAUDE_PLUGIN_ROOT:-}" ]]; then
       argv+=(--plugin-dir "$CLAUDE_PLUGIN_ROOT")
     fi
+  else
+    adapter="none"
+    [[ -z "$gates" ]] \
+      || fail 64 "gates_unenforceable: role '$role' needs the gates ($gates) enforced mechanically and agent kind $kind has no adapter that installs them; run it on an adapter that does, or add one (scripts/hooks/*.sh also run standalone: --command '<cmd>', --path '<file>')"
   fi
   argv+=("${agent_args[@]}")
 
@@ -318,8 +343,8 @@ cmd_start() {
     recorded_role="$(printf '%s' "$record" | jq -r '.role // empty')"
     [[ -z "$recorded_role" || "$recorded_role" == "$role" ]] \
       || fail 5 "role_mismatch: the agent $agent_name of $ctx was started for role $recorded_role, not for $role; close the context or start the other role in its own context"
-    update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: (.agentKind // $kind), argv: (.argv // $ARGS.positional), startedAt: (.startedAt // $now), agentStatus: $status} | del(.startupError)' \
-      --arg role "$role" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: (.agentKind // $kind), adapter: $adapter, gates: $gates, argv: (.argv // $ARGS.positional), startedAt: (.startedAt // $now), agentStatus: $status} | del(.startupError)' \
+      --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       --arg status "$(printf '%s' "$existing" | jq -r '.agent_status // "unknown"')" --args -- "${argv[@]}"
     jq -cn --argjson agent "$existing" --argjson record "$record" '{alreadyStarted: true, agent: $agent, record: $record}' | tr -d '\r'
     return 0
@@ -333,8 +358,8 @@ cmd_start() {
   if [[ $rc -eq 0 ]]; then
     printf '%s' "$reply" | jq -e '.type == "agent_started" and (.agent.pane_id | type == "string")' >/dev/null 2>&1 \
       || fail 65 "unexpected reply to \`agent start\`: $reply"
-    update_record '. + {role: $role, agentName: $name, agentPaneId: $agent.pane_id, agentKind: $kind, argv: $ARGS.positional, startedAt: $now, agentStatus: ($agent.agent_status // "unknown")} | del(.startupError)' \
-      --arg role "$role" --arg name "$agent_name" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    update_record '. + {role: $role, agentName: $name, agentPaneId: $agent.pane_id, agentKind: $kind, adapter: $adapter, gates: $gates, argv: $ARGS.positional, startedAt: $now, agentStatus: ($agent.agent_status // "unknown")} | del(.startupError)' \
+      --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       --argjson agent "$(printf '%s' "$reply" | jq -c '.agent')" --args -- "${argv[@]}"
     jq -cn --argjson agent "$(printf '%s' "$reply" | jq -c '.agent')" --argjson record "$record" \
       '{alreadyStarted: false, agent: $agent, record: $record}' | tr -d '\r'
@@ -342,13 +367,13 @@ cmd_start() {
   fi
   case "$(error_code)" in
     agent_not_ready)
-      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, argv: $ARGS.positional, startedAt: $now, agentStatus: "blocked", startupError: "agent_not_ready"}' \
-        --arg role "$role" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --args -- "${argv[@]}"
+      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, argv: $ARGS.positional, startedAt: $now, agentStatus: "blocked", startupError: "agent_not_ready"}' \
+        --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --args -- "${argv[@]}"
       fail 5 "startup_blocked: $agent_name is waiting at a dialog during startup in pane $pane ($(error_message)); inspect it with \`herdr agent read $agent_name\` and ask the user before answering"
       ;;
     timeout)
-      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, argv: $ARGS.positional, startedAt: $now, agentStatus: "unknown", startupError: "timeout"}' \
-        --arg role "$role" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --args -- "${argv[@]}"
+      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, argv: $ARGS.positional, startedAt: $now, agentStatus: "unknown", startupError: "timeout"}' \
+        --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --args -- "${argv[@]}"
       fail 6 "startup_timeout: Herdr did not detect a ready $kind agent in pane $pane within ${timeout_ms} ms ($(error_message)); inspect the pane with \`herdr agent read $agent_name\` or \`herdr pane read $pane\` before starting again"
       ;;
     *)

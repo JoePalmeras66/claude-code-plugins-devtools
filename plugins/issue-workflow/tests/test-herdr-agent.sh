@@ -178,31 +178,45 @@ for bad in bogus wp-a 9 iw9-wp-a single Issue-Implementer claude 'issue implemen
   [[ $rc -eq 64 && "$err" == *"unknown role"* && "$(ncalls)" -eq 0 ]] || { echo "role '$bad' must exit 64 with 'unknown role' and without Herdr calls, got $rc: $err" >&2; exit 1; }
   jq -e 'has("role") | not' "$records/wp-a.json" >/dev/null || { echo "role '$bad' must not be recorded" >&2; exit 1; }
 done
-# Every known role is accepted as an id; on kind claude only the implementer has a start path today.
+# Every known role starts on the Claude Code adapter (ISSUE-016): the argv names the role's own agent
+# definition, and the record carries the adapter that installs its gates and the gate ids themselves.
 while IFS= read -r known_role; do
-  reset_fake
-  scenario 'workspace get ws-a' 0 "$info_a\n"
+  live_context
+  scenario 'agent list' 0 "$empty_list\n"
+  scenario 'agent start *' 0 "$started_a\n"
   run_agent start 9 wp-a --role "$known_role"
-  if [[ "$known_role" == issue-implementer ]]; then
-    [[ $rc -ne 64 ]] || { echo "the implementer role must not be rejected: $err" >&2; exit 1; }
-  else
-    [[ $rc -eq 64 && "$err" == *"no_start_path"* && "$err" != *"unknown role"* && "$(ncalls)" -eq 0 ]] \
-      || { echo "role $known_role must exit 64 with no_start_path before any Herdr call, got $rc: $err" >&2; exit 1; }
-    jq -e 'has("role") | not' "$records/wp-a.json" >/dev/null || { echo "no_start_path must not write a role" >&2; exit 1; }
-  fi
+  [[ $rc -eq 0 ]] || { echo "role $known_role must start on kind claude through the adapter: $err" >&2; exit 1; }
+  start_call | jq -e --arg role "$known_role" '. == ["agent","start","iw9-wp-a","--kind","claude","--pane","pane-a","--timeout","60000","--","--agent",("issue-workflow:" + $role),"--permission-mode","acceptEdits"]' >/dev/null \
+    || { echo "the claude adapter of $known_role must load its own agent definition: $(start_call)" >&2; exit 1; }
+  gates_json="$(bash "$plugin_root/scripts/roles.sh" gates "$known_role" | jq -Rsc 'split("\n") | map(select(length > 0))')"
+  jq -e --arg role "$known_role" --argjson gates "$gates_json" \
+    '.role == $role and .adapter == "claude-agent" and .gates == $gates' "$records/wp-a.json" >/dev/null \
+    || { echo "the record of $known_role must carry its adapter and gates: $(cat "$records/wp-a.json")" >&2; exit 1; }
 done < <(bash "$plugin_root/scripts/roles.sh" list)
-# Another kind keeps its pass-through for every role: no_start_path is the claude path only.
+# A kind without an adapter passes a gate-free role through unchanged (ISSUE-016).
 live_context
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "${started_a//claude/codex}\n"
 set +e
 (cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND=codex bash "$agent_sh" start 9 wp-a --role acceptance-verifier -- --full-auto) >/dev/null 2>"$tmp/err"; rc=$?
 set -e
-[[ $rc -eq 0 ]] || { echo "another kind must start any role: $(cat "$tmp/err")" >&2; exit 1; }
+[[ $rc -eq 0 ]] || { echo "another kind must start a gate-free role: $(cat "$tmp/err")" >&2; exit 1; }
 start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","codex","--pane","pane-a","--timeout","60000","--","--full-auto"]' >/dev/null \
   || { echo "the role must not change the pass-through argv of another kind: $(start_call)" >&2; exit 1; }
-jq -e '.role == "acceptance-verifier" and .agentKind == "codex"' "$records/wp-a.json" >/dev/null \
-  || { echo "role and kind must be separate record fields: $(cat "$records/wp-a.json")" >&2; exit 1; }
+jq -e '.role == "acceptance-verifier" and .agentKind == "codex" and .adapter == "none" and .gates == []' "$records/wp-a.json" >/dev/null \
+  || { echo "role, kind, adapter and gates must be separate record fields: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# A gated role on a kind without an adapter is refused before any Herdr call and before any record write.
+for gated_role in issue-implementer issue-planner; do
+  reset_fake
+  scenario 'workspace get ws-a' 0 "$info_a\n"
+  set +e
+  (cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND=codex bash "$agent_sh" start 9 wp-a --role "$gated_role") >"$tmp/out" 2>"$tmp/err"; rc=$?
+  set -e
+  out="$(cat "$tmp/out")"; err="$(cat "$tmp/err")"
+  [[ $rc -eq 64 && "$err" == *"gates_unenforceable"* && "$err" == *"run-quiet"* && -z "$out" && "$(ncalls)" -eq 0 ]] \
+    || { echo "gated role $gated_role on a kind without an adapter must exit 64 gates_unenforceable before any Herdr call, got $rc: $err" >&2; exit 1; }
+  [[ "$(record_field wp-a .role)" != "$gated_role" ]] || { echo "gates_unenforceable must not record the role" >&2; exit 1; }
+done
 # Role, agent name, pane and kind are four distinct fields.
 live_context
 scenario 'agent list' 0 "$empty_list\n"
@@ -270,22 +284,24 @@ set +e
 (cd "$repo" && CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS=4000 bash "$agent_sh" start 9 wp-a --role issue-implementer --timeout=5000) >/dev/null 2>&1; rc=$?
 set -e
 [[ $rc -eq 0 ]] && start_call | jq -e '.[8] == "5000"' >/dev/null || { echo "--timeout must win over the environment: $(start_call)" >&2; exit 1; }
-# Another kind gets only the caller's arguments and no `--` when there are none.
+# Another kind gets only the caller's arguments and no `--` when there are none (gate-free role).
 live_context
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "${started_a//claude/codex}\n"
 set +e
-(cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND=codex bash "$agent_sh" start 9 wp-a --role issue-implementer -- --full-auto) >/dev/null 2>"$tmp/err"; rc=$?
+(cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND=codex bash "$agent_sh" start 9 wp-a --role implementation-merger -- --full-auto) >/dev/null 2>"$tmp/err"; rc=$?
 set -e
 [[ $rc -eq 0 ]] || { echo "start with another kind must succeed: $(cat "$tmp/err")" >&2; exit 1; }
 start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","codex","--pane","pane-a","--timeout","60000","--","--full-auto"]' >/dev/null \
   || { echo "another kind must get only the caller arguments: $(start_call)" >&2; exit 1; }
 [[ "$(record_field wp-a .agentKind)" == "codex" ]] || { echo "record must carry the kind" >&2; exit 1; }
+jq -e '.adapter == "none" and .gates == []' "$records/wp-a.json" >/dev/null \
+  || { echo "a kind without an adapter must record adapter none and no gates: $(cat "$records/wp-a.json")" >&2; exit 1; }
 live_context
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "${started_a//claude/codex}\n"
 set +e
-(cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND=codex bash "$agent_sh" start 9 wp-a --role issue-implementer) >/dev/null 2>&1; rc=$?
+(cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND=codex bash "$agent_sh" start 9 wp-a --role implementation-merger) >/dev/null 2>&1; rc=$?
 set -e
 [[ $rc -eq 0 ]] && start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","codex","--pane","pane-a","--timeout","60000"]' >/dev/null \
   || { echo "without arguments no -- may be sent: $(start_call)" >&2; exit 1; }
@@ -474,7 +490,7 @@ if grep -Eq '\.herdr/|packages/standalone|AppData|CLAUDE_ISSUE_HERDR_BIN|\$CLAUD
 fi
 grep -Fq 'herdr.sh' "$agent_sh" || { echo "herdr-agent.sh must use scripts/herdr.sh" >&2; exit 1; }
 grep -Fq 'herdr-context.sh' "$agent_sh" || { echo "herdr-agent.sh must resolve contexts through scripts/herdr-context.sh" >&2; exit 1; }
-grep -Fq 'issue-workflow:issue-implementer' "$agent_sh" || { echo "herdr-agent.sh must load the issue-implementer agent definition" >&2; exit 1; }
+grep -Fq 'issue-workflow:$role' "$agent_sh" || { echo "herdr-agent.sh must load the role's own agent definition through the claude adapter (ISSUE-016)" >&2; exit 1; }
 # The role ids come from scripts/roles.sh; the script maps no role to a provider, model or mode (ISSUE-013).
 grep -Fq 'roles.sh' "$agent_sh" || { echo "herdr-agent.sh must take its role ids from scripts/roles.sh (ISSUE-013)" >&2; exit 1; }
 grep -Fq 'require_role' "$agent_sh" || { echo "herdr-agent.sh must validate the role with require_role (ISSUE-013)" >&2; exit 1; }
@@ -487,7 +503,7 @@ fi
 start_body="$(awk '/^cmd_start\(\)/ {inside=1; next} inside && /^}/ {inside=0} inside' "$agent_sh" | grep -v '^[[:space:]]*#')"
 [[ -n "$start_body" ]] || { echo "herdr-agent.sh must define cmd_start" >&2; exit 1; }
 grep -Fq 'kind="${CLAUDE_ISSUE_HERDR_AGENT_KIND:-claude}"' <<<"$start_body" || { echo "cmd_start must default the agent kind to claude from CLAUDE_ISSUE_HERDR_AGENT_KIND (ISSUE-012 baseline)" >&2; exit 1; }
-grep -Fq 'argv=(--agent issue-workflow:issue-implementer --permission-mode "${CLAUDE_ISSUE_HERDR_PERMISSION_MODE:-acceptEdits}")' <<<"$start_body" || { echo "cmd_start must build the claude argv verbatim (ISSUE-012 baseline)" >&2; exit 1; }
+grep -Fq 'argv=(--agent "issue-workflow:$role" --permission-mode "${CLAUDE_ISSUE_HERDR_PERMISSION_MODE:-acceptEdits}")' <<<"$start_body" || { echo "cmd_start must build the claude adapter argv verbatim (ISSUE-012 baseline, generalised to the role by ISSUE-016)" >&2; exit 1; }
 grep -Fq 'argv+=(--plugin-dir "$CLAUDE_PLUGIN_ROOT")' <<<"$start_body" || { echo "cmd_start must pass the plugin root through --plugin-dir (ISSUE-012 baseline)" >&2; exit 1; }
 [[ "$(grep -c 'if \[\[ "$kind" == "claude" \]\]' <<<"$start_body" || true)" -eq 1 ]] || { echo "cmd_start must have exactly one claude kind branch (ISSUE-012 baseline)" >&2; exit 1; }
 [[ "$(grep -c '"claude"' <<<"$agent_code" || true)" -eq 1 ]] || { echo "herdr-agent.sh must compare the kind against \"claude\" in cmd_start only (ISSUE-012 baseline)" >&2; exit 1; }
