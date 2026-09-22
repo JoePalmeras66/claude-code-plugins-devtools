@@ -386,6 +386,24 @@ agent_observe b; expect_rc 7 "observe of a blocked agent"
 [[ -f "$repo/.claude/workflow/issue-10/herdr/wp-b.output.txt" ]] || { echo "observe must save the screen for the user" >&2; exit 1; }
 [[ "$(count_calls 'agent prompt')" -eq 2 ]] || { echo "a blocked agent must not receive another prompt, got $(count_calls 'agent prompt') prompts" >&2; exit 1; }
 [[ "$(calls_joined)" != *"send-keys"* ]] || { echo "the blocked path must never send keys" >&2; exit 1; }
+# Step 4c.4 on a non-claude runtime (ISSUE-015): the user decided `approve`, and how that decision
+# is expressed is the Herdr profile's answer — for kind `codex` two keys, delivered in ONE
+# send-keys call. The agent stays blocked, so answer exits 7 and the orchestrator asks again; it
+# never repeats the decision on its own, so exactly one send-keys call exists afterwards.
+b_record="$repo/.claude/workflow/issue-10/herdr/wp-b.json"
+write_profiles '[profile issue-implementer]' 'kind = claude' '' '[dialog codex]' 'approve = y enter' 'reject = esc' 'cancel = esc'
+jq -c '.agentKind = "codex"' "$b_record" | tr -d '\r' >"$b_record.tmp" && mv "$b_record.tmp" "$b_record"
+render_scenario a b
+scenario 'agent send-keys *' 0 '{"type":"ok"}\n'
+reset_calls
+CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS=0 run "$agent_sh" answer 10 wp-b --decision approve --expect 'Do you want to allow this?'
+expect_rc 7 "an agent still blocked after the user's decision"
+[[ "$(field .answered)" == true && "$(field '.keys | join(",")')" == "y,enter" ]] || { echo "answer must send the profile's keys of the decision: $out" >&2; exit 1; }
+[[ "$(count_calls 'agent send-keys')" -eq 1 ]] || { echo "one decision is exactly one send-keys call, got $(count_calls 'agent send-keys')" >&2; exit 1; }
+send_argv="$(jq -c 'select(.[0] == "agent" and .[1] == "send-keys")' "$fake_dir/calls.jsonl" | tr -d '\r')"
+[[ "$send_argv" == '["agent","send-keys","iw10-wp-b","y","enter"]' ]] || { echo "both keys must travel in one call, got $send_argv" >&2; exit 1; }
+[[ "$(jq -rc '.lastAnswer.keys | join(",")' "$b_record" | tr -d '\r')" == "y,enter" ]] || { echo "the record must keep the keys of the answer: $(cat "$b_record")" >&2; exit 1; }
+write_profiles '[profile issue-implementer]' 'kind = claude'
 # The user cancels (step 4c.5): contexts closed, worktrees left for inspection.
 ctx_cleanup; expect_rc 0 "cleanup contexts"
 [[ "$out" == '{"closed":2}' ]] || { echo "cleanup must close both contexts: $out" >&2; exit 1; }

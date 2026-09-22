@@ -108,15 +108,24 @@
 # shows the dialog, asks with AskUserQuestion, then calls answer) to the agent.
 # It refuses to send anything when --expect, the text the user saw, is not in
 # the current pane read (5 expectation_mismatch) or when the agent is neither
-# blocked nor showing a dialog (5 not_interactive). Key table per agent kind:
-#   claude   approve -> enter    reject -> esc    cancel -> esc
-# (any other kind: 64 no_key_table). Exactly one `agent send-keys` per call;
-# then the state is re-read after CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS and
-# stdout carries {"answered": true, "decision", "key", "statusBefore",
-# "statusAfter", "stillInteractive", "outputFile"}: exit 0 when the agent is
-# no longer blocked and no dialog is visible, 7 when it still is (ask the user
-# again — answer never loops). lastPrompt is left untouched; the context stays
-# open in every path.
+# blocked nor showing a dialog (5 not_interactive).
+#
+# The decision stays semantic all the way: approve|reject|cancel is what the
+# user chose, and the keys that express it come from the Herdr profile of the
+# recorded agent kind (`herdr.sh profile respond <kind> <decision>`). There is
+# no key literal in this script and no table per agent kind: a record without a
+# kind, and a kind whose dialogs the profile does not describe (resolver exit 3
+# dialog_unsupported), are refused with 64 no_dialog_profile BEFORE the pane is
+# read and without sending anything — that dialog is answered by hand in the
+# pane. 4/64/65/70 of the resolver pass through.
+#
+# Exactly one `agent send-keys` per call (with every key of the decision in
+# that one call); then the state is re-read after
+# CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS and stdout carries {"answered": true,
+# "decision", "keys", "statusBefore", "statusAfter", "stillInteractive",
+# "outputFile"}: exit 0 when the agent is no longer blocked and no dialog is
+# visible, 7 when it still is (ask the user again — answer never loops).
+# lastPrompt is left untouched; the context stays open in every path.
 #
 # Provider exhaustion (a runtime state, never a verdict on the work): when the
 # profile of the record declares `exhausted` — an ERE that Herdr's configuration
@@ -164,7 +173,7 @@
 #
 # Exit codes: 64 usage or invalid name/timeout/file/decision, unknown role,
 # kind_override_removed, gates_unenforceable, profile_capability_missing,
-# no_key_table;
+# no_dialog_profile;
 # 3 unknown_profile/no_fallback and 4 invalid_profile/config_missing from the
 # profile resolver (passed through with the resolver's code in the message);
 # 11 exhausted (the provider of the resolved profile reported no usage left);
@@ -906,7 +915,8 @@ cmd_observe() {
 # dialog-showing agent. The only place in the plugin that sends keys.
 cmd_answer() {
   local decision="" expect="" lines=200 settle_ms="${CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS:-2000}"
-  local kind key status_before status_after still_interactive=false text output_file tail refusal
+  local kind respond_json respond_rc keys_json status_before status_after still_interactive=false text output_file tail refusal
+  local keys=() dialog_key
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --decision)
@@ -945,18 +955,33 @@ cmd_answer() {
   [[ "$lines" =~ ^[1-9][0-9]*$ ]] || fail 64 "--lines must be a positive integer, got '$lines'"
   validate_ms "answer settle time" "$settle_ms" 0 60000
 
-  # The key table decides before anything is read: an unknown kind is refused.
+  # How the semantic decision is expressed is Herdr's answer, never this
+  # script's: the recorded agent kind goes to the profile resolver and the keys
+  # come back from there. This happens before anything is read, so a kind whose
+  # dialogs no profile describes costs neither a pane read nor a key.
   load_agent_record
   kind="$(printf '%s' "$record" | jq -r '.agentKind // empty')"
-  case "$kind" in
-    claude)
-      case "$decision" in
-        approve) key=enter ;;
-        reject | cancel) key=esc ;;
-      esac
+  [[ -n "$kind" ]] \
+    || fail 64 "no_dialog_profile: the record of $ctx names no agent kind, so no Herdr profile can say how '$decision' is expressed; nothing was read and nothing was sent — answer the dialog by hand in the pane"
+  set +e
+  respond_json="$(bash "$herdr_sh" profile respond "$kind" "$decision")"
+  respond_rc=$?
+  set -e
+  case "$respond_rc" in
+    0) ;;
+    3)
+      fail 64 "no_dialog_profile: Herdr's profile for agent kind '$kind' says nothing about '$decision' ($(printf '%s' "$respond_json" | jq -r '.error.message // ""')); nothing was read and nothing was sent — answer the dialog by hand in the pane, or describe the dialog of '$kind' in the resolver's profiles.ini"
       ;;
-    *) fail 64 "no_key_table: answer knows no dialog keys for agent kind '${kind:-?}'; answer the dialog by hand in the pane" ;;
+    4)
+      fail 4 "$(printf '%s' "$respond_json" | jq -r '.error.code // "profile_error"'): the dialog configuration of agent kind '$kind' cannot be trusted; $(printf '%s' "$respond_json" | jq -r '.error.message // ""'); nothing was sent"
+      ;;
+    *) exit "$respond_rc" ;;
   esac
+  while IFS= read -r -d '' dialog_key; do
+    keys+=("$dialog_key")
+  done < <(printf '%s' "$respond_json" | jq -j '.keys[] + "\u0000"')
+  [[ ${#keys[@]} -gt 0 ]] || fail 65 "the profile of agent kind '$kind' resolved '$decision' to no key at all: $respond_json"
+  keys_json="$(printf '%s' "$respond_json" | jq -c '.keys' | tr -d '\r')"
 
   # Both refusals send nothing: the user's expectation must be on screen and
   # the agent must actually be waiting for input.
@@ -976,15 +1001,15 @@ cmd_answer() {
     fail 5 "not_interactive: $recorded_name is $status_before and shows no dialog (see $output_file); nothing was sent"
   fi
 
-  herdr_call agent send-keys "$recorded_name" "$key"
+  herdr_call agent send-keys "$recorded_name" "${keys[@]}"
   if [[ $rc -ne 0 ]]; then
     case "$(error_code)" in
       not_found | agent_not_found) fail 10 "agent_gone: Herdr no longer knows agent $recorded_name ($(error_message)); nothing was sent" ;;
-      *) fail 1 "agent send-keys $recorded_name $key failed: $(error_code): $(error_message); inspect the pane before deciding again" ;;
+      *) fail 1 "agent send-keys $recorded_name ${keys[*]} failed: $(error_code): $(error_message); inspect the pane before deciding again" ;;
     esac
   fi
-  update_record '.lastAnswer = {decision: $decision, key: $key, expect: $expect, at: $now, statusAfter: null}' \
-    --arg decision "$decision" --arg key "$key" --arg expect "$expect" --arg now "$(now)"
+  update_record '.lastAnswer = {decision: $decision, keys: $keys, expect: $expect, at: $now, statusAfter: null}' \
+    --arg decision "$decision" --argjson keys "$keys_json" --arg expect "$expect" --arg now "$(now)"
   printf '%s' "$reply" | jq -e '.type == "ok"' >/dev/null 2>&1 \
     || fail 65 "unexpected reply to \`agent send-keys\`: $reply; the key may have been delivered — inspect the pane with observe"
 
@@ -997,11 +1022,11 @@ cmd_answer() {
   read_pane "$lines"
   if looks_interactive "$tail"; then still_interactive=true; fi
   update_record '.lastAnswer.statusAfter = $status | .agentStatus = $status' --arg status "$status_after"
-  jq -cn --arg decision "$decision" --arg key "$key" --arg before "$status_before" --arg after "$status_after" \
+  jq -cn --arg decision "$decision" --argjson keys "$keys_json" --arg before "$status_before" --arg after "$status_after" \
     --argjson still "$still_interactive" --arg file "$output_file" \
-    '{answered: true, decision: $decision, key: $key, statusBefore: $before, statusAfter: $after, stillInteractive: $still, outputFile: $file}' | tr -d '\r'
+    '{answered: true, decision: $decision, keys: $keys, statusBefore: $before, statusAfter: $after, stillInteractive: $still, outputFile: $file}' | tr -d '\r'
   if [[ "$status_after" == blocked || "$still_interactive" == true ]]; then
-    echo "herdr-agent.sh: $recorded_name is still ${status_after} after the $decision key (see $output_file); ask the user again — answer never repeats a decision on its own" >&2
+    echo "herdr-agent.sh: $recorded_name is still ${status_after} after the $decision input (see $output_file); ask the user again — answer never repeats a decision on its own" >&2
     exit 7
   fi
 }
