@@ -888,4 +888,201 @@ role_start "$I" plan issue-planner
 role_close "$I" plan; expect_rc 0 "close role-plan after the refusal"
 write_profiles "${impl_profile[@]}"
 
+# ---------------------------------------------------------------------------------------------
+# (h) Verification, fixing and close as Herdr roles (ISSUE-019): the verifier runs in role-verify,
+# the fixer in role-fix, and every verdict comes from the report file the role wrote. FAIL -> fix ->
+# a FRESH verifier context -> PASS; a BLOCKED verifier stops with exit 7; a verifier that vanished
+# without a report is exit 3 MISSING with the agent evidence and is never read as FAIL; and an
+# exhausted fix budget never turns into PASS.
+I=9
+verifier_contract="$plugin_root/roles/acceptance-verifier.md"
+fixer_contract="$plugin_root/roles/implementation-fixer.md"
+for f in "$verifier_contract" "$fixer_contract"; do
+  [[ -f "$f" ]] || { echo "$f must exist" >&2; exit 1; }
+done
+issue_dir="$root/.claude/workflow/issue-$I"
+verify_report_of() { printf '%s/verification-%s.md' "$issue_dir" "$1"; }
+fix_report_of() { printf '%s/fix-%s.md' "$issue_dir" "$1"; }
+verify_prompt_of() { printf '%s/herdr/role-verify.prompt.md' "$issue_dir"; }
+fix_prompt_of() { printf '%s/herdr/role-fix.prompt.md' "$issue_dir"; }
+# write_verify_prompt <attempt> <implementation report>: exactly the lines of step 5.
+write_verify_prompt() {
+  local f; f="$(verify_prompt_of)"
+  mkdir -p "$(dirname "$f")"
+  printf 'ROLE: acceptance-verifier\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/issue.json\nPLAN: %s/plan.md\nIMPLEMENTATION_REPORT: %s\nREPORT: %s\n' \
+    "$verifier_contract" "$root" "$I" "$issue_dir" "$issue_dir" "$2" "$(verify_report_of "$1")" >"$f"
+}
+# write_fix_prompt <attempt> <verification report>: exactly the lines of step 6.1.
+write_fix_prompt() {
+  local f; f="$(fix_prompt_of)"
+  mkdir -p "$(dirname "$f")"
+  printf 'ROLE: implementation-fixer\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/issue.json\nPLAN: %s/plan.md\nVERIFICATION_REPORT: %s\nREPORT: %s\n' \
+    "$fixer_contract" "$root" "$I" "$issue_dir" "$issue_dir" "$2" "$(fix_report_of "$1")" >"$f"
+}
+# effect_verify <attempt> <PASS|FAIL|BLOCKED>: the simulated verifier writes its report only.
+effect_verify() {
+  local report; report="$(verify_report_of "$1")"
+  {
+    echo 'set -euo pipefail'
+    echo "mkdir -p '$issue_dir'"
+    echo "printf '# verification report\\nCRITERIA: 2/1/0\\nFULL_GATE: $2\\nVERIFICATION: $2\\n' > '$report'"
+  } >"$fake_dir/effects/iw$I-verify.sh"
+}
+effect_verify_silent() { printf 'set -euo pipefail\n:\n' >"$fake_dir/effects/iw$I-verify.sh"; }
+# effect_fix <attempt> <status>: the simulated fixer writes fix-<attempt>.md and nothing else.
+effect_fix() {
+  local report; report="$(fix_report_of "$1")"
+  {
+    echo 'set -euo pipefail'
+    echo "mkdir -p '$issue_dir'"
+    echo "printf '# fix report\\nCHANGED_PATHS: 1\\nROOT_CAUSE: off by one\\nFIX_STATUS: $2\\n' > '$report'"
+  } >"$fake_dir/effects/iw$I-fix.sh"
+}
+verify_result() {
+  run "$result_sh" role "$I" role-verify --report "$(verify_report_of "$1")" \
+    --status-key VERIFICATION --accept 'PASS|FAIL'
+}
+fix_result() {
+  run "$result_sh" role "$I" role-fix --report "$(fix_report_of "$1")" \
+    --status-key FIX_STATUS --accept READY_FOR_REVERIFICATION
+}
+# run_verify <attempt> <verdict>: the whole lifecycle of step 5 for one attempt.
+run_verify() {
+  role_open "$I" verify; expect_rc 0 "open role-verify attempt $1"
+  write_verify_prompt "$1" "$issue_dir/reports/single.md"
+  effect_verify "$1" "$2"
+  role_start "$I" verify acceptance-verifier; expect_rc 0 "start iw$I-verify attempt $1"
+  role_prompt "$I" verify acceptance-verifier "$(verify_prompt_of)"; expect_rc 0 "prompt iw$I-verify attempt $1"
+  verify_result "$1"
+}
+
+# The verifier and the fixer get their runtime from their profiles like every other role; neither
+# declares a gate, so no `gates = hooks` assertion is involved.
+write_profiles '[profile acceptance-verifier]' 'kind  = gemini' 'model = provider-model-x' \
+  'args  = --model ${model}' \
+  '[profile implementation-fixer]' 'kind  = codex' 'model = gpt-6-astra' 'mode  = background' \
+  'args  = -m ${model} --profile background'
+rm -rf "$issue_dir/herdr"
+rm -f "$(verify_report_of 1)" "$(verify_report_of 2)" "$(verify_report_of 3)" "$(fix_report_of 1)"
+mkdir -p "$issue_dir/reports"
+printf 'IMPLEMENTATION_STATUS: READY_FOR_VERIFICATION\n' >"$issue_dir/reports/single.md"
+rm -f "$fake_dir/scenario"
+scenario_profiles
+scenario 'agent list' 0 '{"type":"agent_list","agents":[]}\n'
+role_scenarios verify "issue-$I/role-verify" "iw$I-verify"
+role_scenarios fix "issue-$I/role-fix" "iw$I-fix"
+reset_calls
+
+# Attempt 1: FAIL. The verdict is the report line, not the agent state (the fake reports idle).
+run_verify 1 FAIL; expect_rc 0 "role role-verify attempt 1"
+[[ "$(field .status)" == FAIL ]] || { echo "the first verdict must be FAIL: $out" >&2; exit 1; }
+[[ "$(field .reportFile)" == "$(verify_report_of 1)" ]] || { echo "the reader must name verification-1.md: $out" >&2; exit 1; }
+role_close "$I" verify; expect_rc 0 "close role-verify after attempt 1"
+[[ ! -f "$issue_dir/herdr/role-verify.json" ]] || { echo "the verifier record must be gone after close" >&2; exit 1; }
+
+# The fixer runs in its own context and reports READY_FOR_REVERIFICATION - never a verdict.
+role_open "$I" fix; expect_rc 0 "open role-fix"
+write_fix_prompt 1 "$(verify_report_of 1)"
+effect_fix 1 READY_FOR_REVERIFICATION
+role_start "$I" fix implementation-fixer; expect_rc 0 "start iw$I-fix"
+jq -e '.role == "implementation-fixer" and .profile.mode == "background" and .gates == []
+  and (.argv | index("--agent")) == null' "$issue_dir/herdr/role-fix.json" >/dev/null \
+  || { echo "the fixer record must name the role and the profile runtime: $(cat "$issue_dir/herdr/role-fix.json")" >&2; exit 1; }
+role_prompt "$I" fix implementation-fixer "$(fix_prompt_of)"; expect_rc 0 "prompt iw$I-fix"
+fix_result 1; expect_rc 0 "role role-fix attempt 1"
+[[ "$(field .status)" == READY_FOR_REVERIFICATION ]] || { echo "the fixer result is wrong: $out" >&2; exit 1; }
+role_close "$I" fix; expect_rc 0 "close role-fix"
+fix_report_text="$(cat "$(fix_report_of 1)")"
+if grep -Eq 'VERIFICATION: (PASS|FAIL|BLOCKED)' <<<"$fix_report_text"; then
+  echo "the fixer must never write a verdict of its own" >&2; exit 1
+fi
+
+# Attempt 2: a FRESH verifier context judges the fix and reports PASS.
+run_verify 2 PASS; expect_rc 0 "role role-verify attempt 2"
+[[ "$(field .status)" == PASS ]] || { echo "the second verdict must be PASS: $out" >&2; exit 1; }
+role_close "$I" verify; expect_rc 0 "close role-verify after attempt 2"
+[[ "$(count_calls "agent start iw$I-verify")" -eq 2 ]] \
+  || { echo "the verifier must have been started exactly twice, got $(count_calls "agent start iw$I-verify")" >&2; exit 1; }
+[[ "$(role_verbs verify "iw$I-verify" "issue-$I/role-verify")" == "workspace create|agent start|agent prompt|workspace close|workspace create|agent start|agent prompt|workspace close|" ]] \
+  || { echo "each verification attempt must run in a fresh context: $(role_verbs verify "iw$I-verify" "issue-$I/role-verify")" >&2; exit 1; }
+[[ -f "$(verify_report_of 1)" && -f "$(verify_report_of 2)" ]] \
+  || { echo "the report paths verification-<attempt>.md must be kept" >&2; exit 1; }
+if grep -Fq 'agent send-keys' <<<"$(calls_joined)"; then echo "no key may be sent to a verifier or fixer" >&2; exit 1; fi
+
+# A BLOCKED verifier is exit 7 and stops the workflow - it never enters the fix loop.
+run_verify 3 BLOCKED; expect_rc 7 "a BLOCKED verifier must exit 7"
+[[ "$(field .status)" == BLOCKED ]] || { echo "a BLOCKED verifier must report BLOCKED: $out" >&2; exit 1; }
+role_close "$I" verify; expect_rc 0 "close role-verify after BLOCKED"
+
+# A verifier whose agent is gone and that wrote no report is a runtime failure, never a FAIL:
+# exit 3 MISSING, with the vanished agent as evidence and the report path named.
+rm -f "$(verify_report_of 4)"
+rm -f "$fake_dir/scenario"
+scenario_profiles
+scenario 'agent list' 0 '{"type":"agent_list","agents":[]}\n'
+scenario "agent get iw$I-verify" 1 '' "$(herdr_error agent_not_found "agent target iw$I-verify not found")"
+role_scenarios verify "issue-$I/role-verify" "iw$I-verify"
+effect_verify_silent
+reset_calls
+role_open "$I" verify; expect_rc 0 "open role-verify for the vanished agent"
+write_verify_prompt 4 "$issue_dir/reports/single.md"
+role_start "$I" verify acceptance-verifier; expect_rc 0 "start the silent verifier"
+role_prompt "$I" verify acceptance-verifier "$(verify_prompt_of)"
+expect_rc 10 "a vanished verifier must be reported as exited, not as a verdict"
+[[ "$err" == *agent_gone* ]] || { echo "the exited verifier must name the Herdr failure: $err" >&2; exit 1; }
+verify_result 4; expect_rc 3 "a verifier without a report must exit 3"
+[[ "$(field .status)" == MISSING && "$(field .reportStatus)" == null ]] \
+  || { echo "a missing verification report must be MISSING, never FAIL: $out" >&2; exit 1; }
+[[ "$(field .reportFile)" == "$(verify_report_of 4)" ]] || { echo "the reader must name the report path: $out" >&2; exit 1; }
+[[ "$(field .evidence.agentStatus)" == gone ]] \
+  || { echo "the vanished verifier must show up as evidence.agentStatus gone: $out" >&2; exit 1; }
+role_close "$I" verify; expect_rc 0 "close role-verify after the runtime failure"
+
+# An exhausted fix budget never becomes PASS: three FAIL verdicts in a row stay FAIL, and no
+# verification report of this run carries a PASS line the orchestrator could mistake for one.
+rm -f "$fake_dir/scenario"
+scenario_profiles
+scenario 'agent list' 0 '{"type":"agent_list","agents":[]}\n'
+role_scenarios verify "issue-$I/role-verify" "iw$I-verify"
+role_scenarios fix "issue-$I/role-fix" "iw$I-fix"
+reset_calls
+for attempt in 5 6 7; do
+  rm -f "$(verify_report_of "$attempt")"
+  run_verify "$attempt" FAIL; expect_rc 0 "role role-verify attempt $attempt"
+  [[ "$(field .status)" == FAIL ]] || { echo "attempt $attempt must stay FAIL: $out" >&2; exit 1; }
+  role_close "$I" verify; expect_rc 0 "close role-verify attempt $attempt"
+  [[ ! -f "$issue_dir/herdr/role-verify.json" ]] || { echo "the verifier record must be gone after attempt $attempt" >&2; exit 1; }
+done
+for attempt in 5 6 7; do
+  attempt_text="$(cat "$(verify_report_of "$attempt")")"
+  if grep -Fq 'VERIFICATION: PASS' <<<"$attempt_text"; then
+    echo "an exhausted fix budget must never produce a PASS" >&2; exit 1
+  fi
+done
+grep -Fq 'defaulting to `5`' "$skill" || { echo "the fix loop must stay bounded by CLAUDE_ISSUE_MAX_FIX_ATTEMPTS" >&2; exit 1; }
+
+# The skill distinguishes the runtime failure from a FAIL in so many words, and close runs as a
+# Herdr role through close-issue.sh only.
+close_skill="$plugin_root/skills/close-issue/SKILL.md"
+[[ -f "$close_skill" ]] || { echo "$close_skill must exist" >&2; exit 1; }
+skill_text_019="$(cat "$skill")"
+close_text_019="$(cat "$close_skill")"
+grep -Fq 'verifier produced no verdict — Herdr/provider failure, not FAIL' <<<"$skill_text_019" \
+  || { echo "the skill must report a verdictless verifier as a runtime failure, not as FAIL" >&2; exit 1; }
+grep -Fq 'Never read a missing or malformed report as `FAIL`' <<<"$skill_text_019" \
+  || { echo "the skill must forbid reading a missing report as FAIL" >&2; exit 1; }
+grep -Fq -- "--status-key VERIFICATION --accept 'PASS|FAIL'" <<<"$skill_text_019" \
+  || { echo "the skill must read the verdict with --status-key VERIFICATION" >&2; exit 1; }
+grep -Fq -- '--status-key FIX_STATUS --accept READY_FOR_REVERIFICATION' <<<"$skill_text_019" \
+  || { echo "the skill must read the fixer with --status-key FIX_STATUS" >&2; exit 1; }
+grep -Fq -- "--status-key ISSUE_CLOSE --accept 'CLOSED|SKIPPED'" <<<"$close_text_019" \
+  || { echo "the close skill must read the result with --status-key ISSUE_CLOSE" >&2; exit 1; }
+grep -Fq 'scripts/close-issue.sh' <<<"$close_text_019" \
+  || { echo "the close skill must keep close-issue.sh as the only state change" >&2; exit 1; }
+# Nothing in the plugin's scripts - the Herdr chain, the role list and the profile resolver - ever
+# emits a verdict of its own.
+for f in "$scripts"/herdr*.sh "$scripts/roles.sh" "$wp_sh" "$fake" "$profiles_plugin_root/bin/profiles.sh"; do
+  if grep -Eq 'WORKFLOW_RESULT|VERIFICATION: PASS' "$f"; then echo "$f must never emit a verdict" >&2; exit 1; fi
+done
+
 echo "herdr workflow checks passed"

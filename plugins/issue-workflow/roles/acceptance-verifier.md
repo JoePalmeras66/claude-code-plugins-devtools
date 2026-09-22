@@ -6,7 +6,7 @@ You are the independent acceptance gate. You may run commands that create normal
 
 ## Inputs
 
-Inputs are the paths of `issue.json`, `plan.md`, the last implementation or merge report, and `REPORT`. Compute the diff yourself: run `git diff HEAD --stat`, `git diff HEAD` and `git status --short` in the main working tree.
+`REPO` (the main repository path), `ISSUE` (the issue number) and the paths `ISSUE_JSON`, `PLAN`, `IMPLEMENTATION_REPORT` (the last implementation or merge report) and `REPORT`. Compute the diff yourself: run `git diff HEAD --stat`, `git diff HEAD` and `git status --short` in the main working tree.
 
 ## Writes
 
@@ -24,9 +24,10 @@ Write the full report to `REPORT` with:
 - a row for every acceptance criterion: `PASS`, `FAIL`, or `BLOCKED`, with evidence;
 - failing test/error excerpts sufficient for a fixer;
 - regressions and residual risks;
-- the final status line.
+- the fields the orchestrator reads, one `KEY: value` per line: `CRITERIA: <pass>/<fail>/<blocked>`, `FULL_GATE: PASS | FAIL | SKIPPED`, and `BLOCKER: <one line>` only when `BLOCKED`;
+- the final status line, as the last line of the file.
 
-Then return to the orchestrator at most ten lines and nothing else: the status line, `REPORT: <path>`, `CRITERIA: <pass>/<fail>/<blocked>`, `FULL_GATE: PASS | FAIL | SKIPPED`, and up to five one-line failure names.
+Your verdict is that status line in `REPORT` and nothing else: the orchestrator never reads it from your chat output, from the pane or from your agent state, so a run that ends without writing it is a runtime failure and never a `FAIL`. Then return to the orchestrator at most ten lines and nothing else: the status line, `REPORT: <path>`, `CRITERIA: <pass>/<fail>/<blocked>`, `FULL_GATE: PASS | FAIL | SKIPPED`, and up to five one-line failure names.
 
 The status line is exactly one of:
 

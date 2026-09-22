@@ -14,7 +14,7 @@ Interpret `$ARGUMENTS` as follows:
 - a positive integer: select exactly that open issue;
 - anything else: stop and show the accepted syntax.
 
-You are the workflow orchestrator. Subagents never orchestrate other subagents. Invoke only one workflow agent at a time and wait for its completed result before continuing, regardless of whether Claude Code displays it as a foreground task or a background/fork task. The selection, planning and implementation roles are the exception: `issue-selector`, `issue-planner` and `work-package-planner` run as Herdr agents in a `role-<short>` context (section R), and the implementers run as Herdr agents in their own execution context (one agent process per context, started through `scripts/herdr-agent.sh`); in step 4b the implementers of one work-package batch run concurrently, so wait for every context of the batch to settle before continuing. The merger, the verifier and the fixer stay subagents.
+You are the workflow orchestrator. You never orchestrate a workflow role from inside another one. Invoke only one workflow agent at a time and wait for its completed result before continuing, regardless of whether Claude Code displays it as a foreground task or a background/fork task. Every workflow role runs as a Herdr agent: `issue-selector`, `issue-planner`, `work-package-planner`, `implementation-merger`, `acceptance-verifier`, `implementation-fixer` and `issue-close` each in a `role-<short>` context (section R), the implementers in their own execution context (one agent process per context, started through `scripts/herdr-agent.sh`); in step 4b the implementers of one work-package batch run concurrently, so wait for every context of the batch to settle before continuing.
 
 Keep agent results out of your own context: every agent writes its full report under `.claude/workflow/issue-<number>/` and returns at most ten lines. Pass file paths to agents, never file contents, diffs, or test logs. Never read report, spec, or plan files into your own context after they were written; when the user wants details, name the path.
 
@@ -30,7 +30,7 @@ Then run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/roles.sh" profiles`; it must exit 
 
 ## R. Role lifecycle
 
-The selection, planning and merge roles do not run as subagents. Each of them runs as a Herdr agent in its own execution context `role-<short>` — a Herdr workspace on the repository root, opened and closed like `single`, whose agent is named `iw<number>-<short>`. The scripts below are the only way you touch Herdr: you never call the `herdr` binary, never send keys or text to a pane, and never answer a dialog without the user (step 4c). Each script prints one JSON line; read its exit code and the named fields, nothing else.
+The selection, planning, merge, verification, fixing and close roles do not run as subagents. Each of them runs as a Herdr agent in its own execution context `role-<short>` — a Herdr workspace on the repository root, opened and closed like `single`, whose agent is named `iw<number>-<short>`. The scripts below are the only way you touch Herdr: you never call the `herdr` binary, never send keys or text to a pane, and never answer a dialog without the user (step 4c). Each script prints one JSON line; read its exit code and the named fields, nothing else.
 
 1. Open the context: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-context.sh" open <number> role-<short>`. Before an issue number exists, the selector uses the literal `select` in place of the number (`open select role-sel`); its workflow directory is `.claude/workflow/select/`.
 2. Write the prompt file `<workflow dir>/herdr/role-<short>.prompt.md` with exactly the lines `ROLE: <role>`, `CONTRACT: <plugin root>/roles/<role>.md`, the role's inputs as absolute paths and short values, and `REPORT: <absolute path of the file the role writes its status into>`. Paths only — never the text of a contract, an issue, a plan or a report.
@@ -115,7 +115,7 @@ A settled agent is not a result: idle or done never proves correctness, and noth
 4. Exit 7 (`BLOCKED`: the report says so, or the user cancelled a dialog): step 4b.4 and the cleanup of step 4c.5.
 5. `evidence.herdrError` in the result is a Herdr runtime failure (server not running, agent unreachable); report it as such next to the collected status. It is never a verifier verdict, and a later `VERIFICATION: FAIL` is never a Herdr failure: the two are diagnosed and reported separately.
 
-The verifier/fixer loop (steps 5 and 6) is unchanged and remains the only PASS authority; a collected `READY_*` status only decides that there is something to verify.
+The verifier/fixer loop (steps 5 and 6) runs on Herdr like every other role and remains the only PASS authority; a collected `READY_*` status only decides that there is something to verify.
 
 ### 4e. Implementer lifecycle of one context
 
@@ -133,19 +133,24 @@ The implementer's `IMPLEMENTATION_STATUS` is evidence for routing only; the veri
 
 ## 5. Verify independently
 
-Delegate to `acceptance-verifier` with the absolute paths of `issue.json`, `plan.md`, the last implementation report (`reports/single.md` or `merge-<last>.md`), and `REPORT: <repo>/.claude/workflow/issue-<number>/verification-<attempt>.md`. The verifier computes `git diff HEAD` and `git status --short` itself; do not pass diffs.
+Run the `acceptance-verifier` role through the lifecycle of section R with `<short> = verify` — a Herdr agent on the repository root like every other role, never a subagent. The prompt file `.claude/workflow/issue-<number>/herdr/role-verify.prompt.md` holds exactly the lines `ROLE: acceptance-verifier`, `CONTRACT: <plugin root>/roles/acceptance-verifier.md`, `REPO: <main repository path>`, `ISSUE: <number>`, `ISSUE_JSON: <absolute path of issue.json>`, `PLAN: <absolute path of plan.md>`, `IMPLEMENTATION_REPORT: <absolute path of the last implementation or merge report, reports/single.md or merge-<last>.md>`, `REPORT: <repo>/.claude/workflow/issue-<number>/verification-<attempt>.md`. The verifier computes `git diff HEAD` and `git status --short` itself; do not pass diffs.
 
-- On `VERIFICATION: PASS`, go to Completion.
-- On `VERIFICATION: BLOCKED`, stop and report the blocker and the report path without claiming completion.
-- On `VERIFICATION: FAIL`, enter the fix loop.
+Read the verdict with `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-result.sh" role <number> role-verify --report <repo>/.claude/workflow/issue-<number>/verification-<attempt>.md --status-key VERIFICATION --accept 'PASS|FAIL'`. The verdict is the `VERIFICATION:` line of that report file and nothing else: not the pane text, not the agent state, not a returned sentence.
+
+- Exit 0 with `status` `PASS`: go to Completion.
+- Exit 0 with `status` `FAIL`: enter the fix loop of step 6.
+- Exit 7 (`VERIFICATION: BLOCKED`): stop and report `fields.BLOCKER` and the report path without claiming completion.
+- Exit 3 (`MISSING` or `MALFORMED`), or an agent that exited or vanished (`prompt`/`wait` exit 10, `evidence.agentStatus` `gone`): **a runtime failure, never a verdict.** Stop with exactly "verifier produced no verdict — Herdr/provider failure, not FAIL" and name the report path, the result path `.claude/workflow/issue-<number>/herdr/role-verify.result.json` and the pane path `.claude/workflow/issue-<number>/logs/role-verify/herdr-agent.txt`. Never read a missing or malformed report as `FAIL`, never enter the fix loop because of it, and never re-run the verifier to turn the failure into a verdict — the user fixes the runtime.
+
+Close the context after every attempt, on the accepted path and on every failure path, so each verification attempt is started by a fresh verifier context that has seen nothing of the previous one.
 
 ## 6. Fix and re-verify
 
 Set `max_fix_attempts` from `CLAUDE_ISSUE_MAX_FIX_ATTEMPTS`, defaulting to `5`. If the value is not a positive integer, stop and report the invalid configuration. For each attempt:
 
-1. Delegate to `implementation-fixer` with the absolute paths of `issue.json`, `plan.md`, the latest verification report, and `REPORT: <repo>/.claude/workflow/issue-<number>/fix-<attempt>.md`. The fixer works in the main working tree and computes the current diff itself.
-2. Stop on `FIX_STATUS: BLOCKED`.
-3. Delegate again to a fresh `acceptance-verifier` context with the next attempt number.
+1. Run the `implementation-fixer` role through the lifecycle of section R with `<short> = fix`. The prompt file `.claude/workflow/issue-<number>/herdr/role-fix.prompt.md` holds exactly the lines `ROLE: implementation-fixer`, `CONTRACT: <plugin root>/roles/implementation-fixer.md`, `REPO: <main repository path>`, `ISSUE: <number>`, `ISSUE_JSON: <absolute path of issue.json>`, `PLAN: <absolute path of plan.md>`, `VERIFICATION_REPORT: <absolute path of the latest verification report>`, `REPORT: <repo>/.claude/workflow/issue-<number>/fix-<attempt>.md`. The fixer works in the main working tree and computes the current diff itself.
+2. Read the result with `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-result.sh" role <number> role-fix --report <repo>/.claude/workflow/issue-<number>/fix-<attempt>.md --status-key FIX_STATUS --accept READY_FOR_REVERIFICATION`. Exit 0 continues with the next verification; exit 7 (`FIX_STATUS: BLOCKED`) stops with `fields.BLOCKER` and the report path; exit 3 (`MISSING` or `MALFORMED`) stops with the report path and the pane path `.claude/workflow/issue-<number>/logs/role-fix/herdr-agent.txt` — a fixer is never continued and never re-run, because a half-applied fix is not a state to resume blindly. Close the context on every one of those paths.
+3. Run step 5 again with the next attempt number, in a fresh `acceptance-verifier` context: the context of the previous attempt was closed, so the new verifier has no memory of the fix it is judging. The fixer never verifies itself — a `FIX_STATUS: READY_FOR_REVERIFICATION` is a request for verification, never evidence of it, and the verifier remains the only PASS authority.
 4. Exit only on `VERIFICATION: PASS`; continue on `FAIL` until the limit.
 
 An `exhausted` outcome (exit 11) of a Herdr-run agent in this loop is handled by the rule of step 4e.5 and by nothing else: close the context, reopen it and start once more with the fallback profile the Herdr configuration names; a second exit 11 stops as `IMPLEMENTATION_STATUS: BLOCKED` with the pane path. It is not a failed fix, so it consumes no `max_fix_attempts`, and the final summary names the fallback profile that ran.

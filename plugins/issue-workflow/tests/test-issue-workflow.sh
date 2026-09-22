@@ -256,12 +256,13 @@ done
 # The architecture names the runtime of every role today and inventories the provider-specific surface.
 arch_doc=workflow-architecture.md
 grep -Fq '| Runtime today |' "$arch_doc" || { echo "$arch_doc section 6 must carry a 'Runtime today' column (ISSUE-012)" >&2; exit 1; }
-# ISSUE-017 moved the selection and planning roles onto Herdr and ISSUE-018 the merger, so three
-# roles are subagents today.
-[[ "$(grep -c '^| `[a-z-]*` | Claude Code subagent |' "$arch_doc" || true)" -eq 3 ]] || { echo "$arch_doc must list three roles as Claude Code subagents today (ISSUE-012, ISSUE-017, ISSUE-018)" >&2; exit 1; }
+# ISSUE-017 moved the selection and planning roles onto Herdr, ISSUE-018 the merger and ISSUE-019
+# the verifier, the fixer and the close role, so no role is a subagent today.
+[[ "$(grep -c '^| `[a-z-]*` | Claude Code subagent |' "$arch_doc" || true)" -eq 0 ]] || { echo "$arch_doc must list no role as a Claude Code subagent any more (ISSUE-019)" >&2; exit 1; }
+[[ "$(grep -c '^| `[a-z-]*` | Herdr (`role-[a-z]*`, kind from the profile) |' "$arch_doc" || true)" -eq 7 ]] || { echo "$arch_doc must run seven roles in a role-<short> context on Herdr (ISSUE-019)" >&2; exit 1; }
 [[ "$(grep -c '^| `implementation-merger` | Herdr (`role-merge`' "$arch_doc" || true)" -eq 1 ]] || { echo "$arch_doc must run the merger on Herdr in the role-merge context (ISSUE-018)" >&2; exit 1; }
 grep -Fq '| `issue-implementer` | Herdr (`single`/`wp-<id>`, kind from the profile) |' "$arch_doc" || { echo "$arch_doc must list the implementer as a Herdr role whose kind comes from the profile (ISSUE-012, ISSUE-018)" >&2; exit 1; }
-grep -Fq 'Roles on Herdr today: issue-selector, issue-planner, work-package-planner (ISSUE-017, in their `role-<short>` contexts), issue-implementer and implementation-merger (ISSUE-018, context `role-merge`). Claude Code subagents today: acceptance-verifier, implementation-fixer, issue-close.' "$arch_doc" || { echo "$arch_doc must state which roles run on Herdr and which are Claude Code subagents today (ISSUE-012, ISSUE-017, ISSUE-018)" >&2; exit 1; }
+grep -Fq 'Roles on Herdr today: all eight — issue-selector, issue-planner, work-package-planner (ISSUE-017, in their `role-<short>` contexts), issue-implementer and implementation-merger (ISSUE-018, context `role-merge`), acceptance-verifier, implementation-fixer and issue-close (ISSUE-019, contexts `role-verify`, `role-fix` and `role-close`). Claude Code subagents today: none.' "$arch_doc" || { echo "$arch_doc must state which roles run on Herdr and which are Claude Code subagents today (ISSUE-012, ISSUE-017, ISSUE-018, ISSUE-019)" >&2; exit 1; }
 grep -q '^## 8\. Provider-specific surface' "$arch_doc" || { echo "$arch_doc must inventory the provider-specific surface in section 8 (ISSUE-012)" >&2; exit 1; }
 arch_section8="$(sed -n '/^## 8\. Provider-specific surface/,$p' "$arch_doc")"
 for needle in cmd_start cmd_answer no_dialog_profile looks_interactive scripts/hooks/ CLAUDE_ISSUE_HERDR_AGENT_KIND CLAUDE_ISSUE_HERDR_PERMISSION_MODE 'agents/*.md' 'skills/develop-issue/SKILL.md' 'skills/setup/SKILL.md' README.md; do
@@ -695,6 +696,67 @@ grep -Fq 'gates = hooks' "$plugin_root/../../herdr-plugins/issue-workflow-profil
   || { echo "the profile plugin README must document the gates = hooks assertion (ISSUE-018)" >&2; exit 1; }
 grep -Fq 'gate hook adapter' "$skills/setup/SKILL.md" \
   || { echo "the setup skill must hint at the gate hook adapter for a non-claude kind (ISSUE-018)" >&2; exit 1; }
+
+# [S27] Verification, fixing and close run as Herdr roles (ISSUE-019) without changing their
+# authority: neither skill delegates to a subagent any more, the three results are read from the
+# report files by `herdr-result.sh role`, every re-verification gets a fresh verifier context, the
+# fixer never verifies itself, and close still happens only through `close-issue.sh`, with the
+# exits 3 and 5 staying SKIPPED.
+close_skill_text="$(cat "$skills/close-issue/SKILL.md")"
+for role_id in acceptance-verifier implementation-fixer issue-close; do
+  if grep -Fq "Delegate to \`$role_id\`" <<<"$skill_text"; then
+    echo "the develop-issue skill must not delegate $role_id to a subagent any more (ISSUE-019)" >&2; exit 1
+  fi
+done
+if grep -Fq 'Delegate to ' <<<"$skill_text$close_skill_text"; then
+  echo "no workflow role may be delegated to a subagent any more (ISSUE-019)" >&2; exit 1
+fi
+for needle in \
+  'role <number> role-verify --report <repo>/.claude/workflow/issue-<number>/verification-<attempt>.md --status-key VERIFICATION --accept' \
+  "'PASS|FAIL'" \
+  'role <number> role-fix --report <repo>/.claude/workflow/issue-<number>/fix-<attempt>.md --status-key FIX_STATUS --accept READY_FOR_REVERIFICATION' \
+  'ROLE: acceptance-verifier' \
+  'CONTRACT: <plugin root>/roles/acceptance-verifier.md' \
+  'ROLE: implementation-fixer' \
+  'CONTRACT: <plugin root>/roles/implementation-fixer.md' \
+  'IMPLEMENTATION_REPORT: <absolute path' \
+  'VERIFICATION_REPORT: <absolute path of the latest verification report>' \
+  'verifier produced no verdict — Herdr/provider failure, not FAIL' \
+  'fresh `acceptance-verifier` context' \
+  'The fixer never verifies itself' \
+  'Never call the work complete' \
+  'CLAUDE_ISSUE_MAX_FIX_ATTEMPTS' \
+  ; do
+  grep -Fq -- "$needle" <<<"$skill_text" || { echo "the develop-issue skill must carry the verifier/fixer string '$needle' (ISSUE-019)" >&2; exit 1; }
+done
+for needle in \
+  'herdr.sh" profile resolve issue-close' \
+  'role-close' \
+  'ROLE: issue-close' \
+  'CONTRACT: <plugin root>/roles/issue-close.md' \
+  'CLOSE_JSON: <repo>/.claude/workflow/issue-<number>/close.json' \
+  'role <number> role-close --report <repo>/.claude/workflow/issue-<number>/close.md --status-key ISSUE_CLOSE --accept' \
+  "'CLOSED|SKIPPED'" \
+  'scripts/close-issue.sh' \
+  'is never an error to work around' \
+  'Never close the issue, delete a branch, or comment on the issue yourself as a fallback.' \
+  ; do
+  grep -Fq -- "$needle" <<<"$close_skill_text" || { echo "the close-issue skill must carry the close-role string '$needle' (ISSUE-019)" >&2; exit 1; }
+done
+# The close contract maps the script's exits and writes its stdout to CLOSE_JSON.
+close_contract="$plugin_root/roles/issue-close.md"
+for needle in '0 → `CLOSED`, 3 or 5 → `SKIPPED`, anything else → `BLOCKED`' 'CLOSE_JSON' 'close-issue.sh'; do
+  grep -Fq -- "$needle" "$close_contract" || { echo "roles/issue-close.md must carry '$needle' (ISSUE-019)" >&2; exit 1; }
+done
+# No script of the plugin and no role contract but the verifier's ever names the verdict.
+for f in $scripts/*.sh $scripts/hooks/*.sh roles/*.md; do
+  [[ "$f" == */acceptance-verifier.md ]] && continue
+  if grep -q 'VERIFICATION: PASS' "$f"; then
+    echo "$f must never emit VERIFICATION: PASS (ISSUE-019)" >&2; exit 1
+  fi
+done
+grep -Fq 'Never verify your own fix' "$plugin_root/roles/implementation-fixer.md" \
+  || { echo "the fixer contract must forbid self-verification (ISSUE-019)" >&2; exit 1; }
 
 # The setup skill is the only source of configuration: it asks, proposes, confirms, then writes.
 setup=$skills/setup/SKILL.md

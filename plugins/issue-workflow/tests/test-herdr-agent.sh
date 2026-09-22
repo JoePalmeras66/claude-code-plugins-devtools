@@ -414,6 +414,35 @@ run_agent start 9 wp-a --role issue-implementer
 [[ -z "$(start_call)" && "$(ncalls)" -eq 0 ]] || { echo "gates_unenforceable must refuse before any agent call: $(calls_joined)" >&2; exit 1; }
 [[ "$(record_field wp-a .role)" != "issue-implementer" ]] || { echo "gates_unenforceable must not record the role" >&2; exit 1; }
 claude_profiles
+# The fixer and the verifier are Herdr roles too (ISSUE-019), and both are gate-free: the profile is
+# the only source of kind, model and execution mode, and the argv tail is the resolver's own words.
+# The fixer's target configuration of issue #30 — another provider, a provider model, background
+# mode — is resolved, never composed here and never stored in this plugin.
+write_profiles '[profile implementation-fixer]' 'kind  = codex' 'model = gpt-6-astra' 'mode  = background'   'args  = -m ${model} --profile background'
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "${started_a//claude/codex}\n"
+run_agent start 9 wp-a --role implementation-fixer
+[[ $rc -eq 0 ]] || { echo "the fixer must start on the kind its profile resolves: $err" >&2; exit 1; }
+start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","codex","--pane","pane-a","--timeout","60000","--","-m","gpt-6-astra","--profile","background"]' >/dev/null   || { echo "the fixer must start with the resolver's args only: $(start_call)" >&2; exit 1; }
+fixer_args="$(resolved_args implementation-fixer)"
+jq -e --argjson args "$fixer_args" '.role == "implementation-fixer" and .agentKind == "codex"
+  and .adapter == "none" and .gates == [] and .gatesEnforcedBy == null
+  and .profile.kind == "codex" and .profile.model == "gpt-6-astra" and .profile.mode == "background"
+  and .argv == $args
+  and (.argv | index("--agent")) == null and (.argv | index("--permission-mode")) == null' "$records/wp-a.json" >/dev/null   || { echo "the fixer record must carry the resolved kind, model and mode and no adapter argument: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# A gate-free role needs no `gates = hooks`: the verifier starts on yet another kind with nothing but
+# its profile's arguments, and this plugin never adds a model, a mode or an adapter flag of its own.
+write_profiles '[profile acceptance-verifier]' 'kind  = gemini' 'model = provider-model-x'   'args  = --model ${model}'
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "${started_a//claude/gemini}\n"
+run_agent start 9 wp-a --role acceptance-verifier
+[[ $rc -eq 0 ]] || { echo "a gate-free verifier must start on any kind its profile names: $err" >&2; exit 1; }
+start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","gemini","--pane","pane-a","--timeout","60000","--","--model","provider-model-x"]' >/dev/null   || { echo "the verifier must start with the profile args only: $(start_call)" >&2; exit 1; }
+jq -e '.role == "acceptance-verifier" and .agentKind == "gemini" and .adapter == "none"
+  and .gates == [] and .gatesEnforcedBy == null and .profile.mode == null' "$records/wp-a.json" >/dev/null   || { echo "the verifier record must name the profile runtime and no gates: $(cat "$records/wp-a.json")" >&2; exit 1; }
+claude_profiles
 # The removed knob is refused, never ignored (ISSUE-014).
 live_context
 scenario 'agent list' 0 "$empty_list\n"
