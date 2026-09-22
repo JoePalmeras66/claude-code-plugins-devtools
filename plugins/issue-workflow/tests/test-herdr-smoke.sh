@@ -114,7 +114,7 @@ echo "smoke: pane $pane runs on issue/9-wp-a"
 if [[ "${CLAUDE_ISSUE_HERDR_SMOKE_CLAUDE:-}" == 1 ]] && command -v claude >/dev/null 2>&1; then
   export CLAUDE_PLUGIN_ROOT="$plugin_root"
   set +e
-  started="$(cd "$repo" && bash "$scripts/herdr-agent.sh" start 9 wp-a --timeout 90000 2>"$tmp/start.err")"
+  started="$(cd "$repo" && bash "$scripts/herdr-agent.sh" start 9 wp-a --role issue-implementer --timeout 90000 2>"$tmp/start.err")"
   rc=$?
   set -e
   case "$rc" in

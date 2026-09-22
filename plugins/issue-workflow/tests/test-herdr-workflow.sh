@@ -159,17 +159,17 @@ write_prompt() {
   mkdir -p "$(dirname "$f")"
   if [[ "$c" == single ]]; then
     {
-      printf 'MODE: single\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/.claude/workflow/issue-%s/issue.json\nPLAN: %s/.claude/workflow/issue-%s/plan.md\nREPORT: %s\nBRANCH: %s\nSTATUS:\n' \
+      printf 'MODE: single\nROLE: issue-implementer\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/.claude/workflow/issue-%s/issue.json\nPLAN: %s/.claude/workflow/issue-%s/plan.md\nREPORT: %s\nBRANCH: %s\nSTATUS:\n' \
         "$root" "$I" "$root" "$I" "$root" "$I" "$(report_of single)" "$(git -C "$repo" symbolic-ref --short HEAD)"
       git -C "$repo" status --short
     } >"$f"
   else
-    printf 'MODE: package\nREPO: %s\nISSUE: %s\nPACKAGE: %s\nSPEC: %s/.claude/workflow/issue-%s/packages/wp-%s.md\nWORKTREE: %s\nBRANCH: issue/%s-wp-%s\nBASE: %s\nTEST: true\nREPORT: %s\n' \
+    printf 'MODE: package\nROLE: issue-implementer\nREPO: %s\nISSUE: %s\nPACKAGE: %s\nSPEC: %s/.claude/workflow/issue-%s/packages/wp-%s.md\nWORKTREE: %s\nBRANCH: issue/%s-wp-%s\nBASE: %s\nTEST: true\nREPORT: %s\n' \
       "$root" "$I" "$c" "$root" "$I" "$c" "$(wt_of "$c")" "$I" "$c" "$base" "$(report_of "$c")" >"$f"
   fi
   [[ "${3:-}" != CONTINUE ]] || printf 'CONTINUE: yes\n' >>"$f"
 }
-agent_start() { run "$agent_sh" start "$I" "$(ctx_of "$1")"; }
+agent_start() { run "$agent_sh" start "$I" "$(ctx_of "$1")" --role issue-implementer; }
 agent_prompt() { run "$agent_sh" prompt "$I" "$(ctx_of "$1")" --file "$(prompt_file_of "$1")"; }
 agent_wait() { run "$agent_sh" wait "$I" "$(ctx_of "$1")"; }
 agent_observe() { run "$agent_sh" observe "$I" "$(ctx_of "$1")"; }
@@ -254,7 +254,7 @@ render_scenario a b
 # The delivered text is exactly the prompt file plus the marker as its last line: paths only.
 delivered="$(cat "$fake_dir/prompts/iw9-wp-a.txt")"
 [[ "$delivered" == "$(cat "$(prompt_file_of a)")"$'\n''<!-- iw-delivery 9/wp-a/1 -->' ]] || { echo "the delivered text must be the prompt file plus the marker: $delivered" >&2; exit 1; }
-for line in 'MODE: package' "REPO: $root" 'ISSUE: 9' 'PACKAGE: a' "SPEC: $root/.claude/workflow/issue-9/packages/wp-a.md" "WORKTREE: $(wt_of a)" 'BRANCH: issue/9-wp-a' "BASE: $base_sha" 'TEST: true' "REPORT: $(report_of a)"; do
+for line in 'MODE: package' 'ROLE: issue-implementer' "REPO: $root" 'ISSUE: 9' 'PACKAGE: a' "SPEC: $root/.claude/workflow/issue-9/packages/wp-a.md" "WORKTREE: $(wt_of a)" 'BRANCH: issue/9-wp-a' "BASE: $base_sha" 'TEST: true' "REPORT: $(report_of a)"; do
   printf '%s\n' "$delivered" | grep -Fxq "$line" || { echo "the prompt must carry the line '$line'" >&2; exit 1; }
 done
 if printf '%s' "$delivered" | grep -Eq '^(a|b|c)$|^diff |^\+\+\+ '; then echo "the prompt must never carry file contents or diffs" >&2; exit 1; fi
@@ -268,6 +268,9 @@ render_scenario a b
 for c in a b; do
   collect "$c" --base "$base_sha"; expect_rc 0 "collect wp-$c"
   [[ "$(field .status)" == READY_FOR_MERGE && "$(field .evidence.commits)" == 1 && "$(field .evidence.dirty)" == false ]] || { echo "a committed READY package must collect as READY_FOR_MERGE: $out" >&2; exit 1; }
+  # The logical role of the started agent travels into the collected result (ISSUE-013, diagnostic only).
+  [[ "$(field .role)" == issue-implementer ]] || { echo "the collected result of wp-$c must carry the role it was started with: $out" >&2; exit 1; }
+  [[ "$(jq -r '.role' "$repo/.claude/workflow/issue-$I/herdr/wp-$c.json" | tr -d '\r')" == issue-implementer ]] || { echo "the record of wp-$c must carry the role" >&2; exit 1; }
 done
 [[ "$(cat "$(wt_of a)/a.txt")" == "a 2" ]] || { echo "the simulated implementer must have committed in the worktree" >&2; exit 1; }
 # Contexts are closed before the merger touches git.
@@ -518,7 +521,7 @@ ctx_open single; expect_rc 0 "open single"
 write_prompt single
 agent_start single; expect_rc 0 "start single"
 agent_prompt single; expect_rc 0 "prompt single"
-grep -Fxq 'MODE: single' "$fake_dir/prompts/iw13-single.txt" && grep -Fq "REPORT: $(report_of single)" "$fake_dir/prompts/iw13-single.txt" || { echo "the single prompt must carry MODE: single and the report path" >&2; exit 1; }
+grep -Fxq 'MODE: single' "$fake_dir/prompts/iw13-single.txt" && grep -Fxq 'ROLE: issue-implementer' "$fake_dir/prompts/iw13-single.txt" && grep -Fq "REPORT: $(report_of single)" "$fake_dir/prompts/iw13-single.txt" || { echo "the single prompt must carry MODE: single and the report path" >&2; exit 1; }
 collect single; expect_rc 0 "collect single"
 [[ "$(field .status)" == READY_FOR_VERIFICATION && "$(field .evidence.dirty)" == true ]] || { echo "single mode collects READY_FOR_VERIFICATION on a dirty main tree: $out" >&2; exit 1; }
 ctx_close single; expect_rc 0 "close single"

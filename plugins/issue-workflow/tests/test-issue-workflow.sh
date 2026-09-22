@@ -271,6 +271,42 @@ grep -q '^## Provider-neutral migration' "$matrix_doc" || { echo "$matrix_doc mu
 for id in S1 S2 S3 S12 S13 S17 S18 S19 S20; do
   grep -Eq "^- $id[: ]" "$matrix_doc" || { echo "$matrix_doc must mark the capability dependency of $id (ISSUE-012)" >&2; exit 1; }
 done
+# [S21] Logical role identity (ISSUE-013): scripts/roles.sh is the canonical, provider-neutral list of
+# the workflow roles. Its ids are exactly the agent names, they are independent of issue and package
+# ids, unknown roles are refused deterministically, and nothing under scripts/ names a provider, a
+# model or an execution mode: resolving a role to a runtime is Herdr's job, never the plugin's.
+roles_sh=$scripts/roles.sh
+[[ -x "$roles_sh" ]] || { echo "missing or non-executable $roles_sh" >&2; exit 1; }
+bash -n "$roles_sh"
+expected_roles=$'issue-selector\nissue-planner\nwork-package-planner\nissue-implementer\nimplementation-merger\nacceptance-verifier\nimplementation-fixer\nissue-close'
+roles_listed="$(bash "$roles_sh" list)"
+[[ "$roles_listed" == "$expected_roles" ]] || { echo "roles.sh list must print the eight workflow roles in workflow order (ISSUE-013), got: $roles_listed" >&2; exit 1; }
+agent_ids="$(ls "$agents" | sed 's/\.md$//' | sort)"
+[[ "$(printf '%s\n' "$roles_listed" | sort)" == "$agent_ids" ]] || { echo "the role ids must be exactly the agent names under $agents/ (ISSUE-013)" >&2; exit 1; }
+while IFS= read -r role; do
+  bash "$roles_sh" check "$role" >/dev/null 2>&1 || { echo "roles.sh check $role must exit 0 (ISSUE-013)" >&2; exit 1; }
+done <<<"$roles_listed"
+for bad in bogus wp-a 9 iw9-wp-a single Issue-Implementer claude ''; do
+  set +e; bash "$roles_sh" check "$bad" >/dev/null 2>&1; role_rc=$?; set -e
+  [[ "$role_rc" -eq 64 ]] || { echo "roles.sh check '$bad' must exit 64, got $role_rc (ISSUE-013)" >&2; exit 1; }
+done
+for bad_usage in "" "list extra" "check" "frob"; do
+  set +e; bash "$roles_sh" $bad_usage >/dev/null 2>&1; role_rc=$?; set -e
+  [[ "$role_rc" -eq 64 ]] || { echo "roles.sh '$bad_usage' must exit 64, got $role_rc (ISSUE-013)" >&2; exit 1; }
+done
+if grep -rEiq '(^|[^a-z])(haiku|sonnet|opus|gpt-[0-9]|gemini)([^a-z]|$)' "$scripts"; then
+  echo "scripts/ must not carry a provider or model catalogue; roles map to no provider, model or mode (ISSUE-013)" >&2
+  exit 1
+fi
+grep -Fq 'herdr-agent.sh" start <number> <ctx> --role issue-implementer' "$skill" || { echo "the skill must start its implementer by logical role (ISSUE-013)" >&2; exit 1; }
+grep -Fq 'roles.sh' "$skill" || { echo "the skill must name scripts/roles.sh as the role list (ISSUE-013)" >&2; exit 1; }
+for doc in README.md $skills/setup/SKILL.md; do
+  grep -Fq 'roles.sh' "$doc" || { echo "$doc must name scripts/roles.sh (ISSUE-013)" >&2; exit 1; }
+  grep -Fq -- '--role' "$doc" || { echo "$doc must document the --role flag (ISSUE-013)" >&2; exit 1; }
+done
+grep -Fq -- '--role' $scripts/herdr-agent.sh || { echo "herdr-agent.sh must take the role per call (ISSUE-013)" >&2; exit 1; }
+grep -Fq 'roles.sh' $scripts/herdr-agent.sh || { echo "herdr-agent.sh must validate roles through roles.sh (ISSUE-013)" >&2; exit 1; }
+
 # [S18] Blocked/approval safety on Herdr: a dialog is the user's decision; the orchestrator stops,
 # shows the screen, asks, and only then carries one decision through `herdr-agent.sh answer`
 # (the only key-sending path, pinned by tests/test-herdr-answer.sh). Idle plus a visible dialog is
@@ -344,7 +380,7 @@ grep -Fq 'herdr-agent.sh" start <number> <ctx>' "$skill" || { echo "workflow mus
 grep -Fq 'herdr-agent.sh" prompt <number> <ctx> --file <prompt file>' "$skill" || { echo "workflow must prompt from a file" >&2; exit 1; }
 [[ "$(grep -c 'herdr-agent.sh" prompt' "$skill")" -eq 1 ]] || { echo "prompt must be invoked from exactly one place of the skill" >&2; exit 1; }
 grep -Fq 'herdr/single.prompt.md' "$skill" && grep -Fq 'herdr/wp-<id>.prompt.md' "$skill" || { echo "workflow must name the prompt files" >&2; exit 1; }
-for line in 'MODE: package' 'REPO: <main repository path>' 'ISSUE: <number>' 'PACKAGE: <id>' 'SPEC: <absolute spec path>' 'WORKTREE: <absolute worktree path>' 'BRANCH: issue/<number>-wp-<id>' 'BASE: <base-ref>' 'TEST: <test command>' 'REPORT: <repo>/.claude/workflow/issue-<number>/reports/wp-<id>.md' 'MODE: single' 'REPORT: <repo>/.claude/workflow/issue-<number>/reports/single.md'; do
+for line in 'MODE: package' 'ROLE: issue-implementer' 'REPO: <main repository path>' 'ISSUE: <number>' 'PACKAGE: <id>' 'SPEC: <absolute spec path>' 'WORKTREE: <absolute worktree path>' 'BRANCH: issue/<number>-wp-<id>' 'BASE: <base-ref>' 'TEST: <test command>' 'REPORT: <repo>/.claude/workflow/issue-<number>/reports/wp-<id>.md' 'MODE: single' 'REPORT: <repo>/.claude/workflow/issue-<number>/reports/single.md'; do
   grep -Fq "\`$line\`" "$skill" || { echo "the implementer prompt must carry $line" >&2; exit 1; }
 done
 grep -Fq 'paths only, never file contents' "$skill" || { echo "the prompt file must carry paths only" >&2; exit 1; }
@@ -473,7 +509,7 @@ if grep -Eq 'RAG-[0-9]' "$matrix"; then
   exit 1
 fi
 
-bash -n $scripts/work-packages.sh $scripts/select-issue.sh $scripts/close-issue.sh $scripts/config.sh $scripts/stack-proposals.sh
+bash -n $scripts/work-packages.sh $scripts/select-issue.sh $scripts/close-issue.sh $scripts/config.sh $scripts/stack-proposals.sh $scripts/roles.sh
 bash -n "$plugin_root/tests/test-issue-workflow.sh"
 
 # stack-proposals.sh prints every key of the contract for every known stack and rejects others.

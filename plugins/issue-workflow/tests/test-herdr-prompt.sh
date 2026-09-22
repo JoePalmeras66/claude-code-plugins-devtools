@@ -92,7 +92,7 @@ started_agent() {
   scenario 'workspace get ws-a' 0 "$info_a\n"
   scenario 'agent list' 0 '{"type":"agent_list","agents":[]}\n'
   scenario 'agent start *' 0 "{\"type\":\"agent_started\",\"agent\":$(agent_json iw9-wp-a pane-a idle),\"argv\":[\"claude\"]}\n"
-  (cd "$repo" && bash "$agent_sh" start 9 wp-a >/dev/null)
+  (cd "$repo" && bash "$agent_sh" start 9 wp-a --role issue-implementer >/dev/null)
   reset_fake
 }
 prompt_file="$tmp/prompt.md"

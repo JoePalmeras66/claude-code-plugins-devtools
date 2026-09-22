@@ -5,7 +5,7 @@
 # this plugin. The script starts, resolves, prompts and observes agents and,
 # only on an explicit user decision, answers a dialog; it never touches git.
 #
-#   herdr-agent.sh start   <issue> <ctx> [--timeout <ms>] [-- <agent args...>]
+#   herdr-agent.sh start   <issue> <ctx> --role <role> [--timeout <ms>] [-- <agent args...>]
 #   herdr-agent.sh resolve <issue> <ctx>
 #   herdr-agent.sh prompt  <issue> <ctx> --file <path> [--wait-timeout <ms>]
 #   herdr-agent.sh wait    <issue> <ctx> [--timeout <ms>]
@@ -14,6 +14,17 @@
 #
 # start: the context must be live (herdr-context.sh resolve); the agent is
 # named iw<issue>-<ctx> and started with `agent start` in the context's pane.
+# --role names the logical workflow role the agent is started for (the ids of
+# scripts/roles.sh); it is required, per call, and validated before any Herdr
+# call and before any record write (64 on an unknown role). The role is the
+# WHAT; the execution context (<issue>/<ctx>), the Herdr agent name
+# (iw<issue>-<ctx>) and the Herdr agent kind (CLAUDE_ISSUE_HERDR_AGENT_KIND)
+# are separate fields and none of them is derived from the role: this script
+# maps no role to a provider, a model or an execution mode. Until Herdr
+# resolves roles itself, the only role with a start path on kind claude is
+# issue-implementer (64 no_start_path for every other role; other kinds pass
+# through as before). A reuse of a recorded agent whose role differs from
+# --role is refused with 5 role_mismatch.
 # For kind claude the argv is
 #   --agent issue-workflow:issue-implementer --permission-mode <mode>
 #   [--plugin-dir "$CLAUDE_PLUGIN_ROOT"] <agent args...>
@@ -83,6 +94,8 @@
 # open in every path.
 #
 # Record fields added to .claude/workflow/issue-<n>/herdr/<ctx>.json:
+#   role (the logical workflow role of --role, stored apart from agentName,
+#         agentPaneId, agentKind and the context itself),
 #   agentName, agentPaneId, agentKind, argv (array), startedAt, agentStatus,
 #   startupError (only when Herdr reported agent_not_ready or timeout),
 #   lastPrompt {seq, marker, promptFile, sentAt, outcome, herdrResult,
@@ -108,13 +121,14 @@
 #                                         plugin's agent definition and hooks
 #   plus everything scripts/herdr.sh reads (CLAUDE_ISSUE_HERDR_BIN, _SESSION).
 #
-# Exit codes: 64 usage or invalid name/timeout/file/decision, no_key_table;
+# Exit codes: 64 usage or invalid name/timeout/file/decision, unknown role,
+# no_start_path, no_key_table;
 # 2 precondition (not the main working tree, no context record, record
 # without an agent); 4 agent_name_taken (the name lives in another pane);
 # 5 stale context, no_pane, startup_blocked (agent_not_ready: the agent
 # exists but waits at a startup dialog; inspect it with `herdr agent read
-# <name>`), agent_mismatch, busy, unresolved, expectation_mismatch,
-# not_interactive; 6 startup_timeout; 7 blocked (or still blocked after an
+# <name>`), agent_mismatch, role_mismatch, busy, unresolved,
+# expectation_mismatch, not_interactive; 6 startup_timeout; 7 blocked (or still blocked after an
 # answer); 8 ambiguous delivery; 9 duplicate_prompt; 10 agent_gone/exited;
 # 65 unexpected reply shape;
 # 1/64/65/70 pass through from herdr.sh. startup_blocked and startup_timeout
@@ -125,15 +139,20 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 herdr_sh="$script_dir/herdr.sh"
 context_sh="$script_dir/herdr-context.sh"
+# The canonical role ids and their validation (no provider knowledge).
+source "$script_dir/roles.sh"
 
 usage() {
   cat >&2 <<'USAGE'
-usage: herdr-agent.sh start   <issue> <ctx> [--timeout <ms>] [-- <agent args...>]
+usage: herdr-agent.sh start   <issue> <ctx> --role <role> [--timeout <ms>] [-- <agent args...>]
        herdr-agent.sh resolve <issue> <ctx>
        herdr-agent.sh prompt  <issue> <ctx> --file <path> [--wait-timeout <ms>]
        herdr-agent.sh wait    <issue> <ctx> [--timeout <ms>]
        herdr-agent.sh observe <issue> <ctx> [--lines <n>]
        herdr-agent.sh answer  <issue> <ctx> --decision approve|reject|cancel --expect <text> [--lines <n>]
+
+<role> is one of the logical workflow roles (roles.sh list); it is required for
+start and says nothing about the provider, model or execution mode.
 USAGE
   exit 64
 }
@@ -230,10 +249,19 @@ validate_timeout() {
 }
 
 cmd_start() {
-  local timeout_ms="${CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS:-60000}" kind pane existing existing_pane
+  local timeout_ms="${CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS:-60000}" role="" kind pane existing existing_pane recorded_role
   local -a agent_args=() argv=() start_args=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      --role)
+        [[ $# -ge 2 ]] || usage
+        role="$2"
+        shift 2
+        ;;
+      --role=*)
+        role="${1#--role=}"
+        shift
+        ;;
       --timeout)
         [[ $# -ge 2 ]] || usage
         timeout_ms="$2"
@@ -254,9 +282,17 @@ cmd_start() {
   validate_timeout "$timeout_ms"
   [[ "$agent_name" =~ ^[a-z][a-z0-9_-]{0,31}$ ]] \
     || fail 64 "agent name '$agent_name' must match [a-z][a-z0-9_-]{0,31}; use a shorter package id"
+  # The role is decided before anything is called or written: an unknown role
+  # never reaches Herdr and never lands in a record.
+  [[ -n "$role" ]] || fail 64 "start requires --role <role>; known workflow roles: ${ISSUE_WORKFLOW_ROLES[*]}"
+  require_role "$role"
   kind="${CLAUDE_ISSUE_HERDR_AGENT_KIND:-claude}"
   [[ "$kind" =~ ^[a-z][a-z0-9_-]*$ ]] || fail 64 "CLAUDE_ISSUE_HERDR_AGENT_KIND must be a Herdr agent kind, got '$kind'"
   if [[ "$kind" == "claude" ]]; then
+    # Temporary compatibility path (ISSUE-013): only the implementer has a
+    # start path here; every other role waits for Herdr to resolve its profile.
+    [[ "$role" == issue-implementer ]] \
+      || fail 64 "no_start_path: role '$role' has no start path on agent kind $kind yet; only issue-implementer has one until Herdr resolves the role profiles"
     argv=(--agent issue-workflow:issue-implementer --permission-mode "${CLAUDE_ISSUE_HERDR_PERMISSION_MODE:-acceptEdits}")
     if [[ -n "${CLAUDE_PLUGIN_ROOT:-}" ]]; then
       argv+=(--plugin-dir "$CLAUDE_PLUGIN_ROOT")
@@ -279,8 +315,11 @@ cmd_start() {
     existing_pane="$(printf '%s' "$existing" | jq -r '.pane_id // ""')"
     [[ "$existing_pane" == "$pane" ]] \
       || fail 4 "agent_name_taken: an agent named $agent_name already runs in pane $existing_pane, not in pane $pane of $ctx"
-    update_record '. + {agentName: $name, agentPaneId: $pane, agentKind: (.agentKind // $kind), argv: (.argv // $ARGS.positional), startedAt: (.startedAt // $now), agentStatus: $status} | del(.startupError)' \
-      --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    recorded_role="$(printf '%s' "$record" | jq -r '.role // empty')"
+    [[ -z "$recorded_role" || "$recorded_role" == "$role" ]] \
+      || fail 5 "role_mismatch: the agent $agent_name of $ctx was started for role $recorded_role, not for $role; close the context or start the other role in its own context"
+    update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: (.agentKind // $kind), argv: (.argv // $ARGS.positional), startedAt: (.startedAt // $now), agentStatus: $status} | del(.startupError)' \
+      --arg role "$role" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       --arg status "$(printf '%s' "$existing" | jq -r '.agent_status // "unknown"')" --args -- "${argv[@]}"
     jq -cn --argjson agent "$existing" --argjson record "$record" '{alreadyStarted: true, agent: $agent, record: $record}' | tr -d '\r'
     return 0
@@ -294,8 +333,8 @@ cmd_start() {
   if [[ $rc -eq 0 ]]; then
     printf '%s' "$reply" | jq -e '.type == "agent_started" and (.agent.pane_id | type == "string")' >/dev/null 2>&1 \
       || fail 65 "unexpected reply to \`agent start\`: $reply"
-    update_record '. + {agentName: $name, agentPaneId: $agent.pane_id, agentKind: $kind, argv: $ARGS.positional, startedAt: $now, agentStatus: ($agent.agent_status // "unknown")} | del(.startupError)' \
-      --arg name "$agent_name" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    update_record '. + {role: $role, agentName: $name, agentPaneId: $agent.pane_id, agentKind: $kind, argv: $ARGS.positional, startedAt: $now, agentStatus: ($agent.agent_status // "unknown")} | del(.startupError)' \
+      --arg role "$role" --arg name "$agent_name" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       --argjson agent "$(printf '%s' "$reply" | jq -c '.agent')" --args -- "${argv[@]}"
     jq -cn --argjson agent "$(printf '%s' "$reply" | jq -c '.agent')" --argjson record "$record" \
       '{alreadyStarted: false, agent: $agent, record: $record}' | tr -d '\r'
@@ -303,13 +342,13 @@ cmd_start() {
   fi
   case "$(error_code)" in
     agent_not_ready)
-      update_record '. + {agentName: $name, agentPaneId: $pane, agentKind: $kind, argv: $ARGS.positional, startedAt: $now, agentStatus: "blocked", startupError: "agent_not_ready"}' \
-        --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --args -- "${argv[@]}"
+      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, argv: $ARGS.positional, startedAt: $now, agentStatus: "blocked", startupError: "agent_not_ready"}' \
+        --arg role "$role" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --args -- "${argv[@]}"
       fail 5 "startup_blocked: $agent_name is waiting at a dialog during startup in pane $pane ($(error_message)); inspect it with \`herdr agent read $agent_name\` and ask the user before answering"
       ;;
     timeout)
-      update_record '. + {agentName: $name, agentPaneId: $pane, agentKind: $kind, argv: $ARGS.positional, startedAt: $now, agentStatus: "unknown", startupError: "timeout"}' \
-        --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --args -- "${argv[@]}"
+      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, argv: $ARGS.positional, startedAt: $now, agentStatus: "unknown", startupError: "timeout"}' \
+        --arg role "$role" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --args -- "${argv[@]}"
       fail 6 "startup_timeout: Herdr did not detect a ready $kind agent in pane $pane within ${timeout_ms} ms ($(error_message)); inspect the pane with \`herdr agent read $agent_name\` or \`herdr pane read $pane\` before starting again"
       ;;
     *)

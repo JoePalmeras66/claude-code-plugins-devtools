@@ -41,7 +41,7 @@ printf 'a\n' >"$repo/a.txt"
 git -C "$repo" add -A
 git -C "$repo" commit -q -m base
 git -C "$repo" switch -q -c issue/9-topic
-(cd "$repo" && bash "$wp_sh" create 9 HEAD a b >/dev/null)
+(cd "$repo" && bash "$wp_sh" create 9 HEAD a b issue-implementer >/dev/null)
 root="$(git -C "$repo" rev-parse --show-toplevel)"
 wp_a="$root/.claude/worktrees/issue-9/wp-a"
 records="$repo/.claude/workflow/issue-9/herdr"
@@ -68,6 +68,7 @@ record_field() { jq -r "$2" "$records/$1.json"; }
 put_record() { jq -c "$2" "$records/$1.json" | tr -d '\r' >"$records/$1.json.tmp" && mv "$records/$1.json.tmp" "$records/$1.json"; }
 
 opened_a='{"type":"worktree_opened","workspace":{"workspace_id":"ws-a","number":2,"label":"issue-9/wp-a","focused":false,"pane_count":1,"tab_count":1,"active_tab_id":"tab-a","agent_status":"unknown"},"tab":{"tab_id":"tab-a","workspace_id":"ws-a","number":1,"label":"","focused":true,"pane_count":1,"agent_status":"unknown"},"root_pane":{"pane_id":"pane-a","terminal_id":"t-a","workspace_id":"ws-a","tab_id":"tab-a","focused":true,"agent_status":"unknown","revision":1},"worktree":{"path":"WT","branch":"issue/9-wp-a","is_bare":false,"is_detached":false,"is_prunable":false,"is_linked_worktree":true,"label":"issue-9/wp-a"},"already_open":false}'
+opened_i="$(printf '%s' "$opened_a" | sed 's/ws-a/ws-i/g; s/tab-a/tab-i/g; s/pane-a/pane-i/g; s#issue-9/wp-a#issue-9/wp-issue-implementer#g; s#issue/9-wp-a#issue/9-wp-issue-implementer#g')"
 info_a='{"type":"workspace_info","workspace":{"workspace_id":"ws-a","number":2,"label":"issue-9/wp-a","focused":false,"pane_count":1,"tab_count":1,"active_tab_id":"tab-a","agent_status":"idle"}}'
 not_found='{"id":"r","error":{"code":"not_found","message":"not found"}}'
 # agent_json <name> <pane> <status>: an AgentInfo object as Herdr returns it.
@@ -91,8 +92,8 @@ run_agent start; [[ $rc -eq 64 ]] || { echo "start without issue must exit 64" >
 run_agent start 9; [[ $rc -eq 64 ]] || { echo "start without context must exit 64" >&2; exit 1; }
 run_agent start abc wp-a; [[ $rc -eq 64 ]] || { echo "non-numeric issue must exit 64" >&2; exit 1; }
 run_agent frob 9 wp-a; [[ $rc -eq 64 ]] || { echo "unknown command must exit 64" >&2; exit 1; }
-run_agent start 9 wp-a --bogus; [[ $rc -eq 64 ]] || { echo "unknown option must exit 64" >&2; exit 1; }
-run_agent start 9 wp-a --timeout; [[ $rc -eq 64 ]] || { echo "--timeout without value must exit 64" >&2; exit 1; }
+run_agent start 9 wp-a --role issue-implementer --bogus; [[ $rc -eq 64 ]] || { echo "unknown option must exit 64" >&2; exit 1; }
+run_agent start 9 wp-a --role issue-implementer --timeout; [[ $rc -eq 64 ]] || { echo "--timeout without value must exit 64" >&2; exit 1; }
 run_agent resolve 9 wp-a extra; [[ $rc -eq 64 ]] || { echo "resolve takes no extra argument" >&2; exit 1; }
 for bad in a Wp-A wp-Bad_Id wp- single-x; do
   run_agent start 9 "$bad"; [[ $rc -eq 64 ]] || { echo "context '$bad' must be rejected with 64, got $rc" >&2; exit 1; }
@@ -101,13 +102,13 @@ done
 
 # Running from a linked worktree is refused (2), like the other scripts.
 set +e
-(cd "$wp_a" && bash "$agent_sh" start 9 wp-a) >/dev/null 2>"$tmp/err"; rc=$?
+(cd "$wp_a" && bash "$agent_sh" start 9 wp-a --role issue-implementer) >/dev/null 2>"$tmp/err"; rc=$?
 set -e
 [[ $rc -eq 2 && "$(cat "$tmp/err")" == *"main working tree"* ]] || { echo "the script must refuse to run from a linked worktree (exit 2), got $rc" >&2; exit 1; }
 
 # No context record: 2 (from herdr-context.sh resolve), no agent call.
 reset_fake
-run_agent start 9 wp-a
+run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 2 && "$err" == *"not live"* && "$(ncalls)" -eq 0 ]] || { echo "start without a context record must exit 2 without Herdr calls, got $rc: $err" >&2; exit 1; }
 
 # Stale context: 5, nothing started.
@@ -116,23 +117,23 @@ scenario 'worktree open *' 0 "$opened_a\n"
 (cd "$repo" && bash "$ctx_sh" open 9 wp-a >/dev/null)
 reset_fake
 scenario 'workspace get ws-a' 1 '' "$not_found\n"
-run_agent start 9 wp-a
+run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 5 && "$(calls_joined)" == 'workspace get ws-a|' ]] || { echo "a stale context must exit 5 after workspace get only, got $rc: $err ($(calls_joined))" >&2; exit 1; }
 [[ -z "$(record_field wp-a '.agentName // empty')" ]] || { echo "a failed start must not record an agent" >&2; exit 1; }
 
 # The invalid names: an issue number that makes iw<issue>-<ctx> longer than 32 characters is refused
 # before any Herdr call (uppercase contexts already fail the context regex above).
 reset_fake
-run_agent start 123456789012 wp-abcdefghijklmnopqrst
+run_agent start 123456789012 wp-abcdefghijklmnopqrst --role issue-implementer
 [[ $rc -eq 64 && "$err" == *"must match"* && "$(ncalls)" -eq 0 ]] || { echo "an over-long agent name must exit 64 without Herdr calls, got $rc: $err" >&2; exit 1; }
 
 # Timeouts: env, --timeout, --timeout=, and the Herdr range (3001..300000) checked before any call.
 for bad in 0 3000 300001 abc -5 1.5; do
   reset_fake
-  run_agent start 9 wp-a --timeout "$bad"
+  run_agent start 9 wp-a --role issue-implementer --timeout "$bad"
   [[ $rc -eq 64 && "$(ncalls)" -eq 0 ]] || { echo "--timeout $bad must exit 64 without Herdr calls, got $rc" >&2; exit 1; }
   set +e
-  (cd "$repo" && CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS="$bad" bash "$agent_sh" start 9 wp-a) >/dev/null 2>&1; rc=$?
+  (cd "$repo" && CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS="$bad" bash "$agent_sh" start 9 wp-a --role issue-implementer) >/dev/null 2>&1; rc=$?
   set -e
   [[ $rc -eq 64 && "$(ncalls)" -eq 0 ]] || { echo "CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS=$bad must exit 64, got $rc" >&2; exit 1; }
 done
@@ -143,7 +144,7 @@ scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "$started_a\n"
 printf 'scratch\n' >"$wp_a/scratch.txt"
 status_before="$(cd "$repo" && bash "$wp_sh" status 9)"
-run_agent start 9 wp-a
+run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 0 ]] || { echo "start must succeed: $err" >&2; exit 1; }
 [[ "$(calls_joined)" == "workspace get ws-a|agent list|agent start iw9-wp-a --kind claude --pane pane-a --timeout 60000 -- --agent issue-workflow:issue-implementer --permission-mode acceptEdits|" ]] \
   || { echo "start call sequence wrong: $(calls_joined)" >&2; exit 1; }
@@ -161,13 +162,100 @@ jq -e '.agentName == "iw9-wp-a" and .agentPaneId == "pane-a" and .agentKind == "
 if grep -q $'\r' "$records/wp-a.json"; then echo "record must not contain CR" >&2; exit 1; fi
 [[ ! -e "$records/wp-a.json.tmp" ]] || { echo "the atomic write must leave no temp file" >&2; exit 1; }
 
+# Logical roles (ISSUE-013): --role is required, validated before Herdr is called and before any
+# record is written, kept apart from the agent name, the pane and the kind, and only the implementer
+# has a start path on the claude compatibility path.
+live_context
+run_agent start 9 wp-a
+[[ $rc -eq 64 && "$err" == *"--role"* && "$(ncalls)" -eq 0 ]] || { echo "start without --role must exit 64 without Herdr calls, got $rc: $err" >&2; exit 1; }
+jq -e 'has("role") | not' "$records/wp-a.json" >/dev/null || { echo "a rejected start must not write a role" >&2; exit 1; }
+run_agent start 9 wp-a --role
+[[ $rc -eq 64 && "$(ncalls)" -eq 0 ]] || { echo "--role without a value must exit 64 without Herdr calls, got $rc" >&2; exit 1; }
+for bad in bogus wp-a 9 iw9-wp-a single Issue-Implementer claude 'issue implementer' 'issue-implementer '; do
+  reset_fake
+  scenario 'workspace get ws-a' 0 "$info_a\n"
+  run_agent start 9 wp-a --role "$bad"
+  [[ $rc -eq 64 && "$err" == *"unknown role"* && "$(ncalls)" -eq 0 ]] || { echo "role '$bad' must exit 64 with 'unknown role' and without Herdr calls, got $rc: $err" >&2; exit 1; }
+  jq -e 'has("role") | not' "$records/wp-a.json" >/dev/null || { echo "role '$bad' must not be recorded" >&2; exit 1; }
+done
+# Every known role is accepted as an id; on kind claude only the implementer has a start path today.
+while IFS= read -r known_role; do
+  reset_fake
+  scenario 'workspace get ws-a' 0 "$info_a\n"
+  run_agent start 9 wp-a --role "$known_role"
+  if [[ "$known_role" == issue-implementer ]]; then
+    [[ $rc -ne 64 ]] || { echo "the implementer role must not be rejected: $err" >&2; exit 1; }
+  else
+    [[ $rc -eq 64 && "$err" == *"no_start_path"* && "$err" != *"unknown role"* && "$(ncalls)" -eq 0 ]] \
+      || { echo "role $known_role must exit 64 with no_start_path before any Herdr call, got $rc: $err" >&2; exit 1; }
+    jq -e 'has("role") | not' "$records/wp-a.json" >/dev/null || { echo "no_start_path must not write a role" >&2; exit 1; }
+  fi
+done < <(bash "$plugin_root/scripts/roles.sh" list)
+# Another kind keeps its pass-through for every role: no_start_path is the claude path only.
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "${started_a//claude/codex}\n"
+set +e
+(cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND=codex bash "$agent_sh" start 9 wp-a --role acceptance-verifier -- --full-auto) >/dev/null 2>"$tmp/err"; rc=$?
+set -e
+[[ $rc -eq 0 ]] || { echo "another kind must start any role: $(cat "$tmp/err")" >&2; exit 1; }
+start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","codex","--pane","pane-a","--timeout","60000","--","--full-auto"]' >/dev/null \
+  || { echo "the role must not change the pass-through argv of another kind: $(start_call)" >&2; exit 1; }
+jq -e '.role == "acceptance-verifier" and .agentKind == "codex"' "$records/wp-a.json" >/dev/null \
+  || { echo "role and kind must be separate record fields: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# Role, agent name, pane and kind are four distinct fields.
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 ]] || { echo "start with the implementer role must succeed: $err" >&2; exit 1; }
+jq -e '.role == "issue-implementer" and .agentName == "iw9-wp-a" and .agentPaneId == "pane-a" and .agentKind == "claude"
+  and ([.role, .agentName, .agentPaneId, .agentKind] | unique | length) == 4' "$records/wp-a.json" >/dev/null \
+  || { echo "role, agent name, pane and kind must be four distinct record fields: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# The role is independent of the issue number, the package id and the context: a package that is
+# named like a role and another context both record the role that was asked for.
+reset_fake
+rm -f "$records/wp-issue-implementer.json"
+scenario 'worktree open *' 0 "$opened_i\n"
+(cd "$repo" && bash "$ctx_sh" open 9 wp-issue-implementer >/dev/null)
+reset_fake
+scenario 'workspace get ws-i' 0 "${info_a//ws-a/ws-i}\n"
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "{\"type\":\"agent_started\",\"agent\":$(agent_json iw9-wp-issue-implementer pane-i idle)}\n"
+run_agent start 9 wp-issue-implementer --role issue-implementer
+[[ $rc -eq 0 ]] || { echo "a package named like a role must start: $err" >&2; exit 1; }
+jq -e '.role == "issue-implementer" and .agentName == "iw9-wp-issue-implementer" and .ctx == "wp-issue-implementer"' "$records/wp-issue-implementer.json" >/dev/null \
+  || { echo "the role must not be derived from the package id: $(cat "$records/wp-issue-implementer.json")" >&2; exit 1; }
+[[ "$(record_field wp-issue-implementer .role)" == "$(record_field wp-a .role)" ]] \
+  && [[ "$(record_field wp-issue-implementer .agentName)" != "$(record_field wp-a .agentName)" ]] \
+  && [[ "$(record_field wp-issue-implementer .ctx)" != "$(record_field wp-a .ctx)" ]] \
+  || { echo "two contexts of one role must share the role and differ in agent name and context" >&2; exit 1; }
+# Reuse: the same role keeps the record, a different recorded role is refused before anything is written.
+live_context
+scenario 'agent list' 0 "{\"type\":\"agent_list\",\"agents\":[$(agent_json iw9-wp-a pane-a working)]}\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 && "$(record_field wp-a .role)" == "issue-implementer" ]] || { echo "a reused agent must keep its role, got $rc" >&2; exit 1; }
+reset_fake
+scenario 'workspace get ws-a' 0 "$info_a\n"
+scenario 'agent list' 0 "{\"type\":\"agent_list\",\"agents\":[$(agent_json iw9-wp-a pane-a working)]}\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 && "$(record_field wp-a .role)" == "issue-implementer" ]] || { echo "a second reuse with the same role must succeed, got $rc: $err" >&2; exit 1; }
+put_record wp-a '.role = "issue-planner"'
+reset_fake
+scenario 'workspace get ws-a' 0 "$info_a\n"
+scenario 'agent list' 0 "{\"type\":\"agent_list\",\"agents\":[$(agent_json iw9-wp-a pane-a working)]}\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 5 && "$err" == *"role_mismatch"* && -z "$out" ]] || { echo "a reuse with another recorded role must exit 5 with role_mismatch, got $rc: $err" >&2; exit 1; }
+[[ "$(calls_joined)" == 'workspace get ws-a|agent list|' ]] || { echo "a role mismatch must not start an agent: $(calls_joined)" >&2; exit 1; }
+[[ "$(record_field wp-a .role)" == "issue-planner" ]] || { echo "a role mismatch must not rewrite the record" >&2; exit 1; }
+
 # Environment: permission mode, plugin root (verbatim, with a space), timeout, kind.
 live_context
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "$started_a\n"
 set +e
 (cd "$repo" && CLAUDE_ISSUE_HERDR_PERMISSION_MODE=plan CLAUDE_PLUGIN_ROOT="$tmp/plug in root" CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS=4000 \
-  bash "$agent_sh" start 9 wp-a -- --model 'sonnet 4' --append-system-prompt 'say "hi" $HOME') >"$tmp/out" 2>"$tmp/err"; rc=$?
+  bash "$agent_sh" start 9 wp-a --role issue-implementer -- --model 'sonnet 4' --append-system-prompt 'say "hi" $HOME') >"$tmp/out" 2>"$tmp/err"; rc=$?
 set -e
 [[ $rc -eq 0 ]] || { echo "start with environment must succeed: $(cat "$tmp/err")" >&2; exit 1; }
 start_call | jq -e --arg root "$tmp/plug in root" '. == ["agent","start","iw9-wp-a","--kind","claude","--pane","pane-a","--timeout","4000","--","--agent","issue-workflow:issue-implementer","--permission-mode","plan","--plugin-dir",$root,"--model","sonnet 4","--append-system-prompt","say \"hi\" $HOME"]' >/dev/null \
@@ -179,7 +267,7 @@ live_context
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "$started_a\n"
 set +e
-(cd "$repo" && CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS=4000 bash "$agent_sh" start 9 wp-a --timeout=5000) >/dev/null 2>&1; rc=$?
+(cd "$repo" && CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS=4000 bash "$agent_sh" start 9 wp-a --role issue-implementer --timeout=5000) >/dev/null 2>&1; rc=$?
 set -e
 [[ $rc -eq 0 ]] && start_call | jq -e '.[8] == "5000"' >/dev/null || { echo "--timeout must win over the environment: $(start_call)" >&2; exit 1; }
 # Another kind gets only the caller's arguments and no `--` when there are none.
@@ -187,7 +275,7 @@ live_context
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "${started_a//claude/codex}\n"
 set +e
-(cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND=codex bash "$agent_sh" start 9 wp-a -- --full-auto) >/dev/null 2>"$tmp/err"; rc=$?
+(cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND=codex bash "$agent_sh" start 9 wp-a --role issue-implementer -- --full-auto) >/dev/null 2>"$tmp/err"; rc=$?
 set -e
 [[ $rc -eq 0 ]] || { echo "start with another kind must succeed: $(cat "$tmp/err")" >&2; exit 1; }
 start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","codex","--pane","pane-a","--timeout","60000","--","--full-auto"]' >/dev/null \
@@ -197,12 +285,12 @@ live_context
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "${started_a//claude/codex}\n"
 set +e
-(cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND=codex bash "$agent_sh" start 9 wp-a) >/dev/null 2>&1; rc=$?
+(cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND=codex bash "$agent_sh" start 9 wp-a --role issue-implementer) >/dev/null 2>&1; rc=$?
 set -e
 [[ $rc -eq 0 ]] && start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","codex","--pane","pane-a","--timeout","60000"]' >/dev/null \
   || { echo "without arguments no -- may be sent: $(start_call)" >&2; exit 1; }
 set +e
-(cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND='Bad Kind' bash "$agent_sh" start 9 wp-a) >/dev/null 2>&1; rc=$?
+(cd "$repo" && CLAUDE_ISSUE_HERDR_AGENT_KIND='Bad Kind' bash "$agent_sh" start 9 wp-a --role issue-implementer) >/dev/null 2>&1; rc=$?
 set -e
 [[ $rc -eq 64 ]] || { echo "an invalid kind must exit 64, got $rc" >&2; exit 1; }
 
@@ -211,46 +299,46 @@ set -e
 live_context
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 1 '' '{"id":"r","error":{"code":"agent_not_ready","message":"agent is blocked during startup"}}\n'
-run_agent start 9 wp-a
+run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 5 && "$err" == *"startup_blocked"* && "$err" == *"herdr agent read iw9-wp-a"* && -z "$out" ]] || { echo "agent_not_ready must exit 5 with startup_blocked, got $rc: $err" >&2; exit 1; }
 jq -e '.agentName == "iw9-wp-a" and .agentPaneId == "pane-a" and .startupError == "agent_not_ready" and .agentStatus == "blocked"' "$records/wp-a.json" >/dev/null \
   || { echo "a blocked startup must still record the agent: $(cat "$records/wp-a.json")" >&2; exit 1; }
 live_context
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 1 '' '{"id":"r","error":{"code":"timeout","message":"no agent detected"}}\n'
-run_agent start 9 wp-a
+run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 6 && "$err" == *"startup_timeout"* && -z "$out" ]] || { echo "timeout must exit 6 with startup_timeout, got $rc: $err" >&2; exit 1; }
 jq -e '.agentName == "iw9-wp-a" and .startupError == "timeout"' "$records/wp-a.json" >/dev/null || { echo "a startup timeout must still record the agent" >&2; exit 1; }
 live_context
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 1 '' '{"id":"r","error":{"code":"pane_busy","message":"pane is not at a shell prompt"}}\n'
-run_agent start 9 wp-a
+run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 1 && "$err" == *"pane_busy"* && "$err" == *"not at a shell prompt"* ]] || { echo "another Herdr error must exit 1 naming it, got $rc: $err" >&2; exit 1; }
 jq -e '(has("agentName") | not) and (has("argv") | not)' "$records/wp-a.json" >/dev/null || { echo "a failed start must leave the record without agent fields: $(cat "$records/wp-a.json")" >&2; exit 1; }
 # Malformed replies and boundary failures: 65 / 70, no agent fields.
 live_context
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 '{"type":"agent_info","agent":{"pane_id":"pane-a"}}\n'
-run_agent start 9 wp-a
+run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 65 ]] && jq -e 'has("agentName") | not' "$records/wp-a.json" >/dev/null || { echo "an unexpected agent start reply must exit 65 without agent fields, got $rc" >&2; exit 1; }
 live_context
 scenario 'agent list' 0 'not json\n'
-run_agent start 9 wp-a
+run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 65 && "$(ncalls)" -eq 2 ]] || { echo "malformed agent list must exit 65 before agent start, got $rc" >&2; exit 1; }
 live_context
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 137 '' 'killed\n'
-run_agent start 9 wp-a
+run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 70 ]] && jq -e 'has("agentName") | not' "$records/wp-a.json" >/dev/null || { echo "an unexpected Herdr exit must pass 70 through, got $rc" >&2; exit 1; }
 live_context
 scenario 'agent list' 1 '' '{"error":{"code":"server_not_running","message":"no server"}}\n'
-run_agent start 9 wp-a
+run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 1 && "$err" == *"server_not_running"* && "$(ncalls)" -eq 2 ]] || { echo "a failing agent list must exit 1 without starting, got $rc: $err" >&2; exit 1; }
 
 # Name collisions: the same name in our pane is reused without a new start; in another pane it is 4.
 live_context
 scenario 'agent list' 0 "{\"type\":\"agent_list\",\"agents\":[$(agent_json other pane-z working),$(agent_json iw9-wp-a pane-a working)]}\n"
-run_agent start 9 wp-a
+run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 0 ]] || { echo "an existing agent in our pane must be reused: $err" >&2; exit 1; }
 [[ "$(calls_joined)" == 'workspace get ws-a|agent list|' ]] || { echo "reuse must not call agent start: $(calls_joined)" >&2; exit 1; }
 printf '%s' "$out" | jq -e '.alreadyStarted == true and .agent.name == "iw9-wp-a" and .agent.pane_id == "pane-a" and .record.agentName == "iw9-wp-a"' >/dev/null \
@@ -259,12 +347,12 @@ jq -e '.agentName == "iw9-wp-a" and .agentPaneId == "pane-a" and .agentKind == "
   || { echo "reuse must record the agent: $(cat "$records/wp-a.json")" >&2; exit 1; }
 live_context
 scenario 'agent list' 0 "{\"type\":\"agent_list\",\"agents\":[$(agent_json iw9-wp-a pane-z idle)]}\n"
-run_agent start 9 wp-a
+run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 4 && "$err" == *"agent_name_taken"* && "$err" == *"pane-z"* && -z "$out" ]] || { echo "a name in another pane must exit 4 with agent_name_taken, got $rc: $err" >&2; exit 1; }
 [[ "$(calls_joined)" == 'workspace get ws-a|agent list|' ]] || { echo "a collision must not call agent start: $(calls_joined)" >&2; exit 1; }
 jq -e 'has("agentName") | not' "$records/wp-a.json" >/dev/null || { echo "a collision must not record an agent" >&2; exit 1; }
 # The collision check is deterministic: the same fake state gives the same answer twice.
-run_agent start 9 wp-a
+run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 4 ]] || { echo "a repeated collision must still exit 4, got $rc" >&2; exit 1; }
 
 # A record without a pane (Herdr omitted root_pane on open) falls back to the only pane of the
@@ -274,7 +362,7 @@ put_record wp-a '.paneId = null | .tabId = null'
 scenario 'pane list --workspace ws-a' 0 '{"type":"pane_list","panes":[{"pane_id":"pane-f","terminal_id":"t","workspace_id":"ws-a","tab_id":"tab-a","focused":true,"agent_status":"unknown","revision":1}]}\n'
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "${started_a//pane-a/pane-f}\n"
-run_agent start 9 wp-a
+run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 0 ]] || { echo "start without a recorded pane must fall back to pane list: $err" >&2; exit 1; }
 [[ "$(calls_joined)" == "workspace get ws-a|pane list --workspace ws-a|agent list|agent start iw9-wp-a --kind claude --pane pane-f --timeout 60000 -- --agent issue-workflow:issue-implementer --permission-mode acceptEdits|" ]] \
   || { echo "pane fallback sequence wrong: $(calls_joined)" >&2; exit 1; }
@@ -284,17 +372,17 @@ put_record wp-a '.paneId = null | .tabId = "tab-a"'
 scenario 'pane list --workspace ws-a' 0 '{"type":"pane_list","panes":[{"pane_id":"pane-x","tab_id":"tab-x","workspace_id":"ws-a"},{"pane_id":"pane-t","tab_id":"tab-a","workspace_id":"ws-a"}]}\n'
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "${started_a//pane-a/pane-t}\n"
-run_agent start 9 wp-a
+run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 0 && "$(record_field wp-a .agentPaneId)" == "pane-t" ]] || { echo "the fallback must prefer the recorded tab, got $rc: $err" >&2; exit 1; }
 live_context
 put_record wp-a '.paneId = null | .tabId = null'
 scenario 'pane list --workspace ws-a' 0 '{"type":"pane_list","panes":[]}\n'
-run_agent start 9 wp-a
+run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 5 && "$err" == *"no_pane"* && "$(calls_joined)" == 'workspace get ws-a|pane list --workspace ws-a|' ]] || { echo "no pane must exit 5 with no_pane, got $rc: $err" >&2; exit 1; }
 live_context
 put_record wp-a '.paneId = null | .tabId = null'
 scenario 'pane list --workspace ws-a' 0 '{"type":"pane_list","panes":[{"pane_id":"pane-1","tab_id":"tab-a"},{"pane_id":"pane-2","tab_id":"tab-a"}]}\n'
-run_agent start 9 wp-a
+run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 5 && "$err" == *"no_pane"* && "$err" == *"pane-1, pane-2"* ]] || { echo "several candidate panes must exit 5 with no_pane, got $rc: $err" >&2; exit 1; }
 jq -e 'has("agentName") | not' "$records/wp-a.json" >/dev/null || { echo "no_pane must not record an agent" >&2; exit 1; }
 
@@ -307,7 +395,7 @@ reset_fake
 scenario 'workspace get ws-s' 0 "${info_a//ws-a/ws-s}\n"
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "${started_a//iw9-wp-a/iw9-single}\n"
-run_agent start 9 single
+run_agent start 9 single --role issue-implementer
 [[ $rc -eq 0 ]] || { echo "start single must succeed: $err" >&2; exit 1; }
 start_call | jq -e '.[2] == "iw9-single" and .[6] == "pane-s"' >/dev/null || { echo "single start argv wrong: $(start_call)" >&2; exit 1; }
 [[ "$(record_field single .agentName)" == "iw9-single" ]] || { echo "single record must carry the agent" >&2; exit 1; }
@@ -320,7 +408,7 @@ start_call | jq -e '.[2] == "iw9-single" and .[6] == "pane-s"' >/dev/null || { e
 live_context
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "$started_a\n"
-run_agent start 9 wp-a; [[ $rc -eq 0 ]] || { echo "start before resolve: $err" >&2; exit 1; }
+run_agent start 9 wp-a --role issue-implementer; [[ $rc -eq 0 ]] || { echo "start before resolve: $err" >&2; exit 1; }
 reset_fake
 scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a working)}\n"
 run_agent resolve 9 wp-a
@@ -387,6 +475,12 @@ fi
 grep -Fq 'herdr.sh' "$agent_sh" || { echo "herdr-agent.sh must use scripts/herdr.sh" >&2; exit 1; }
 grep -Fq 'herdr-context.sh' "$agent_sh" || { echo "herdr-agent.sh must resolve contexts through scripts/herdr-context.sh" >&2; exit 1; }
 grep -Fq 'issue-workflow:issue-implementer' "$agent_sh" || { echo "herdr-agent.sh must load the issue-implementer agent definition" >&2; exit 1; }
+# The role ids come from scripts/roles.sh; the script maps no role to a provider, model or mode (ISSUE-013).
+grep -Fq 'roles.sh' "$agent_sh" || { echo "herdr-agent.sh must take its role ids from scripts/roles.sh (ISSUE-013)" >&2; exit 1; }
+grep -Fq 'require_role' "$agent_sh" || { echo "herdr-agent.sh must validate the role with require_role (ISSUE-013)" >&2; exit 1; }
+if grep -Eiq '(^|[^a-z])(haiku|sonnet|opus|gpt-[0-9]|gemini)([^a-z]|$)' <<<"$agent_code"; then
+  echo "herdr-agent.sh must not name a provider or model (ISSUE-013)" >&2; exit 1
+fi
 # Baseline of the Claude-specific start logic (ISSUE-012): the kind defaults to claude, the claude argv
 # is built verbatim in exactly one kind branch of cmd_start, and the plugin root is passed through
 # --plugin-dir. Pinned exactly so that the migration to a provider-neutral start path fails here first.
