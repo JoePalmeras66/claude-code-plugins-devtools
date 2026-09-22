@@ -34,6 +34,14 @@ answer_body="$(fn_body cmd_answer)"
 observe_body="$(fn_body cmd_observe)"
 outside="$(outside_answer)"
 [[ -n "$answer_body" ]] || { echo "herdr-agent.sh must define cmd_answer" >&2; exit 1; }
+# Baseline of the Claude-specific key table (ISSUE-012): cmd_answer knows the `claude` kind only, with
+# exactly two key assignments (approve -> enter, reject/cancel -> esc). Pinned verbatim so that the
+# migration to a provider-neutral dialog contract fails here first.
+grep -Fq 'claude)' <<<"$answer_body" || { echo "cmd_answer must carry the claude entry of the key table (ISSUE-012 baseline)" >&2; exit 1; }
+grep -Fq 'approve) key=enter' <<<"$answer_body" || { echo "cmd_answer must map approve to enter for claude (ISSUE-012 baseline)" >&2; exit 1; }
+grep -Fq 'reject | cancel) key=esc' <<<"$answer_body" || { echo "cmd_answer must map reject and cancel to esc for claude (ISSUE-012 baseline)" >&2; exit 1; }
+[[ "$(grep -c 'key=' <<<"$answer_body" || true)" -eq 2 ]] || { echo "cmd_answer must have exactly two key assignments (ISSUE-012 baseline)" >&2; exit 1; }
+[[ "$(grep -cE '^[[:space:]]*[a-z][a-z0-9_-]*\)$' <<<"$answer_body" || true)" -eq 1 ]] || { echo "the key table must have exactly one agent kind entry, claude (ISSUE-012 baseline)" >&2; exit 1; }
 [[ "$(grep -c 'herdr_call agent send-keys' <<<"$answer_body")" -eq 1 && "$(grep -c 'herdr_call agent send-keys' "$agent_sh")" -eq 1 ]] || { echo "cmd_answer must call send-keys exactly once, and be the only caller" >&2; exit 1; }
 grep -Eq 'herdr_call agent send-keys "\$recorded_name" "\$key"' <<<"$answer_body" || { echo "cmd_answer must send exactly one key to the resolved agent through the boundary" >&2; exit 1; }
 if grep -Eq 'send-keys|send-text|send-input|pane run|pane write' <<<"$outside"; then

@@ -387,6 +387,16 @@ fi
 grep -Fq 'herdr.sh' "$agent_sh" || { echo "herdr-agent.sh must use scripts/herdr.sh" >&2; exit 1; }
 grep -Fq 'herdr-context.sh' "$agent_sh" || { echo "herdr-agent.sh must resolve contexts through scripts/herdr-context.sh" >&2; exit 1; }
 grep -Fq 'issue-workflow:issue-implementer' "$agent_sh" || { echo "herdr-agent.sh must load the issue-implementer agent definition" >&2; exit 1; }
+# Baseline of the Claude-specific start logic (ISSUE-012): the kind defaults to claude, the claude argv
+# is built verbatim in exactly one kind branch of cmd_start, and the plugin root is passed through
+# --plugin-dir. Pinned exactly so that the migration to a provider-neutral start path fails here first.
+start_body="$(awk '/^cmd_start\(\)/ {inside=1; next} inside && /^}/ {inside=0} inside' "$agent_sh" | grep -v '^[[:space:]]*#')"
+[[ -n "$start_body" ]] || { echo "herdr-agent.sh must define cmd_start" >&2; exit 1; }
+grep -Fq 'kind="${CLAUDE_ISSUE_HERDR_AGENT_KIND:-claude}"' <<<"$start_body" || { echo "cmd_start must default the agent kind to claude from CLAUDE_ISSUE_HERDR_AGENT_KIND (ISSUE-012 baseline)" >&2; exit 1; }
+grep -Fq 'argv=(--agent issue-workflow:issue-implementer --permission-mode "${CLAUDE_ISSUE_HERDR_PERMISSION_MODE:-acceptEdits}")' <<<"$start_body" || { echo "cmd_start must build the claude argv verbatim (ISSUE-012 baseline)" >&2; exit 1; }
+grep -Fq 'argv+=(--plugin-dir "$CLAUDE_PLUGIN_ROOT")' <<<"$start_body" || { echo "cmd_start must pass the plugin root through --plugin-dir (ISSUE-012 baseline)" >&2; exit 1; }
+[[ "$(grep -c 'if \[\[ "$kind" == "claude" \]\]' <<<"$start_body" || true)" -eq 1 ]] || { echo "cmd_start must have exactly one claude kind branch (ISSUE-012 baseline)" >&2; exit 1; }
+[[ "$(grep -c '"claude"' <<<"$agent_code" || true)" -eq 1 ]] || { echo "herdr-agent.sh must compare the kind against \"claude\" in cmd_start only (ISSUE-012 baseline)" >&2; exit 1; }
 grep -Fq 'herdr-agent.sh" start <number> <ctx>' skills/develop-issue/SKILL.md || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
 if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skills/develop-issue/SKILL.md; then
   echo "skills/develop-issue/SKILL.md must not run implementers as subagents after the cutover (ISSUE-009)" >&2; exit 1
