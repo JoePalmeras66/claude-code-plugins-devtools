@@ -3,7 +3,6 @@ name: issue-implementer
 description: Implement an approved issue plan, or one work package of it inside a dedicated git worktree, with focused tests while preserving unrelated work and repository constraints.
 tools: Read, Edit, Write, Grep, Glob, Bash
 disallowedTools: Agent
-model: sonnet
 permissionMode: default
 maxTurns: 60
 hooks:

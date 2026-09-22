@@ -72,12 +72,13 @@ if bash -c "source '$scripts/config.sh' && printf '%s\n' \"\${ISSUE_WORKFLOW_CON
 fi
 
 # [S1][S3] The planner writes only plan.md (enforced by a hook), keeps its context bounded (outline.sh,
-# run-quiet.sh, bounded git output, 60 turns) and is continued by a fresh agent when cut off.
+# run-quiet.sh, bounded git output) and is continued by a fresh agent when cut off. No turn budget is
+# pinned here any more: the planner runs on the runtime its Herdr profile resolves, where the bound is
+# the wait round and the continuation limit, not a Claude-Code turn counter ([S28], ISSUE-020).
 planner=$agents/issue-planner.md
 grep -q '^permissionMode: default$' "$planner" || { echo "planner must run in default permission mode" >&2; exit 1; }
 grep -Eq '^tools:.*Write' "$planner" && grep -Eq '^tools:.*Edit' "$planner" || { echo "planner must write plan.md itself" >&2; exit 1; }
 grep -Eq '^disallowedTools:.*Agent' "$planner" || { echo "planner must not spawn agents" >&2; exit 1; }
-grep -q '^maxTurns: 60$' "$planner" || { echo "planner must be capped at 60 turns" >&2; exit 1; }
 for h in require-run-quiet require-bounded-inspection restrict-plan-write; do
   grep -Fq "\${CLAUDE_PLUGIN_ROOT}/scripts/hooks/$h.sh" "$planner" || { echo "planner must register hook $h via CLAUDE_PLUGIN_ROOT" >&2; exit 1; }
 done
@@ -137,7 +138,6 @@ grep -Fq 'reports/' $agents/issue-implementer.md || { echo "implementer must wri
 # [S2][S12] Token control: build output goes through run-quiet.sh (enforced by a hook), an interrupted
 # implementer is continued by a fresh agent instead of a resumed one.
 implementer=$agents/issue-implementer.md
-grep -q '^maxTurns: 60$' "$implementer" || { echo "implementer must be capped at 60 turns" >&2; exit 1; }
 grep -Fq 'run-quiet.sh' "$implementer" || { echo "implementer must run builds through run-quiet.sh" >&2; exit 1; }
 grep -Fq '${CLAUDE_PLUGIN_ROOT}/scripts/hooks/require-run-quiet.sh' "$implementer" || { echo "implementer must register the run-quiet hook via CLAUDE_PLUGIN_ROOT" >&2; exit 1; }
 grep -Fq 'CONTINUE: yes' "$implementer" || { echo "implementer must support CONTINUE: yes" >&2; exit 1; }
@@ -211,19 +211,13 @@ grep -Fq 'never run `git worktree` or `git branch -D` yourself' $agents/implemen
 grep -Fq 'Never commit on the issue branch' $agents/implementation-merger.md || { echo "merger must not commit on the issue branch" >&2; exit 1; }
 grep -Fq 'Do not close the issue, push, commit' "$skill" || { echo "workflow must not push or close" >&2; exit 1; }
 
-# Baseline of the Claude-specific surface (ISSUE-012): every file under agents/ is inventoried with
-# its exact model, turn budget, tool set and hook registration; the architecture names the runtime of
-# every role and the provider-specific surface; the safeguard matrix marks the capability
-# dependencies. The pins are exact on purpose: a change of the coupling must fail here first.
-[[ "$(ls "$agents"/*.md | wc -l)" -eq "${#all_agents[@]}" ]] || { echo "every file under $agents/ must be listed in all_agents (ISSUE-012 baseline)" >&2; exit 1; }
-declare -A baseline_model=(
-  [issue-selector]=haiku [issue-planner]=opus [work-package-planner]=opus [issue-implementer]=sonnet
-  [implementation-merger]=sonnet [acceptance-verifier]=sonnet [implementation-fixer]=sonnet [issue-close]=haiku
-)
-declare -A baseline_turns=(
-  [issue-selector]=6 [issue-planner]=60 [work-package-planner]=40 [issue-implementer]=60
-  [implementation-merger]=40 [acceptance-verifier]=60 [implementation-fixer]=60 [issue-close]=6
-)
+# The Claude Code adapter surface ([S28], ISSUE-020): every file under agents/ is inventoried with its
+# tool set and its hook registration, because those are what makes agents/<role>.md the adapter that
+# installs the role's gates. The model and the turn budget of a role are NOT pinned here any more and
+# no agent file may name a model at all: which provider, model and execution mode a role runs on is
+# resolved by the Herdr profile alone (ISSUE-014), so a pin here would freeze exactly the coupling
+# this migration removed.
+[[ "$(ls "$agents"/*.md | wc -l)" -eq "${#all_agents[@]}" ]] || { echo "every file under $agents/ must be listed in all_agents" >&2; exit 1; }
 declare -A baseline_tools=(
   [issue-selector]='Bash'
   [issue-planner]='Read, Grep, Glob, Bash, Write, Edit'
@@ -239,41 +233,41 @@ declare -A baseline_hooks=([issue-planner]=3 [issue-implementer]=1)
 for agent in "${all_agents[@]}"; do
   f="$agents/$agent.md"
   frontmatter="$(awk 'NR==1 {next} /^---$/ {exit} {print}' "$f")"
-  grep -Eq '^model: (haiku|opus|sonnet)$' <<<"$frontmatter" || { echo "$agent must pin one of the baseline models haiku, opus, sonnet" >&2; exit 1; }
-  grep -q "^model: ${baseline_model[$agent]}$" <<<"$frontmatter" || { echo "$agent must keep model ${baseline_model[$agent]} (ISSUE-012 baseline)" >&2; exit 1; }
-  [[ "$(grep -c '^model: ' <<<"$frontmatter" || true)" -eq 1 ]] || { echo "$agent must pin exactly one model" >&2; exit 1; }
-  grep -q "^maxTurns: ${baseline_turns[$agent]}$" <<<"$frontmatter" || { echo "$agent must keep maxTurns ${baseline_turns[$agent]} (ISSUE-012 baseline)" >&2; exit 1; }
-  grep -Fxq "tools: ${baseline_tools[$agent]}" <<<"$frontmatter" || { echo "$agent must keep tools '${baseline_tools[$agent]}' (ISSUE-012 baseline)" >&2; exit 1; }
+  [[ "$(grep -c '^model:' <<<"$frontmatter" || true)" -eq 0 ]] || { echo "$agent must not pin a model; the runtime of a role comes from its Herdr profile ([S28], ISSUE-020)" >&2; exit 1; }
+  grep -Fxq "tools: ${baseline_tools[$agent]}" <<<"$frontmatter" || { echo "$agent must keep tools '${baseline_tools[$agent]}'" >&2; exit 1; }
   hooks_n="$(grep -c '^hooks:$' <<<"$frontmatter" || true)"
   commands_n="$(grep -c 'type: command' <<<"$frontmatter" || true)"
   if [[ -n "${baseline_hooks[$agent]:-}" ]]; then
-    [[ "$hooks_n" -eq 1 && "$commands_n" -eq "${baseline_hooks[$agent]}" ]] || { echo "$agent must register exactly ${baseline_hooks[$agent]} PreToolUse command hook(s) (ISSUE-012 baseline), got hooks=$hooks_n commands=$commands_n" >&2; exit 1; }
+    [[ "$hooks_n" -eq 1 && "$commands_n" -eq "${baseline_hooks[$agent]}" ]] || { echo "$agent must register exactly ${baseline_hooks[$agent]} PreToolUse command hook(s), got hooks=$hooks_n commands=$commands_n" >&2; exit 1; }
     grep -q '^  PreToolUse:$' <<<"$frontmatter" || { echo "$agent hooks must be PreToolUse hooks" >&2; exit 1; }
   else
-    [[ "$hooks_n" -eq 0 && "$commands_n" -eq 0 ]] || { echo "$agent must not register hooks (ISSUE-012 baseline)" >&2; exit 1; }
+    [[ "$hooks_n" -eq 0 && "$commands_n" -eq 0 ]] || { echo "$agent must not register hooks" >&2; exit 1; }
   fi
 done
-# The architecture names the runtime of every role today and inventories the provider-specific surface.
+# [S28] The architecture describes the end state: section 6 lists the roles by what they do, not by
+# which runtime they get, and section 8 is the profile flow instead of a provider-specific surface.
 arch_doc=workflow-architecture.md
-grep -Fq '| Runtime today |' "$arch_doc" || { echo "$arch_doc section 6 must carry a 'Runtime today' column (ISSUE-012)" >&2; exit 1; }
-# ISSUE-017 moved the selection and planning roles onto Herdr, ISSUE-018 the merger and ISSUE-019
-# the verifier, the fixer and the close role, so no role is a subagent today.
-[[ "$(grep -c '^| `[a-z-]*` | Claude Code subagent |' "$arch_doc" || true)" -eq 0 ]] || { echo "$arch_doc must list no role as a Claude Code subagent any more (ISSUE-019)" >&2; exit 1; }
-[[ "$(grep -c '^| `[a-z-]*` | Herdr (`role-[a-z]*`, kind from the profile) |' "$arch_doc" || true)" -eq 7 ]] || { echo "$arch_doc must run seven roles in a role-<short> context on Herdr (ISSUE-019)" >&2; exit 1; }
-[[ "$(grep -c '^| `implementation-merger` | Herdr (`role-merge`' "$arch_doc" || true)" -eq 1 ]] || { echo "$arch_doc must run the merger on Herdr in the role-merge context (ISSUE-018)" >&2; exit 1; }
-grep -Fq '| `issue-implementer` | Herdr (`single`/`wp-<id>`, kind from the profile) |' "$arch_doc" || { echo "$arch_doc must list the implementer as a Herdr role whose kind comes from the profile (ISSUE-012, ISSUE-018)" >&2; exit 1; }
-grep -Fq 'Roles on Herdr today: all eight — issue-selector, issue-planner, work-package-planner (ISSUE-017, in their `role-<short>` contexts), issue-implementer and implementation-merger (ISSUE-018, context `role-merge`), acceptance-verifier, implementation-fixer and issue-close (ISSUE-019, contexts `role-verify`, `role-fix` and `role-close`). Claude Code subagents today: none.' "$arch_doc" || { echo "$arch_doc must state which roles run on Herdr and which are Claude Code subagents today (ISSUE-012, ISSUE-017, ISSUE-018, ISSUE-019)" >&2; exit 1; }
-grep -q '^## 8\. Provider-specific surface' "$arch_doc" || { echo "$arch_doc must inventory the provider-specific surface in section 8 (ISSUE-012)" >&2; exit 1; }
-arch_section8="$(sed -n '/^## 8\. Provider-specific surface/,$p' "$arch_doc")"
-for needle in cmd_start cmd_answer no_dialog_profile looks_interactive scripts/hooks/ CLAUDE_ISSUE_HERDR_AGENT_KIND CLAUDE_ISSUE_HERDR_PERMISSION_MODE 'agents/*.md' 'skills/develop-issue/SKILL.md' 'skills/setup/SKILL.md' README.md; do
-  grep -Fq "$needle" <<<"$arch_section8" || { echo "$arch_doc section 8 must name $needle (ISSUE-012)" >&2; exit 1; }
+grep -Fq '| Role | Gates | Writes | Status key | Report |' "$arch_doc"   || { echo "$arch_doc section 6 must list Role, Gates, Writes, Status key and Report ([S28], ISSUE-020)" >&2; exit 1; }
+if grep -Eq '^\| (Role|`[a-z-]+`) \| .*(Runtime today|Claude Code subagent)' "$arch_doc"; then
+  echo "$arch_doc must not carry a runtime column any more: the runtime of a role is its Herdr profile ([S28], ISSUE-020)" >&2; exit 1
+fi
+arch_section6="$(sed -n '/^| Role | Gates | Writes | Status key | Report |/,/^## 7\./p' "$arch_doc")"
+[[ "$(grep -c '^| `[a-z-]*` |' <<<"$arch_section6" || true)" -eq 8 ]]   || { echo "$arch_doc section 6 must list the eight roles ([S28], ISSUE-020)" >&2; exit 1; }
+grep -Fq 'Every role starts only through its Herdr profile. Claude Code subagents: none.' "$arch_doc"   || { echo "$arch_doc must state that every role starts through its Herdr profile and none as a subagent ([S28], ISSUE-020)" >&2; exit 1; }
+grep -q '^## 8\. Role → runtime: the profile flow' "$arch_doc"   || { echo "$arch_doc section 8 must be the profile flow ([S28], ISSUE-020)" >&2; exit 1; }
+arch_section8="$(sed -n '/^## 8\. Role → runtime: the profile flow/,$p' "$arch_doc")"
+for needle in 'roles.sh gates' 'profile resolve' 'herdr-agent.sh' 'profiles.ini' 'gates = hooks' 'claude_adapter_argv'   'agents/*.md' 'skills/develop-issue/SKILL.md' 'skills/setup/SKILL.md' README.md; do
+  grep -Fq "$needle" <<<"$arch_section8" || { echo "$arch_doc section 8 must name $needle ([S28], ISSUE-020)" >&2; exit 1; }
 done
+if grep -Fq 'CLAUDE_ISSUE_HERDR_AGENT_KIND' "$arch_doc"; then
+  echo "$arch_doc must not document the removed kind override any more ([S28], ISSUE-020)" >&2; exit 1
+fi
 # The safeguard matrix marks the capability dependencies of the migration as a bullet list (S<n> rows
 # stay the matrix rows parsed below).
 matrix_doc=safeguards.md
-grep -q '^## Provider-neutral migration' "$matrix_doc" || { echo "$matrix_doc must carry the provider-neutral migration section (ISSUE-012)" >&2; exit 1; }
+grep -q '^## Provider-neutral migration' "$matrix_doc" || { echo "$matrix_doc must carry the provider-neutral migration section" >&2; exit 1; }
 for id in S1 S2 S3 S12 S13 S17 S18 S19 S20; do
-  grep -Eq "^- $id[: ]" "$matrix_doc" || { echo "$matrix_doc must mark the capability dependency of $id (ISSUE-012)" >&2; exit 1; }
+  grep -Eq "^- $id[: ]" "$matrix_doc" || { echo "$matrix_doc must mark the capability dependency of $id" >&2; exit 1; }
 done
 # [S21] Logical role identity (ISSUE-013): scripts/roles.sh is the canonical, provider-neutral list of
 # the workflow roles. Its ids are exactly the agent names, they are independent of issue and package
@@ -979,10 +973,76 @@ load_stack() { # <stack>
 }
 load_stack gradle
 
+# [S28] Provider neutrality of the end state (ISSUE-020): no productive file of this plugin names a
+# provider model, none builds provider/model/mode CLI arguments, none delegates a role to an internal
+# subagent and none carries the removed kind override as a knob. The productive set is everything the
+# workflow runs on; the Herdr profile plugin under herdr-plugins/ is deliberately NOT part of it,
+# because naming providers and models is exactly its job.
+neutral_paths=(agents roles scripts skills README.md workflow-architecture.md safeguards.md .claude-plugin)
+model_hits="$(grep -rEn 'haiku|sonnet|opus|gpt-[0-9]|astra' "${neutral_paths[@]}" || true)"
+if [[ -n "$model_hits" ]]; then
+  echo "no productive plugin file may name a provider model ([S28], ISSUE-020):" >&2
+  printf '%s\n' "$model_hits" >&2
+  exit 1
+fi
+# safeguards.md is excluded from this one grep on purpose: its rows S25 - S28 name the forbidden
+# string in order to state that it is forbidden.
+delegate_paths=(agents roles scripts skills README.md workflow-architecture.md .claude-plugin)
+delegate_hits="$(grep -rn 'Delegate to' "${delegate_paths[@]}" || true)"
+if [[ -n "$delegate_hits" ]]; then
+  echo "no productive plugin file may delegate a role to an internal subagent ([S28], ISSUE-020):" >&2
+  printf '%s\n' "$delegate_hits" >&2
+  exit 1
+fi
+# The one exception to "no runtime flags in the plugin" is the in-plugin Claude Code adapter, and it
+# lives in exactly one function: claude_adapter_argv of scripts/herdr-agent.sh. Comments may name the
+# flags, code may not — anywhere else.
+adapter_fn=claude_adapter_argv
+grep -q "^$adapter_fn()" "$scripts/herdr-agent.sh" || { echo "scripts/herdr-agent.sh must build the Claude Code adapter argv in $adapter_fn ([S28], ISSUE-020)" >&2; exit 1; }
+adapter_body="$(awk -v fn="$adapter_fn" '$0 ~ "^" fn "[(][)]" {inside=1; next} inside && /^}/ {inside=0} inside' "$scripts/herdr-agent.sh")"
+[[ -n "$adapter_body" ]] || { echo "$adapter_fn must have a body" >&2; exit 1; }
+grep -Fq -- '--agent' <<<"$adapter_body" && grep -Fq -- '--permission-mode' <<<"$adapter_body" || { echo "$adapter_fn must be the place that names the adapter flags ([S28], ISSUE-020)" >&2; exit 1; }
+for f in "$scripts"/*.sh "$scripts"/hooks/*.sh; do
+  if [[ "$f" == "$scripts/herdr-agent.sh" ]]; then
+    code="$(awk -v fn="$adapter_fn" '$0 ~ "^" fn "[(][)]" {skip=1} skip && /^}/ {skip=0; next} !skip' "$f" | grep -v '^[[:space:]]*#' || true)"
+  else
+    code="$(grep -v '^[[:space:]]*#' "$f" || true)"
+  fi
+  if grep -Eq -- '(--agent|--permission-mode)([^a-z-]|$)' <<<"$code"; then
+    echo "$f builds a runtime CLI argument outside $adapter_fn ([S28], ISSUE-020)" >&2
+    grep -En -- '(--agent|--permission-mode)([^a-z-]|$)' <<<"$code" >&2
+    exit 1
+  fi
+done
+# The removed kind override survives only as the deterministic refusal that names it; it is a knob
+# nowhere any more, and no documentation offers it.
+kind_files="$(grep -rl 'CLAUDE_ISSUE_HERDR_AGENT_KIND' "${neutral_paths[@]}" || true)"
+[[ "$kind_files" == "$scripts/herdr-agent.sh" || "$kind_files" == "scripts/herdr-agent.sh" ]] || { echo "CLAUDE_ISSUE_HERDR_AGENT_KIND may only survive as the refusal in scripts/herdr-agent.sh, got: $kind_files ([S28], ISSUE-020)" >&2; exit 1; }
+grep -Fq 'kind_override_removed' "$scripts/herdr-agent.sh" || { echo "the removed kind override must stay a loud refusal ([S28], ISSUE-020)" >&2; exit 1; }
+# No agent file carries a model any more, and the eight adapters stay in sync with their contracts.
+for agent in "${all_agents[@]}"; do
+  grep -q '^model:' "$agents/$agent.md" && { echo "$agent must not name a model ([S28], ISSUE-020)" >&2; exit 1; } || true
+done
+bash "$scripts/roles.sh" check-sync >/dev/null || { echo "the Claude Code adapters must stay in sync with roles/ ([S28], ISSUE-020)" >&2; exit 1; }
+# The safeguard matrix carries S28 itself, and the known limitations name the two bounds that are NOT
+# there: hook trust is manual, and no maxTurns bounds a role any more.
+grep -Eq '^\| S28 \|' safeguards.md || { echo "safeguards.md must carry the S28 row ([S28], ISSUE-020)" >&2; exit 1; }
+grep -q '^## Known limitations' safeguards.md || { echo "safeguards.md must keep a 'Known limitations' section ([S28], ISSUE-020)" >&2; exit 1; }
+limitations="$(sed -n '/^## Known limitations/,/^## /p' safeguards.md)"
+for needle in 'hook trust' 'maxTurns' 'wait rounds' 'continuation'; do
+  grep -Fiq "$needle" <<<"$limitations" || { echo "safeguards.md 'Known limitations' must name $needle ([S28], ISSUE-020)" >&2; exit 1; }
+done
+# The version of the end state.
+grep -Fq '"version": "0.3.0"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.3.0 (ISSUE-020)" >&2; exit 1; }
+marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
+if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
+  grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }
+fi
+
 # [S2] run-quiet.sh keeps complete command output in a log and prints only exit code, log path and
 # signal lines; the hook blocks build calls that bypass it.
 rq_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-rq-test.XXXXXX")"
-trap 'rm -rf "$rq_dir"' EXIT
+trap 'rm -rf "$rq_dir" || true' EXIT
 rq_log="$rq_dir/logs/sub/build.log"
 rq_out="$(bash "$rq" "$rq_log" bash -c 'for i in $(seq 1 200); do echo "line $i"; done; echo "Foo.java:3: error: boom"; printf "BUILD FAILED\r\n"; exit 7'; echo "rc=$?")"
 [[ "$rq_out" == *"rc=7"* ]] || { echo "run-quiet must propagate the exit code" >&2; exit 1; }
@@ -1089,7 +1149,7 @@ done
 # outline.sh prints declaration-level lines of Java files (signatures with continuation lines,
 # fields, nested types) and never bodies, imports, comments or marker annotations.
 ol_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-outline-test.XXXXXX")"
-trap 'rm -rf "$rq_dir" "$ol_dir"' EXIT
+trap 'rm -rf "$rq_dir" "$ol_dir" || true' EXIT
 mkdir -p "$ol_dir/sub"
 cat > "$ol_dir/Sample.java" <<'EOF'
 package sample;
@@ -1219,7 +1279,7 @@ load_stack gradle
 grep -Fq "sort_by(.number) | .[0]" $scripts/select-issue.sh
 
 mock_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-workflow-test.XXXXXX")"
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir"' EXIT
+trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" || true' EXIT
 
 printf '%s\n' '#!/usr/bin/env bash' > "$mock_dir/gh"
 printf '%s\n' 'set -euo pipefail' >> "$mock_dir/gh"
@@ -1266,7 +1326,7 @@ grep -Fq 'git branch -D' $scripts/close-issue.sh
 grep -Fq 'merge --ff-only' $scripts/close-issue.sh
 
 close_mock_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-close-test.XXXXXX")"
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir"' EXIT
+trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" || true' EXIT
 
 cat > "$close_mock_dir/gh" <<EOF
 #!/usr/bin/env bash
@@ -1410,7 +1470,7 @@ fi
 
 # [S4][S8][S14] work-packages.sh against a real temporary repository: create, merge, conflict, finalize, cleanup.
 wp_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-wp-test.XXXXXX")"
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$wp_dir"' EXIT
+trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$wp_dir" || true' EXIT
 wp_script="$plugin_root/scripts/work-packages.sh"
 git -c init.defaultBranch=master init -q "$wp_dir/repo"
 wp_repo="$wp_dir/repo"

@@ -3,7 +3,6 @@ name: issue-planner
 description: Analyze a selected GitHub issue and the repository with a bounded context, then write an implementation plan section by section to plan.md, with a criterion-to-test matrix whose steps name every file they touch so that work-package-planner can split it.
 tools: Read, Grep, Glob, Bash, Write, Edit
 disallowedTools: NotebookEdit, Agent
-model: opus
 permissionMode: default
 maxTurns: 60
 hooks:

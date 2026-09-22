@@ -3,7 +3,6 @@ name: work-package-planner
 description: Split an approved issue plan into small, independently implementable work packages with exclusive owned paths, write the package manifest and one spec file per package, and validate them with work-packages.sh waves.
 tools: Read, Grep, Glob, Bash, Write
 disallowedTools: Edit, NotebookEdit, Agent
-model: opus
 permissionMode: default
 maxTurns: 40
 ---

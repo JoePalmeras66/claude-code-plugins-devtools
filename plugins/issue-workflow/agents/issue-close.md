@@ -3,7 +3,6 @@ name: issue-close
 description: Close one GitHub issue only after its pull request has been merged into the default branch, then delete the merged feature branch.
 tools: Bash
 disallowedTools: Write, Edit, NotebookEdit, Agent
-model: haiku
 permissionMode: default
 maxTurns: 6
 ---

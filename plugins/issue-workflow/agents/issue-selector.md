@@ -3,7 +3,6 @@ name: issue-selector
 description: Select the lowest-numbered open GitHub issue or validate a manually supplied open issue number for the issue-development workflow.
 tools: Bash
 disallowedTools: Write, Edit, NotebookEdit, Agent
-model: haiku
 permissionMode: default
 maxTurns: 6
 ---

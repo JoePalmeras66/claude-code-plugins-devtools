@@ -3,7 +3,6 @@ name: implementation-fixer
 description: Fix only the concrete failures from an independent acceptance report, add regression coverage, and return the implementation for re-verification.
 tools: Read, Edit, Write, Grep, Glob, Bash
 disallowedTools: Agent
-model: sonnet
 permissionMode: default
 maxTurns: 60
 ---

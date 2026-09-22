@@ -11,6 +11,13 @@
 # CLAUDE_ISSUE_HERDR_SMOKE_CLAUDE=1 is set and `claude` is on the PATH; a
 # startup dialog (workspace trust) is reported, never answered.
 #
+# CLAUDE_ISSUE_HERDR_SMOKE_KINDS="<kind> <kind>" additionally runs the opt-in
+# multi-kind protocol: it needs the Herdr profile capability, two gate-free
+# workflow roles whose profiles resolve to those two kinds and both runtime
+# binaries on the PATH, and prints the missing prerequisite instead of running
+# when one of them is absent. It never answers a dialog and never writes the
+# user's Herdr configuration directory.
+#
 # Skips (exit 0, one line) unless CLAUDE_ISSUE_HERDR_SMOKE=1, jq and a Herdr
 # binary (CLAUDE_ISSUE_HERDR_BIN or `herdr` on the PATH) are available, so CI
 # runs it without a Herdr. Run locally:
@@ -37,7 +44,7 @@ tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-herdr-smoke.XXXXXX")"
 session="iw-smoke-$$"
 export CLAUDE_ISSUE_HERDR_SESSION="$session"
 export CLAUDE_ISSUE_HERDR_BIN="$bin"
-unset CLAUDE_ISSUE_HERDR_AGENT_KIND CLAUDE_ISSUE_HERDR_PERMISSION_MODE
+unset CLAUDE_ISSUE_HERDR_PERMISSION_MODE
 
 server_pid=""
 cleanup() {
@@ -146,6 +153,80 @@ if [[ "${CLAUDE_ISSUE_HERDR_SMOKE_CLAUDE:-}" == 1 ]] && command -v claude >/dev/
 else
   echo "smoke: agent lifecycle skipped (set CLAUDE_ISSUE_HERDR_SMOKE_CLAUDE=1 with claude on the PATH)"
 fi
+
+# Opt-in multi-kind protocol (ISSUE-020): prove against a REAL Herdr that the roles of one workflow
+# can run on two different agent kinds at the same time. What it needs, and what it prints when one
+# of them is missing, so that a skip always names its reason:
+#   1. CLAUDE_ISSUE_HERDR_SMOKE_KINDS="<kind> <kind>" - the two agent kinds to try, opt-in like the
+#      rest of this test; without it nothing of this block runs.
+#   2. The Herdr plugin `issue-workflow.profiles` installed AND enabled (`herdr.sh probe` reports it
+#      under `.profiles`), because it is the only resolver of a role's runtime.
+#   3. Two gate-free workflow roles whose profiles resolve to those two kinds (`herdr.sh profile
+#      resolve <role>`). Gate-free on purpose: a role that declares gates needs the machine owner's
+#      `gates = hooks` assertion, which this test must not add.
+#   4. The runtime binary of each kind on the PATH, because Herdr starts a real process.
+# It then starts ONE throw-away agent per kind, each in its own role context on the temporary
+# repository, reads the kind back from the context record and closes the context again. It never
+# answers a dialog (a startup dialog is reported and the context is closed) and it never writes the
+# user's Herdr configuration directory: the profiles it reads are the ones the owner already wrote.
+multi_kind_skip() { echo "smoke: multi-kind protocol skipped — $*"; }
+run_multi_kind() {
+  local kinds_raw="${CLAUDE_ISSUE_HERDR_SMOKE_KINDS:-}" kind role short bin_of_kind picked_role picked_kind
+  local -a kinds=() picked_roles=() picked_kinds=()
+  local -A short_of=(
+    [issue-selector]=sel [work-package-planner]=wpp [implementation-merger]=merge
+    [acceptance-verifier]=verify [implementation-fixer]=fix [issue-close]=close
+  )
+  [[ -n "$kinds_raw" ]] || { multi_kind_skip 'set CLAUDE_ISSUE_HERDR_SMOKE_KINDS="<kind> <kind>" to run it'; return 0; }
+  read -r -a kinds <<<"$kinds_raw"
+  [[ "${#kinds[@]}" -ge 2 ]] || { multi_kind_skip "CLAUDE_ISSUE_HERDR_SMOKE_KINDS needs two different kinds, got '$kinds_raw'"; return 0; }
+  [[ "${kinds[0]}" != "${kinds[1]}" ]] || { multi_kind_skip "the two kinds must differ, got '$kinds_raw'"; return 0; }
+  printf '%s' "$probe" | jq -e '.profiles.installed == true and .profiles.enabled == true' >/dev/null 2>&1 \
+    || { multi_kind_skip "the Herdr plugin issue-workflow.profiles is not installed or not enabled: $(printf '%s' "$probe" | jq -c '.profiles')"; return 0; }
+  local profiles_json
+  profiles_json="$(cd "$repo" && bash "$scripts/roles.sh" profiles 2>/dev/null || true)"
+  [[ -n "$profiles_json" ]] || { multi_kind_skip 'roles.sh profiles returned nothing'; return 0; }
+  for kind in "${kinds[0]}" "${kinds[1]}"; do
+    picked_role=""
+    for role in "${!short_of[@]}"; do
+      [[ "$(printf '%s' "$profiles_json" | jq -r --arg r "$role" '.profiles[$r].kind // ""' | tr -d '\r')" == "$kind" ]] || continue
+      picked_role="$role"
+      break
+    done
+    [[ -n "$picked_role" ]] || { multi_kind_skip "no gate-free workflow role resolves to kind '$kind' — configure one [profile <role>] with kind = $kind"; return 0; }
+    bin_of_kind="$(command -v "$kind" || true)"
+    [[ -n "$bin_of_kind" ]] || { multi_kind_skip "the runtime binary '$kind' is not on the PATH"; return 0; }
+    picked_roles+=("$picked_role")
+    picked_kinds+=("$kind")
+  done
+  local i rc started short_ctx
+  for i in 0 1; do
+    role="${picked_roles[$i]}"
+    picked_kind="${picked_kinds[$i]}"
+    short_ctx="${short_of[$role]}"
+    (cd "$repo" && bash "$scripts/herdr-context.sh" open 9 "role-$short_ctx" >/dev/null) \
+      || fail "multi-kind: opening role-$short_ctx failed"
+    set +e
+    started="$(cd "$repo" && bash "$scripts/herdr-agent.sh" start 9 "role-$short_ctx" --role "$role" --timeout 90000 2>"$tmp/mk-$short_ctx.err")"
+    rc=$?
+    set -e
+    case "$rc" in
+      0)
+        [[ "$(jq -r '.agentKind' "$repo/.claude/workflow/issue-9/herdr/role-$short_ctx.json" | tr -d '\r')" == "$picked_kind" ]] \
+          || fail "multi-kind: $role must have started on kind $picked_kind: $(cat "$repo/.claude/workflow/issue-9/herdr/role-$short_ctx.json")"
+        echo "smoke: multi-kind started $role on kind $picked_kind $(printf '%s' "$started" | jq -c '{agent: .agent.name, status: .agent.agent_status}')"
+        ;;
+      5) echo "smoke: multi-kind $role on kind $picked_kind reported a startup dialog — not answered: $(cat "$tmp/mk-$short_ctx.err")" ;;
+      *) fail "multi-kind: starting $role on kind $picked_kind failed with $rc: $(cat "$tmp/mk-$short_ctx.err")" ;;
+    esac
+    (cd "$repo" && bash "$scripts/herdr-context.sh" close 9 "role-$short_ctx" >/dev/null) \
+      || fail "multi-kind: closing role-$short_ctx failed"
+    [[ ! -f "$repo/.claude/workflow/issue-9/herdr/role-$short_ctx.json" ]] \
+      || fail "multi-kind: close must delete the record of role-$short_ctx"
+  done
+  echo "smoke: multi-kind protocol ran ${picked_roles[0]} on ${picked_kinds[0]} and ${picked_roles[1]} on ${picked_kinds[1]}"
+}
+run_multi_kind
 
 (cd "$repo" && bash "$scripts/herdr-context.sh" close 9 wp-a) || fail "close failed"
 [[ ! -f "$records/wp-a.json" ]] || fail "close must delete the record"

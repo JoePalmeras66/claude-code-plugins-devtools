@@ -21,7 +21,7 @@ jq --version >/dev/null 2>&1 || { echo "jq is required to run this test" >&2; ex
 bash -n "$agent_sh"
 
 tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-herdr-agent-test.XXXXXX")"
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" || true' EXIT
 fake_dir="$tmp/fake"
 mkdir -p "$fake_dir"
 export HERDR_FAKE_DIR="$fake_dir"
@@ -776,9 +776,10 @@ grep -Fq 'require_role' "$agent_sh" || { echo "herdr-agent.sh must validate the 
 if grep -Eiq '(^|[^a-z])(haiku|sonnet|opus|gpt-[0-9]|gemini)([^a-z]|$)' <<<"$agent_code"; then
   echo "herdr-agent.sh must not name a provider or model (ISSUE-013)" >&2; exit 1
 fi
-# Baseline of the Claude-specific start logic (ISSUE-012): the kind defaults to claude, the claude argv
-# is built verbatim in exactly one kind branch of cmd_start, and the plugin root is passed through
-# --plugin-dir. Pinned exactly so that the migration to a provider-neutral start path fails here first.
+# The start path is provider-neutral (ISSUE-020): cmd_start resolves the runtime through the profile,
+# refuses the removed kind override and has exactly one adapter branch, which delegates the only
+# runtime flags this plugin composes to the single function claude_adapter_argv. The literal argv line
+# that ISSUE-012 froze inside cmd_start is gone on purpose - it described the old coupling.
 start_body="$(awk '/^cmd_start\(\)/ {inside=1; next} inside && /^}/ {inside=0} inside' "$agent_sh" | grep -v '^[[:space:]]*#')"
 [[ -n "$start_body" ]] || { echo "herdr-agent.sh must define cmd_start" >&2; exit 1; }
 grep -Fq 'profile resolve' <<<"$start_body" || { echo "cmd_start must resolve the role's runtime through herdr.sh profile resolve (ISSUE-014)" >&2; exit 1; }
@@ -789,8 +790,22 @@ fi
 if grep -Fq ':-claude' <<<"$agent_code"; then
   echo "herdr-agent.sh must not default the agent kind to claude; the kind comes from the profile (ISSUE-014)" >&2; exit 1
 fi
-grep -Fq 'argv=(--agent "issue-workflow:$role" --permission-mode "${CLAUDE_ISSUE_HERDR_PERMISSION_MODE:-acceptEdits}")' <<<"$start_body" || { echo "cmd_start must build the claude adapter argv verbatim (ISSUE-012 baseline, generalised to the role by ISSUE-016)" >&2; exit 1; }
-grep -Fq 'argv+=(--plugin-dir "$CLAUDE_PLUGIN_ROOT")' <<<"$start_body" || { echo "cmd_start must pass the plugin root through --plugin-dir (ISSUE-012 baseline)" >&2; exit 1; }
+grep -Fq 'claude_adapter_argv "$role"' <<<"$start_body" || { echo "cmd_start must take the adapter argv from claude_adapter_argv (ISSUE-020)" >&2; exit 1; }
+if grep -Eq -- '(--agent|--permission-mode|--plugin-dir)' <<<"$start_body"; then
+  echo "cmd_start must not compose a runtime flag itself any more; claude_adapter_argv does (ISSUE-020)" >&2; exit 1
+fi
+adapter_body="$(awk '/^claude_adapter_argv\(\)/ {inside=1; next} inside && /^}/ {inside=0} inside' "$agent_sh" | grep -v '^[[:space:]]*#')"
+[[ -n "$adapter_body" ]] || { echo "herdr-agent.sh must define claude_adapter_argv (ISSUE-020)" >&2; exit 1; }
+grep -Fq -- '--agent' <<<"$adapter_body" && grep -Fq 'issue-workflow:$role' <<<"$adapter_body" || { echo "claude_adapter_argv must load the role's adapter through --agent (ISSUE-020)" >&2; exit 1; }
+grep -Fq -- '--permission-mode "${CLAUDE_ISSUE_HERDR_PERMISSION_MODE:-acceptEdits}"' <<<"$adapter_body" || { echo "claude_adapter_argv must take the permission mode from CLAUDE_ISSUE_HERDR_PERMISSION_MODE, default acceptEdits (ISSUE-020)" >&2; exit 1; }
+grep -Fq -- '--plugin-dir "$CLAUDE_PLUGIN_ROOT"' <<<"$adapter_body" || { echo "claude_adapter_argv must pass the plugin root through --plugin-dir (ISSUE-020)" >&2; exit 1; }
+# ... and it is the ONLY place in the script that names a runtime flag (comments aside).
+outside_adapter="$(awk '/^claude_adapter_argv\(\)/ {skip=1} skip && /^}/ {skip=0; next} !skip' "$agent_sh" | grep -v '^[[:space:]]*#')"
+if grep -Eq -- '(--agent|--permission-mode|--plugin-dir)' <<<"$outside_adapter"; then
+  echo "no code outside claude_adapter_argv may compose a runtime flag (ISSUE-020)" >&2
+  grep -En -- '(--agent|--permission-mode|--plugin-dir)' <<<"$outside_adapter" >&2
+  exit 1
+fi
 [[ "$(grep -c 'if \[\[ "$kind" == "claude" \]\]' <<<"$start_body" || true)" -eq 1 ]] || { echo "cmd_start must have exactly one claude kind branch (the adapter, not a default kind)" >&2; exit 1; }
 [[ "$(grep -c '"claude"' <<<"$agent_code" || true)" -eq 1 ]] || { echo "herdr-agent.sh must compare the resolved kind against \"claude\" in cmd_start only" >&2; exit 1; }
 # Neither the agent script nor the boundary may name a provider, a model, an execution mode or a

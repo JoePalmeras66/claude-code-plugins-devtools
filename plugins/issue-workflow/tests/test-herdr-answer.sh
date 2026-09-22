@@ -68,7 +68,7 @@ if grep -Eq 'git worktree|branch -D|git switch|git checkout|git reset|git clean'
 fi
 
 tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-herdr-answer-test.XXXXXX")"
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" || true' EXIT
 fake_dir="$tmp/fake"
 mkdir -p "$fake_dir"
 # The wrapper: delegates to the fake and, after a send-keys call, replaces the scenario with

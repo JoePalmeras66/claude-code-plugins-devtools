@@ -47,7 +47,7 @@ for f in "$ctx_sh" "$agent_sh" "$result_sh" "$wp_sh" "$fake"; do
 done
 
 tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-herdr-workflow-test.XXXXXX")"
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" || true' EXIT
 fake_dir="$tmp/fake"
 mkdir -p "$fake_dir/effects" "$fake_dir/prompts"
 export HERDR_FAKE_DIR="$fake_dir"
@@ -1060,6 +1060,288 @@ for attempt in 5 6 7; do
   fi
 done
 grep -Fq 'defaulting to `5`' "$skill" || { echo "the fix loop must stay bounded by CLAUDE_ISSUE_MAX_FIX_ATTEMPTS" >&2; exit 1; }
+
+# ---------------------------------------------------------------------------------------------
+# (k) Mixed-kind end-to-end workflow, issue 20 (ISSUE-020): ONE workflow whose roles resolve to
+# THREE different agent kinds — selector, planner, work-package planner and merger on `claude`,
+# implementer and fixer on `codex` (the implementer with `gates = hooks`, because it declares one),
+# verifier on a third, gate-free kind. Per agent the test asserts the `--kind` Herdr was asked for
+# and that the argv tail is exactly what the resolver returned, and in the same run it re-proves
+# that nothing else changed: reports and worktree evidence decide (a READY report without a commit
+# is INCOMPLETE, never READY), a blocked implementer is never auto-answered (exactly one
+# user-decided answer, with the keys of ITS kind), continuations stay bounded (the planner is
+# continued exactly once, by a fresh agent), the verifier stays the only PASS authority
+# (FAIL -> fix -> fresh verifier -> PASS) and no record is left behind in herdr/.
+I=20
+issue_branch="issue/$I-topic"
+git -C "$repo" reset -q --hard "$base_sha"
+git -C "$repo" switch -q -c "$issue_branch"
+issue_dir="$root/.claude/workflow/issue-$I"
+select_dir="$root/.claude/workflow/select"
+rm -rf "$issue_dir" "$select_dir"
+mixed_profiles=(
+  '[profile issue-selector]' 'kind  = claude' 'args  = --verbose'
+  '[profile issue-planner]' 'kind  = claude' 'args  = --verbose'
+  '[profile work-package-planner]' 'kind  = claude' 'args  = --verbose'
+  '[profile implementation-merger]' 'kind  = claude' 'args  = --verbose'
+  '[profile issue-implementer]' 'kind  = codex' 'model = gpt-6-astra' 'mode  = background'
+  'args  = -m ${model} --profile background' 'gates = hooks'
+  '[profile implementation-fixer]' 'kind  = codex' 'model = gpt-6-astra' 'mode  = background'
+  'args  = -m ${model} --profile background'
+  '[profile acceptance-verifier]' 'kind  = gemini' 'model = provider-model-x'
+  'args  = --model ${model}'
+  '' '[dialog codex]' 'approve = y enter' 'reject = esc' 'cancel = esc'
+)
+write_profiles "${mixed_profiles[@]}"
+
+# kind_of_start <agent name>: the --kind of the last `agent start` of that agent.
+kind_of_start() {
+  jq -r --arg n "$1" '(if .[0] == "--session" then .[2:] else . end) as $a
+    | select($a[0] == "agent" and $a[1] == "start" and $a[2] == $n)
+    | ($a | index("--kind")) as $i | $a[$i + 1]' "$fake_dir/calls.jsonl" | tr -d '\r' | tail -n 1
+}
+# argv_of_start <agent name>: everything after the `--` of the last `agent start` of that agent.
+argv_of_start() {
+  jq -c --arg n "$1" '(if .[0] == "--session" then .[2:] else . end) as $a
+    | select($a[0] == "agent" and $a[1] == "start" and $a[2] == $n)
+    | (($a | index("--")) // -1) as $i
+    | if $i < 0 then [] else $a[$i + 1:] end' "$fake_dir/calls.jsonl" | tr -d '\r' | tail -n 1
+}
+# assert_runtime <role> <agent name> <expected kind>: the kind Herdr was asked for is the profile's,
+# and the tail of the argv is byte for byte what `herdr.sh profile resolve <role>` returned - the
+# plugin adds the adapter's arguments in front of it and composes nothing else.
+assert_runtime() {
+  local role="$1" name="$2" want_kind="$3" got_kind resolved_args started_argv
+  got_kind="$(kind_of_start "$name")"
+  [[ "$got_kind" == "$want_kind" ]] \
+    || { echo "$role must be started on the kind of its profile ($want_kind), got '$got_kind'" >&2; exit 1; }
+  run "$scripts/herdr.sh" profile resolve "$role"
+  expect_rc 0 "profile resolve $role"
+  resolved_args="$(printf '%s' "$out" | jq -c '.args' | tr -d '\r')"
+  started_argv="$(argv_of_start "$name")"
+  [[ "$(jq -cn --argjson a "$started_argv" --argjson r "$resolved_args" \
+    '(($a | length) - ($r | length)) as $i | $a[$i:] == $r')" == true ]] \
+    || { echo "the argv tail of $role must be the resolver's args $resolved_args, got $started_argv" >&2; exit 1; }
+}
+
+# --- 1. Selection and planning on kind claude -------------------------------------------------
+select_report="$select_dir/select.md"
+plan_file="$issue_dir/plan.md"
+packages_report="$issue_dir/reports/packages.md"
+rm -f "$fake_dir/scenario"
+scenario_profiles
+scenario 'agent list' 0 '{"type":"agent_list","agents":[]}\n'
+role_scenarios sel "select/role-sel" iwselect-sel
+role_scenarios plan "issue-$I/role-plan" "iw$I-plan"
+role_scenarios wpp "issue-$I/role-wpp" "iw$I-wpp"
+reset_calls
+cat >"$fake_dir/effects/iwselect-sel.sh" <<EOF
+set -euo pipefail
+mkdir -p "$issue_dir" "$select_dir"
+printf '{"number":$I,"title":"mixed"}\n' >"$issue_dir/issue.json"
+printf 'ISSUE_SELECTION: READY\nISSUE_NUMBER: $I\nISSUE_JSON: $issue_dir/issue.json\nTITLE: mixed\n' >"$select_report"
+EOF
+cat >"$fake_dir/effects/iw$I-plan.sh" <<EOF
+set -euo pipefail
+mkdir -p "$issue_dir"
+if [[ -f "$plan_file" ]]; then
+  printf '# Plan for issue #$I\n\nSTEPS: 2\nPLAN_STATUS: READY\n' >"$plan_file"
+else
+  printf '# Plan for issue #$I\n\n## Progress\n\nNext: section 2\n' >"$plan_file"
+fi
+EOF
+cat >"$fake_dir/effects/iw$I-wpp.sh" <<EOF
+set -euo pipefail
+mkdir -p "$issue_dir/reports"
+printf 'WORK PACKAGES: 2 packages in 1 waves\nMANIFEST: .claude/workflow/issue-$I/packages.ini\nWAVES: [["a","b"]]\n' >"$packages_report"
+EOF
+
+role_open select sel; expect_rc 0 "k: open role-sel"
+sel_prompt="$select_dir/herdr/role-sel.prompt.md"
+mkdir -p "$(dirname "$sel_prompt")"
+printf 'ROLE: issue-selector\nCONTRACT: %s\nSELECTOR: %s\nWORKFLOW_DIR: %s/.claude/workflow\nREPORT: %s\n' \
+  "$sel_contract" "$I" "$root" "$select_report" >"$sel_prompt"
+role_start select sel issue-selector; expect_rc 0 "k: start the selector"
+jq -e '.role == "issue-selector" and .agentKind == "claude" and .adapter == "claude-agent" and .gatesEnforcedBy == "claude-agent"' \
+  "$select_dir/herdr/role-sel.json" >/dev/null \
+  || { echo "k: the selector must run on the claude adapter: $(cat "$select_dir/herdr/role-sel.json")" >&2; exit 1; }
+role_prompt select sel issue-selector "$sel_prompt"; expect_rc 0 "k: prompt the selector"
+run "$result_sh" role select role-sel --report "$select_report" --status-key ISSUE_SELECTION --accept 'READY'
+expect_rc 0 "k: the selector result"
+[[ "$(field .status)" == READY && "$(field .fields.ISSUE_NUMBER)" == "$I" ]] || { echo "k: the selector result is wrong: $out" >&2; exit 1; }
+role_close select sel; expect_rc 0 "k: close role-sel"
+
+# The planner is cut off in its first run: no PLAN_STATUS line -> exit 3 MISSING, ONE continuation
+# with a FRESH agent (close, reopen, CONTINUE: yes) -> READY. Exactly two starts, never more.
+plan_prompt="$issue_dir/herdr/role-plan.prompt.md"
+write_plan_prompt() {
+  mkdir -p "$(dirname "$plan_prompt")"
+  printf 'ROLE: issue-planner\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/issue.json\nPLAN: %s\nREPORT: %s\n' \
+    "$plan_contract" "$root" "$I" "$issue_dir" "$plan_file" "$plan_file" >"$plan_prompt"
+  [[ "${1:-}" != CONTINUE ]] || printf 'CONTINUE: yes\n' >>"$plan_prompt"
+}
+plan_result() { run "$result_sh" role "$I" role-plan --report "$plan_file" --status-key PLAN_STATUS --accept 'READY'; }
+role_open "$I" plan; expect_rc 0 "k: open role-plan"
+write_plan_prompt
+role_start "$I" plan issue-planner; expect_rc 0 "k: start the planner"
+role_prompt "$I" plan issue-planner "$plan_prompt"; expect_rc 0 "k: prompt the planner"
+plan_result; expect_rc 3 "k: a planner without a status line must exit 3"
+[[ "$(field .status)" == MISSING || "$(field .status)" == MALFORMED ]] || { echo "k: the cut-off planner must be MISSING/MALFORMED: $out" >&2; exit 1; }
+role_close "$I" plan; expect_rc 0 "k: close role-plan before the continuation"
+role_open "$I" plan; expect_rc 0 "k: reopen role-plan for the continuation"
+write_plan_prompt CONTINUE
+role_start "$I" plan issue-planner; expect_rc 0 "k: start the fresh planner"
+role_prompt "$I" plan issue-planner "$plan_prompt"; expect_rc 0 "k: prompt the fresh planner"
+grep -Fxq 'CONTINUE: yes' "$fake_dir/prompts/iw$I-plan.txt" || { echo "k: the continuation must carry CONTINUE: yes" >&2; exit 1; }
+plan_result; expect_rc 0 "k: the continued planner"
+[[ "$(field .status)" == READY ]] || { echo "k: the continued planner must be READY: $out" >&2; exit 1; }
+role_close "$I" plan; expect_rc 0 "k: close role-plan"
+[[ "$(count_calls "agent start iw$I-plan")" -eq 2 ]] \
+  || { echo "k: the planner must be continued exactly once, got $(count_calls "agent start iw$I-plan") starts" >&2; exit 1; }
+
+wpp_prompt="$issue_dir/herdr/role-wpp.prompt.md"
+mkdir -p "$(dirname "$wpp_prompt")"
+printf 'ROLE: work-package-planner\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nPLAN: %s\nREPORT: %s\n' \
+  "$wpp_contract" "$root" "$I" "$plan_file" "$packages_report" >"$wpp_prompt"
+role_open "$I" wpp; expect_rc 0 "k: open role-wpp"
+role_start "$I" wpp work-package-planner; expect_rc 0 "k: start the work-package planner"
+role_prompt "$I" wpp work-package-planner "$wpp_prompt"; expect_rc 0 "k: prompt the work-package planner"
+run "$result_sh" role "$I" role-wpp --report "$packages_report" --status-key 'WORK PACKAGES' --accept 'single|[0-9]+ packages in [0-9]+ waves'
+expect_rc 0 "k: the work-package planner result"
+role_close "$I" wpp; expect_rc 0 "k: close role-wpp"
+
+# --- 2. The implementers on kind codex, gates asserted by the profile --------------------------
+wp create "$I" HEAD a b; expect_rc 0 "k: create the packages"
+status[a]=idle; status[b]=idle; prompt[a]=idle; prompt[b]=idle; wait[a]=idle; wait[b]=idle
+text[a]=$'Implementing...\n'; text[b]=$'Implementing...\n'
+render_scenario a b
+effect_ready a
+# b claims READY without committing anything: the report is not the evidence.
+cat >"$fake_dir/effects/$(name_of b).sh" <<EOF
+set -euo pipefail
+mkdir -p "$(dirname "$(report_of b)")"
+printf '# report\n%s\n' "$ready_merge" >"$(report_of b)"
+EOF
+for c in a b; do
+  ctx_open "$c"; expect_rc 0 "k: open wp-$c"
+  write_prompt "$c" "$base_sha"
+  agent_start "$c"; expect_rc 0 "k: start wp-$c"
+  agent_prompt "$c"; expect_rc 0 "k: prompt wp-$c"
+done
+jq -e '.role == "issue-implementer" and .agentKind == "codex" and .adapter == "none"
+  and .gates == ["run-quiet"] and .gatesEnforcedBy == "profile:hooks"
+  and (.argv | index("--agent")) == null and (.argv | index("--permission-mode")) == null' \
+  "$issue_dir/herdr/wp-a.json" >/dev/null \
+  || { echo "k: the implementer must run on the profile's kind with the profile's gate assertion: $(cat "$issue_dir/herdr/wp-a.json")" >&2; exit 1; }
+collect a --base "$base_sha"; expect_rc 0 "k: collect wp-a"
+[[ "$(field .status)" == READY_FOR_MERGE && "$(field .evidence.commits)" == 1 ]] \
+  || { echo "k: a committed READY package must collect as READY_FOR_MERGE: $out" >&2; exit 1; }
+collect b --base "$base_sha"; expect_rc 3 "k: a READY report without a commit must not collect as READY"
+[[ "$(field .status)" == INCOMPLETE && "$(field .reportStatus)" == READY_FOR_MERGE && "$(field .evidence.commits)" == 0 ]] \
+  || { echo "k: the worktree evidence must beat the report line: $out" >&2; exit 1; }
+
+# b's agent then sits at a dialog. Nothing is sent without the user, and the user's decision is
+# expressed in the keys of b's OWN kind, in exactly one send-keys call.
+status[b]=blocked; text[b]=$'Do you want to allow this? [y/n]\n'
+render_scenario a b
+scenario 'agent send-keys *' 0 '{"type":"ok"}\n'
+agent_prompt b; expect_rc 7 "k: a blocked implementer must not be prompted again"
+[[ "$(calls_joined)" != *"send-keys"* ]] || { echo "k: nothing may be sent to a blocked implementer before the user decided" >&2; exit 1; }
+CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS=0 run "$agent_sh" answer "$I" wp-b --decision approve --expect 'Do you want to allow this?'
+expect_rc 7 "k: the agent is still blocked after the answer"
+[[ "$(field '.keys | join(",")')" == "y,enter" ]] || { echo "k: the answer must use the keys of the implementer's own kind: $out" >&2; exit 1; }
+[[ "$(count_calls 'agent send-keys')" -eq 1 ]] \
+  || { echo "k: one user decision is exactly one send-keys call, got $(count_calls 'agent send-keys')" >&2; exit 1; }
+# The user let it continue: now b really commits, and only then does the evidence say READY.
+git -C "$(wt_of b)" -c commit.gpgsign=false -c user.email=impl@example.com -c user.name=impl commit -q --allow-empty -m "feat(wp-b): package b"
+collect b --base "$base_sha"; expect_rc 0 "k: collect wp-b after the commit"
+[[ "$(field .status)" == READY_FOR_MERGE && "$(field .evidence.commits)" == 1 ]] \
+  || { echo "k: only the commit makes wp-b READY: $out" >&2; exit 1; }
+for c in a b; do ctx_close "$c"; expect_rc 0 "k: close wp-$c"; done
+
+# --- 3. The merger on kind claude, then the verifier and the fixer on two more kinds -----------
+role_scenarios merge "issue-$I/role-merge" "iw$I-merge"
+role_scenarios verify "issue-$I/role-verify" "iw$I-verify"
+role_scenarios fix "issue-$I/role-fix" "iw$I-fix"
+effect_merge 1 READY_FOR_VERIFICATION yes "$base_sha" "issue/$I-wp-a" "issue/$I-wp-b"
+role_open "$I" merge; expect_rc 0 "k: open role-merge"
+write_merge_prompt 1 "$base_sha" "a b" yes
+role_start "$I" merge implementation-merger; expect_rc 0 "k: start the merger"
+jq -e '.role == "implementation-merger" and .agentKind == "claude" and .adapter == "claude-agent"' \
+  "$issue_dir/herdr/role-merge.json" >/dev/null \
+  || { echo "k: the merger must run on the claude adapter: $(cat "$issue_dir/herdr/role-merge.json")" >&2; exit 1; }
+role_prompt "$I" merge implementation-merger "$(merge_prompt_of)"; expect_rc 0 "k: prompt the merger"
+merge_result 1; expect_rc 0 "k: the merge result"
+[[ "$(field .status)" == READY_FOR_VERIFICATION ]] || { echo "k: the merge must be READY_FOR_VERIFICATION: $out" >&2; exit 1; }
+role_close "$I" merge; expect_rc 0 "k: close role-merge"
+
+verify_report_of() { printf '%s/verification-%s.md' "$issue_dir" "$1"; }
+fix_report_of() { printf '%s/fix-%s.md' "$issue_dir" "$1"; }
+verify_prompt_of() { printf '%s/herdr/role-verify.prompt.md' "$issue_dir"; }
+fix_prompt_of() { printf '%s/herdr/role-fix.prompt.md' "$issue_dir"; }
+mkdir -p "$issue_dir/reports"
+printf 'IMPLEMENTATION_STATUS: READY_FOR_VERIFICATION\n' >"$issue_dir/reports/single.md"
+run_verify() {
+  role_open "$I" verify; expect_rc 0 "k: open role-verify attempt $1"
+  write_verify_prompt "$1" "$issue_dir/reports/single.md"
+  effect_verify "$1" "$2"
+  role_start "$I" verify acceptance-verifier; expect_rc 0 "k: start the verifier attempt $1"
+  role_prompt "$I" verify acceptance-verifier "$(verify_prompt_of)"; expect_rc 0 "k: prompt the verifier attempt $1"
+  verify_result "$1"
+}
+run_verify 1 FAIL; expect_rc 0 "k: the first verdict"
+[[ "$(field .status)" == FAIL ]] || { echo "k: the first verdict must be FAIL: $out" >&2; exit 1; }
+jq -e '.role == "acceptance-verifier" and .agentKind == "gemini" and .adapter == "none"
+  and .gates == [] and .gatesEnforcedBy == null' "$issue_dir/herdr/role-verify.json" >/dev/null \
+  || { echo "k: the verifier must run gate-free on its own kind: $(cat "$issue_dir/herdr/role-verify.json")" >&2; exit 1; }
+role_close "$I" verify; expect_rc 0 "k: close role-verify after the FAIL"
+role_open "$I" fix; expect_rc 0 "k: open role-fix"
+write_fix_prompt 1 "$(verify_report_of 1)"
+effect_fix 1 READY_FOR_REVERIFICATION
+role_start "$I" fix implementation-fixer; expect_rc 0 "k: start the fixer"
+role_prompt "$I" fix implementation-fixer "$(fix_prompt_of)"; expect_rc 0 "k: prompt the fixer"
+fix_result 1; expect_rc 0 "k: the fix result"
+[[ "$(field .status)" == READY_FOR_REVERIFICATION ]] || { echo "k: the fixer must report READY_FOR_REVERIFICATION: $out" >&2; exit 1; }
+if grep -Eq 'VERIFICATION: (PASS|FAIL|BLOCKED)' "$(fix_report_of 1)"; then
+  echo "k: the fixer must never write a verdict of its own" >&2; exit 1
+fi
+role_close "$I" fix; expect_rc 0 "k: close role-fix"
+run_verify 2 PASS; expect_rc 0 "k: the second verdict"
+[[ "$(field .status)" == PASS ]] || { echo "k: the second verdict must be PASS: $out" >&2; exit 1; }
+role_close "$I" verify; expect_rc 0 "k: close role-verify after the PASS"
+[[ "$(count_calls "agent start iw$I-verify")" -eq 2 ]] \
+  || { echo "k: every re-verification needs a fresh verifier, got $(count_calls "agent start iw$I-verify") starts" >&2; exit 1; }
+
+# --- 4. What the mix did NOT change ------------------------------------------------------------
+# Three kinds in one workflow, each the answer of the role's own profile, each with the resolver's
+# own words as the tail of the argv and nothing else composed by the plugin.
+assert_runtime issue-selector iwselect-sel claude
+assert_runtime issue-planner "iw$I-plan" claude
+assert_runtime work-package-planner "iw$I-wpp" claude
+assert_runtime implementation-merger "iw$I-merge" claude
+assert_runtime issue-implementer "$(name_of a)" codex
+assert_runtime issue-implementer "$(name_of b)" codex
+assert_runtime acceptance-verifier "iw$I-verify" gemini
+assert_runtime implementation-fixer "iw$I-fix" codex
+mixed_kinds="$(jq -r '(if .[0] == "--session" then .[2:] else . end) as $a
+  | select($a[0] == "agent" and $a[1] == "start")
+  | ($a | index("--kind")) as $i | $a[$i + 1]' "$fake_dir/calls.jsonl" | tr -d '\r' | sort -u | tr '\n' ' ')"
+[[ "$mixed_kinds" == "claude codex gemini " ]] \
+  || { echo "k: this one workflow must have used three different agent kinds, got: $mixed_kinds" >&2; exit 1; }
+# Exactly one key was ever sent in the whole mixed run, and it carried the user's decision.
+[[ "$(count_calls 'agent send-keys')" -eq 1 ]] \
+  || { echo "k: exactly one answer may exist in the whole run, got $(count_calls 'agent send-keys')" >&2; exit 1; }
+# Nothing is left behind: every context record is gone, the prompt files stay for the user.
+# Only the context records matter here: the `<ctx>.result.json` files are the collected results the
+# orchestrator keeps, and the prompt files stay for the user.
+leftover_records="$(find "$issue_dir/herdr" "$select_dir/herdr" -maxdepth 1 -name '*.json' ! -name '*.result.json' 2>/dev/null || true)"
+[[ -z "$leftover_records" ]] || { echo "k: no record may be left in herdr/ at the end: $leftover_records" >&2; exit 1; }
+ctx_cleanup; expect_rc 0 "k: context cleanup"
+[[ "$out" == '{"closed":0}' ]] || { echo "k: nothing may be left to close: $out" >&2; exit 1; }
+wp cleanup "$I" --force; expect_rc 0 "k: package cleanup"
+git -C "$repo" show-ref --verify --quiet refs/heads/feature/keep && [[ -d "$tmp/keep-wt" ]] \
+  || { echo "k: the unrelated branch and worktree must survive the mixed run" >&2; exit 1; }
+write_profiles "${impl_profile[@]}"
 
 # The skill distinguishes the runtime failure from a FAIL in so many words, and close runs as a
 # Herdr role through close-issue.sh only.

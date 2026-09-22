@@ -3,7 +3,6 @@ name: acceptance-verifier
 description: Independently run all relevant tests and verify every GitHub issue acceptance criterion without modifying source files.
 tools: Read, Grep, Glob, Bash, Write
 disallowedTools: Edit, NotebookEdit, Agent
-model: sonnet
 permissionMode: default
 maxTurns: 60
 ---

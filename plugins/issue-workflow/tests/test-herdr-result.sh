@@ -51,7 +51,7 @@ if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skil
 fi
 
 tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-herdr-result-test.XXXXXX")"
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" || true' EXIT
 fake_dir="$tmp/fake"
 mkdir -p "$fake_dir"
 export HERDR_FAKE_DIR="$fake_dir"

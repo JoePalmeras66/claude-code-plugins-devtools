@@ -46,12 +46,12 @@
 # passes no permission bypass and no hook-trust bypass to any runtime, ever.
 # A reuse of a recorded agent whose role differs from --role is refused with
 # 5 role_mismatch.
-# The argv is, in this order, the adapter's own arguments (kind claude:
-# --agent issue-workflow:<role> --permission-mode <mode>
-# [--plugin-dir "$CLAUDE_PLUGIN_ROOT"]; any other kind: none), then the
-# profile's args as Herdr resolved them, then the caller's <agent args...>;
-# the role's contract is delivered to an agent without an adapter through the
-# prompt's CONTRACT: path.
+# The argv is, in this order, the adapter's own arguments (kind claude: what
+# claude_adapter_argv prints, the single function of this plugin that composes
+# a runtime's own flags; any other kind: none), then the profile's args as
+# Herdr resolved them, then the caller's <agent args...>; the role's contract
+# is delivered to an agent without an adapter through the prompt's CONTRACT:
+# path.
 #
 # --fallback starts the role on the fallback profile its primary profile names
 # (`profile resolve <role> --fallback`, 3 no_fallback when it names none). It
@@ -329,9 +329,23 @@ validate_timeout() {
     || fail 64 "startup timeout must be an integer of milliseconds greater than 3000 and at most 300000, got '$1'"
 }
 
+# claude_adapter_argv <role>: the native start arguments of the in-plugin
+# adapter, NUL separated. This is the single place in the whole plugin that
+# builds a runtime's own command-line arguments, and it exists only because
+# agents/<role>.md is the adapter that installs the role's gates in that one
+# runtime. It is reached only after the Herdr profile resolved the role to the
+# kind this adapter belongs to; provider, model, execution mode and every other
+# argument stay the profile's answer.
+claude_adapter_argv() {
+  local role="$1"
+  printf '%s\0' --agent "issue-workflow:$role" \
+    --permission-mode "${CLAUDE_ISSUE_HERDR_PERMISSION_MODE:-acceptEdits}"
+  [[ -z "${CLAUDE_PLUGIN_ROOT:-}" ]] || printf '%s\0' --plugin-dir "$CLAUDE_PLUGIN_ROOT"
+}
+
 cmd_start() {
   local timeout_ms="${CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS:-60000}" role="" kind pane existing existing_pane recorded_role
-  local adapter gates gates_json profile_gates use_fallback=false profile_json profile_rc profile_record
+  local adapter gates gates_json profile_gates use_fallback=false profile_json profile_rc profile_record adapter_arg
   local resolved_by="issue-workflow.profiles" fallback_used=false gates_enforced_json=null profile_arg
   local -a agent_args=() argv=() start_args=() profile_args=() resolve_args=() record_args=()
   while [[ $# -gt 0 ]]; do
@@ -421,10 +435,9 @@ cmd_start() {
     # portable contract (roles/<role>.md) byte for byte.
     adapter="claude-agent"
     gates_enforced_json='"claude-agent"'
-    argv=(--agent "issue-workflow:$role" --permission-mode "${CLAUDE_ISSUE_HERDR_PERMISSION_MODE:-acceptEdits}")
-    if [[ -n "${CLAUDE_PLUGIN_ROOT:-}" ]]; then
-      argv+=(--plugin-dir "$CLAUDE_PLUGIN_ROOT")
-    fi
+    while IFS= read -r -d '' adapter_arg; do
+      argv+=("$adapter_arg")
+    done < <(claude_adapter_argv "$role")
   else
     # No in-plugin adapter for this kind. The profile's `gates = hooks` is the
     # machine owner's assertion that the runtime installs the checkers of
