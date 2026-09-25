@@ -250,7 +250,7 @@ after 'agent read *' 0 "$(read_reply "$(printf 'Bash command\n\n  rm -rf build\n
 lastprompt_before="$(record_field '.lastPrompt | tojson')"
 run_agent answer 9 wp-a --decision approve --expect "$expect"
 [[ $rc -eq 0 ]] || { echo "approve must succeed: $err" >&2; exit 1; }
-[[ "$(calls_joined)" == "${profile_calls}agent get iw9-wp-a|agent read iw9-wp-a --source recent-unwrapped --lines 200|agent send-keys iw9-wp-a enter|agent get iw9-wp-a|agent read iw9-wp-a --source recent-unwrapped --lines 200|" ]] \
+[[ "$(calls_joined)" == "${profile_calls}agent get iw9-wp-a|agent read iw9-wp-a --source visible --lines 200|agent send-keys iw9-wp-a enter|agent get iw9-wp-a|agent read iw9-wp-a --source recent-unwrapped --lines 200|" ]] \
   || { echo "answer call sequence wrong: $(calls_joined)" >&2; exit 1; }
 # The dialog profile is asked before the agent is resolved: no `agent` call precedes it.
 first_call="$(head -n 1 "$fake_dir/calls.jsonl" | jq -r 'join(" ")' | tr -d '\r')"
@@ -319,7 +319,7 @@ scenario 'agent send-keys *' 0 "$ok_reply"
 run_agent answer 9 wp-a --decision approve --expect "$expect"
 [[ $rc -eq 5 && "$err" == *"expectation_mismatch"* && "$err" == *"nothing was sent"* ]] || { echo "a missing expectation must exit 5 expectation_mismatch, got $rc: $err" >&2; exit 1; }
 out_check '.answered == false and .reason == "expectation_mismatch" and .status == "blocked"' "expectation_mismatch output wrong"
-[[ "$(nsend)" -eq 0 && "$(calls_joined)" == "${profile_calls}agent get iw9-wp-a|agent read iw9-wp-a --source recent-unwrapped --lines 200|" ]] || { echo "expectation_mismatch must send nothing: $(calls_joined)" >&2; exit 1; }
+[[ "$(nsend)" -eq 0 && "$(calls_joined)" == "${profile_calls}agent get iw9-wp-a|agent read iw9-wp-a --source visible --lines 200|" ]] || { echo "expectation_mismatch must send nothing: $(calls_joined)" >&2; exit 1; }
 record_check 'has("lastAnswer") | not' "a refused answer must not record lastAnswer"
 [[ -f "$output_file" ]] && grep -Fq 'overwrite' "$output_file" || { echo "the refused screen must be saved for the user" >&2; exit 1; }
 started_agent

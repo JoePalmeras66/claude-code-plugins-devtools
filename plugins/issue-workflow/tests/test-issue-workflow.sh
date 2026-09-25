@@ -389,7 +389,7 @@ grep -Fq 'herdr-agent.sh" prompt <number> <ctx> --file <prompt file>' "$skill" |
 # role lifecycle of section R. A prompt is never sent from anywhere else.
 [[ "$(grep -c 'herdr-agent.sh" prompt' "$skill")" -eq 2 ]] || { echo "prompt must be invoked from exactly one place per lifecycle of the skill" >&2; exit 1; }
 grep -Fq 'herdr/single.prompt.md' "$skill" && grep -Fq 'herdr/wp-<id>.prompt.md' "$skill" || { echo "workflow must name the prompt files" >&2; exit 1; }
-for line in 'MODE: package' 'ROLE: issue-implementer' 'REPO: <main repository path>' 'ISSUE: <number>' 'PACKAGE: <id>' 'SPEC: <absolute spec path>' 'WORKTREE: <absolute worktree path>' 'BRANCH: issue/<number>-wp-<id>' 'BASE: <base-ref>' 'TEST: <test command>' 'REPORT: <repo>/.claude/workflow/issue-<number>/reports/wp-<id>.md' 'MODE: single' 'REPORT: <repo>/.claude/workflow/issue-<number>/reports/single.md'; do
+for line in 'MODE: package' 'ROLE: issue-implementer' 'REPO: <main repository path>' 'ISSUE: <number>' 'PACKAGE: <id>' 'SPEC: <absolute spec path>' 'WORKTREE: <absolute worktree path>' 'BRANCH: issue/<number>-wp-<id>' 'BASE: <baseCommit>' 'TEST: <test command>' 'REPORT: <repo>/.claude/workflow/issue-<number>/reports/wp-<id>.md' 'MODE: single' 'REPORT: <repo>/.claude/workflow/issue-<number>/reports/single.md'; do
   grep -Fq "\`$line\`" "$skill" || { echo "the implementer prompt must carry $line" >&2; exit 1; }
 done
 grep -Fq 'paths only, never file contents' "$skill" || { echo "the prompt file must carry paths only" >&2; exit 1; }
@@ -1893,6 +1893,70 @@ git -C "$wp_repo" show-ref --verify --quiet refs/heads/issue/10-wp-a && [[ -d "$
 [[ "$(git -C "$wp_repo" worktree list | wc -l)" -eq 3 ]] || { echo "only the main tree, other-wt and issue-10 must remain" >&2; exit 1; }
 [[ "$(run_wp cleanup 10 --force)" == *'"removedWorktrees":["issue/10-wp-a"]'* ]]
 [[ -d "$wp_dir/other-wt" && -f "$wp_repo/x.txt" ]] || { echo "cleanup of issue 10 must keep unrelated work too" >&2; exit 1; }
+
+# [S4] commit: the orchestrator commits a package on behalf of an implementer that does not commit
+# itself. Only owned paths are staged, out-of-scope changes block without staging anything, a
+# second call is a no-op, the message comes from the report (fallback: the goal) plus trailers.
+mkdir -p "$wp_repo/.claude/workflow/issue-11"
+cat > "$wp_repo/.claude/workflow/issue-11/packages.ini" <<'EOF'
+mode = parallel
+issue = 11
+
+[p]
+goal = Add the p feature to the a file
+owns = a.txt src/p/
+test = true
+
+[q]
+goal = Rework b
+owns = b.txt
+test = true
+EOF
+run_wp create 11 HEAD p q >/dev/null
+wp_p="$wp_repo/.claude/worktrees/issue-11/wp-p"
+wp_q="$wp_repo/.claude/worktrees/issue-11/wp-q"
+report_p="$wp_dir/report-p.md"
+report_q="$wp_dir/report-q.md"
+printf 'notes\r\nIMPLEMENTATION_STATUS: BLOCKED\r\nCOMMIT_MESSAGE: feat(p): old\r\nIMPLEMENTATION_STATUS: READY_FOR_MERGE\r\nCOMMIT_MESSAGE:   feat(p): add the p feature  \r\n' > "$report_p"
+printf 'IMPLEMENTATION_STATUS: READY_FOR_MERGE\n' > "$report_q"
+expect_wp_rc 3 "commit must reject an unknown package id" commit 11 nope --report "$report_p"
+expect_wp_rc 64 "commit must require --report" commit 11 p
+expect_wp_rc 2 "commit must require an existing report" commit 11 p --report "$wp_dir/no-report.md"
+printf 'IMPLEMENTATION_STATUS: READY_FOR_MERGE\nIMPLEMENTATION_STATUS: BLOCKED\n' > "$wp_dir/report-blocked.md"
+expect_wp_rc 5 "commit must refuse a report that is not READY_FOR_MERGE" commit 11 p --report "$wp_dir/report-blocked.md"
+p_head="$(git -C "$wp_p" rev-parse HEAD)"
+printf 'p\n' > "$wp_p/a.txt"
+mkdir -p "$wp_p/src/p"
+printf 'new\n' > "$wp_p/src/p/new.txt"
+printf 'stray\n' > "$wp_p/b.txt"
+printf 'x\n' > "$wp_p/sp ace.txt"
+set +e
+scope_json="$(run_wp commit 11 p --report "$report_p" 2>/dev/null)"
+rc=$?
+set -e
+[[ "$rc" -eq 7 ]] || { echo "commit must exit 7 on out-of-scope changes (got $rc)" >&2; exit 1; }
+[[ "$scope_json" == '{"issue":11,"package":"p","blocked":true,"outOfScopePaths":["b.txt","sp ace.txt"]}' ]] || { echo "commit must list out-of-scope paths unquoted (got $scope_json)" >&2; exit 1; }
+[[ "$(git -C "$wp_p" rev-parse HEAD)" == "$p_head" && -z "$(git -C "$wp_p" diff --cached --name-only)" ]] || { echo "a blocked commit must neither commit nor stage" >&2; exit 1; }
+git -C "$wp_p" checkout -q -- b.txt
+rm "$wp_p/sp ace.txt"
+commit_json="$(run_wp commit 11 p --report "$report_p" --trailer "Co-Authored-By: Bot <bot@example.com>" --trailer "Refs: #11")"
+p_commit="$(git -C "$wp_p" rev-parse HEAD)"
+[[ "$commit_json" == "{\"issue\":11,\"package\":\"p\",\"committed\":true,\"commit\":\"$p_commit\"}" && "$p_commit" != "$p_head" ]] || { echo "commit must commit the package (got $commit_json)" >&2; exit 1; }
+[[ "$(git -C "$wp_p" diff-tree --no-commit-id --name-only -r HEAD | tr '\n' ' ')" == "a.txt src/p/new.txt " ]] || { echo "commit must commit exactly the owned paths" >&2; exit 1; }
+[[ "$(git -C "$wp_p" log -1 --format=%B)" == $'feat(p): add the p feature\n\nCo-Authored-By: Bot <bot@example.com>\nRefs: #11' ]] || { echo "commit message must be the last COMMIT_MESSAGE plus trailers (got $(git -C "$wp_p" log -1 --format=%B))" >&2; exit 1; }
+[[ -z "$(git -C "$wp_p" status --porcelain --untracked-files=all)" ]] || { echo "commit must leave the package worktree clean" >&2; exit 1; }
+again_json="$(run_wp commit 11 p --report "$report_p")"
+[[ "$again_json" == "{\"issue\":11,\"package\":\"p\",\"committed\":false,\"commit\":\"$p_commit\"}" && "$(git -C "$wp_p" rev-parse HEAD)" == "$p_commit" ]] || { echo "a second commit must be a no-op (got $again_json)" >&2; exit 1; }
+printf 'q\n' > "$wp_q/b.txt"
+run_wp commit 11 q --report "$report_q" >/dev/null
+[[ "$(git -C "$wp_q" log -1 --format=%s)" == "feat(wp-q): Rework b" ]] || { echo "commit must fall back to the goal as message" >&2; exit 1; }
+git -C "$wp_q" switch -q -c elsewhere
+expect_wp_rc 2 "commit must refuse a package worktree on the wrong branch" commit 11 q --report "$report_q"
+git -C "$wp_q" switch -q issue/11-wp-q
+run_wp cleanup 11 --force >/dev/null
+git -C "$wp_repo" branch -D elsewhere >/dev/null
+rm -rf "$wp_repo/.claude/workflow/issue-11"
+expect_wp_rc 3 "commit must reject a package of a single-mode manifest" commit 9 a --report "$report_q"
 
 # CI runs the deterministic regression (this test), every Herdr integration test against the fake
 # (the glob keeps a new tests/test-herdr-*.sh from being forgotten), the self-skipping smoke test

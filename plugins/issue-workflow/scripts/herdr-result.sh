@@ -33,7 +33,9 @@
 #   worktree  `git status --porcelain` of the recorded path (dirty, untracked,
 #             modified), the checked-out branch against the recorded one
 #             (branchMismatch), and `git rev-list --count <base>..HEAD`
-#             (commits). <base> is --base or, in package mode,
+#             (commits). <base> is --base (resolved to a SHA in the main
+#             working tree, where collect runs, so HEAD or a relative ref means
+#             the caller's commit; evidence.base is that SHA) or, in package mode,
 #             issue/<n>-integration when that branch is an ancestor of the
 #             worktree's HEAD (a wave after the first), otherwise the merge
 #             base of the package branch and the main working tree's HEAD.
@@ -53,15 +55,26 @@
 #   no report file                                          -> MISSING
 #   report MALFORMED                                        -> AMBIGUOUS
 #   lastPrompt.outcome pending|ambiguous|unresolved         -> AMBIGUOUS
+#   package mode, record commit orchestrator, report
+#     READY_FOR_MERGE, dirty, commits 0, no branchMismatch  -> READY_FOR_COMMIT
 #   READY_* and package mode and (dirty or commits 0)       -> INCOMPLETE
 #   READY_* and branchMismatch                              -> INCOMPLETE
 #   READY_FOR_MERGE / READY_FOR_VERIFICATION                -> that value
 #   anything else                                           -> AMBIGUOUS
+# Then: MISSING or INCOMPLETE while evidence.herdrError.code is agent_not_idle
+# -> WORKING (the agent was still working; the settle was premature).
+#
+# The top-level `commit` field of the context record ("self" or
+# "orchestrator", written by herdr-agent.sh start from the profile; absent ->
+# "self") says who commits a package. With "orchestrator" the implementer
+# leaves its work uncommitted and READY_FOR_COMMIT tells the orchestrator to
+# commit the owned paths (work-packages.sh commit) and collect again; with
+# "self" a dirty package stays INCOMPLETE. It is reported as evidence.commit.
 #
 # stdout: one JSON object {"status", "reportStatus", "reportFile", "mode",
 # "role" (the logical workflow role of the record, null when the agent was
 # started before roles existed; diagnostic only, it decides nothing),
-# "evidence": {"dirty", "untracked", "modified", "commits", "base", "branch",
+# "evidence": {"commit", "dirty", "untracked", "modified", "commits", "base", "branch",
 # "branchMismatch", "agentStatus", "herdrError", "exhausted" (true when the
 # saved pane text matches the `exhausted` pattern of the record's profile,
 # false when it does not, null when the profile declares none — it never
@@ -69,8 +82,10 @@
 # also written to .claude/workflow/issue-<n>/herdr/<ctx>.result.json.
 #
 # Exit codes: 0 READY_FOR_MERGE or READY_FOR_VERIFICATION (hand over to the
-# merger/verifier); 3 MISSING, INCOMPLETE or AMBIGUOUS (the orchestrator may
-# continue the package within CLAUDE_ISSUE_MAX_CONTINUATIONS); 7 BLOCKED;
+# merger/verifier) or READY_FOR_COMMIT (the orchestrator commits the owned
+# paths, then collects again); 3 MISSING, INCOMPLETE or AMBIGUOUS (the
+# orchestrator may continue the package within CLAUDE_ISSUE_MAX_CONTINUATIONS);
+# 7 BLOCKED; 8 WORKING (wait again; it is no continuation);
 # 64 usage or missing jq; 2 precondition (not the main working tree, no
 # context record, worktree path missing).
 #
@@ -398,6 +413,8 @@ if [[ "$current_branch" != "$recorded_branch" ]]; then
   branch_mismatch=true
   reason "the working tree $path is on '$current_branch', the record of $ctx expects '$recorded_branch'"
 fi
+base_given=false
+[[ -z "$base" ]] || base_given=true
 if [[ -z "$base" && "$mode" == package ]]; then
   integration="issue/$issue-integration"
   if git rev-parse --verify --quiet "refs/heads/$integration" >/dev/null 2>&1 \
@@ -408,7 +425,22 @@ if [[ -z "$base" && "$mode" == package ]]; then
     [[ -n "$base" ]] || reason "no base ref for $ctx: the package branch shares no history with the main working tree's HEAD; pass --base"
   fi
 fi
-if [[ -n "$base" ]]; then
+if [[ "$base_given" == true ]]; then
+  # A passed --base is a ref of the caller, who runs in the main working tree
+  # (so does this script): resolve it here, not in the package worktree, where
+  # HEAD or a relative ref would mean something else. The object database is
+  # shared, so the SHA counts in the worktree.
+  base_sha="$(git rev-parse --verify --quiet "$base^{commit}" 2>/dev/null | tr -d '\r' || true)"
+  if [[ -n "$base_sha" ]]; then
+    commits="$(git -C "$path" rev-list --count "$base_sha..HEAD" 2>/dev/null | tr -d '\r' || true)"
+    [[ -n "$commits" ]] || commits=null
+    base_used="$(jq -cn --arg b "$base_sha" '$b' | tr -d '\r')"
+    [[ "$base" == "$base_sha" ]] || reason "--base '$base' was resolved in the main working tree to $base_sha"
+    base="$base_sha"
+  else
+    reason "base ref '$base' not found in the main working tree; commits could not be counted"
+  fi
+elif [[ -n "$base" ]]; then
   if git -C "$path" rev-parse --verify --quiet "$base^{commit}" >/dev/null 2>&1; then
     commits="$(git -C "$path" rev-list --count "$base..HEAD" 2>/dev/null || echo null)"
     base_used="$(jq -cn --arg b "$base" '$b' | tr -d '\r')"
@@ -514,6 +546,11 @@ fi
 last_prompt_outcome="$(printf '%s' "$record" | jq -r '.lastPrompt.outcome // empty')"
 last_answer="$(printf '%s' "$record" | jq -r '.lastAnswer.decision // empty')"
 report_value="$(printf '%s' "$report_status" | jq -r '.')"
+# Who commits the package: the implementer (self, the default and every record
+# written before the key existed) or the orchestrator (herdr-agent.sh start
+# records the profile's `commit = orchestrator`).
+commit_mode="$(printf '%s' "$record" | jq -r '.commit // "self"' | tr -d '\r')"
+[[ "$commit_mode" == orchestrator ]] || commit_mode=self
 status=""
 if [[ "$report_value" == BLOCKED ]]; then
   status=BLOCKED
@@ -528,6 +565,10 @@ elif [[ "$report_value" == MALFORMED ]]; then
 elif [[ "$last_prompt_outcome" =~ ^(pending|ambiguous|unresolved)$ ]]; then
   status=AMBIGUOUS
   reason "the last prompt of $ctx is $last_prompt_outcome; run herdr-agent.sh observe before trusting the report"
+elif [[ "$mode" == package && "$commit_mode" == orchestrator && "$report_value" == READY_FOR_MERGE \
+  && "$dirty" == true && "$commits" == 0 && "$branch_mismatch" == false ]]; then
+  status=READY_FOR_COMMIT
+  reason "the record delegates the commit to the orchestrator: the implementer left its READY_FOR_MERGE work uncommitted; commit it with work-packages.sh commit, then collect again"
 elif [[ "$mode" == package && "$dirty" == true ]]; then
   status=INCOMPLETE
   reason "the package worktree has uncommitted changes ($modified modified, $untracked untracked); the merger refuses dirty worktrees"
@@ -544,9 +585,20 @@ else
   esac
 fi
 
+# A read refused with agent_not_idle means the agent was still working when
+# collect ran: the report is missing or unfinished because the settle was
+# premature, not because the work failed. That is WORKING (exit 8), so the
+# orchestrator waits again instead of spending a continuation.
+herdr_error_code="$(printf '%s' "$herdr_error" | jq -r '.code? // empty' | tr -d '\r')"
+if [[ ( "$status" == MISSING || "$status" == INCOMPLETE ) && "$herdr_error_code" == agent_not_idle ]]; then
+  status=WORKING
+  reason "agent still working; settled was premature (Herdr refused the read with agent_not_idle)"
+fi
+
 case "$status" in
-  READY_FOR_MERGE | READY_FOR_VERIFICATION) exit_code=0 ;;
+  READY_FOR_MERGE | READY_FOR_VERIFICATION | READY_FOR_COMMIT) exit_code=0 ;;
   BLOCKED) exit_code=7 ;;
+  WORKING) exit_code=8 ;;
   *) exit_code=3 ;;
 esac
 
@@ -555,9 +607,9 @@ result="$(jq -cn \
   --argjson dirty "$dirty" --argjson untracked "$untracked" --argjson modified "$modified" --argjson commits "$commits" \
   --argjson base "$base_used" --arg branch "$current_branch" --argjson branchMismatch "$branch_mismatch" \
   --arg agentStatus "$agent_status" --argjson herdrError "$herdr_error" --argjson outputFile "$output_file" \
-  --argjson role "$role_value" --argjson exhausted "$exhausted_evidence" \
+  --argjson role "$role_value" --argjson exhausted "$exhausted_evidence" --arg commitMode "$commit_mode" \
   --args '{status: $status, reportStatus: $reportStatus, reportFile: $reportFile, mode: $mode, role: $role,
-    evidence: {dirty: $dirty, untracked: $untracked, modified: $modified, commits: $commits, base: $base,
+    evidence: {commit: $commitMode, dirty: $dirty, untracked: $untracked, modified: $modified, commits: $commits, base: $base,
       branch: $branch, branchMismatch: $branchMismatch, agentStatus: $agentStatus, herdrError: $herdrError,
       exhausted: $exhausted, outputFile: $outputFile},
     reasons: $ARGS.positional}' -- "${reasons[@]}" | tr -d '\r')"

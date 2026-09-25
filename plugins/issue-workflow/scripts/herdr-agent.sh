@@ -99,7 +99,7 @@
 # from `agent get` without waiting.
 #
 # observe: `agent get` plus `agent read --source recent-unwrapped --lines <n>`
-# (default 200); the full text goes to .claude/workflow/issue-<n>/herdr/<ctx>.output.txt.
+# (default 200; `--source visible` when the agent is blocked, as in answer); the full text goes to .claude/workflow/issue-<n>/herdr/<ctx>.output.txt.
 # stdout {"outcome", "status", "delivered": true|false|null, "seq",
 # "interactive", "tail", "outputFile"}; delivered = the marker of lastPrompt is
 # in the text (null without a lastPrompt); interactive = the tail looks like a
@@ -146,9 +146,13 @@
 # Record fields added to .claude/workflow/issue-<n>/herdr/<ctx>.json:
 #   role (the logical workflow role of --role, stored apart from agentName,
 #         agentPaneId, agentKind and the context itself),
-#   profile {profile, kind, model, mode, gates, args, exhausted, fallback,
-#            fallbackOf} as Herdr resolved it (diagnostic: the workflow reports
-#            and matches it, it derives no policy from it),
+#   profile {profile, kind, model, mode, gates, commit, args, exhausted,
+#            fallback, fallbackOf} as Herdr resolved it (diagnostic: the
+#            workflow reports and matches it, it derives no policy from it),
+#   commit (self | orchestrator: the `commit` key of the profile actually
+#           started, the fallback profile's when --fallback was used; default
+#           self. herdr-result.sh collect reads it: orchestrator means the
+#           agent leaves its work uncommitted for the orchestrator),
 #   resolvedBy ("issue-workflow.profiles": who resolved the runtime),
 #   fallbackUsed (true when --fallback started this agent),
 #   gatesEnforcedBy (claude-agent | profile:hooks | null),
@@ -414,7 +418,7 @@ cmd_start() {
     profile_args+=("$profile_arg")
   done < <(printf '%s' "$profile_json" | jq -j '.args[] + "\u0000"')
   profile_record="$(printf '%s' "$profile_json" \
-    | jq -c '{profile, kind, model, mode, gates, args, exhausted, fallback, fallbackOf}' | tr -d '\r')"
+    | jq -c '{profile, kind, model, mode, gates, commit: (.commit // "self"), args, exhausted, fallback, fallbackOf}' | tr -d '\r')"
   # The gates of the role (scripts/roles.sh) are the mechanical checkers its
   # contract relies on. Something must install them in the runtime, and this
   # script starts a gated role only when it can name that something: kind
@@ -479,7 +483,7 @@ cmd_start() {
     recorded_role="$(printf '%s' "$record" | jq -r '.role // empty')"
     [[ -z "$recorded_role" || "$recorded_role" == "$role" ]] \
       || fail 5 "role_mismatch: the agent $agent_name of $ctx was started for role $recorded_role, not for $role; close the context or start the other role in its own context"
-    update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: (.agentKind // $kind), adapter: $adapter, gates: $gates, profile: $profile, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: (.argv // $ARGS.positional), startedAt: (.startedAt // $now), agentStatus: $status} | del(.startupError)' \
+    update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: (.agentKind // $kind), adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: (.argv // $ARGS.positional), startedAt: (.startedAt // $now), agentStatus: $status} | del(.startupError)' \
       --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       --arg status "$(printf '%s' "$existing" | jq -r '.agent_status // "unknown"')" "${record_args[@]}" --args -- "${argv[@]}"
     jq -cn --argjson agent "$existing" --argjson record "$record" '{alreadyStarted: true, agent: $agent, record: $record}' | tr -d '\r'
@@ -494,7 +498,7 @@ cmd_start() {
   if [[ $rc -eq 0 ]]; then
     printf '%s' "$reply" | jq -e '.type == "agent_started" and (.agent.pane_id | type == "string")' >/dev/null 2>&1 \
       || fail 65 "unexpected reply to \`agent start\`: $reply"
-    update_record '. + {role: $role, agentName: $name, agentPaneId: $agent.pane_id, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: ($agent.agent_status // "unknown")} | del(.startupError)' \
+    update_record '. + {role: $role, agentName: $name, agentPaneId: $agent.pane_id, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: ($agent.agent_status // "unknown")} | del(.startupError)' \
       --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       --argjson agent "$(printf '%s' "$reply" | jq -c '.agent')" "${record_args[@]}" --args -- "${argv[@]}"
     jq -cn --argjson agent "$(printf '%s' "$reply" | jq -c '.agent')" --argjson record "$record" \
@@ -503,7 +507,7 @@ cmd_start() {
   fi
   case "$(error_code)" in
     agent_not_ready)
-      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "blocked", startupError: "agent_not_ready"}' \
+      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "blocked", startupError: "agent_not_ready"}' \
         --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${record_args[@]}" --args -- "${argv[@]}"
       recorded_name="$agent_name"
       agent_status=blocked
@@ -511,7 +515,7 @@ cmd_start() {
       fail 5 "startup_blocked: $agent_name is waiting at a dialog during startup in pane $pane ($(error_message)); inspect it with \`herdr agent read $agent_name\` and ask the user before answering"
       ;;
     timeout)
-      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "unknown", startupError: "timeout"}' \
+      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "unknown", startupError: "timeout"}' \
         --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${record_args[@]}" --args -- "${argv[@]}"
       recorded_name="$agent_name"
       agent_status=unknown
@@ -863,11 +867,22 @@ cmd_wait() {
   esac
 }
 
-# read_pane <lines>: `agent read` of the resolved agent; the text is written to
-# $output_file and held in $text, its last 20 lines in $tail. 10 when the agent
-# is gone, 65 on an unexpected reply.
+# pane_source <status>: Herdr refuses the scrollback read of a blocked agent
+# (agent_not_idle) and its dialog is on the visible screen, so a blocked agent
+# is read from visible; every other status keeps recent-unwrapped.
+pane_source() {
+  case "$1" in
+    blocked) echo visible ;;
+    *) echo recent-unwrapped ;;
+  esac
+}
+
+# read_pane <lines> [source]: `agent read` of the resolved agent (source
+# default recent-unwrapped); the text is written to $output_file and held in
+# $text, its last 20 lines in $tail. 10 when the agent is gone, 65 on an
+# unexpected reply.
 read_pane() {
-  herdr_call agent read "$recorded_name" --source recent-unwrapped --lines "$1"
+  herdr_call agent read "$recorded_name" --source "${2:-recent-unwrapped}" --lines "$1"
   if [[ $rc -ne 0 ]]; then
     case "$(error_code)" in
       not_found | agent_not_found) fail 10 "agent_gone: Herdr no longer knows agent $recorded_name ($(error_message))" ;;
@@ -909,7 +924,9 @@ cmd_observe() {
   done
   [[ "$lines" =~ ^[1-9][0-9]*$ ]] || fail 64 "--lines must be a positive integer, got '$lines'"
   resolve_agent
-  read_pane "$lines"
+  # A blocked agent shows a dialog: Herdr refuses the scrollback read of a
+  # non-idle agent (agent_not_idle), and the dialog is on the visible screen.
+  read_pane "$lines" "$(pane_source "$agent_status")"
   # The pane is already in $tail: an exhausted provider is decided from it
   # before anything else, and observe never sends anything anyway.
   check_exhausted observe pane-already-read
@@ -1035,7 +1052,7 @@ cmd_answer() {
   # the agent must actually be waiting for input.
   resolve_agent
   status_before="$agent_status"
-  read_pane "$lines"
+  read_pane "$lines" "$(pane_source "$status_before")"
   if ! printf '%s\n' "$text" | grep -Fq -- "$expect"; then
     update_record '.agentStatus = $status' --arg status "$status_before"
     jq -cn --arg reason expectation_mismatch --arg status "$status_before" --arg file "$output_file" --arg expect "$expect" \
@@ -1067,7 +1084,7 @@ cmd_answer() {
   fi
   resolve_agent
   status_after="$agent_status"
-  read_pane "$lines"
+  read_pane "$lines" "$(pane_source "$status_after")"
   if looks_interactive "$tail"; then still_interactive=true; fi
   update_record '.lastAnswer.statusAfter = $status | .agentStatus = $status' --arg status "$status_after"
   jq -cn --arg decision "$decision" --argjson keys "$keys_json" --arg before "$status_before" --arg after "$status_after" \

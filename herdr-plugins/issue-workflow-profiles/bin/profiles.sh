@@ -26,6 +26,9 @@
 #                                     never evaluated; ${model} is expanded
 #                                     textually (and needs a model)
 #     gates     = hooks               optional, the only value today
+#     commit    = self | orchestrator optional, default self: who commits the
+#                                     agent's work (the agent itself, or the
+#                                     orchestrator after the agent reports)
 #     fallback  = <other profile>     optional, depth 1, no cycles
 #     exhausted = <ERE>               optional, the pane text that means "this
 #                                     provider has no usage left"
@@ -163,14 +166,14 @@ read_config() {
     case "${section%%/*}" in
       profile)
         case "$key" in
-          kind | model | mode | args | gates | fallback | exhausted)
+          kind | model | mode | args | gates | commit | fallback | exhausted)
             profile_values["${section#profile/}|$key"]="$value"
             ;;
           env)
             add_error env_unsupported "line $lineno: '[${section/\// }]' declares 'env'; Herdr 0.9.1 \`agent start\` cannot pass environment variables to an agent, so a profile must not rely on them"
             ;;
           *)
-            add_error invalid_profile "line $lineno: '[${section/\// }]' has no key '$key'; allowed: kind, model, mode, args, gates, fallback, exhausted"
+            add_error invalid_profile "line $lineno: '[${section/\// }]' has no key '$key'; allowed: kind, model, mode, args, gates, commit, fallback, exhausted"
             ;;
         esac
         ;;
@@ -234,12 +237,13 @@ split_args() {
 
 # validate_profile <name>: appends every problem of one profile to parse_errors.
 validate_profile() {
-  local name="$1" kind model mode args gates fallback exhausted target
+  local name="$1" kind model mode args gates commit fallback exhausted target
   kind="$(profile_value "$name" kind)"
   model="$(profile_value "$name" model)"
   mode="$(profile_value "$name" mode)"
   args="$(profile_value "$name" args)"
   gates="$(profile_value "$name" gates)"
+  commit="$(profile_value "$name" commit)"
   fallback="$(profile_value "$name" fallback)"
   exhausted="$(profile_value "$name" exhausted)"
   [[ -n "$kind" ]] || add_error invalid_profile "[profile $name] has no 'kind'; a profile without an agent kind resolves to nothing"
@@ -249,6 +253,9 @@ validate_profile() {
   [[ ! "$mode" =~ [[:space:]] ]] || add_error invalid_profile "[profile $name] mode '$mode' must not contain whitespace"
   if [[ -n "$gates" && "$gates" != hooks ]]; then
     add_error invalid_profile "[profile $name] gates '$gates' is unknown; the only value today is 'hooks'"
+  fi
+  if [[ -n "$commit" && "$commit" != self && "$commit" != orchestrator ]]; then
+    add_error invalid_profile "[profile $name] commit '$commit' is unknown; allowed: self, orchestrator"
   fi
   if [[ "$args" == *'${model}'* && -z "$model" ]]; then
     add_error invalid_profile "[profile $name] args use \${model} but the profile has no 'model'"
@@ -325,11 +332,12 @@ emit_profile() {
   args_json="$(jq -cn '$ARGS.positional' --args -- ${split_args_out[@]+"${split_args_out[@]}"} | tr -d '\r')"
   jq -cn --arg profile "$name" --arg kind "$(profile_value "$name" kind)" --arg model "$model" \
     --arg mode "$(profile_value "$name" mode)" --arg gates "$(profile_value "$name" gates)" \
+    --arg commit "$(profile_value "$name" commit)" \
     --arg fallback "$(profile_value "$name" fallback)" --arg exhausted "$(profile_value "$name" exhausted)" \
     --arg fallbackOf "$fallback_of" --argjson args "$args_json" \
     'def n: if . == "" then null else . end;
      {profile: $profile, kind: $kind, model: ($model | n), mode: ($mode | n), args: $args,
-      gates: ($gates | n), fallback: ($fallback | n), exhausted: ($exhausted | n),
+      gates: ($gates | n), commit: (if $commit == "" then "self" else $commit end), fallback: ($fallback | n), exhausted: ($exhausted | n),
       fallbackOf: ($fallbackOf | n)}' | tr -d '\r'
 }
 

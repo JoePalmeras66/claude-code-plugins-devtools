@@ -151,7 +151,7 @@ roles_profiles() {
     set -e
     case "$rc" in
       0)
-        line="$(printf '%s' "$reply" | jq -c '{kind: .kind, model: .model, mode: .mode, gates: .gates, fallback: .fallback}' | tr -d '\r')"
+        line="$(printf '%s' "$reply" | jq -c '{kind: .kind, model: .model, mode: .mode, gates: .gates, commit: .commit, fallback: .fallback}' | tr -d '\r')"
         ;;
       3 | 4)
         line="$(printf '%s' "$reply" | jq -c '{error: {code: (.error.code // "profile_error"), message: (.error.message // "")}}' | tr -d '\r')"

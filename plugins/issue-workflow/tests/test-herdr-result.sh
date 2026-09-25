@@ -235,11 +235,20 @@ collect; expect_status BLOCKED 7
 printf 'IMPLEMENTATION_STATUS:   READY_FOR_MERGE  \r\n' >"$report"
 idle_agent
 collect; expect_status READY_FOR_MERGE 0
-# --base is honoured; an unknown base leaves commits null with a reason.
+# --base is honoured, resolved to a SHA in the main working tree (where collect runs); an unknown
+# base leaves commits null with a reason.
 write_report 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
 idle_agent
 collect --base "issue/9-wp-a~1"; expect_status READY_FOR_MERGE 0
-out_check '.evidence.commits == 1 and .evidence.base == "issue/9-wp-a~1"' "--base must be used for the commit count"
+out_check '.evidence.commits == 1 and .evidence.base == "'"$main_head"'" and (.reasons | any(test("resolved in the main working tree")))' "--base must be used for the commit count"
+# --base HEAD means the caller's HEAD (the main working tree), not the package worktree's own HEAD.
+idle_agent
+collect --base HEAD; expect_status READY_FOR_MERGE 0
+out_check '.evidence.commits == 1 and .evidence.base == "'"$main_head"'"' "--base HEAD must resolve in the main working tree"
+# A full SHA needs no resolution reason.
+idle_agent
+collect --base "$main_head"; expect_status READY_FOR_MERGE 0
+out_check '.evidence.commits == 1 and .evidence.base == "'"$main_head"'" and (.reasons | any(test("resolved in the main")) | not)' "a SHA --base must be used as is"
 idle_agent
 collect --base no/such/ref; expect_status READY_FOR_MERGE 0
 out_check '.evidence.commits == null and .evidence.base == null and (.reasons | any(test("not found")))' "an unknown --base must be reported"
@@ -268,6 +277,45 @@ git -C "$wp_a" checkout -q -- one.txt
 idle_agent
 collect --base issue/9-wp-a; expect_status INCOMPLETE 3
 out_check '.evidence.commits == 0 and (.reasons | any(test("no commits")))' "zero commits must be INCOMPLETE"
+
+# Commit delegation (B6): a record with commit orchestrator and a READY_FOR_MERGE report whose work is
+# uncommitted (dirty, no commits on top of the base) is READY_FOR_COMMIT (0); after the orchestrator
+# commits the owned paths, collect is READY_FOR_MERGE. Without the key (self) a dirty package stays
+# INCOMPLETE.
+out_check '.evidence.commit == "self"' "a record without commit must report evidence.commit self"
+wp_tip="$(git -C "$wp_a" rev-parse HEAD)"
+printf 'delegated
+' >"$wp_a/delegated.txt"
+idle_agent
+collect --base "$wp_tip"; expect_status INCOMPLETE 3
+out_check '.evidence.commit == "self" and .evidence.dirty == true and (.reasons | any(test("uncommitted")))' "commit self with a dirty worktree must stay INCOMPLETE"
+put_record '.commit = "self"'
+idle_agent
+collect --base "$wp_tip"; expect_status INCOMPLETE 3
+put_record '.commit = "orchestrator"'
+idle_agent
+collect --base "$wp_tip"; expect_status READY_FOR_COMMIT 0
+out_check '.evidence.commit == "orchestrator" and .evidence.dirty == true and .evidence.commits == 0 and .reportStatus == "READY_FOR_MERGE"' "READY_FOR_COMMIT evidence"
+out_check '.reasons | any(test("work-packages.sh commit"))' "READY_FOR_COMMIT must name the commit step"
+# Existing commits on top of the base, a branch mismatch or a report other than READY_FOR_MERGE keep
+# the dirty package INCOMPLETE.
+idle_agent
+collect; expect_status INCOMPLETE 3
+put_record '.branch = "issue/9-wp-zzz"'
+idle_agent
+collect --base "$wp_tip"; expect_status INCOMPLETE 3
+put_record '.branch = "issue/9-wp-a"'
+write_report 'IMPLEMENTATION_STATUS: READY_FOR_VERIFICATION'
+idle_agent
+collect --base "$wp_tip"; expect_status INCOMPLETE 3
+write_report 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
+[[ "$(git -C "$wp_a" rev-parse HEAD)" == "$wp_tip" ]] || { echo "the collector must not commit the delegated work" >&2; exit 1; }
+git -C "$wp_a" add -A -- delegated.txt
+git -C "$wp_a" -c commit.gpgsign=false commit -q -m "feat(wp-a): delegated"
+idle_agent
+collect --base "$wp_tip"; expect_status READY_FOR_MERGE 0
+out_check '.evidence.commit == "orchestrator" and .evidence.dirty == false and .evidence.commits == 1' "the committed delegation must be READY_FOR_MERGE"
+reset_record
 
 # Branch mismatch: INCOMPLETE (3) in package mode.
 put_record '.branch = "issue/9-wp-zzz"'
@@ -358,6 +406,34 @@ scenario 'agent get iw9-wp-a' 0 "$(agent_info idle)"
 scenario 'agent read iw9-wp-a *' 1 '' "$(herdr_error pane_gone 'pane closed')"
 collect; expect_status READY_FOR_MERGE 0
 out_check '.evidence.agentStatus == "idle" and .evidence.herdrError.code == "pane_gone" and .evidence.outputFile == null' "a failing read must be reported without changing the status"
+# A read refused with agent_not_idle means the settle was premature: a missing report or an
+# unfinished (dirty) package is WORKING (8), not a failure; a READY report is unaffected.
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
+scenario 'agent read iw9-wp-a *' 1 '' "$(herdr_error agent_not_idle 'agent is working')"
+collect; expect_status READY_FOR_MERGE 0
+out_check '.evidence.herdrError.code == "agent_not_idle"' "agent_not_idle must be reported"
+rm -f "$report"
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
+scenario 'agent read iw9-wp-a *' 1 '' "$(herdr_error agent_not_idle 'agent is working')"
+collect; expect_status WORKING 8
+out_check '.reportStatus == null and .evidence.herdrError.code == "agent_not_idle" and (.reasons | any(test("settled was premature")))' "a premature settle must be WORKING"
+write_report 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
+printf 'wip
+' >"$wp_a/scratch.txt"
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
+scenario 'agent read iw9-wp-a *' 1 '' "$(herdr_error agent_not_idle 'agent is working')"
+collect; expect_status WORKING 8
+rm -f "$wp_a/scratch.txt"
+# Another read failure leaves MISSING at 3.
+rm -f "$report"
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(agent_info idle)"
+scenario 'agent read iw9-wp-a *' 1 '' "$(herdr_error pane_gone 'pane closed')"
+collect; expect_status MISSING 3
+write_report 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
 # A record without a started agent needs no Herdr at all.
 put_record 'del(.agentName, .agentPaneId)'
 reset_fake
@@ -416,7 +492,7 @@ reset_fake
 scenario 'agent get iw9-single' 0 "$(printf '{"type":"agent_info","agent":%s}\n' "$(agent_json iw9-single pane-s idle)")"
 scenario 'agent read iw9-single *' 0 "$(read_reply 'single')"
 run_collect collect 9 single --report "$report_s" --base master
-[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.evidence.commits == 0 and .evidence.base == "master"' >/dev/null || { echo "--base must count commits in single mode: $out" >&2; exit 1; }
+[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.evidence.commits == 0 and .evidence.base == "'"$main_head"'"' >/dev/null || { echo "--base must count commits in single mode: $out" >&2; exit 1; }
 jq -c '.branch = "master"' "$records/single.json" | tr -d '\r' >"$records/single.json.tmp" && mv "$records/single.json.tmp" "$records/single.json"
 reset_fake
 scenario 'agent get iw9-single' 0 "$(printf '{"type":"agent_info","agent":%s}\n' "$(agent_json iw9-single pane-s idle)")"
