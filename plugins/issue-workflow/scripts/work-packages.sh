@@ -12,6 +12,15 @@
 # 5 package not ready (dirty worktree, no commits, unresolved integration
 # state), 6 merge conflict, 7 main working tree has changes that block the
 # squash or touch owned paths.
+#
+# commit stages and commits the work of one package inside its worktree on
+# behalf of an implementer that does not commit itself. Only owned paths are
+# staged: exit 3 unknown package id, 2 missing worktree, wrong branch or missing
+# report, 5 report not READY_FOR_MERGE, 7 a changed path lies outside the owned
+# paths (prints {"blocked":true,"outOfScopePaths":[...]}, nothing is staged).
+# The message is the last `COMMIT_MESSAGE:` line of the report, else
+# `feat(wp-<id>): <goal>`; every --trailer line follows after a blank line.
+# Without changes it prints "committed":false and the current HEAD.
 set -euo pipefail
 
 usage() {
@@ -22,6 +31,7 @@ usage: work-packages.sh waves    <issue> [manifest]
        work-packages.sh finalize <issue> <issue-branch>
        work-packages.sh cleanup  <issue> [--force]
        work-packages.sh status   <issue>
+       work-packages.sh commit   <issue> <id> --report <path> [--trailer <line>]...
 EOF
   exit 64
 }
@@ -31,6 +41,17 @@ fail() {
   shift
   echo "$*" >&2
   exit "$code"
+}
+
+# JSON string literal of an arbitrary value (paths may contain quotes or control characters).
+json_str() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\r'/\\r}"
+  s="${s//$'\t'/\\t}"
+  printf '"%s"' "$s"
 }
 
 json_array() {
@@ -96,6 +117,7 @@ END {
   if (("issue" in top) && top["issue"] != issue) err("manifest issue '" top["issue"] "' does not match " issue)
   if (top["mode"] == "single") {
     if (n > 0) err("mode single must not define packages")
+    if (ENVIRON["WP_PACKAGE"] != "") err("mode single defines no package '" ENVIRON["WP_PACKAGE"] "'")
     printf "{\"issue\":%s,\"mode\":\"single\"}\n", issue
     exit 0
   }
@@ -139,6 +161,15 @@ END {
   for (a = 1; a <= np; a++) for (b = 1; b <= np; b++)
     if (owner[paths[a]] != owner[paths[b]] && inside(paths[b], paths[a]))
       err("path '" paths[b] "' of [" owner[paths[b]] "] lies inside '" paths[a] "' of [" owner[paths[a]] "]")
+  # Lookup mode of `commit`: print the goal and then one owned path per line.
+  want = ENVIRON["WP_PACKAGE"]
+  if (want != "") {
+    if (!(want in seen)) err("unknown package '" want "'")
+    print pkg[want, "goal"]
+    m = split(pkg[want, "owns"], parts, / /)
+    for (j = 1; j <= m; j++) print parts[j]
+    exit 0
+  }
   for (i = 1; i <= n; i++) {
     spec = spec_dir "/wp-" order[i] ".md"
     if ((getline probe < spec) < 0) err("missing spec file " spec)
@@ -191,6 +222,7 @@ issue="${2:-}"
 [[ "$issue" =~ ^[1-9][0-9]*$ ]] || usage
 shift 2
 
+invocation_dir="$PWD"
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail 2 "not inside a git repository"
 [[ "$(git rev-parse --git-dir)" == "$(git rev-parse --git-common-dir)" ]] \
   || fail 2 "run work-packages.sh from the main working tree, not from a linked worktree"
@@ -413,6 +445,97 @@ cmd_status() {
   printf '{"issue":%s,"entries":[%s]}\n' "$issue" "$entries"
 }
 
+# Stages and commits the owned paths of one package in its worktree (see header).
+cmd_commit() {
+  local id="${1:-}" report="" trailers=() manifest=".claude/workflow/issue-$issue/packages.ini"
+  local lookup goal owns=() branch path current line value message subject entry xy p
+  local changed=() out_of_scope=() stage=() owned in
+  [[ "$id" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || usage
+  shift
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --report) [[ $# -ge 2 ]] || usage; report="$2"; shift 2 ;;
+      --trailer) [[ $# -ge 2 ]] || usage; trailers+=("$2"); shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  [[ -n "$report" ]] || usage
+  [[ "$report" == /* || "$report" =~ ^[A-Za-z]: ]] || report="$invocation_dir/$report"
+
+  [[ -f "$manifest" ]] || fail 2 "package manifest $manifest not found"
+  lookup="$(WP_MANIFEST="$manifest" WP_SPEC_DIR="$(dirname "$manifest")/packages" WP_PACKAGE="$id" \
+    WP_MAX_PATHS="${CLAUDE_ISSUE_MAX_PACKAGE_PATHS:-8}" WP_MAX_STEPS="${CLAUDE_ISSUE_MAX_PACKAGE_STEPS:-4}" \
+    awk -v issue="$issue" "$waves_awk" "$manifest" - </dev/null)" || exit 3
+  goal="$(printf '%s\n' "$lookup" | head -n 1)"
+  mapfile -t owns < <(printf '%s\n' "$lookup" | tail -n +2 | sed '/^$/d')
+
+  branch="issue/$issue-wp-$id"
+  path="$worktree_root/wp-$id"
+  [[ -d "$path" ]] || fail 2 "package worktree $path not found"
+  current="$(git -C "$path" symbolic-ref --quiet --short HEAD || true)"
+  [[ "$current" == "$branch" ]] || fail 2 "package worktree $path is on '$current', expected $branch"
+
+  [[ -f "$report" ]] || fail 2 "report $report not found"
+  line="$(tr -d '\r' <"$report" | grep -E '^IMPLEMENTATION_STATUS:' | tail -n 1 || true)"
+  value="${line#IMPLEMENTATION_STATUS:}"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  [[ "$value" == "READY_FOR_MERGE" ]] || fail 5 "report $report is not READY_FOR_MERGE (got '${value:-none}')"
+
+  # Porcelain -z: "XY path", a rename or copy is followed by its source path as its own entry.
+  while IFS= read -r -d '' entry; do
+    xy="${entry:0:2}"
+    changed+=("${entry:3}")
+    if [[ "$xy" == *[RC]* ]]; then
+      IFS= read -r -d '' entry || true
+      changed+=("$entry")
+    fi
+  done < <(git -C "$path" status --porcelain -z --untracked-files=all)
+  for p in "${changed[@]+"${changed[@]}"}"; do
+    in=false
+    for owned in "${owns[@]}"; do
+      if [[ "$p" == "$owned" || "$p" == "$owned/"* ]]; then in=true; break; fi
+    done
+    [[ "$in" == true ]] || out_of_scope+=("$p")
+  done
+  if [[ ${#out_of_scope[@]} -gt 0 ]]; then
+    local list=""
+    for p in "${out_of_scope[@]}"; do list+="${list:+,}$(json_str "$p")"; done
+    printf '{"issue":%s,"package":"%s","blocked":true,"outOfScopePaths":[%s]}\n' "$issue" "$id" "$list"
+    fail 7 "package worktree $path has changes outside the owned paths of [$id]; nothing was staged"
+  fi
+  if [[ ${#changed[@]} -eq 0 ]]; then
+    printf '{"issue":%s,"package":"%s","committed":false,"commit":"%s"}\n' "$issue" "$id" "$(git -C "$path" rev-parse HEAD)"
+    return 0
+  fi
+
+  # Only owned paths git still knows (on disk or in the index) are valid pathspecs.
+  for owned in "${owns[@]}"; do
+    if [[ -e "$path/$owned" || -n "$(git -C "$path" --literal-pathspecs ls-files -- "$owned")" ]]; then
+      stage+=("$owned")
+    fi
+  done
+  [[ ${#stage[@]} -eq 0 ]] || git -C "$path" --literal-pathspecs add -A -- "${stage[@]}"
+
+  line="$(tr -d '\r' <"$report" | grep -E '^COMMIT_MESSAGE:' | tail -n 1 || true)"
+  subject="${line#COMMIT_MESSAGE:}"
+  subject="${subject#"${subject%%[![:space:]]*}"}"
+  subject="${subject%"${subject##*[![:space:]]}"}"
+  if [[ -z "$subject" ]]; then
+    subject="feat(wp-$id): $goal"
+    subject="${subject:0:72}"
+    subject="${subject%"${subject##*[![:space:]]}"}"
+  fi
+  message="$subject"
+  if [[ ${#trailers[@]} -gt 0 ]]; then
+    message+=$'\n'
+    for line in "${trailers[@]}"; do message+=$'\n'"$line"; done
+  fi
+  printf '%s\n' "$message" | git -C "$path" commit -q --cleanup=verbatim -F - >/dev/null \
+    || fail 5 "git commit failed in $path"
+  printf '{"issue":%s,"package":"%s","committed":true,"commit":"%s"}\n' "$issue" "$id" "$(git -C "$path" rev-parse HEAD)"
+}
+
 case "$command_name" in
   waves) cmd_waves "$@" ;;
   create) cmd_create "$@" ;;
@@ -420,5 +543,6 @@ case "$command_name" in
   finalize) cmd_finalize "$@" ;;
   cleanup) cmd_cleanup "$@" ;;
   status) cmd_status "$@" ;;
+  commit) cmd_commit "$@" ;;
   *) usage ;;
 esac

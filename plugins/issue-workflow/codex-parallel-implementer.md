@@ -125,6 +125,13 @@ Beim selben Lauf sind vier weitere Codex- bzw. Herdr-Schwachstellen aufgefallen 
 
 ## 5. Plan
 
+> **Status:** Phase 2 (Fehlerbehebungen) und Phase 3 (Commit-Delegation) sind in Issue #51
+> umgesetzt: `collect --base` löst im Hauptrepo auf, `observe` liest bei `blocked` die sichtbare
+> Ansicht, `collect` meldet `WORKING` (Exit 8) und `READY_FOR_COMMIT`, der Profil-Schlüssel
+> `commit = self | orchestrator` landet im Kontext-Record, und `work-packages.sh commit` committet
+> nur die Owned Paths. Phase 1 bleibt Konfiguration des Maschinenbesitzers, Phase 4 die manuelle
+> Abnahme.
+
 ### Phase 1 – Sofortmaßnahmen (Konfiguration, ohne Plugin-Änderung)
 
 1. Profil `issue-implementer` bleibt vorerst `kind = claude`, Fixer bleibt Codex (Stand heute).

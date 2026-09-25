@@ -35,7 +35,7 @@ but makes the workflow refuse to start agents (exit 64 `profile_capability_missi
 | Command | Output (one JSON line) | Exit codes |
 |---|---|---|
 | `bin/profiles.sh capabilities` | `{"plugin","protocol","resolve","respond","config"}` | 0, 64 |
-| `bin/profiles.sh resolve <role>` | `{"profile","kind","model","mode","args","gates","fallback","exhausted","fallbackOf"}` | 0, 3 `unknown_profile`, 4 |
+| `bin/profiles.sh resolve <role>` | `{"profile","kind","model","mode","args","gates","commit","fallback","exhausted","fallbackOf"}` (`commit` is never null: `self` unless the profile says `orchestrator`) | 0, 3 `unknown_profile`, 4 |
 | `bin/profiles.sh resolve <role> --fallback` | the same for the role's fallback profile | 0, 3 `no_fallback`/`unknown_profile`, 4 |
 | `bin/profiles.sh respond <kind> approve\|reject\|cancel` | `{"kind","decision","keys":[…]}` | 0, 3 `dialog_unsupported`, 64 |
 | `bin/profiles.sh doctor` | `{"config","profiles","dialogs","errors"}` | 0, 4 |
@@ -60,6 +60,9 @@ args      = <native arguments>  # optional, quote-aware shell-word split, never 
                                 # ${model} is expanded textually and needs a `model`
 gates     = hooks               # optional, the only value today (the runtime installs the
                                 # checkers of scripts/hooks/ itself)
+commit    = self | orchestrator # optional, default self: who commits a work package — the
+                                # implementer itself, or the workflow (`work-packages.sh commit`,
+                                # owned paths only) for a runtime whose sandbox keeps .git read-only
 fallback  = <other profile>     # optional, exactly one level deep, no cycles
 exhausted = <ERE>               # optional, the pane text that means "this provider has no
                                 # usage or tokens left"
@@ -121,6 +124,24 @@ saw `exhausted` in the agent's pane, only once per attempt, and it records and r
 An exhaustion message this pattern does not match looks like an ordinary exit or block and is
 handled by those paths — the workflow never guesses a fallback.
 
+### Commit delegation (`commit = orchestrator`)
+
+Codex runs its agents in a `workspace-write` sandbox that keeps `.git` read-only, so an implementer
+there cannot commit in its package worktree (`index.lock` is denied). `commit = orchestrator` tells
+the workflow so: the implementer gets `COMMIT: orchestrator`, leaves its owned paths uncommitted and
+writes a `COMMIT_MESSAGE:` line into its report, and the workflow commits exactly the owned paths
+with `work-packages.sh commit` outside the sandbox (a changed path outside them blocks the package).
+With `commit = self` (the default) nothing changes: the implementer commits itself. Other values are
+exit 4 `invalid_profile`.
+
+### Codex update prompts
+
+Set `check_for_update_on_startup = false` in the Codex profile the workflow uses
+(`$CODEX_HOME/<profile>.config.toml`, or `config.toml`): with several agents starting at once, each
+one otherwise shows its own update dialog. **Never answer a Codex update dialog with `approve`** —
+its highlighted choice is "Update now", so every agent would run its own `npm install -g` in
+parallel. Pick "Skip" in the pane by hand (the workflow's `inspect`) and fix the config.
+
 ## Example `profiles.ini`
 
 ```ini
@@ -130,6 +151,7 @@ model     = gpt-6-astra
 mode      = background
 args      = -m ${model} --profile background
 gates     = hooks        # owner installed adapters/codex/hooks.json and trusted it (ISSUE-018)
+commit    = orchestrator # the Codex sandbox keeps .git read-only; the workflow commits
 exhausted = usage limit|quota|rate limit|no available tokens
 fallback  = implementer-sonnet
 

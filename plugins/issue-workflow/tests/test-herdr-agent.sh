@@ -817,6 +817,52 @@ fi
 if grep -Eiq '(^|[^a-z])(haiku|sonnet|opus|gpt-[0-9]|gemini|codex)([^a-z]|$)' <<<"$herdr_code"; then
   echo "herdr.sh must not name a provider, a model or a foreign agent kind (ISSUE-014)" >&2; exit 1
 fi
+# ISSUE-023 B2: the record carries the `commit` key of the profile actually started, top-level and
+# in .profile; absent means self, and a --fallback start carries the fallback profile's value.
+write_profiles '[profile issue-implementer]' 'kind   = claude' 'commit = orchestrator'
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 ]] || { echo "a start with commit = orchestrator must succeed: $err" >&2; exit 1; }
+jq -e '.commit == "orchestrator" and .profile.commit == "orchestrator"' "$records/wp-a.json" >/dev/null \
+  || { echo "the record must carry commit = orchestrator: $(cat "$records/wp-a.json")" >&2; exit 1; }
+write_profiles '[profile issue-implementer]' 'kind     = claude' 'fallback = implementer-fallback' \
+  '' '[profile implementer-fallback]' 'kind   = claude' 'commit = orchestrator'
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer --fallback
+[[ $rc -eq 0 && "$(record_field wp-a .commit)" == orchestrator ]] \
+  || { echo "a --fallback start must record the fallback profile's commit, got $rc: $(cat "$records/wp-a.json")" >&2; exit 1; }
+claude_profiles
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 ]] || { echo "a start without a commit key must succeed: $err" >&2; exit 1; }
+jq -e '.commit == "self" and .profile.commit == "self"' "$records/wp-a.json" >/dev/null \
+  || { echo "a profile without a commit key must be recorded as commit self: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# ISSUE-023 A3: a blocked agent shows its dialog on the visible screen; Herdr refuses the scrollback
+# read of a non-idle agent (agent_not_idle), so observe reads --source visible and reports the dialog.
+reset_fake
+dialog_text="$(printf 'Edit file a.txt?\nDo you want to make this edit?\n 1. Yes\n 2. No\n')"
+scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a blocked)}\n"
+scenario 'agent read iw9-wp-a --source recent-unwrapped *' 1 '' '{"id":"r","error":{"code":"agent_not_idle","message":"agent is not idle"}}\n'
+scenario 'agent read iw9-wp-a --source visible *' 0 "$(read_reply "$dialog_text")"
+run_agent observe 9 wp-a
+[[ $rc -eq 7 ]] || { echo "observe of a blocked agent must exit 7, got $rc: $err $out" >&2; exit 1; }
+printf '%s' "$out" | jq -e '.outcome == "blocked" and .status == "blocked" and (.tail | contains("Do you want to make this edit?"))' >/dev/null \
+  || { echo "observe of a blocked agent must report the visible dialog in tail: $out" >&2; exit 1; }
+[[ "$(calls_joined)" == *"agent read iw9-wp-a --source visible"* && "$(calls_joined)" != *"--source recent-unwrapped"* ]] \
+  || { echo "observe of a blocked agent must read --source visible only: $(calls_joined)" >&2; exit 1; }
+# A non-blocked agent keeps the scrollback read.
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a idle)}\n"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$busy_text")"
+run_agent observe 9 wp-a
+[[ $rc -eq 0 && "$(calls_joined)" == *"--source recent-unwrapped"* && "$(calls_joined)" != *"--source visible"* ]] \
+  || { echo "observe of an idle agent must keep --source recent-unwrapped, got $rc: $(calls_joined)" >&2; exit 1; }
 # ISSUE-018: no provider, model or execution-mode literal anywhere in the script, and no bypass of a
 # runtime's permission or hook-trust check — the gates are confirmed, never worked around.
 for pinned in "$agent_sh" "$plugin_root/scripts/herdr.sh"; do

@@ -168,7 +168,7 @@ write_good_config
 run_profiles resolve issue-implementer
 assert_ok "resolve issue-implementer"
 jq -e '. == {profile: "issue-implementer", kind: "codex", model: "gpt-6-astra", mode: "background",
-             args: ["-m", "gpt-6-astra", "--profile", "background"], gates: "hooks",
+             args: ["-m", "gpt-6-astra", "--profile", "background"], gates: "hooks", commit: "self",
              fallback: "implementer-sonnet",
              exhausted: "usage limit|quota|rate limit|no available tokens", fallbackOf: null}' <<<"$out" >/dev/null \
   || { echo "resolve issue-implementer must match the README example, got: $out" >&2; exit 1; }
@@ -179,7 +179,7 @@ jq -e '. == {profile: "issue-implementer", kind: "codex", model: "gpt-6-astra", 
 run_profiles resolve implementation-fixer
 assert_ok "resolve implementation-fixer"
 jq -e '. == {profile: "implementation-fixer", kind: "codex", model: "gpt-6-astra", mode: "background",
-             args: ["-m", "gpt-6-astra", "--profile", "background"], gates: null,
+             args: ["-m", "gpt-6-astra", "--profile", "background"], gates: null, commit: "self",
              fallback: "fixer-sonnet",
              exhausted: "usage limit|quota|rate limit|no available tokens", fallbackOf: null}' <<<"$out" >/dev/null \
   || { echo "resolve implementation-fixer must match the README example, got: $out" >&2; exit 1; }
@@ -189,7 +189,7 @@ jq -e '. == {profile: "implementation-fixer", kind: "codex", model: "gpt-6-astra
 run_profiles resolve issue-selector
 assert_ok "resolve issue-selector"
 jq -e '. == {profile: "issue-selector", kind: "claude", model: null, mode: null, args: [],
-             gates: null, fallback: null, exhausted: null, fallbackOf: null}' <<<"$out" >/dev/null \
+             gates: null, commit: "self", fallback: null, exhausted: null, fallbackOf: null}' <<<"$out" >/dev/null \
   || { echo "a bare profile must report nulls and an empty args array, got: $out" >&2; exit 1; }
 
 # --- fallback and exhausted ------------------------------------------------
@@ -198,7 +198,7 @@ jq -e '. == {profile: "issue-selector", kind: "claude", model: null, mode: null,
 run_profiles resolve issue-implementer --fallback
 assert_ok "resolve issue-implementer --fallback"
 jq -e '. == {profile: "implementer-sonnet", kind: "claude", model: "sonnet", mode: null,
-             args: ["--model", "sonnet"], gates: null, fallback: null, exhausted: null,
+             args: ["--model", "sonnet"], gates: null, commit: "self", fallback: null, exhausted: null,
              fallbackOf: "issue-implementer"}' <<<"$out" >/dev/null \
   || { echo "--fallback must return the fallback profile itself, got: $out" >&2; exit 1; }
 run_profiles resolve implementation-fixer --fallback
@@ -257,6 +257,29 @@ INI
 run_profiles resolve alpha
 assert_error "a fallback chain deeper than one level" 4 invalid_profile
 
+# --- commit: who commits the agent's work -----------------------------------
+# Optional; absent means "self" (never null), "orchestrator" is passed through.
+write_config <<'INI'
+[profile issue-implementer]
+kind     = codex
+commit   = orchestrator   # the orchestrator commits after the agent reports
+fallback = implementer-sonnet
+
+[profile implementer-sonnet]
+kind   = claude
+commit = self
+INI
+run_profiles resolve issue-implementer
+assert_ok "resolve with commit = orchestrator"
+[[ "$(jq -r '.commit' <<<"$out")" == "orchestrator" ]] || { echo "commit = orchestrator must be reported: $out" >&2; exit 1; }
+run_profiles resolve issue-implementer --fallback
+assert_ok "resolve --fallback with commit = self"
+[[ "$(jq -r '.commit' <<<"$out")" == "self" ]] || { echo "the fallback profile must report its own commit: $out" >&2; exit 1; }
+run_profiles doctor
+assert_ok "doctor with valid commit values"
+[[ "$(jq -c '.errors' <<<"$out")" == '[]' ]] || { echo "doctor must accept commit = self|orchestrator: $out" >&2; exit 1; }
+write_good_config
+
 # --- configurations that cannot be trusted ---------------------------------
 write_config <<'INI'
 [profile issue-implementer]
@@ -308,6 +331,18 @@ args = -m "gpt-6-astra
 INI
 run_profiles resolve issue-implementer
 assert_error "args with an unbalanced quote" 4 invalid_profile
+
+write_config <<'INI'
+[profile issue-implementer]
+kind   = codex
+commit = sometimes
+INI
+run_profiles resolve issue-implementer
+assert_error "an unknown commit value" 4 invalid_profile
+[[ "$err" == *"commit 'sometimes'"* ]] || { echo "the diagnostic must name the bad commit value: $err" >&2; exit 1; }
+run_profiles doctor
+[[ $rc -eq 4 ]] || { echo "doctor on an unknown commit value must exit 4, got $rc" >&2; exit 1; }
+jq -e '[.errors[] | select(.code == "invalid_profile" and (.message | contains("commit")))] | length == 1' <<<"$out" >/dev/null   || { echo "doctor must report the unknown commit value: $out" >&2; exit 1; }
 
 rm -f "$config"
 run_profiles respond codex approve
