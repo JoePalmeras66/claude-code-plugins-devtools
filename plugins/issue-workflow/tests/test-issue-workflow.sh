@@ -200,8 +200,16 @@ grep -Fq 'returns at most ten lines' "$skill" || { echo "workflow must bound age
 grep -Fq 'do not pass diffs' "$skill" || { echo "workflow must not pass diffs to the verifier" >&2; exit 1; }
 # [S17] Agent isolation: no nested orchestration, no pushes, and package implementers never touch
 # worktrees or branches themselves; only work-packages.sh does.
+# ISSUE-021: the three roles that load plan reference files may spawn read-only subagents for them;
+# every other role still has Agent disallowed.
+plan_loaders=(work-package-planner acceptance-verifier implementation-fixer)
 for agent in "${all_agents[@]}"; do
-  grep -Eq '^disallowedTools:.*Agent' "$agents/$agent.md" || { echo "$agent must not spawn agents" >&2; exit 1; }
+  if [[ " ${plan_loaders[*]} " == *" $agent "* ]]; then
+    grep -Eq '^tools:.*Agent' "$agents/$agent.md" || { echo "$agent must list Agent in tools to load plan reference files (ISSUE-021)" >&2; exit 1; }
+    if grep -Eq '^disallowedTools:.*Agent' "$agents/$agent.md"; then echo "$agent must not disallow Agent (ISSUE-021)" >&2; exit 1; fi
+  else
+    grep -Eq '^disallowedTools:.*Agent' "$agents/$agent.md" || { echo "$agent must not spawn agents" >&2; exit 1; }
+  fi
   grep -q '^permissionMode: default$' "$agents/$agent.md" || { echo "$agent must run in default permission mode" >&2; exit 1; }
 done
 grep -Fq 'Never run `git worktree`, `git branch -D`, `git switch`, or `git push`' "$implementer" || { echo "implementer must never manage worktrees or push" >&2; exit 1; }
@@ -221,11 +229,11 @@ grep -Fq 'Do not close the issue, push, commit' "$skill" || { echo "workflow mus
 declare -A baseline_tools=(
   [issue-selector]='Bash'
   [issue-planner]='Read, Grep, Glob, Bash, Write, Edit'
-  [work-package-planner]='Read, Grep, Glob, Bash, Write'
+  [work-package-planner]='Read, Grep, Glob, Bash, Write, Agent'
   [issue-implementer]='Read, Edit, Write, Grep, Glob, Bash'
   [implementation-merger]='Read, Edit, Write, Grep, Glob, Bash'
-  [acceptance-verifier]='Read, Grep, Glob, Bash, Write'
-  [implementation-fixer]='Read, Edit, Write, Grep, Glob, Bash'
+  [acceptance-verifier]='Read, Grep, Glob, Bash, Write, Agent'
+  [implementation-fixer]='Read, Edit, Write, Grep, Glob, Bash, Agent'
   [issue-close]='Bash'
 )
 # Hook registrations (PreToolUse `type: command` entries) exist only in the planner and the implementer.
@@ -625,9 +633,28 @@ for needle in \
   ; do
   grep -Fq "$needle" <<<"$skill_text" || { echo "the planner gate must keep '$needle' (ISSUE-017)" >&2; exit 1; }
 done
-# The planner writes only the plan: its contract names one file and reports inside it.
+# The planner writes only the plan: its contract names the index and its reference files and reports inside the index.
 planner_contract="$(cat roles/issue-planner.md)"
-grep -Fq 'The only file you write is `PLAN`' <<<"$planner_contract" || { echo "roles/issue-planner.md must keep its single-file write confinement (ISSUE-017)" >&2; exit 1; }
+grep -Fq 'The only files you write are `PLAN` (the index) and the reference files `plan/<name>.md` next to it' <<<"$planner_contract" || { echo "roles/issue-planner.md must keep its plan-only write confinement (ISSUE-017, ISSUE-021)" >&2; exit 1; }
+# ISSUE-021: plan.md is a byte-bounded index, every section one reference file under plan/, and a
+# continuation reads only the index.
+grep -Fq 'the index is at most 8192 bytes' <<<"$planner_contract" || { echo "roles/issue-planner.md must bound the index to 8192 bytes (ISSUE-021)" >&2; exit 1; }
+grep -Fq '| Section | File | Bytes | Summary |' <<<"$planner_contract" || { echo "roles/issue-planner.md must index every section with its size and summary (ISSUE-021)" >&2; exit 1; }
+for f in issue current-state steps acceptance-matrix test-strategy risks; do
+  grep -Fq "(\`plan/$f.md\`)" <<<"$planner_contract" || { echo "roles/issue-planner.md must write a section to plan/$f.md (ISSUE-021)" >&2; exit 1; }
+done
+grep -Fq 'Read only the index `PLAN`' <<<"$planner_contract" && grep -Fq 'never the reference files under `plan/`' <<<"$planner_contract" || { echo "roles/issue-planner.md must read only the index on CONTINUE: yes (ISSUE-021)" >&2; exit 1; }
+# ISSUE-021: the plan readers load the index first and each needed reference file in its own subagent.
+for role in work-package-planner acceptance-verifier implementation-fixer; do
+  for needle in '## Loading the plan' 'Read only the index `PLAN` first.' 'one subagent per reference file' 'returns only the requested excerpt' 'Never read a reference file `plan/*.md` in your own context'; do
+    grep -Fq "$needle" "roles/$role.md" || { echo "roles/$role.md must carry '$needle' (ISSUE-021)" >&2; exit 1; }
+  done
+done
+if grep -Fl 'Read `plan.md` completely' roles/*.md agents/*.md; then
+  echo "no role may read plan.md completely any more (ISSUE-021)" >&2; exit 1
+fi
+grep -Fq 'Never read `plan.md` or `plan/` in package mode' roles/issue-implementer.md || { echo "roles/issue-implementer.md must keep package mode away from the plan (ISSUE-021)" >&2; exit 1; }
+grep -Fq 'Remove a leftover `plan.md`, `plan/` and `logs/planner/`' "$skill" || { echo "develop-issue must remove plan/ together with plan.md on a restart (ISSUE-021)" >&2; exit 1; }
 grep -Fq '`PLAN_STATUS:` is its very last line' <<<"$planner_contract" || { echo "roles/issue-planner.md must end the plan with PLAN_STATUS (ISSUE-017)" >&2; exit 1; }
 grep -Fq 'ISSUE_SELECTION: READY | BLOCKED' roles/issue-selector.md || { echo "roles/issue-selector.md must report ISSUE_SELECTION into its report file (ISSUE-017)" >&2; exit 1; }
 grep -Fq 'reports/packages.md' roles/work-package-planner.md || { echo "roles/work-package-planner.md must write reports/packages.md (ISSUE-017)" >&2; exit 1; }
@@ -1090,7 +1117,7 @@ for c in 'git diff --stat' 'git diff HEAD -- src/main/java/Foo.java' 'git log --
   expect_hook_rc "$bi_hook" 0 "$c"
 done
 
-# [S3] The plan-write hook lets Write and Edit touch only .claude/workflow/issue-<n>/plan.md.
+# [S3] The plan-write hook lets Write and Edit touch only .claude/workflow/issue-<n>/plan.md and plan/<name>.md.
 expect_write_rc() { # <expected-rc> <json>
   local rc
   set +e
@@ -1111,6 +1138,20 @@ expect_write_rc 2 "$(write_json Edit .claude/workflow/issue-14/packages.ini)"
 expect_write_rc 2 "$(write_json Write .claude/workflow/issue-14/plan.md.bak)"
 expect_write_rc 2 "$(write_json Write .claude/workflow/issue-14/reports/plan.md)"
 expect_write_rc 2 '{"tool_name":"Write","tool_input":{"content":"x"}}'
+# ISSUE-021: the reference files plan/<name>.md next to the index are allowed as well; a
+# subdirectory, a dot in the name (so no `..`) and any other extension stay blocked.
+expect_write_rc 0 "$(write_json Write /c/repo/.claude/workflow/issue-14/plan/steps.md)"
+expect_write_rc 0 "$(write_json Edit /c/repo/.claude/workflow/issue-14/plan/current-state.md)"
+expect_write_rc 0 "$(write_json Write 'C:\\Users\\r\\.claude\\workflow\\issue-14\\plan\\steps.md')"
+expect_write_rc 0 "$(write_json Edit .claude/workflow/issue-14/plan/acceptance-matrix.md)"
+expect_write_rc 2 "$(write_json Write .claude/workflow/issue-14/plan/sub/x.md)"
+expect_write_rc 2 "$(write_json Write 'C:\\Users\\r\\.claude\\workflow\\issue-14\\plan\\sub\\x.md')"
+expect_write_rc 2 "$(write_json Write .claude/workflow/issue-14/plan/../x.md)"
+expect_write_rc 2 "$(write_json Write .claude/workflow/issue-14/plan/x.txt)"
+expect_write_rc 2 "$(write_json Write .claude/workflow/issue-14/plan/.md)"
+expect_write_rc 2 "$(write_json Edit .claude/workflow/issue-14/plan/steps.md.bak)"
+expect_write_rc 2 "$(write_json Edit .claude/workflow/issue-14/reports/plan.md)"
+expect_write_rc 2 "$(write_json Edit .claude/workflow/issue-14/plan.md.bak)"
 
 # [S22] The same three checkers, called provider-independently: `--command '<cmd>'` and
 # `--path '<file>'` synthesise the hook JSON themselves, so a runtime without tool-call hooks can
@@ -1135,6 +1176,11 @@ expect_checker_rc "$pw_hook" 2 --path 'src/x.java'
 expect_checker_rc "$pw_hook" 2 --path '.claude/workflow/issue-14/reports/plan.md'
 expect_checker_rc "$pw_hook" 0 --path '.claude/workflow/issue-14/plan.md'
 expect_checker_rc "$pw_hook" 0 --path '/c/repo/.claude/workflow/issue-14/plan.md'
+expect_checker_rc "$pw_hook" 0 --path '.claude/workflow/issue-14/plan/steps.md'
+expect_checker_rc "$pw_hook" 0 --path 'C:\Users\r\.claude\workflow\issue-14\plan\steps.md'
+for p in plan/sub/x.md plan/../x.md plan/x.txt reports/plan.md plan.md.bak; do
+  expect_checker_rc "$pw_hook" 2 --path ".claude/workflow/issue-14/$p"
+done
 # A command that quotes a double quote or a backslash is escaped, never misparsed into an allow.
 expect_checker_rc "$rq_hook" 2 --command 'make verify -Dmsg="a \ b"'
 # The checkers refuse an unknown flag with the usage exit code instead of reading stdin.

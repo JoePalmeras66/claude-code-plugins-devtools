@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Mechanical gate `plan-write` of the role issue-planner (scripts/roles.sh
-# gates issue-planner): allows only `.claude/workflow/issue-<n>/plan.md`
-# (forward or back slashes, absolute or relative), so that the planner can
-# checkpoint its plan without being able to touch anything else.
+# gates issue-planner): allows only the plan index
+# `.claude/workflow/issue-<n>/plan.md` and its reference files
+# `.claude/workflow/issue-<n>/plan/<name>.md` (a flat name of letters, digits,
+# `_` and `-`: no subdirectory, no dot, only `.md`), with forward or back
+# slashes, absolute or relative, so that the planner can checkpoint its plan
+# without being able to touch anything else.
 #
 # Two ways to call the same checker, with the same exit codes:
 #   bash restrict-plan-write.sh --path '<file>'   provider-independent
@@ -40,8 +43,8 @@ case "${1:-}" in
 esac
 
 path="$(printf '%s' "$input" | grep -oE '"file_path":"([^"\\]|\\.)*"' | head -n 1)"
-if printf '%s' "$path" | grep -Eq '^"file_path":"([^"]*[/\\])?\.claude[/\\]+workflow[/\\]+issue-[0-9]+[/\\]+plan\.md"$'; then
+if printf '%s' "$path" | grep -Eq '^"file_path":"([^"]*[/\\])?\.claude[/\\]+workflow[/\\]+issue-[0-9]+[/\\]+plan(\.md|[/\\]+[A-Za-z0-9_][A-Za-z0-9_-]*\.md)"$'; then
   exit 0
 fi
-echo "blocked: issue-planner writes only .claude/workflow/issue-<n>/plan.md (got ${path:-no file_path})" >&2
+echo "blocked: issue-planner writes only .claude/workflow/issue-<n>/plan.md and plan/<name>.md (got ${path:-no file_path})" >&2
 exit 2

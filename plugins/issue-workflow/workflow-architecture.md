@@ -53,7 +53,7 @@ flowchart LR
 
     subgraph project["Project (per repository)"]
         P0[".claude/settings.json → env CLAUDE_ISSUE_*<br/>CLAUDE.md ## Verification"]
-        P1[".claude/workflow/issue-n/<br/>issue.json · plan.md · packages.ini · packages/wp-id.md<br/>reports/ · logs/ · merge-k.md · verification-k.md · fix-k.md"]
+        P1[".claude/workflow/issue-n/<br/>issue.json · plan.md · plan/*.md · packages.ini · packages/wp-id.md<br/>reports/ · logs/ · merge-k.md · verification-k.md · fix-k.md"]
         P2[".claude/worktrees/issue-n/wp-id<br/>branches issue/n-wp-id · issue/n-integration"]
         P3["issue branch issue/n-slug<br/>(staged, uncommitted result)"]
     end
@@ -89,7 +89,7 @@ flowchart LR
     A2 -.- H1 & H2 & H3
     A4 -.- H1
     A1 -- issue.json --> P1
-    A2 -- plan.md --> P1
+    A2 -- plan.md + plan/*.md --> P1
     A3 -- packages.ini, specs --> P1
     A4 -- reports, commits --> P1 & P2
     A5 -- merge-k.md --> P1
@@ -138,7 +138,7 @@ sequenceDiagram
     H-->>O: exit 0 + fields.ISSUE_NUMBER / ISSUE_JSON (7 BLOCKED, 3 MISSING|MALFORMED) → context close
     O->>H: 2. context open n role-plan → agent start --role issue-planner → prompt → wait
     H->>PL: REPO, ISSUE, ISSUE_JSON, PLAN, REPORT (= PLAN)
-    Note over PL: writes plan.md section by section<br/>gates: run-quiet · bounded inspection · plan-only writes<br/>PLAN_STATUS is the last line of plan.md
+    Note over PL: writes each section to plan/*.md, indexes it in plan.md<br/>gates: run-quiet · bounded inspection · plan-only writes<br/>PLAN_STATUS is the last line of plan.md
     O->>H: herdr-result.sh role n role-plan --status-key PLAN_STATUS --accept READY
     H-->>O: exit 0 READY (7 BLOCKED) → context close
     alt exit 3 MISSING|MALFORMED (turn budget hit)
@@ -277,7 +277,7 @@ No value is applied without the user choosing it; the proposals are options, not
 | Role | Inputs | Writes | Gates | Status line |
 |---|---|---|---|---|
 | `issue-selector` | `SELECTOR` (`next` or a positive issue number), `WORKFLOW_DIR`, `REPORT` | `issue-<n>/issue.json` (the command's JSON, unchanged) and `REPORT` (`select/select.md`) | – | `ISSUE_SELECTION:` |
-| `issue-planner` | `REPO`, `ISSUE`, `ISSUE_JSON`, `PLAN`, `REPORT` (= `PLAN`), optionally `CONTINUE: yes` | `plan.md` only (`PLAN_STATUS:` is its last line) | run-quiet, bounded-inspection, plan-write | `PLAN_STATUS:` |
+| `issue-planner` | `REPO`, `ISSUE`, `ISSUE_JSON`, `PLAN`, `REPORT` (= `PLAN`), optionally `CONTINUE: yes` | the index `plan.md` (`PLAN_STATUS:` is its last line) and its reference files `plan/<name>.md` | run-quiet, bounded-inspection, plan-write | `PLAN_STATUS:` |
 | `work-package-planner` | `ISSUE`, paths of `plan.md` and `issue.json`, `HEAD`, `REPORT` (`reports/packages.md`) | `packages.ini`, one spec per package under `packages/`, `REPORT` | – | `WORK PACKAGES:` |
 | `issue-implementer` | `MODE`, `REPO`, `SPEC` or `plan.md`, `WORKTREE`, `BRANCH`, `BASE`, `TEST`, `REPORT`, optionally `CONTINUE: yes` | owned paths inside the worktree (single mode: the plan's scope in the main working tree), `REPORT`, logs | run-quiet | `IMPLEMENTATION_STATUS:` |
 | `implementation-merger` | `ISSUE`, paths of `issue.json` and `plan.md`, `BASE_REF`, `WAVE`, `PACKAGES`, `REPORTS`, `REPORT`, `FINALIZE` | conflict resolutions and commits inside the integration worktree, `REPORT` | – | `MERGE_STATUS:` |
@@ -292,7 +292,7 @@ No value is applied without the user choosing it; the proposals are options, not
 | Role | Gates | Writes | Status key | Report |
 |---|---|---|---|---|
 | `issue-selector` | – | `issue-<n>/issue.json` | `ISSUE_SELECTION` | `select/select.md` |
-| `issue-planner` | run-quiet, bounded-inspection, plan-write | `plan.md` only | `PLAN_STATUS` | `plan.md` |
+| `issue-planner` | run-quiet, bounded-inspection, plan-write | `plan.md`, `plan/<name>.md` | `PLAN_STATUS` | `plan.md` |
 | `work-package-planner` | – | `packages.ini`, `packages/wp-<id>.md` | `WORK PACKAGES` | `reports/packages.md` |
 | `issue-implementer` | run-quiet | worktree commits, logs | `IMPLEMENTATION_STATUS` | `reports/wp-<id>.md` or `reports/single.md` |
 | `implementation-merger` | – | integration commits, staged issue branch | `MERGE_STATUS` | `merge-<wave>.md` |
@@ -308,7 +308,13 @@ Role ID = agent name: every row of this table has exactly one stable, provider-n
 
 Every role starts only through its Herdr profile. Claude Code subagents: none. A role is a separate agent process that `scripts/herdr-agent.sh start` asks Herdr to run on the kind the role's profile resolves; on kind `claude` that process loads the same role contract through the adapter, which is why `agents/` still exists. One workflow may mix kinds freely — the selection and planning roles on one, the implementer and the fixer on another, the verifier on a third — and every safeguard holds unchanged across that mix: reports and worktree evidence decide, a blocked agent is never auto-answered, continuations and fix attempts stay bounded, and the verifier stays the only PASS authority. `tests/test-herdr-workflow.sh` runs exactly such a mixed-kind workflow end to end.
 
-Every role has `permissionMode: default` and `disallowedTools: Agent` (no nested orchestration). The values mirror the adapter frontmatter under `agents/`; `tests/test-issue-workflow.sh` pins the tool sets and hook registrations and proves that no agent file names a model, and no turn budget is pinned anywhere any more: on Herdr a role is bounded by wait rounds and continuations, not by a turn counter. The Claude adapter's process is started with `--permission-mode acceptEdits` (`CLAUDE_ISSUE_HERDR_PERMISSION_MODE`), never with a permission bypass; a dialog an agent shows is answered only through `herdr-agent.sh answer` after the user decided (safeguards S18 and S24), whose keys are not the plugin's but come from the Herdr profile of the agent kind (`herdr.sh profile respond <kind> <decision>`).
+Every role has `permissionMode: default`. `work-package-planner`, `acceptance-verifier` and `implementation-fixer` list `Agent` in `tools` only to load plan reference files in read-only subagents (section 6c); every other role has `disallowedTools: Agent`, and no role orchestrates another. The values mirror the adapter frontmatter under `agents/`; `tests/test-issue-workflow.sh` pins the tool sets and hook registrations and proves that no agent file names a model, and no turn budget is pinned anywhere any more: on Herdr a role is bounded by wait rounds and continuations, not by a turn counter. The Claude adapter's process is started with `--permission-mode acceptEdits` (`CLAUDE_ISSUE_HERDR_PERMISSION_MODE`), never with a permission bypass; a dialog an agent shows is answered only through `herdr-agent.sh answer` after the user decided (safeguards S18 and S24), whose keys are not the plugin's but come from the Herdr profile of the agent kind (`herdr.sh profile respond <kind> <decision>`).
+
+### 6c. Plan format: index plus reference files
+
+`plan.md` is a small index of at most 8192 bytes: the header, a table `| Section | File | Bytes | Summary |`, the acceptance criteria as a short list and the planner's summary lines, with `PLAN_STATUS:` as its last line. Every plan section lives in exactly one reference file next to it: `plan/issue.md`, `plan/current-state.md`, `plan/steps.md`, `plan/acceptance-matrix.md`, `plan/test-strategy.md` and `plan/risks.md`. The orchestrator's checks (`grep -c '^## Progress'`, `grep -q '^PLAN_STATUS: READY$'`) and `herdr-result.sh role` read only the index; its table rows start with `|`, so they never become result fields.
+
+Loading rule: `work-package-planner`, `acceptance-verifier` and `implementation-fixer` read only the index first and load a reference file only when their task needs it, one read-only subagent per reference file, which returns only the requested excerpt (verbatim for step and matrix copies, otherwise a bounded summary). The planner on `CONTINUE: yes` reads only the index. The single-mode implementer reads `plan/steps.md`, `plan/acceptance-matrix.md` and `plan/test-strategy.md` directly under its bounded-read rule; a package-mode implementer reads neither `plan.md` nor `plan/`.
 
 ## 7. Herdr script chain and failure domains
 
