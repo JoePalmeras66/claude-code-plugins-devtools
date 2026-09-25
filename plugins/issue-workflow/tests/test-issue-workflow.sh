@@ -1103,7 +1103,7 @@ for needle in 'hook trust' 'maxTurns' 'wait rounds' 'continuation'; do
   grep -Fiq "$needle" <<<"$limitations" || { echo "safeguards.md 'Known limitations' must name $needle ([S28], ISSUE-020)" >&2; exit 1; }
 done
 # The released version.
-grep -Fq '"version": "0.4.0"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.4.0" >&2; exit 1; }
+grep -Fq '"version": "0.5.0"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.5.0" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }
