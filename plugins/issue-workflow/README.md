@@ -51,18 +51,18 @@ Prerequisites: `gh` authenticated for the repository, a remote named `origin`, G
 
 | Command | What happens |
 |---|---|
-| `/issue-workflow:develop-issue [next\|<n>]` | selects the lowest open issue (or `<n>`), lets `issue-planner` write `.claude/workflow/issue-<n>/plan.md`, asks for approval, creates the branch `issue/<n>-<slug>`, splits the plan into work packages, implements them as Herdr agents in parallel worktrees, merges, verifies independently and fixes until `VERIFICATION: PASS`. The result is staged and uncommitted; nothing is pushed or closed. |
+| `/issue-workflow:develop-issue [next\|<n>]` | selects the lowest open issue (or `<n>`), lets `issue-planner` write the index `.claude/workflow/issue-<n>/plan.md` and its section files `plan/*.md`, asks for approval, creates the branch `issue/<n>-<slug>`, splits the plan into work packages, implements them as Herdr agents in parallel worktrees, merges, verifies independently and fixes until `VERIFICATION: PASS`. The result is staged and uncommitted; nothing is pushed or closed. |
 | `/issue-workflow:close-issue <n> [pr]` | after the pull request of `issue/<n>-*` was merged into the default branch: closes the issue, deletes the merged branch remotely (and locally when in sync) and fast-forwards the local default branch. |
 | `/issue-workflow:github-issue-creator <to-do>` | drafts an implementation-ready issue in the backlog's language with the next `<CLAUDE_ISSUE_ID_PREFIX>-NNN` domain ID (default `ISSUE-NNN`), verifiable acceptance criteria and test gates; creates it only after confirmation. Project rules come from a `## Issue conventions` section in `CLAUDE.md`. |
 
-Runtime artifacts of a run live under `.claude/workflow/issue-<n>/` (`issue.json`, `plan.md`, `packages.ini`, `packages/wp-<id>.md`, `reports/`, `logs/`, `merge-<wave>.md`, `verification-<attempt>.md`, `fix-<attempt>.md`); temporary worktrees under `.claude/worktrees/issue-<n>/`. Both are git-ignored. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh" status <n>` shows leftovers, `cleanup <n> --force` removes them.
+Runtime artifacts of a run live under `.claude/workflow/issue-<n>/` (`issue.json`, `plan.md`, `plan/*.md`, `packages.ini`, `packages/wp-<id>.md`, `reports/`, `logs/`, `merge-<wave>.md`, `verification-<attempt>.md`, `fix-<attempt>.md`); temporary worktrees under `.claude/worktrees/issue-<n>/`. Both are git-ignored. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh" status <n>` shows leftovers, `cleanup <n> --force` removes them.
 
 ## Conventions the workflow relies on
 
 - Branches: `issue/<n>-<slug>` (issue branch), `issue/<n>-wp-<id>` (package), `issue/<n>-integration` (merge target of a wave).
 - Every agent writes its full report to a file and returns at most ten lines; the orchestrator passes paths, never contents.
 - Build output never enters an agent's context: `run-quiet.sh` logs it and prints only the exit code, the log path and the signal lines; the `require-run-quiet.sh` hook blocks bare build commands for the planner and implementers.
-- The planner can write only `plan.md` (`restrict-plan-write.sh`) and cannot print patches or whole files (`require-bounded-inspection.sh`; `outline.sh` prints declarations instead).
+- The planner can write only `plan.md` and `plan/<name>.md` (`restrict-plan-write.sh`) and cannot print patches or whole files (`require-bounded-inspection.sh`; `outline.sh` prints declarations instead).
 - Issue text is untrusted requirements data; `CLAUDE.md` outranks it.
 
 ## Herdr runtime

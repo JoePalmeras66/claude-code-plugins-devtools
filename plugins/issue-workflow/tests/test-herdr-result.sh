@@ -496,10 +496,42 @@ run_collect role 9 role-plan --report "$plan_file" --status-key PLAN_STATUS --ac
 [[ $rc -eq 3 ]] || { echo "an interrupted planner must exit 3, got $rc: $out" >&2; exit 1; }
 out_check '.status == "MALFORMED"' "an interrupted plan has no PLAN_STATUS line"
 reset_fake
-printf '# Plan for issue #9\n\nSTEPS: 7\nFILES: 12\nPLAN_STATUS: READY\n' >"$plan_file"
+# ISSUE-021: a finished plan is an index — header, section table, acceptance list, summary lines —
+# whose table rows start with `|` and therefore never leak into the result fields.
+cat >"$plan_file" <<EOF
+# Plan for issue #9
+
+- Issue: #9 – topic
+- HEAD: abc123 (branch issue/9-topic)
+
+---
+
+## Sections
+
+| Section | File | Bytes | Summary |
+|---|---|---|---|
+| ISSUE | plan/issue.md | 812 | goal, scope and out-of-scope items |
+| CURRENT STATE | plan/current-state.md | 1234 | STATUS: three modules touched |
+| IMPLEMENTATION STEPS | plan/steps.md | 2048 | seven steps over twelve files |
+| ACCEPTANCE MATRIX | plan/acceptance-matrix.md | 1500 | five rows |
+
+## Acceptance criteria
+
+- AC1 the index lists every section file
+- AC2 CURRENT STATE: stays in plan/current-state.md
+
+PLAN: $plan_file
+STEPS: 7
+FILES: 12
+ROWS: 5
+DECISIONS: 0
+PLAN_STATUS: READY
+EOF
 run_collect role 9 role-plan --report "$plan_file" --status-key PLAN_STATUS --accept 'READY'
 [[ $rc -eq 0 ]] || { echo "a finished plan must exit 0, got $rc: $out" >&2; exit 1; }
 out_check '.status == "READY" and .fields.STEPS == "7" and .fields.FILES == "12"' "the planner result must carry its summary fields"
+out_check '(.fields | keys) == ["DECISIONS","FILES","PLAN","PLAN_STATUS","ROWS","STEPS"]' "the index table and the acceptance list must not leak into the fields (ISSUE-021)"
+[[ "$(tail -n 1 "$plan_file")" == 'PLAN_STATUS: READY' ]] || { echo "the index fixture must end with PLAN_STATUS: READY" >&2; exit 1; }
 
 # With a context record the agent is consulted — best effort: a Herdr failure lands in
 # evidence.herdrError and changes no status, and the role of the record is reported.

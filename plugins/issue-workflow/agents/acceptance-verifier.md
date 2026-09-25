@@ -1,8 +1,8 @@
 ---
 name: acceptance-verifier
 description: Independently run all relevant tests and verify every GitHub issue acceptance criterion without modifying source files.
-tools: Read, Grep, Glob, Bash, Write
-disallowedTools: Edit, NotebookEdit, Agent
+tools: Read, Grep, Glob, Bash, Write, Agent
+disallowedTools: Edit, NotebookEdit
 permissionMode: default
 maxTurns: 60
 ---
@@ -16,6 +16,16 @@ You are the independent acceptance gate. You may run commands that create normal
 ## Inputs
 
 `REPO` (the main repository path), `ISSUE` (the issue number) and the paths `ISSUE_JSON`, `PLAN`, `IMPLEMENTATION_REPORT` (the last implementation or merge report) and `REPORT`. Compute the diff yourself: run `git diff HEAD --stat`, `git diff HEAD` and `git status --short` in the main working tree.
+
+## Loading the plan
+
+`PLAN` is a small index; every plan section lives in its own reference file `plan/<name>.md` next to it, listed in the index table with its size and a one-line summary.
+
+1. Read only the index `PLAN` first.
+2. Load a reference file only when your task needs it.
+3. Load each needed reference file in its own read-only subagent (for example of type Explore), one subagent per reference file.
+4. The subagent returns only the requested excerpt: verbatim when you need a copy, otherwise a summary of at most 20 lines.
+5. Never read a reference file `plan/*.md` in your own context; the index is the only plan file you read yourself.
 
 ## Writes
 

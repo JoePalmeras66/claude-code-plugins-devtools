@@ -764,7 +764,9 @@ cat >"$fake_dir/effects/iw$I-plan.sh" <<EOF
 set -euo pipefail
 mkdir -p "$issue_dir"
 if [[ -f "$plan_file" ]]; then
-  printf '# Plan for issue #$I\n\nSTEPS: 3\nFILES: 4\nPLAN_STATUS: READY\n' >"$plan_file"
+  mkdir -p "$issue_dir/plan"
+  printf '1. Change src/a.sh\n' >"$issue_dir/plan/steps.md"
+  printf '# Plan for issue #$I\n\n## Sections\n\n| Section | File | Bytes | Summary |\n|---|---|---|---|\n| CURRENT STATE | plan/current-state.md | 1234 | STATUS: two modules |\n| IMPLEMENTATION STEPS | plan/steps.md | 19 | three steps |\n\n## Acceptance criteria\n\n- AC1 the index lists every section file\n\nSTEPS: 3\nFILES: 4\nPLAN_STATUS: READY\n' >"$plan_file"
 else
   printf '# Plan for issue #$I\n\n## Progress\n\nNext: section 2\n' >"$plan_file"
 fi
@@ -824,6 +826,8 @@ grep -Fxq 'CONTINUE: yes' "$fake_dir/prompts/iw$I-plan.txt" || { echo "the conti
 run "$result_sh" role "$I" role-plan --report "$plan_file" --status-key PLAN_STATUS --accept 'READY'
 expect_rc 0 "role role-plan after the continuation"
 [[ "$(field .status)" == READY && "$(field .fields.STEPS)" == 3 ]] || { echo "the continued planner must be READY: $out" >&2; exit 1; }
+# ISSUE-021: the plan is an index; its table rows and acceptance list never become result fields.
+[[ "$(field '.fields | keys | join(",")')" == 'FILES,PLAN_STATUS,STEPS' ]] || { echo "the index table must not leak into the planner fields: $out" >&2; exit 1; }
 # The gate of the plan presentation, unchanged: no ## Progress block, PLAN_STATUS: READY last.
 progress_lines="$(grep -c '^## Progress' "$plan_file" || true)"
 [[ "$progress_lines" -eq 0 ]] || { echo "the finished plan must carry no ## Progress block" >&2; exit 1; }
@@ -1145,7 +1149,7 @@ cat >"$fake_dir/effects/iw$I-plan.sh" <<EOF
 set -euo pipefail
 mkdir -p "$issue_dir"
 if [[ -f "$plan_file" ]]; then
-  printf '# Plan for issue #$I\n\nSTEPS: 2\nPLAN_STATUS: READY\n' >"$plan_file"
+  printf '# Plan for issue #$I\n\n## Sections\n\n| Section | File | Bytes | Summary |\n|---|---|---|---|\n| ISSUE | plan/issue.md | 512 | mixed kinds |\n| IMPLEMENTATION STEPS | plan/steps.md | 256 | two steps |\n\n## Acceptance criteria\n\n- AC1 every kind reports through its file\n\nSTEPS: 2\nPLAN_STATUS: READY\n' >"$plan_file"
 else
   printf '# Plan for issue #$I\n\n## Progress\n\nNext: section 2\n' >"$plan_file"
 fi
@@ -1194,7 +1198,7 @@ role_start "$I" plan issue-planner; expect_rc 0 "k: start the fresh planner"
 role_prompt "$I" plan issue-planner "$plan_prompt"; expect_rc 0 "k: prompt the fresh planner"
 grep -Fxq 'CONTINUE: yes' "$fake_dir/prompts/iw$I-plan.txt" || { echo "k: the continuation must carry CONTINUE: yes" >&2; exit 1; }
 plan_result; expect_rc 0 "k: the continued planner"
-[[ "$(field .status)" == READY ]] || { echo "k: the continued planner must be READY: $out" >&2; exit 1; }
+[[ "$(field .status)" == READY && "$(field '.fields | keys | join(",")')" == 'PLAN_STATUS,STEPS' ]] || { echo "k: the continued planner must be READY without index fields: $out" >&2; exit 1; }
 role_close "$I" plan; expect_rc 0 "k: close role-plan"
 [[ "$(count_calls "agent start iw$I-plan")" -eq 2 ]] \
   || { echo "k: the planner must be continued exactly once, got $(count_calls "agent start iw$I-plan") starts" >&2; exit 1; }

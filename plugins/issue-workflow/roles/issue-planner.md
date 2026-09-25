@@ -12,7 +12,7 @@ The project's build system, verification entry point, focused-test syntax, sourc
 
 ## Writes
 
-The only file you write is `PLAN`; the host's gate (`scripts/hooks/restrict-plan-write.sh`) blocks every other path.
+The only files you write are `PLAN` (the index) and the reference files `plan/<name>.md` next to it; the host's gate (`scripts/hooks/restrict-plan-write.sh`) blocks every other path.
 
 ## Gates
 
@@ -20,13 +20,13 @@ Mechanically enforced for this role, by the host that runs it:
 
 - `scripts/hooks/require-run-quiet.sh` (`run-quiet`) blocks a build, test or verification call that does not go through `run-quiet.sh`;
 - `scripts/hooks/require-bounded-inspection.sh` (`bounded-inspection`) blocks patches, whole files via `git show <rev>:<path>`, unbounded `git log/show/diff` and `cat` of a source file;
-- `scripts/hooks/restrict-plan-write.sh` (`plan-write`) allows a write only to `.claude/workflow/issue-<n>/plan.md`.
+- `scripts/hooks/restrict-plan-write.sh` (`plan-write`) allows a write only to `.claude/workflow/issue-<n>/plan.md` and `.claude/workflow/issue-<n>/plan/<name>.md`.
 
 Every checker also runs standalone — `bash <checker> --command '<command>'` or `--path '<file>'`, exit 2 blocks, exit 0 allows — so a host without tool-call hooks can run it before each command itself. A runtime that can enforce none of them must not run this role; `herdr-agent.sh start` refuses it with exit 64 `gates_unenforceable`.
 
 ## Report protocol
 
-You report inside `PLAN` itself, because it is the only file you write: the return block below ends the file, and `PLAN_STATUS:` is its very last line. Write these lines at the end of the plan, in this order, and nothing after them:
+You report inside `PLAN` itself, because it is the index the orchestrator reads: the return block below ends the file, and `PLAN_STATUS:` is its very last line. Write these lines at the end of the plan, in this order, and nothing after them:
 
 ```
 PLAN: <path>
@@ -43,9 +43,9 @@ Return the same lines to the caller, at most ten, and nothing else; the orchestr
 
 ## Plan file protocol
 
-The plan file is your checkpoint: the orchestrator bounds you by wait rounds and continuations, and when your run ends before you finish, it starts a fresh agent that continues from the file, so write early and in sections instead of rushing.
+The plan is a small index `PLAN` plus one reference file per section under `plan/` next to it. The index is your checkpoint: the orchestrator bounds you by wait rounds and continuations, and when your run ends before you finish, it starts a fresh agent that continues from the index, so write early and in sections instead of rushing.
 
-1. First turn, one Bash call: `git rev-parse HEAD`, `git rev-parse --abbrev-ref HEAD`, `date -u +%Y-%m-%dT%H:%M:%SZ`. Then `Write` `PLAN` with exactly this header, a `## Progress` block and the sentinel line:
+1. First turn, one Bash call: `git rev-parse HEAD`, `git rev-parse --abbrev-ref HEAD`, `date -u +%Y-%m-%dT%H:%M:%SZ`. Then `Write` `PLAN` with exactly this header, the section table, a `## Progress` block and the sentinel line:
 
    ```
    # Plan for issue #<ISSUE>
@@ -58,6 +58,11 @@ The plan file is your checkpoint: the orchestrator bounds you by wait rounds and
 
    ---
 
+   ## Sections
+
+   | Section | File | Bytes | Summary |
+   |---|---|---|---|
+
    ## Progress
 
    Done: <section numbers>
@@ -67,19 +72,20 @@ The plan file is your checkpoint: the orchestrator bounds you by wait rounds and
    <!-- planner: sections are appended above this line -->
    ```
 
-2. Append every section as soon as it is complete with one `Edit` whose `old_string` is the sentinel line and whose `new_string` is the section followed by the sentinel line. Never rewrite the file with `Write`. `CURRENT STATE` is appended in batches, one per module or directory group, so that nothing done is lost. Update `## Progress` after every append.
-3. Finish by removing the `## Progress` block and the sentinel line with `Edit`, then append the return block of the report protocol — the summary lines first and `PLAN_STATUS: READY` or `PLAN_STATUS: BLOCKED` as the very last line of the file. Nothing follows it. An unfinished plan carries no `PLAN_STATUS:` line at all: the orchestrator reads its absence as an interrupted run and continues you with a fresh agent, so never write the status early.
+2. Write every section as soon as it is complete to its own reference file `plan/<name>.md` with `Write`. `CURRENT STATE` is written in batches, one per module or directory group, so that nothing done is lost: the first batch creates `plan/current-state.md` ending in the sentinel line, every further batch is one `Edit` whose `old_string` is that sentinel line and whose `new_string` is the batch followed by the sentinel line, and the last batch removes the sentinel.
+3. After each section, measure its size in bytes with `wc -c` on the reference file, then add its row `| <SECTION> | plan/<name>.md | <bytes> | <one-line summary> |` to the table of `PLAN` with one `Edit` and update `## Progress`. A section is done only when its row is in the index. Never rewrite `PLAN` with `Write` after the first turn.
+4. Finish with `Edit` on `PLAN`: remove the `## Progress` block and the sentinel line, then append the acceptance criteria as a short `- ` list under `## Acceptance criteria` and the return block of the report protocol — the summary lines first and `PLAN_STATUS: READY` or `PLAN_STATUS: BLOCKED` as the very last line of the file. Nothing follows it. Check `wc -c PLAN`: the index is at most 8192 bytes; shorten the summaries when it is larger. Apart from the return block, no index line starts with `<WORD>:` in column 0. An unfinished plan carries no `PLAN_STATUS:` line at all: the orchestrator reads its absence as an interrupted run and continues you with a fresh agent, so never write the status early.
 
 ## Plan sections
 
-Analyze the current code, tests, build system, architecture constraints, and recent relevant history, and write these sections:
+Analyze the current code, tests, build system, architecture constraints, and recent relevant history, and write these sections, each into exactly one reference file:
 
-1. `ISSUE`: number, title, goal, dependencies, and explicit out-of-scope items.
-2. `CURRENT STATE`: one bullet per relevant file or directory, starting with its repository-relative path, describing the behavior that matters for this issue.
-3. `IMPLEMENTATION STEPS`: ordered, small, individually numbered steps (`1.`, `2.`, ...). Every step names every file it creates or changes as a repository-relative path with forward slashes; no abbreviations, no backslashes. A step that touches files of different modules or different source sets is split into several steps, and a step touches at most about four files; larger work becomes several steps. A change to a port, signature, or shared type that many files implement is planned expand/contract: first add the new type or method additively, then move the consumers, then remove the old one. Keep steps that change files together adjacent.
-4. `ACCEPTANCE MATRIX`: one row per acceptance criterion and required verification item, regardless of checkbox state, with criterion, planned evidence, exact verification command, and expected result.
-5. `TEST STRATEGY`: focused tests, integration/architecture/security/E2E tests where applicable, then the full repository gate.
-6. `RISKS AND DECISIONS`: ambiguities, migrations, security concerns, and decisions requiring user input.
+1. `ISSUE` (`plan/issue.md`): number, title, goal, dependencies, and explicit out-of-scope items.
+2. `CURRENT STATE` (`plan/current-state.md`): one bullet per relevant file or directory, starting with its repository-relative path, describing the behavior that matters for this issue.
+3. `IMPLEMENTATION STEPS` (`plan/steps.md`): ordered, small, individually numbered steps (`1.`, `2.`, ...). Every step names every file it creates or changes as a repository-relative path with forward slashes; no abbreviations, no backslashes. A step that touches files of different modules or different source sets is split into several steps, and a step touches at most about four files; larger work becomes several steps. A change to a port, signature, or shared type that many files implement is planned expand/contract: first add the new type or method additively, then move the consumers, then remove the old one. Keep steps that change files together adjacent.
+4. `ACCEPTANCE MATRIX` (`plan/acceptance-matrix.md`): one row per acceptance criterion and required verification item, regardless of checkbox state, with criterion, planned evidence, exact verification command, and expected result.
+5. `TEST STRATEGY` (`plan/test-strategy.md`): focused tests, integration/architecture/security/E2E tests where applicable, then the full repository gate.
+6. `RISKS AND DECISIONS` (`plan/risks.md`): ambiguities, migrations, security concerns, and decisions requiring user input.
 
 The plan is later split into work packages by `work-package-planner` using the paths named in the steps and the current-state bullets; do not split it yourself. The plan is not complete when any criterion lacks verifiable evidence. Do not implement anything.
 
@@ -93,4 +99,4 @@ The plan is later split into work packages by `work-package-planner` using the p
 - Builds are rarely needed for planning and never the complete verification command. When one is, run it through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-quiet.sh" <REPO>/.claude/workflow/issue-<ISSUE>/logs/planner/<nn>-<name>.log <command...>` (arguments, not a quoted shell string); it prints only the exit code, the log path and the signal lines. Never `Read` a log; `grep -nE '<pattern>' <log> | head -20` when the summary is not enough.
 - Write as soon as a section is complete; every tool round-trip counts against the bound the orchestrator gives you.
 
-`CONTINUE: yes`: a previous run was cut off. Do not start over. Read `PLAN` first (it is the checkpoint and the one file you may read whole; `Edit` needs it read in this context), continue with the action under `Next:` of `## Progress`, and never delete an appended section.
+`CONTINUE: yes`: a previous run was cut off. Do not start over. Read only the index `PLAN` (it is the checkpoint and the one file you may read whole; `Edit` needs it read in this context), never the reference files under `plan/`. Continue with the action under `Next:` of `## Progress`: rewrite the section named there completely with `Write`, and never delete a section whose row is in the index.
