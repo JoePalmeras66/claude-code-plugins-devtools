@@ -201,12 +201,13 @@ grep -Fq 'do not pass diffs' "$skill" || { echo "workflow must not pass diffs to
 # [S17] Agent isolation: no nested orchestration, no pushes, and package implementers never touch
 # worktrees or branches themselves; only work-packages.sh does.
 # ISSUE-021: the three roles that load plan reference files may spawn read-only subagents for them;
-# every other role still has Agent disallowed.
-plan_loaders=(work-package-planner acceptance-verifier implementation-fixer)
+# ISSUE-022: the implementer and the merger load spec and report detail files the same way.
+# Every other role still has Agent disallowed.
+detail_loaders=(work-package-planner issue-implementer implementation-merger acceptance-verifier implementation-fixer)
 for agent in "${all_agents[@]}"; do
-  if [[ " ${plan_loaders[*]} " == *" $agent "* ]]; then
-    grep -Eq '^tools:.*Agent' "$agents/$agent.md" || { echo "$agent must list Agent in tools to load plan reference files (ISSUE-021)" >&2; exit 1; }
-    if grep -Eq '^disallowedTools:.*Agent' "$agents/$agent.md"; then echo "$agent must not disallow Agent (ISSUE-021)" >&2; exit 1; fi
+  if [[ " ${detail_loaders[*]} " == *" $agent "* ]]; then
+    grep -Eq '^tools:.*Agent' "$agents/$agent.md" || { echo "$agent must list Agent in tools to load plan reference and detail files (ISSUE-021, ISSUE-022)" >&2; exit 1; }
+    if grep -Eq '^disallowedTools:.*Agent' "$agents/$agent.md"; then echo "$agent must not disallow Agent (ISSUE-021, ISSUE-022)" >&2; exit 1; fi
   else
     grep -Eq '^disallowedTools:.*Agent' "$agents/$agent.md" || { echo "$agent must not spawn agents" >&2; exit 1; }
   fi
@@ -230,8 +231,8 @@ declare -A baseline_tools=(
   [issue-selector]='Bash'
   [issue-planner]='Read, Grep, Glob, Bash, Write, Edit'
   [work-package-planner]='Read, Grep, Glob, Bash, Write, Agent'
-  [issue-implementer]='Read, Edit, Write, Grep, Glob, Bash'
-  [implementation-merger]='Read, Edit, Write, Grep, Glob, Bash'
+  [issue-implementer]='Read, Edit, Write, Grep, Glob, Bash, Agent'
+  [implementation-merger]='Read, Edit, Write, Grep, Glob, Bash, Agent'
   [acceptance-verifier]='Read, Grep, Glob, Bash, Write, Agent'
   [implementation-fixer]='Read, Edit, Write, Grep, Glob, Bash, Agent'
   [issue-close]='Bash'
@@ -653,7 +654,49 @@ done
 if grep -Fl 'Read `plan.md` completely' roles/*.md agents/*.md; then
   echo "no role may read plan.md completely any more (ISSUE-021)" >&2; exit 1
 fi
-grep -Fq 'Never read `plan.md` or `plan/` in package mode' roles/issue-implementer.md || { echo "roles/issue-implementer.md must keep package mode away from the plan (ISSUE-021)" >&2; exit 1; }
+# [S29] ISSUE-022: package specs and reports are byte-bounded indexes with detail files; every reader of a
+# spec or a report reads only its index itself and loads each needed detail file by subagent.
+wpp_contract="$(cat roles/work-package-planner.md)"
+grep -Fq 'of at most 6144 bytes' <<<"$wpp_contract" || { echo "roles/work-package-planner.md must bound the spec index to 6144 bytes (ISSUE-022)" >&2; exit 1; }
+grep -Fq 'The implementer reads only this index and loads its detail files by subagent' <<<"$wpp_contract" || { echo "roles/work-package-planner.md must hand the implementer only the spec index (ISSUE-022)" >&2; exit 1; }
+for f in steps acceptance-rows current-state interfaces; do
+  grep -Fq "$f.md" <<<"$wpp_contract" || { echo "roles/work-package-planner.md must write the spec detail file $f.md (ISSUE-022)" >&2; exit 1; }
+done
+grep -Fq 'packages/wp-<id>/' <<<"$wpp_contract" || { echo "roles/work-package-planner.md must put spec details under packages/wp-<id>/ (ISSUE-022)" >&2; exit 1; }
+declare -A detail_dirs=(
+  [issue-implementer]='<REPORT without .md>.d/'
+  [implementation-merger]='merge-<k>.d/'
+  [acceptance-verifier]='verification-<attempt>.d/'
+  [implementation-fixer]='fix-<attempt>.d/'
+)
+for role in issue-implementer implementation-merger acceptance-verifier implementation-fixer; do
+  grep -Fq 'as an index of at most 4096 bytes' "roles/$role.md" || { echo "roles/$role.md must write its report as an index of at most 4096 bytes (ISSUE-022)" >&2; exit 1; }
+  grep -Fq "${detail_dirs[$role]}" "roles/$role.md" || { echo "roles/$role.md must name its detail directory ${detail_dirs[$role]} (ISSUE-022)" >&2; exit 1; }
+  for needle in \
+    'Load each needed detail file in its own read-only subagent (for example of type Explore), one subagent per detail file.' \
+    'Never read a detail file in your own context; of a spec or a report you read only its index yourself.' \
+    ; do
+    [[ "$(grep -Fc "$needle" "roles/$role.md" || true)" -eq 1 ]] || { echo "roles/$role.md must carry '$needle' exactly once (ISSUE-022)" >&2; exit 1; }
+  done
+done
+for removed in \
+  'Read the verification report file itself, not a summary' \
+  'Read the implementer reports from `REPORTS`' \
+  'Read every implementer report' \
+  'Never read `plan.md` or `plan/` in package mode' \
+  'The implementer reads only this file;' \
+  ; do
+  if grep -Fl -- "$removed" roles/*.md agents/*.md; then
+    echo "no role may still say '$removed' (ISSUE-022)" >&2; exit 1
+  fi
+done
+[[ "$(grep -c '^## Loading' roles/issue-implementer.md || true)" -eq 1 ]] && grep -Fxq '## Loading the spec, the plan and reports' roles/issue-implementer.md || { echo "roles/issue-implementer.md must have exactly one loading section '## Loading the spec, the plan and reports' (ISSUE-022)" >&2; exit 1; }
+if grep -Fq 'Never read `plan.md`' roles/issue-implementer.md; then
+  echo "roles/issue-implementer.md must not forbid the plan it loads by subagent (ISSUE-022)" >&2; exit 1
+fi
+for leftover in 'packages/wp-*/' 'reports/*.d/' 'merge-*.d/'; do
+  grep -Fq -- "$leftover" "$skill" || { echo "develop-issue must remove the leftover $leftover on a restart (ISSUE-022)" >&2; exit 1; }
+done
 grep -Fq 'Remove a leftover `plan.md`, `plan/` and `logs/planner/`' "$skill" || { echo "develop-issue must remove plan/ together with plan.md on a restart (ISSUE-021)" >&2; exit 1; }
 grep -Fq '`PLAN_STATUS:` is its very last line' <<<"$planner_contract" || { echo "roles/issue-planner.md must end the plan with PLAN_STATUS (ISSUE-017)" >&2; exit 1; }
 grep -Fq 'ISSUE_SELECTION: READY | BLOCKED' roles/issue-selector.md || { echo "roles/issue-selector.md must report ISSUE_SELECTION into its report file (ISSUE-017)" >&2; exit 1; }
@@ -1681,6 +1724,17 @@ waves_json="$(run_wp waves 9 "$wp_dir/valid.ini")"
 [[ "$waves_json" == *'"test":"./gradlew test --tests \"*A*\""'* ]] || { echo "waves must JSON-escape test commands" >&2; exit 1; }
 [[ "$waves_json" == *'"owns":["a.txt","src/a"]'* ]] || { echo "waves must normalize owned paths" >&2; exit 1; }
 [[ "$waves_json" == *'"depends":["a","b"]'* && "$waves_json" == *"\"spec\":\"$wp_dir/packages/wp-a.md\""* ]] || { echo "waves must report depends and spec paths" >&2; exit 1; }
+# ISSUE-022: a spec index wp-<id>.md has its detail directory wp-<id>/ next to it; waves must accept
+# it and report exactly the same JSON, and create must still succeed for such a package.
+for id in a b c; do
+  mkdir -p "$wp_dir/packages/wp-$id"
+  printf '# Steps\n' > "$wp_dir/packages/wp-$id/steps.md"
+done
+waves_with_details="$(run_wp waves 9 "$wp_dir/valid.ini")" || { echo "waves must accept spec detail directories packages/wp-<id>/ (ISSUE-022)" >&2; exit 1; }
+[[ "$waves_with_details" == "$waves_json" ]] || { echo "waves must report the same JSON with spec detail directories (ISSUE-022)" >&2; exit 1; }
+run_wp create 9 HEAD a >/dev/null || { echo "create must succeed for a package with a spec detail directory (ISSUE-022)" >&2; exit 1; }
+run_wp cleanup 9 --force >/dev/null
+[[ "$(git -C "$wp_repo" worktree list | wc -l)" -eq 1 && -z "$(git -C "$wp_repo" branch --list 'issue/9-wp-*')" ]] || { echo "cleanup must remove the ISSUE-022 package again" >&2; exit 1; }
 
 printf 'mode = single\nissue = 9\n' > "$wp_dir/single.ini"
 [[ "$(run_wp waves 9 "$wp_dir/single.ini")" == '{"issue":9,"mode":"single"}' ]] || { echo "single manifest must yield mode single" >&2; exit 1; }

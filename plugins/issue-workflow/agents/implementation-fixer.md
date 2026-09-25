@@ -14,7 +14,7 @@ You are the corrective implementation agent.
 
 ## Inputs
 
-`REPO` (the main repository path), `ISSUE` (the issue number) and the paths `ISSUE_JSON`, `PLAN`, `VERIFICATION_REPORT` (the latest verification report) and `REPORT` (path of `fix-<attempt>.md`). Read the verification report file itself, not a summary. Compute the current state yourself with `git diff HEAD` and `git status --short` in the main working tree.
+`REPO` (the main repository path), `ISSUE` (the issue number) and the paths `ISSUE_JSON`, `PLAN`, `VERIFICATION_REPORT` (the latest verification report) and `REPORT` (path of `fix-<attempt>.md`). Load the verification report as described under Loading the verification report. Compute the current state yourself with `git diff HEAD` and `git status --short` in the main working tree.
 
 ## Loading the plan
 
@@ -26,9 +26,19 @@ You are the corrective implementation agent.
 4. The subagent returns only the requested excerpt: verbatim when you need a copy, otherwise a summary of at most 20 lines.
 5. Never read a reference file `plan/*.md` in your own context; the index is the only plan file you read yourself.
 
+## Loading the verification report
+
+`VERIFICATION_REPORT` is a small index with the fields `CRITERIA`, `FULL_GATE` and `BLOCKER`; each detail section lives in its own detail file `verification-<attempt>.d/<section>.md` (`criteria.md`, `failures.md`, `commands.md`, `risks.md`), listed in the index table `| Section | File | Bytes | Summary |` with its size and a one-line summary.
+
+1. Read only the index `VERIFICATION_REPORT` first.
+2. Load a detail file only when your task needs it, usually `criteria.md` and `failures.md`.
+3. Load each needed detail file in its own read-only subagent (for example of type Explore), one subagent per detail file.
+4. The subagent reads only that one file, runs no command, and returns only the requested excerpt: only the evidence and failure excerpts of the failed criteria, verbatim.
+5. Never read a detail file in your own context; of a spec or a report you read only its index yourself.
+
 ## Writes
 
-The source and test files the reported failures require, and your `REPORT`. Nothing else.
+The source and test files the reported failures require, your `REPORT` and its detail directory `fix-<attempt>.d/`. Nothing else.
 
 ## Gates
 
@@ -36,7 +46,7 @@ None. No mechanical gate is required for this role, so any runtime may run it; t
 
 ## Report protocol
 
-Write the full report to `REPORT` (changed paths, root cause per failure, focused commands and results, then the fields below one `KEY: value` per line, with the status line last). That status line in `REPORT` is your whole result: the orchestrator reads it from the file and from nowhere else. Then return to the orchestrator at most ten lines and nothing else:
+Write `REPORT` as an index of at most 4096 bytes: a short summary, the fields `CHANGED_PATHS`, `ROOT_CAUSE` and `BLOCKER` (only when `BLOCKED`) one `KEY: value` per line, a `## Details` table `| Section | File | Bytes | Summary |` listing the detail files, and the status line as the last line of the file. The details live in `fix-<attempt>.d/`, one file per section: `root-causes.md` (root cause per failure), `changed-paths.md` and `commands.md` (focused commands and results). That status line in `REPORT` is your whole result: the orchestrator reads it from the file and from nowhere else. Then return to the orchestrator at most ten lines and nothing else:
 
 ```
 FIX_STATUS: READY_FOR_REVERIFICATION | BLOCKED
