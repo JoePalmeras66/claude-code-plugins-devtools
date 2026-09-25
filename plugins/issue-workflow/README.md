@@ -55,7 +55,7 @@ Prerequisites: `gh` authenticated for the repository, a remote named `origin`, G
 | `/issue-workflow:close-issue <n> [pr]` | after the pull request of `issue/<n>-*` was merged into the default branch: closes the issue, deletes the merged branch remotely (and locally when in sync) and fast-forwards the local default branch. |
 | `/issue-workflow:github-issue-creator <to-do>` | drafts an implementation-ready issue in the backlog's language with the next `<CLAUDE_ISSUE_ID_PREFIX>-NNN` domain ID (default `ISSUE-NNN`), verifiable acceptance criteria and test gates; creates it only after confirmation. Project rules come from a `## Issue conventions` section in `CLAUDE.md`. |
 
-Runtime artifacts of a run live under `.claude/workflow/issue-<n>/` (`issue.json`, `plan.md`, `plan/*.md`, `packages.ini`, `packages/wp-<id>.md`, `reports/`, `logs/`, `merge-<wave>.md`, `verification-<attempt>.md`, `fix-<attempt>.md`); temporary worktrees under `.claude/worktrees/issue-<n>/`. Both are git-ignored. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh" status <n>` shows leftovers, `cleanup <n> --force` removes them.
+Runtime artifacts of a run live under `.claude/workflow/issue-<n>/` (`issue.json`, `plan.md`, `plan/*.md`, `packages.ini`, `packages/wp-<id>.md` with its detail files `packages/wp-<id>/`, `reports/` with `reports/*.d/`, `logs/`, `merge-<wave>.md` + `merge-<wave>.d/`, `verification-<attempt>.md` + `verification-<attempt>.d/`, `fix-<attempt>.md` + `fix-<attempt>.d/`); temporary worktrees under `.claude/worktrees/issue-<n>/`. Both are git-ignored. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh" status <n>` shows leftovers, `cleanup <n> --force` removes them.
 
 ## Conventions the workflow relies on
 

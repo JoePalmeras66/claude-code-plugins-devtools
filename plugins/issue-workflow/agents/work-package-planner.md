@@ -29,7 +29,7 @@ Inputs from the orchestrator: the issue number, the absolute paths of `plan.md` 
 
 ## Writes
 
-The only files you write are under `.claude/workflow/issue-<number>/`: the manifest `packages.ini`, one spec per package under `packages/`, and `REPORT` (`reports/packages.md`).
+The only files you write are under `.claude/workflow/issue-<number>/`: the manifest `packages.ini`, one spec index per package at `packages/wp-<id>.md`, its detail files `packages/wp-<id>/<section>.md`, and `REPORT` (`reports/packages.md`).
 
 ## Gates
 
@@ -85,18 +85,21 @@ Use `WORK PACKAGES: BLOCKED` followed by one reason line when the plan's steps d
 
    For a single package write only `mode = single`, `issue`, `plan`, and `head`, with no sections.
 
-2. One spec per package at `.claude/workflow/issue-<number>/packages/wp-<id>.md` with exactly these sections:
+2. One spec per package: an index at `.claude/workflow/issue-<number>/packages/wp-<id>.md` of at most 6144 bytes, plus its detail files under `.claude/workflow/issue-<number>/packages/wp-<id>/`. The index has exactly these sections:
    - header: branch `issue/<number>-wp-<id>`, worktree `.claude/worktrees/issue-<number>/wp-<id>/`, report `.claude/workflow/issue-<number>/reports/wp-<id>.md`, the `issue.json` and `plan.md` (index) paths, wave number, dependencies;
    - `## Goal`;
    - `## Owned paths (exclusive)`, each marked new or changed;
-   - `## Steps`: the plan's steps of this package copied verbatim with their original numbers from the excerpt of `plan/steps.md`; expand path abbreviations of the plan and use forward slashes;
-   - `## Acceptance rows to prove`: the matrix rows copied verbatim from the excerpt of `plan/acceptance-matrix.md`;
    - `## Focused test command`;
-   - `## Current state (excerpt)`: only the CURRENT STATE bullets that concern the owned paths;
-   - `## Interfaces` with `### Provided to other packages` and `### Expected from other packages`, each with exact signatures; mark what is not merged in this wave and must not be implemented;
-   - `## Constraints`: at most six bullets from the plan, module rules, and architecture rules that bind this package.
+   - `## Constraints`: at most six bullets from the plan, module rules, and architecture rules that bind this package;
+   - `## Details`: a table `| Section | File | Bytes | Summary |` with one row per detail file, its repository-relative path, its size in bytes and a one-line summary.
 
-   The implementer reads only this file; everything it needs must be inside it or explicitly referenced by its reference file `plan/<name>.md`.
+   Each of the following sections lives in exactly one detail file and nowhere else:
+   - `packages/wp-<id>/steps.md`: the plan's steps of this package copied verbatim with their original numbers from the excerpt of `plan/steps.md`; expand path abbreviations of the plan and use forward slashes;
+   - `packages/wp-<id>/acceptance-rows.md`: the matrix rows to prove, copied verbatim from the excerpt of `plan/acceptance-matrix.md`;
+   - `packages/wp-<id>/current-state.md`: only the CURRENT STATE bullets that concern the owned paths;
+   - `packages/wp-<id>/interfaces.md`: `### Provided to other packages` and `### Expected from other packages`, each with exact signatures; mark what is not merged in this wave and must not be implemented.
+
+   The implementer reads only this index and loads its detail files by subagent; everything it needs must be inside the index, its detail files, or explicitly referenced by a reference file `plan/<name>.md`.
 
 Normalize every path to the repository root with forward slashes. Never write backslashes, `..`, wildcards, or paths containing spaces into `owns`.
 

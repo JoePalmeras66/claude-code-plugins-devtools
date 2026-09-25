@@ -209,6 +209,21 @@ idle_agent
 collect; expect_status READY_FOR_MERGE 0
 out_check '.role == null' "a record without a role must collect with role null"
 reset_record
+# ISSUE-022: an implementer report is an index with a .d/ detail directory; collect reads the
+# index alone, so a conflicting status in wp-a.d/ never decides.
+report_d="$reports/wp-a.d"
+mkdir -p "$report_d"
+printf 'IMPLEMENTATION_STATUS: BLOCKED\nBLOCKER: detail only\n' >"$report_d/tests.md"
+write_report '# report' '| Section | File | Bytes | Summary |' '|---|---|---|---|' '| TESTS | wp-a.d/tests.md | 40 | all green |' 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
+idle_agent
+collect; expect_status READY_FOR_MERGE 0
+out_check '.reportStatus == "READY_FOR_MERGE"' "the index status must win over wp-a.d/ (ISSUE-022)"
+write_report '# report' '| TESTS | wp-a.d/tests.md | 40 | all green |'
+printf 'IMPLEMENTATION_STATUS: READY_FOR_MERGE\n' >"$report_d/tests.md"
+idle_agent
+collect; expect_status AMBIGUOUS 3
+out_check '.reportStatus == "MALFORMED"' "a status only in wp-a.d/ must never be read (ISSUE-022)"
+rm -rf "$report_d"
 # The last IMPLEMENTATION_STATUS line wins.
 write_report 'IMPLEMENTATION_STATUS: BLOCKED' 'BLOCKER: superseded' 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
 idle_agent
@@ -532,6 +547,60 @@ run_collect role 9 role-plan --report "$plan_file" --status-key PLAN_STATUS --ac
 out_check '.status == "READY" and .fields.STEPS == "7" and .fields.FILES == "12"' "the planner result must carry its summary fields"
 out_check '(.fields | keys) == ["DECISIONS","FILES","PLAN","PLAN_STATUS","ROWS","STEPS"]' "the index table and the acceptance list must not leak into the fields (ISSUE-021)"
 [[ "$(tail -n 1 "$plan_file")" == 'PLAN_STATUS: READY' ]] || { echo "the index fixture must end with PLAN_STATUS: READY" >&2; exit 1; }
+
+# ISSUE-022: report indexes with a .d/ detail directory. Status and fields come from the index
+# passed with --report alone; the <report>.d/<section>.md files are never consulted.
+verify_report="$role_reports/verification-1.md"
+mkdir -p "$role_reports/verification-1.d"
+cat >"$verify_report" <<EOF2
+# Verification 1 for issue #9
+
+All nine criteria pass; the full gate is green.
+
+| Section | File | Bytes | Summary |
+|---|---|---|---|
+| CRITERIA | verification-1.d/criteria.md | 900 | 9 pass, 0 fail |
+| FAILURES | verification-1.d/failures.md | 20 | none |
+
+CRITERIA: 9/0/0
+FULL_GATE: PASS
+VERIFICATION: PASS
+EOF2
+printf 'VERIFICATION: FAIL\nCRITERIA: 0/9/0\nEVIDENCE: x\n' >"$role_reports/verification-1.d/criteria.md"
+printf 'VERIFICATION: FAIL\nEVIDENCE: x\n' >"$role_reports/verification-1.d/failures.md"
+reset_fake
+run_collect role 9 role-verify --report "$verify_report" --status-key VERIFICATION --accept 'PASS|FAIL'
+[[ $rc -eq 0 ]] || { echo "a verification index must exit 0, got $rc: $out $err" >&2; exit 1; }
+out_check '.status == "PASS" and .fields.CRITERIA == "9/0/0"' "the verification index must decide (ISSUE-022)"
+out_check '(.fields | keys) == ["CRITERIA","FULL_GATE","VERIFICATION"]' "verification-1.d/ must not leak into the fields (ISSUE-022)"
+
+fix_report="$role_reports/fix-1.md"
+mkdir -p "$role_reports/fix-1.d"
+printf '# Fix 1\n\n| Section | File | Bytes | Summary |\n|---|---|---|---|\n| CHANGES | fix-1.d/changes.md | 300 | two files |\n\nCHANGED_PATHS: a.sh b.sh\nROOT_CAUSE: off by one\nFIX_STATUS: READY_FOR_REVERIFICATION\n' >"$fix_report"
+printf 'FIX_STATUS: BLOCKED\nBLOCKER: y\n' >"$role_reports/fix-1.d/changes.md"
+reset_fake
+run_collect role 9 role-fix --report "$fix_report" --status-key FIX_STATUS --accept 'READY_FOR_REVERIFICATION'
+[[ $rc -eq 0 ]] || { echo "a fix index must exit 0, got $rc: $out $err" >&2; exit 1; }
+out_check '.status == "READY_FOR_REVERIFICATION" and (.fields | has("BLOCKER") | not)' "fix-1.d/ must never block the fix (ISSUE-022)"
+out_check '(.fields | keys) == ["CHANGED_PATHS","FIX_STATUS","ROOT_CAUSE"]' "fix-1.d/ must not leak into the fields (ISSUE-022)"
+
+merge_report="$role_reports/merge-1.md"
+mkdir -p "$role_reports/merge-1.d"
+printf '# Merge 1\n\n| Section | File | Bytes | Summary |\n|---|---|---|---|\n| CONFLICTS | merge-1.d/conflicts.md | 120 | none |\n\nMERGED: wp-a wp-b\nCONFLICTS: 0\nINTEGRATION_FIXES: 0\nMERGE_STATUS: READY_FOR_VERIFICATION\n' >"$merge_report"
+printf 'MERGE_STATUS: BLOCKED\nBLOCKER: z\n' >"$role_reports/merge-1.d/conflicts.md"
+reset_fake
+run_collect role 9 role-merge --report "$merge_report" --status-key MERGE_STATUS --accept 'READY_FOR_VERIFICATION|READY_FOR_NEXT_WAVE'
+[[ $rc -eq 0 ]] || { echo "a merge index must exit 0, got $rc: $out $err" >&2; exit 1; }
+out_check '.status == "READY_FOR_VERIFICATION"' "merge-1.d/ must never decide the merge (ISSUE-022)"
+out_check '(.fields | keys) == ["CONFLICTS","INTEGRATION_FIXES","MERGED","MERGE_STATUS"]' "merge-1.d/ must not leak into the fields (ISSUE-022)"
+
+# An index without a status line stays MALFORMED even when its .d/ files carry one.
+printf '# Verification 1\n\n| CRITERIA | verification-1.d/criteria.md | 900 | 9 pass |\n\nCRITERIA: 9/0/0\n' >"$verify_report"
+printf 'VERIFICATION: PASS\n' >"$role_reports/verification-1.d/criteria.md"
+reset_fake
+run_collect role 9 role-verify --report "$verify_report" --status-key VERIFICATION --accept 'PASS|FAIL'
+[[ $rc -eq 3 ]] || { echo "an index without a status line must exit 3, got $rc: $out" >&2; exit 1; }
+out_check '.status == "MALFORMED" and .reportStatus == null and (.fields | keys) == ["CRITERIA"]' "a status only in verification-1.d/ must never be read (ISSUE-022)"
 
 # With a context record the agent is consulted — best effort: a Herdr failure lands in
 # evidence.herdrError and changes no status, and the role of the record is reported.

@@ -53,7 +53,7 @@ flowchart LR
 
     subgraph project["Project (per repository)"]
         P0[".claude/settings.json → env CLAUDE_ISSUE_*<br/>CLAUDE.md ## Verification"]
-        P1[".claude/workflow/issue-n/<br/>issue.json · plan.md · plan/*.md · packages.ini · packages/wp-id.md<br/>reports/ · logs/ · merge-k.md · verification-k.md · fix-k.md"]
+        P1[".claude/workflow/issue-n/<br/>issue.json · plan.md · plan/*.md · packages.ini · packages/wp-id.md · packages/wp-id/<br/>reports/ · reports/*.d/ · logs/ · merge-k.md · merge-k.d/<br/>verification-k.md · verification-k.d/ · fix-k.md · fix-k.d/"]
         P2[".claude/worktrees/issue-n/wp-id<br/>branches issue/n-wp-id · issue/n-integration"]
         P3["issue branch issue/n-slug<br/>(staged, uncommitted result)"]
     end
@@ -278,11 +278,11 @@ No value is applied without the user choosing it; the proposals are options, not
 |---|---|---|---|---|
 | `issue-selector` | `SELECTOR` (`next` or a positive issue number), `WORKFLOW_DIR`, `REPORT` | `issue-<n>/issue.json` (the command's JSON, unchanged) and `REPORT` (`select/select.md`) | – | `ISSUE_SELECTION:` |
 | `issue-planner` | `REPO`, `ISSUE`, `ISSUE_JSON`, `PLAN`, `REPORT` (= `PLAN`), optionally `CONTINUE: yes` | the index `plan.md` (`PLAN_STATUS:` is its last line) and its reference files `plan/<name>.md` | run-quiet, bounded-inspection, plan-write | `PLAN_STATUS:` |
-| `work-package-planner` | `ISSUE`, paths of `plan.md` and `issue.json`, `HEAD`, `REPORT` (`reports/packages.md`) | `packages.ini`, one spec per package under `packages/`, `REPORT` | – | `WORK PACKAGES:` |
-| `issue-implementer` | `MODE`, `REPO`, `SPEC` or `plan.md`, `WORKTREE`, `BRANCH`, `BASE`, `TEST`, `REPORT`, optionally `CONTINUE: yes` | owned paths inside the worktree (single mode: the plan's scope in the main working tree), `REPORT`, logs | run-quiet | `IMPLEMENTATION_STATUS:` |
-| `implementation-merger` | `ISSUE`, paths of `issue.json` and `plan.md`, `BASE_REF`, `WAVE`, `PACKAGES`, `REPORTS`, `REPORT`, `FINALIZE` | conflict resolutions and commits inside the integration worktree, `REPORT` | – | `MERGE_STATUS:` |
-| `acceptance-verifier` | `REPO`, `ISSUE` and the paths `ISSUE_JSON`, `PLAN`, `IMPLEMENTATION_REPORT`, `REPORT` | `REPORT` only | – | `VERIFICATION:` |
-| `implementation-fixer` | `REPO`, `ISSUE` and the paths `ISSUE_JSON`, `PLAN`, `VERIFICATION_REPORT`, `REPORT` | the source and test files the reported failures require, `REPORT` | – | `FIX_STATUS:` |
+| `work-package-planner` | `ISSUE`, paths of `plan.md` and `issue.json`, `HEAD`, `REPORT` (`reports/packages.md`) | `packages.ini`, one spec index per package under `packages/` with its detail files `packages/wp-<id>/`, `REPORT` | – | `WORK PACKAGES:` |
+| `issue-implementer` | `MODE`, `REPO`, `SPEC` or `plan.md`, `WORKTREE`, `BRANCH`, `BASE`, `TEST`, `REPORT`, optionally `CONTINUE: yes` | owned paths inside the worktree (single mode: the plan's scope in the main working tree), `REPORT` and `<REPORT>.d/`, logs | run-quiet | `IMPLEMENTATION_STATUS:` |
+| `implementation-merger` | `ISSUE`, paths of `issue.json` and `plan.md`, `BASE_REF`, `WAVE`, `PACKAGES`, `REPORTS`, `REPORT`, `FINALIZE` | conflict resolutions and commits inside the integration worktree, `REPORT` and `<REPORT>.d/` | – | `MERGE_STATUS:` |
+| `acceptance-verifier` | `REPO`, `ISSUE` and the paths `ISSUE_JSON`, `PLAN`, `IMPLEMENTATION_REPORT`, `REPORT` | `REPORT` and `<REPORT>.d/` only | – | `VERIFICATION:` |
+| `implementation-fixer` | `REPO`, `ISSUE` and the paths `ISSUE_JSON`, `PLAN`, `VERIFICATION_REPORT`, `REPORT` | the source and test files the reported failures require, `REPORT` and `<REPORT>.d/` | – | `FIX_STATUS:` |
 | `issue-close` | `REPO`, `ISSUE`, optionally `PR`, and the paths `REPORT` and `CLOSE_JSON` | `REPORT` and `CLOSE_JSON` only | – | `ISSUE_CLOSE:` |
 
 `roles/<role>.md` is the portable contract of a workflow role: purpose, inputs, writes, gates and report protocol, in that fixed order, followed by the role's rules. It is what any runtime can deliver – it carries no frontmatter, names no model and no tool set, and says nothing about turn budgets (the orchestrator bounds an agent by wait rounds and continuations instead). The `Gates` column names the mechanical checkers that `bash scripts/roles.sh gates <role>` prints – `run-quiet`, `bounded-inspection`, `plan-write`, or `–` for a role that needs none. A checker is an ordinary program with two call modes (hook JSON on stdin, or `--command`/`--path` on the argv), so a host without tool-call hooks can run it before each command itself; a host that can install none of a role's gates must not run that role.
@@ -293,11 +293,11 @@ No value is applied without the user choosing it; the proposals are options, not
 |---|---|---|---|---|
 | `issue-selector` | – | `issue-<n>/issue.json` | `ISSUE_SELECTION` | `select/select.md` |
 | `issue-planner` | run-quiet, bounded-inspection, plan-write | `plan.md`, `plan/<name>.md` | `PLAN_STATUS` | `plan.md` |
-| `work-package-planner` | – | `packages.ini`, `packages/wp-<id>.md` | `WORK PACKAGES` | `reports/packages.md` |
-| `issue-implementer` | run-quiet | worktree commits, logs | `IMPLEMENTATION_STATUS` | `reports/wp-<id>.md` or `reports/single.md` |
-| `implementation-merger` | – | integration commits, staged issue branch | `MERGE_STATUS` | `merge-<wave>.md` |
-| `acceptance-verifier` | – | its report only | `VERIFICATION` | `verification-<attempt>.md` |
-| `implementation-fixer` | – | the source and test files the reported failures require | `FIX_STATUS` | `fix-<attempt>.md` |
+| `work-package-planner` | – | `packages.ini`, `packages/wp-<id>.md`, `packages/wp-<id>/` | `WORK PACKAGES` | `reports/packages.md` |
+| `issue-implementer` | run-quiet | worktree commits, logs | `IMPLEMENTATION_STATUS` | `reports/wp-<id>.md` or `reports/single.md` (+ `.d/`) |
+| `implementation-merger` | – | integration commits, staged issue branch | `MERGE_STATUS` | `merge-<wave>.md` (+ `.d/`) |
+| `acceptance-verifier` | – | its report only | `VERIFICATION` | `verification-<attempt>.md` (+ `.d/`) |
+| `implementation-fixer` | – | the source and test files the reported failures require | `FIX_STATUS` | `fix-<attempt>.md` (+ `.d/`) |
 | `issue-close` | – | `close.json` | `ISSUE_CLOSE` | `close.md` |
 
 The table describes the roles by what they do, not by which runtime they get: a role is its gates, its writes, its status key and its report file. Which provider, model and execution mode it runs on is not in this plugin at all — it is the answer of the role's Herdr profile (section 8).
@@ -308,13 +308,31 @@ Role ID = agent name: every row of this table has exactly one stable, provider-n
 
 Every role starts only through its Herdr profile. Claude Code subagents: none. A role is a separate agent process that `scripts/herdr-agent.sh start` asks Herdr to run on the kind the role's profile resolves; on kind `claude` that process loads the same role contract through the adapter, which is why `agents/` still exists. One workflow may mix kinds freely — the selection and planning roles on one, the implementer and the fixer on another, the verifier on a third — and every safeguard holds unchanged across that mix: reports and worktree evidence decide, a blocked agent is never auto-answered, continuations and fix attempts stay bounded, and the verifier stays the only PASS authority. `tests/test-herdr-workflow.sh` runs exactly such a mixed-kind workflow end to end.
 
-Every role has `permissionMode: default`. `work-package-planner`, `acceptance-verifier` and `implementation-fixer` list `Agent` in `tools` only to load plan reference files in read-only subagents (section 6c); every other role has `disallowedTools: Agent`, and no role orchestrates another. The values mirror the adapter frontmatter under `agents/`; `tests/test-issue-workflow.sh` pins the tool sets and hook registrations and proves that no agent file names a model, and no turn budget is pinned anywhere any more: on Herdr a role is bounded by wait rounds and continuations, not by a turn counter. The Claude adapter's process is started with `--permission-mode acceptEdits` (`CLAUDE_ISSUE_HERDR_PERMISSION_MODE`), never with a permission bypass; a dialog an agent shows is answered only through `herdr-agent.sh answer` after the user decided (safeguards S18 and S24), whose keys are not the plugin's but come from the Herdr profile of the agent kind (`herdr.sh profile respond <kind> <decision>`).
+Every role has `permissionMode: default`. `work-package-planner`, `issue-implementer`, `implementation-merger`, `acceptance-verifier` and `implementation-fixer` list `Agent` in `tools` only to load plan reference files and spec or report detail files in read-only subagents (sections 6c and 6d); every other role has `disallowedTools: Agent`, and no role orchestrates another. The values mirror the adapter frontmatter under `agents/`; `tests/test-issue-workflow.sh` pins the tool sets and hook registrations and proves that no agent file names a model, and no turn budget is pinned anywhere any more: on Herdr a role is bounded by wait rounds and continuations, not by a turn counter. The Claude adapter's process is started with `--permission-mode acceptEdits` (`CLAUDE_ISSUE_HERDR_PERMISSION_MODE`), never with a permission bypass; a dialog an agent shows is answered only through `herdr-agent.sh answer` after the user decided (safeguards S18 and S24), whose keys are not the plugin's but come from the Herdr profile of the agent kind (`herdr.sh profile respond <kind> <decision>`).
 
 ### 6c. Plan format: index plus reference files
 
 `plan.md` is a small index of at most 8192 bytes: the header, a table `| Section | File | Bytes | Summary |`, the acceptance criteria as a short list and the planner's summary lines, with `PLAN_STATUS:` as its last line. Every plan section lives in exactly one reference file next to it: `plan/issue.md`, `plan/current-state.md`, `plan/steps.md`, `plan/acceptance-matrix.md`, `plan/test-strategy.md` and `plan/risks.md`. The orchestrator's checks (`grep -c '^## Progress'`, `grep -q '^PLAN_STATUS: READY$'`) and `herdr-result.sh role` read only the index; its table rows start with `|`, so they never become result fields.
 
-Loading rule: `work-package-planner`, `acceptance-verifier` and `implementation-fixer` read only the index first and load a reference file only when their task needs it, one read-only subagent per reference file, which returns only the requested excerpt (verbatim for step and matrix copies, otherwise a bounded summary). The planner on `CONTINUE: yes` reads only the index. The single-mode implementer reads `plan/steps.md`, `plan/acceptance-matrix.md` and `plan/test-strategy.md` directly under its bounded-read rule; a package-mode implementer reads neither `plan.md` nor `plan/`.
+Loading rule: `work-package-planner`, `acceptance-verifier` and `implementation-fixer` read only the index first and load a reference file only when their task needs it, one read-only subagent per reference file, which returns only the requested excerpt (verbatim for step and matrix copies, otherwise a bounded summary). The planner on `CONTINUE: yes` reads only the index. Since ISSUE-022 the implementer follows the same rule (section 6d): in single mode it reads the index `plan.md` and loads `plan/steps.md`, `plan/acceptance-matrix.md` and `plan/test-strategy.md` by subagent, never directly; a package-mode implementer reads `plan.md` only when its spec points to it, and a reference file under `plan/` only by subagent.
+
+### 6d. Spec and report format: index plus detail files
+
+Work-package specs and role reports follow the plan's shape (section 6c): a small index the orchestrator, the parser and the next role read, and detail files that only a subagent loads.
+
+- Spec index `packages/wp-<id>.md`, at most 6144 bytes: the header, `## Goal`, `## Owned paths (exclusive)`, `## Focused test command`, `## Constraints` and `## Details` with a table `| Section | File | Bytes | Summary |`. Every detail lives in exactly one file under `packages/wp-<id>/`: `steps.md` and `acceptance-rows.md` (verbatim copies of the plan excerpts), `current-state.md`, `interfaces.md`.
+- Report index, at most 4096 bytes: a short summary, a table `| Section | File | Bytes | Summary |` pointing into `<report>.d/<section>.md`, every `KEY: value` field the orchestrator or the merger reads, and the status line as its last line.
+
+| Report index | Fields | Status line | Detail files |
+|---|---|---|---|
+| `verification-<n>.md` | `CRITERIA`, `FULL_GATE`, `BLOCKER` | `VERIFICATION:` | `verification-<n>.d/criteria.md` (evidence per criterion), `failures.md`, `commands.md`, `risks.md` |
+| `fix-<n>.md` | `CHANGED_PATHS`, `ROOT_CAUSE`, `BLOCKER` | `FIX_STATUS:` | `fix-<n>.d/root-causes.md`, `changed-paths.md`, `commands.md` |
+| `merge-<k>.md` | `MERGED`, `CONFLICTS`, `INTEGRATION_FIXES`, `BLOCKER` | `MERGE_STATUS:` | `merge-<k>.d/conflicts.md`, `commands.md`, `integration-fixes.md`, `leftovers.md` |
+| `reports/wp-<id>.md`, `reports/single.md` | `CHANGED_PATHS`, `COMMITS`, `CROSS_PACKAGE_NEEDS: yes\|no`, `UNOWNED_PATHS: yes\|no`, `BLOCKER`; plus `## Progress` (the `CONTINUE: yes` checkpoint) and the `Focused test command` line the merger needs | `IMPLEMENTATION_STATUS:` | `reports/wp-<id>.d/` (or `reports/single.d/`) `changed-paths.md`, `commands.md`, `cross-package-needs.md`, `unowned-paths.md`, `residual-risks.md` |
+
+`herdr-result.sh role` and `collect` read the status line and the fields only from the index. A detail file may contain lines that look like `KEY: value` (a quoted `VERIFICATION: FAIL`, a copied `CRITERIA:` line); they are never read as fields, because the parser never opens `<report>.d/`, and the index table rows start with `|`.
+
+Loading rule: `issue-implementer`, `implementation-merger`, `acceptance-verifier` and `implementation-fixer` read the index first and load a detail file only when their task needs it, one read-only subagent per detail file, which returns only the requested excerpt — the implementer only the current step verbatim, the fixer only the evidence of the failed criteria, the merger only the path lists of `unowned-paths.md` or the entries of `cross-package-needs.md`. None of them reads a detail file in its own context. This is why these four roles and `work-package-planner` list `Agent` in `tools` (section 6b).
 
 ## 7. Herdr script chain and failure domains
 
