@@ -1168,6 +1168,18 @@ done
 grep -Eq '\.delegate\b|DELEGATE_' "$scripts/herdr-result.sh" && { echo "herdr-result.sh must not read anything of the delegate ([S30], ISSUE-024)" >&2; exit 1; } || true
 grep -Fq 'role <number> role-fix --report <repo>/.claude/workflow/issue-<number>/fix-<attempt>.md --status-key FIX_STATUS' "$skill" || { echo "the fixer status must still come from its report ([S30], ISSUE-024)" >&2; exit 1; }
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the delegated execution rules ([S30], ISSUE-024)" >&2; exit 1; }
+# [S31] ISSUE-025: no Codex-capable agent before a confirmed ChatGPT login, no secrets, no access to
+# the Codex credential store. The behaviour is pinned by tests/test-codex-auth.sh and part (m) of
+# tests/test-herdr-workflow.sh; here only the wiring and the absence of secrets are checked.
+grep -Eq '^\| S31 \|' safeguards.md || { echo "safeguards.md must carry the S31 row ([S31], ISSUE-025)" >&2; exit 1; }
+[[ -x "$scripts/codex-auth.sh" && -f "$plugin_root/tests/test-codex-auth.sh" ]] || { echo "codex-auth.sh and its test must exist ([S31], ISSUE-025)" >&2; exit 1; }
+for forbidden in auth.json OPENAI_API_KEY with-api-key with-access-token; do
+  grep -Fq -- "$forbidden" "$scripts/codex-auth.sh" && { echo "codex-auth.sh must not contain '$forbidden' ([S31], ISSUE-025)" >&2; exit 1; } || true
+done
+s31_step0="$(sed -n '/^## 0\. Configuration gate/,/^## R\. Role lifecycle/p' "$skill")"
+for needle in 'Codex authentication missing' 'roles.sh" codex-required' 'codex-auth.sh" ensure' 'timeout: 600000' '! codex login --device-auth' 'Never retry the login'; do
+  grep -Fq -- "$needle" <<<"$s31_step0" || { echo "step 0 of the skill must state: $needle ([S31], ISSUE-025)" >&2; exit 1; }
+done
 # The released version.
 grep -Fq '"version": "0.5.0"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.5.0" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
