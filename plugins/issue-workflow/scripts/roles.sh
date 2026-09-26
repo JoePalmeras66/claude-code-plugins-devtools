@@ -29,6 +29,13 @@
 #                               (exit 0, 3 when a role has no profile, 4 when
 #                               the configuration is invalid, 64 when the Herdr
 #                               profile capability is missing)
+#   roles.sh codex-required     prints {"required":true|false,"roles":[...]}:
+#                               the roles whose profile, or whose fallback
+#                               profile, has kind codex or a delegate_agent
+#                               starting with `codex:` (ISSUE-025) — whether
+#                               the develop-issue preflight must run
+#                               codex-auth.sh ensure (exit 0; the non-zero
+#                               exits of `profiles` pass through unchanged)
 #
 # A role id is independent of any issue number, work-package id, Herdr agent
 # name (iw<issue>-<ctx>), pane or execution context: the same role runs in many
@@ -172,10 +179,52 @@ roles_profiles() {
   [[ $worst -eq 0 ]] || exit "$worst"
 }
 
+# roles_codex_required: which roles need a Codex CLI logged in with ChatGPT
+# (ISSUE-025). A role needs it when its resolved profile, or the fallback
+# profile it names, runs on kind codex or delegates to a `codex:` subagent. The
+# answer only decides whether the develop-issue preflight runs
+# `codex-auth.sh ensure`; it starts nothing and never calls the codex binary.
+roles_codex_required() {
+  local herdr_sh profiles reply rc role pred roles=()
+  herdr_sh="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/herdr.sh"
+  pred='.kind == "codex" or ((.delegate.agent // "") | startswith("codex:"))'
+  set +e
+  profiles="$(roles_profiles)"
+  rc=$?
+  set -e
+  if [[ $rc -ne 0 ]]; then
+    [[ -z "$profiles" ]] || printf '%s\n' "$profiles"
+    exit "$rc"
+  fi
+  for role in "${ISSUE_WORKFLOW_ROLES[@]}"; do
+    if printf '%s' "$profiles" | jq -e --arg r "$role" ".profiles[\$r] | $pred" >/dev/null; then
+      roles+=("$role")
+      continue
+    fi
+    printf '%s' "$profiles" | jq -e --arg r "$role" '.profiles[$r].fallback != null' >/dev/null || continue
+    set +e
+    reply="$(bash "$herdr_sh" profile resolve "$role" --fallback)"
+    rc=$?
+    set -e
+    if [[ $rc -ne 0 ]]; then
+      [[ -z "$reply" ]] || printf '%s\n' "$reply"
+      exit "$rc"
+    fi
+    if printf '%s' "$reply" | jq -e "$pred" >/dev/null; then
+      roles+=("$role")
+    fi
+  done
+  if [[ ${#roles[@]} -eq 0 ]]; then
+    printf '%s\n' '{"required":false,"roles":[]}'
+  else
+    printf '%s\n' "${roles[@]}" | jq -Rsc 'split("\n") | map(select(length > 0)) | {required: true, roles: .}' | tr -d '\r'
+  fi
+}
+
 # CLI, only when executed directly (sourcing must not consume the caller's $@).
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   set -u
-  usage_line="usage: roles.sh list | check <role> | contract <role> | gates <role> | render <role> | sync [<role>...] | check-sync | profiles"
+  usage_line="usage: roles.sh list | check <role> | contract <role> | gates <role> | render <role> | sync [<role>...] | check-sync | profiles | codex-required"
   case "${1:-}" in
     list)
       [[ $# -eq 1 ]] || { echo "$usage_line" >&2; exit 64; }
@@ -217,6 +266,10 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     profiles)
       [[ $# -eq 1 ]] || { echo "$usage_line" >&2; exit 64; }
       roles_profiles
+      ;;
+    codex-required)
+      [[ $# -eq 1 ]] || { echo "$usage_line" >&2; exit 64; }
+      roles_codex_required
       ;;
     check-sync)
       [[ $# -eq 1 ]] || { echo "$usage_line" >&2; exit 64; }

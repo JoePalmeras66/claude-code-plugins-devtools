@@ -176,6 +176,11 @@ commit behaviour are those of `kind = claude`.
 `invalid_profile`. `delegate_args` follows the `args` splitting rules but nothing is expanded in it,
 not even `${model}`.
 
+A `kind = codex` role, a Codex fallback profile and a `codex:` delegate (for example
+`delegate_agent = codex:codex-rescue`) all need a Codex CLI logged in with ChatGPT (`codex login`);
+the develop-issue step-0 preflight (`roles.sh codex-required`, `codex-auth.sh ensure`) ensures this
+before any agent starts. Nothing in `profiles.ini` ever holds a Codex key, token or username.
+
 ### Codex update prompts
 
 Set `check_for_update_on_startup = false` in the Codex profile the workflow uses

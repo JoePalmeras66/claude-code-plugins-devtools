@@ -1455,6 +1455,72 @@ ctx_cleanup; expect_rc 0 "l: context cleanup"
 wp cleanup "$I" --force; expect_rc 0 "l: package cleanup"
 write_profiles "${impl_profile[@]}"
 
+# ---------------------------------------------------------------------------------------------
+# (m) Codex auth preflight (ISSUE-025): `roles.sh codex-required` decides from the resolved
+# profiles alone whether step 0 must run `codex-auth.sh ensure`. A trap `codex` first on the PATH
+# proves that the decision never calls the Codex CLI, so a pure Claude workflow needs none.
+roles_sh="$scripts/roles.sh"
+mkdir -p "$tmp/codex-trap"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s/codex-trap.log"\nexit 97\n' "$tmp" >"$tmp/codex-trap/codex"
+chmod +x "$tmp/codex-trap/codex"
+# all_claude_profiles <extra line>...: every workflow role on kind claude, then the extra lines.
+all_claude_profiles() {
+  local r lines=()
+  for r in $(bash "$roles_sh" list | tr -d '\r'); do
+    [[ "$r" == issue-implementer ]] || lines+=("[profile $r]" 'kind = claude')
+  done
+  write_profiles "${lines[@]}" "$@"
+}
+codex_required() {
+  rm -f "$fake_dir/scenario"; scenario_profiles; reset_calls
+  set +e
+  out="$(PATH="$tmp/codex-trap:$PATH" bash "$roles_sh" codex-required 2>"$tmp/m-err")"
+  rc=$?
+  set -e
+  out="$(tr -d '\r' <<<"$out")"; err="$(tr -d '\r' <"$tmp/m-err")"
+}
+# The ISSUE-024 delegate fixture with a Codex delegate: required.
+all_claude_profiles '[profile issue-implementer]' 'kind           = claude' 'commit         = orchestrator' \
+  'delegate_agent = codex:codex-rescue' 'delegate_mode  = background' 'delegate_args  = --effort high "fix it now"'
+codex_required; expect_rc 0 "m: codex-required with a codex: delegate"
+[[ "$out" == '{"required":true,"roles":["issue-implementer"]}' ]] || { echo "m: a codex: delegate requires Codex auth: $out" >&2; exit 1; }
+# The same fixture with a non-Codex delegate (tools:edit-helper of section l): not required.
+all_claude_profiles '[profile issue-implementer]' 'kind           = claude' 'commit         = orchestrator' \
+  'delegate_agent = tools:edit-helper' 'delegate_mode  = background'
+codex_required; expect_rc 0 "m: codex-required with a non-Codex delegate"
+[[ "$out" == '{"required":false,"roles":[]}' ]] || { echo "m: a non-Codex delegate must not require Codex: $out" >&2; exit 1; }
+# A pure Claude workflow: not required, and no codex binary is ever called.
+all_claude_profiles '[profile issue-implementer]' 'kind = claude'
+codex_required; expect_rc 0 "m: codex-required on a pure Claude workflow"
+[[ "$out" == '{"required":false,"roles":[]}' ]] || { echo "m: a pure Claude workflow must not require Codex: $out" >&2; exit 1; }
+# A kind=codex role: required.
+all_claude_profiles '[profile issue-implementer]' 'kind = codex' 'gates = hooks'
+codex_required; expect_rc 0 "m: codex-required with a kind=codex role"
+[[ "$out" == '{"required":true,"roles":["issue-implementer"]}' ]] || { echo "m: a kind=codex role requires Codex auth: $out" >&2; exit 1; }
+# A Claude role whose only Codex use is its fallback profile: required.
+all_claude_profiles '[profile issue-implementer]' 'kind = claude' 'fallback = impl-codex' \
+  '[profile impl-codex]' 'kind = codex' 'gates = hooks'
+codex_required; expect_rc 0 "m: codex-required with a Codex fallback"
+[[ "$out" == '{"required":true,"roles":["issue-implementer"]}' ]] || { echo "m: a Codex fallback requires Codex auth: $out" >&2; exit 1; }
+[[ "$(count_calls 'agent start')" -eq 0 && "$(count_calls 'workspace create')" -eq 0 && "$(count_calls 'worktree open')" -eq 0 ]] \
+  || { echo "m: codex-required must open and start nothing: $(calls_joined)" >&2; exit 1; }
+# A role without a profile passes the preflight's exit 3 through.
+write_profiles '[profile issue-implementer]' 'kind = codex'
+codex_required; expect_rc 3 "m: codex-required with an unresolvable role"
+[[ ! -f "$tmp/codex-trap.log" ]] || { echo "m: codex-required must never call the codex binary: $(cat "$tmp/codex-trap.log")" >&2; exit 1; }
+write_profiles "${impl_profile[@]}"
+# Step 0 orders the chain: profile resolution -> Codex auth -> context open -> agent start.
+skill_step0_r="$(sed -n '/^## 0\. Configuration gate/,/^## 1\. Select/p' "$skill")"
+offset_of() { local head="${skill_step0_r%%"$1"*}"; [[ "$head" != "$skill_step0_r" ]] || { echo "m: step 0/R of the skill must name '$1'" >&2; exit 1; }; printf '%s' "${#head}"; }
+m_prev=-1
+for m_needle in 'roles.sh" profiles' 'roles.sh" codex-required' 'codex-auth.sh" ensure' 'herdr-context.sh" open' 'herdr-agent.sh" start'; do
+  m_at="$(offset_of "$m_needle")"
+  [[ "$m_at" -gt "$m_prev" ]] || { echo "m: '$m_needle' is out of order in step 0/R of the skill" >&2; exit 1; }
+  m_prev="$m_at"
+done
+grep -Fq 'Codex authentication missing' <<<"$skill_step0_r" || { echo "m: step 0 must name the failure domain 'Codex authentication missing'" >&2; exit 1; }
+grep -Fq '! codex login --device-auth' <<<"$skill_step0_r" || { echo "m: step 0 must relay the device-auth fallback" >&2; exit 1; }
+
 # The skill distinguishes the runtime failure from a FAIL in so many words, and close runs as a
 # Herdr role through close-issue.sh only.
 close_skill="$plugin_root/skills/close-issue/SKILL.md"

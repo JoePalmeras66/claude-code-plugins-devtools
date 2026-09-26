@@ -24,6 +24,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-herdr-smoke.sh
       - name: Unit test of the issue-workflow.profiles resolver (herdr-plugins/issue-workflow-profiles; no Herdr, jq required)
         run: bash plugins/issue-workflow/tests/test-profiles.sh
+      - name: Codex auth preflight tests (fake codex on the PATH; no Codex CLI, no network)
+        run: bash plugins/issue-workflow/tests/test-codex-auth.sh
       - name: Manifest validation
         run: |
           npm install -g @anthropic-ai/claude-code
