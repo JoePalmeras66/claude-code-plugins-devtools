@@ -165,16 +165,58 @@ does not drive the `work-packages.sh` lifecycle and does no git worktree, branch
 issue action; anything it writes as a status or report is ignored. A missing or failed delegate makes
 the role `BLOCKED` — the outer role never silently implements the change itself.
 
-Contrast this with a provider Herdr starts directly (`kind = codex`): there Herdr runs the provider
-as the workflow role itself, with its own gate adapter (`gates = hooks`) and, if its sandbox needs
-it, `commit = orchestrator`. With a delegate the workflow role stays a Claude role, so its gates and
-commit behaviour are those of `kind = claude`.
+This is the recommended way to run Codex today: Herdr cannot yet start Codex reliably as a workflow
+role, so the Claude role delegates to `codex:codex-rescue` (see below). The alternative — a provider
+Herdr starts directly (`kind = codex`), running as the workflow role itself with its own gate adapter
+(`gates = hooks`) and, because its sandbox keeps `.git` read-only, `commit = orchestrator` — is only
+for when Herdr supports Codex directly. With a delegate the workflow role stays a Claude role, so its
+gates are those of `kind = claude`, and `commit` is whatever the profile sets.
 
 `delegate_agent`, `delegate_mode` and `delegate_args` on a profile whose `kind` is not `claude`, a
 `delegate_mode`/`delegate_args` without `delegate_agent`, a missing or unknown `delegate_mode`, a
 `delegate_agent` with whitespace or an unbalanced quote in `delegate_args` are exit 4
 `invalid_profile`. `delegate_args` follows the `args` splitting rules but nothing is expanded in it,
 not even `${model}`.
+
+### Codex through `codex:codex-rescue` (ISSUE-026)
+
+Herdr → Claude `issue-implementer` / `implementation-fixer` → `codex:codex-rescue` in the background →
+local Codex. Every existing gate stays: plan gate, owned paths, `run-quiet.sh`, `commit =
+orchestrator`, the independent verifier and the bounded fix loop.
+
+Prerequisites, once per machine, inside Claude Code:
+
+```text
+/plugin marketplace add openai/codex-plugin-cc
+/plugin install codex@openai-codex
+/reload-plugins
+/codex:setup
+```
+
+and the ChatGPT Codex login must pass the develop-issue step-0 preflight (ISSUE-025, `codex-auth.sh
+ensure`). The workflow never logs in by itself.
+
+Rules for `delegate_agent = codex:codex-rescue` (the resolver enforces the first two, exit 4
+`invalid_profile`, matching whole split elements and their `--flag=value` form):
+
+- `delegate_args` must contain `--fresh`. Every rescue call — also an automated continuation after
+  `CONTINUE: yes` — is a fresh Codex task that rebuilds its state from the spec, `## Progress`, the
+  worktree and the tests; parallel packages must never continue one shared implicit "latest" rescue
+  thread.
+- `--resume`, `--resume-last`, `--background` and `--wait` are refused. `--resume*` would reattach to
+  that shared thread; codex-rescue's own `--background` returns immediately, while the role has to
+  wait for the result — it does so through the subagent tool's background execution
+  (`delegate_mode = background`), which makes `--wait` pointless too.
+- `--model` and `--effort` are free text; the resolver sets no default. `high` and `medium` are both
+  valid — the example picks `high` for the implementer and `medium` for the fixer; both on `high` or
+  both on `medium` is equally fine. The explicit arguments win over any default in
+  `.codex/config.toml`, so the role choice never depends on a global Codex default.
+- No API key or access token is ever configured; authentication comes only from the ChatGPT Codex
+  login the ISSUE-025 preflight checked.
+- `fallback` only covers the outer Claude agent running out of usage (exit 11). A missing or failed
+  delegate, or a Codex login lost mid-run, makes the role `BLOCKED` — never a fallback, never a
+  re-login, never the outer role implementing the change itself.
+- `commit` only matters for the implementer; it has no effect on `implementation-fixer`.
 
 A `kind = codex` role, a Codex fallback profile and a `codex:` delegate (for example
 `delegate_agent = codex:codex-rescue`) all need a Codex CLI logged in with ChatGPT (`codex login`);
@@ -191,6 +233,40 @@ parallel. Pick "Skip" in the pane by hand (the workflow's `inspect`) and fix the
 
 ## Example `profiles.ini`
 
+The recommended ISSUE-026 setup: Codex through `codex:codex-rescue`, a plain Claude implementer as
+the fallback for an exhausted outer Claude agent.
+
+```ini
+[profile issue-implementer]
+kind           = claude
+delegate_agent = codex:codex-rescue
+delegate_mode  = background
+delegate_args  = --fresh --model gpt-6-astra --effort high
+commit         = orchestrator
+fallback       = implementer-claude
+
+[profile implementation-fixer]
+kind           = claude
+delegate_agent = codex:codex-rescue
+delegate_mode  = background
+delegate_args  = --fresh --model gpt-6-astra --effort medium
+
+[profile implementer-claude]
+kind   = claude
+commit = self
+
+[profile issue-selector]
+kind = claude
+
+[dialog claude]
+approve = enter
+reject  = esc
+cancel  = esc
+```
+
+Alternative, not recommended: only when Herdr supports Codex directly, a `kind = codex` role runs
+Codex as the workflow role itself (it then also needs a `[dialog codex]` section):
+
 ```ini
 [profile issue-implementer]
 kind      = codex
@@ -202,33 +278,10 @@ commit    = orchestrator # the Codex sandbox keeps .git read-only; the workflow 
 exhausted = usage limit|quota|rate limit|no available tokens
 fallback  = implementer-sonnet
 
-[profile implementation-fixer]
-kind      = codex
-model     = gpt-6-astra
-mode      = background
-args      = -m ${model} --profile background
-exhausted = usage limit|quota|rate limit|no available tokens
-fallback  = fixer-sonnet
-
 [profile implementer-sonnet]
 kind  = claude
 model = sonnet
 args  = --model ${model}
-
-[profile fixer-sonnet]
-kind  = claude
-model = sonnet
-args  = --model ${model}
-
-[profile issue-selector]
-kind = claude
-
-# alternative: a Claude role that hands its editing to a plugin subagent (placeholder name)
-[profile implementer-delegated]
-kind           = claude
-delegate_agent = my-plugin:worker
-delegate_mode  = background
-delegate_args  = --effort high "keep changes minimal"
 
 [dialog codex]
 approve = y enter
