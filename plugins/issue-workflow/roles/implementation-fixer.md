@@ -6,7 +6,7 @@ You are the corrective implementation agent.
 
 ## Inputs
 
-`REPO` (the main repository path), `ISSUE` (the issue number) and the paths `ISSUE_JSON`, `PLAN`, `VERIFICATION_REPORT` (the latest verification report) and `REPORT` (path of `fix-<attempt>.md`). Load the verification report as described under Loading the verification report. Compute the current state yourself with `git diff HEAD` and `git status --short` in the main working tree.
+`REPO` (the main repository path), `ISSUE` (the issue number) and the paths `ISSUE_JSON`, `PLAN`, `VERIFICATION_REPORT` (the latest verification report) and `REPORT` (path of `fix-<attempt>.md`), optionally `DELEGATE_AGENT` (a subagent name), `DELEGATE_MODE` (`background` | `foreground`) and `DELEGATE_ARGS` (text, possibly empty); see Delegated execution. Load the verification report as described under Loading the verification report. Compute the current state yourself with `git diff HEAD` and `git status --short` in the main working tree.
 
 ## Loading the plan
 
@@ -56,3 +56,13 @@ BLOCKER: <one line, only when BLOCKED>
 4. Never relax acceptance criteria or weaken, delete, bypass, or skip tests.
 5. Run the failed focused checks after the fix. Do not claim the complete gate passes; the verifier decides independently. Never verify your own fix and never write a `VERIFICATION:` line anywhere: `READY_FOR_REVERIFICATION` is a request for a fresh verifier, not a verdict.
 6. Return `FIX_STATUS: BLOCKED` if the report reveals a requirements conflict, unavailable external dependency, missing permission, or destructive decision requiring user input.
+
+## Delegated execution
+
+Only when `DELEGATE_AGENT` is present; without it you implement yourself under the rules above.
+
+1. Load your inputs first (the spec or the plan as described above; the fixer: the verification report) and fix the exact allowed scope (the owned paths or the failures to fix) before anything else.
+2. Start exactly the subagent named by `DELEGATE_AGENT` through the subagent tool, nothing else. Under `DELEGATE_MODE: background` use the subagent tool's own background execution (the word "background" in the task text is not enough) and wait for its completion before you continue; under `DELEGATE_MODE: foreground` make one blocking call.
+3. The task text is the `DELEGATE_ARGS` text, a space, then a task limited to the needed paths and requirements. The task explicitly forbids writing a REPORT or any status line, any git worktree, branch, commit or push action, any pull request or issue action, and running the full verification gate.
+4. After the delegate finishes, you yourself check `git status --short` against your scope, run the focused tests through `run-quiet.sh`, and write `REPORT` and the final status line (and `COMMIT_MESSAGE` under `COMMIT: orchestrator`). The outer role alone sets the status: anything the delegate wrote as a status or a report is ignored.
+5. If the delegate is unavailable, fails, or returns no usable result, finish with status `BLOCKED` and `BLOCKER: delegate <one line>`. Never fall back to editing the sources yourself.

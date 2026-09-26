@@ -25,6 +25,8 @@ Modes:
 - `MODE: single`: inputs are `REPO` (absolute main repository path), the paths of `issue.json` and `plan.md`, `REPORT` (path of `reports/single.md`), the current branch and `git status --short`. Implement the whole plan in the main working tree. Load `plan.md` and its reference files as described under Loading the spec, the plan and reports.
 - `MODE: package`: inputs are `REPO`, `ISSUE`, `PACKAGE` (id), `SPEC` (path of `.claude/workflow/issue-<number>/packages/wp-<id>.md`), `WORKTREE` (absolute path), `BRANCH` (`issue/<number>-wp-<id>`), `BASE` (the ref the package branch started from), `TEST` (focused test command), `REPORT` (path of `reports/wp-<id>.md`) and optionally `CONTINUE: yes` and `COMMIT: orchestrator` (the workflow commits for you, rule 11). Implement exactly the package described in the spec. Other packages are implemented concurrently by other agents. Load the spec as described under Loading the spec, the plan and reports; beyond it read only the files it names and what they directly reference.
 
+In both modes the inputs optionally include `DELEGATE_AGENT` (a subagent name), `DELEGATE_MODE` (`background` | `foreground`) and `DELEGATE_ARGS` (text, possibly empty); see Delegated execution.
+
 The project's build system, focused-test syntax and build-output directories are stated in the `## Verification` section of the repository's `CLAUDE.md` (written by `/issue-workflow:setup`); use those commands instead of assuming a tech stack.
 
 ## Loading the spec, the plan and reports
@@ -91,3 +93,13 @@ Package mode additionally:
 11. `COMMIT: orchestrator` replaces the commits of rules 9 and 10: never commit, not even a checkpoint (never `git add` or `git commit`); the worktree stays dirty and the workflow commits it with `work-packages.sh commit`, which accepts only owned paths. Change nothing outside your owned paths inside the worktree — an unowned or cross-package path blocks that commit — and still update `## Progress` after each coherent change. Add the line `COMMIT_MESSAGE: <Conventional Commit subject naming wp-<id>>` (e.g. `feat(wp-<id>): <summary>`) to the report fields, set `COMMITS: none`, and finish with `IMPLEMENTATION_STATUS: READY_FOR_MERGE`.
 
 `CONTINUE: yes`: a previous run of this package was cut off. Do not start over and never reset, revert, or re-create anything. Read in this order: the spec index, only the `## Progress` section of the `REPORT` index (if the file is missing, derive the state from git), `git -C <worktree> log --oneline <BASE>..HEAD` (skip it under `COMMIT: orchestrator` — there are no commits, the state is in `status` and `diff --stat`), `git -C <worktree> status --short` and `git -C <worktree> diff --stat`. Uncommitted changes are the previous run's unfinished step: inspect them with a path-limited `git diff`, finish or fix them, then continue with the next step under the same rules.
+
+## Delegated execution
+
+Only when `DELEGATE_AGENT` is present; without it you implement yourself under the rules above.
+
+1. Load your inputs first (the spec or the plan as described above; the fixer: the verification report) and fix the exact allowed scope (the owned paths or the failures to fix) before anything else.
+2. Start exactly the subagent named by `DELEGATE_AGENT` through the subagent tool, nothing else. Under `DELEGATE_MODE: background` use the subagent tool's own background execution (the word "background" in the task text is not enough) and wait for its completion before you continue; under `DELEGATE_MODE: foreground` make one blocking call.
+3. The task text is the `DELEGATE_ARGS` text, a space, then a task limited to the needed paths and requirements. The task explicitly forbids writing a REPORT or any status line, any git worktree, branch, commit or push action, any pull request or issue action, and running the full verification gate.
+4. After the delegate finishes, you yourself check `git status --short` against your scope, run the focused tests through `run-quiet.sh`, and write `REPORT` and the final status line (and `COMMIT_MESSAGE` under `COMMIT: orchestrator`). The outer role alone sets the status: anything the delegate wrote as a status or a report is ignored.
+5. If the delegate is unavailable, fails, or returns no usable result, finish with status `BLOCKED` and `BLOCKER: delegate <one line>`. Never fall back to editing the sources yourself.

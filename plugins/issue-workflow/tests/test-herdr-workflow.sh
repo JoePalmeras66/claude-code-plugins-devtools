@@ -1347,6 +1347,114 @@ git -C "$repo" show-ref --verify --quiet refs/heads/feature/keep && [[ -d "$tmp/
   || { echo "k: the unrelated branch and worktree must survive the mixed run" >&2; exit 1; }
 write_profiles "${impl_profile[@]}"
 
+# ---------------------------------------------------------------------------------------------
+# (l) Delegated execution, issue 21 (ISSUE-024, [S30]): the implementer's profile is an outer
+# `claude` role with a delegate subagent (`delegate_agent`, `background`) and `commit = orchestrator`.
+# The skill appends COMMIT and the DELEGATE_* lines from the record; the simulated outer role starts
+# the delegate, waits for it, then itself checks the scope, runs the focused test and writes the
+# report. The workflow is unchanged behind it: READY_FOR_COMMIT, work-packages.sh commit, merge.
+# Negative fixture b: the delegate is missing, the outer role reports BLOCKED and edits nothing.
+I=21
+issue_dir="$root/.claude/workflow/issue-$I"
+rm -rf "$issue_dir"
+l_base="$(git -C "$repo" rev-parse HEAD | tr -d '\r')"
+mkdir -p "$issue_dir/packages" "$tmp/delegates"
+printf 'mode = parallel\nissue = %s\n\n[a]\ngoal = Package a\nowns = a.txt\ntest = true\n\n[b]\ngoal = Package b\nowns = b.txt\ntest = true\n' "$I" >"$issue_dir/packages.ini"
+for c in a b; do printf '# Package %s\n' "$c" >"$issue_dir/packages/wp-$c.md"; done
+write_profiles '[profile issue-implementer]' 'kind           = claude' 'commit         = orchestrator' \
+  'delegate_agent = tools:edit-helper' 'delegate_mode  = background' 'delegate_args  = --effort high "fix it now"'
+# effect_delegated <ctx>: the outer role of the contract's "Delegated execution" rules. The delegate
+# exists when $tmp/delegates/<agent> exists; every step is logged to the order file of the context.
+effect_delegated() {
+  local c="$1" name wt report order
+  name="$(name_of "$c")"; wt="$(wt_of "$c")"; report="$(report_of "$c")"; order="$tmp/l-order-$c"
+  cat >"$fake_dir/effects/$name.sh" <<EOF
+set -euo pipefail
+prompt="$fake_dir/prompts/$name.txt"
+agent="\$(tr -d '\r' <"\$prompt" | sed -n 's/^DELEGATE_AGENT: //p')"
+mode="\$(tr -d '\r' <"\$prompt" | sed -n 's/^DELEGATE_MODE: //p')"
+args="\$(tr -d '\r' <"\$prompt" | sed -n 's/^DELEGATE_ARGS: //p')"
+mkdir -p "$(dirname "$report")"
+printf 'delegate-start %s %s %s\n' "\$agent" "\$mode" "\$args" >>"$order"
+if [[ -z "\$agent" || ! -f "$tmp/delegates/\$agent" ]]; then
+  printf 'delegate-failed\n' >>"$order"
+  printf '# report\n## Progress\nDone: none\nCOMMITS: none\nBLOCKER: delegate %s unavailable\n%s\n' "\$agent" "$blocked_status" >"$report"
+  printf 'report\n' >>"$order"
+  exit 0
+fi
+printf '%s delegated\n' "$c" >"$wt/$c.txt"
+printf 'delegate-done\n' >>"$order"
+[[ "\$(git -C "$wt" status --short | tr -d '\r' | sed 's/^...//')" == "$c.txt" ]]
+printf 'scope-check\n' >>"$order"
+(cd "$wt" && CLAUDE_ISSUE_SIGNAL_PATTERN=FAIL bash "$scripts/run-quiet.sh" "$tmp/l-focused-$c.log" true >/dev/null)
+printf 'focused-test\n' >>"$order"
+printf '# report\n## Progress\nDone: 1\nCOMMITS: none\nCOMMIT_MESSAGE: feat(wp-$c): delegated package $c\n%s\n' "$ready_merge" >"$report"
+printf 'report\n' >>"$order"
+EOF
+}
+# append_record_lines <ctx>: step 4e.1 of the skill - COMMIT and the DELEGATE_* lines from the
+# record, each only once. DELEGATE_ARGS re-quotes an element with whitespace or a quote.
+render_delegate='.delegate | "DELEGATE_AGENT: \(.agent)", "DELEGATE_MODE: \(.mode)",
+  "DELEGATE_ARGS: " + (.args | map(if test("\"") then "'\''" + . + "'\''" elif test("[\\s'\'']") then "\"" + . + "\"" else . end) | join(" "))'
+append_record_lines() {
+  local rec="$issue_dir/herdr/$(ctx_of "$1").json" f line
+  f="$(prompt_file_of "$1")"
+  [[ "$(jq -r .commit "$rec" | tr -d '\r')" != orchestrator ]] || grep -Fxq 'COMMIT: orchestrator' "$f" || printf 'COMMIT: orchestrator\n' >>"$f"
+  [[ "$(jq -c .delegate "$rec" | tr -d '\r')" != null ]] || return 0
+  while IFS= read -r line; do
+    grep -Fxq -- "$line" "$f" || printf '%s\n' "$line" >>"$f"
+  done < <(jq -r "$render_delegate" "$rec" | tr -d '\r')
+}
+wp create "$I" "$l_base" a b; expect_rc 0 "l: create the packages"
+status[a]=idle; status[b]=idle; prompt[a]=idle; prompt[b]=idle; wait[a]=idle; wait[b]=idle
+text[a]=$'Implementing...\n'; text[b]=$'Implementing...\n'
+render_scenario a b
+effect_delegated a; effect_delegated b
+reset_calls
+for c in a b; do
+  if [[ "$c" == a ]]; then : >"$tmp/delegates/tools:edit-helper"; else rm -f "$tmp/delegates/tools:edit-helper"; fi
+  ctx_open "$c"; expect_rc 0 "l: open wp-$c"
+  write_prompt "$c" "$l_base"
+  agent_start "$c"; expect_rc 0 "l: start wp-$c"
+  jq -e '.agentKind == "claude" and .commit == "orchestrator"
+    and .delegate == {agent: "tools:edit-helper", mode: "background", args: ["--effort", "high", "fix it now"]}' \
+    "$issue_dir/herdr/wp-$c.json" >/dev/null || { echo "l: the record must carry the delegate: $(cat "$issue_dir/herdr/wp-$c.json")" >&2; exit 1; }
+  append_record_lines "$c"; append_record_lines "$c"
+  agent_prompt "$c"; expect_rc 0 "l: prompt wp-$c"
+  l_delivered="$(tr -d '\r' <"$fake_dir/prompts/$(name_of "$c").txt")"
+  for line in 'COMMIT: orchestrator' 'DELEGATE_AGENT: tools:edit-helper' 'DELEGATE_MODE: background' 'DELEGATE_ARGS: --effort high "fix it now"'; do
+    [[ "$(grep -Fxc -- "$line" <<<"$l_delivered")" -eq 1 ]] || { echo "l: the prompt of wp-$c must carry '$line' exactly once: $l_delivered" >&2; exit 1; }
+  done
+done
+# The outer role's order: the delegate first, then scope check, focused test and report by itself.
+[[ "$(cat "$tmp/l-order-a")" == $'delegate-start tools:edit-helper background --effort high "fix it now"\ndelegate-done\nscope-check\nfocused-test\nreport' ]] \
+  || { echo "l: the delegated steps of wp-a ran out of order: $(cat "$tmp/l-order-a")" >&2; exit 1; }
+collect a --base "$l_base"; expect_rc 0 "l: collect wp-a"
+[[ "$(field .status)" == READY_FOR_COMMIT && "$(field .reportStatus)" == READY_FOR_MERGE && "$(field .evidence.dirty)" == true ]] \
+  || { echo "l: the delegated package must collect as READY_FOR_COMMIT: $out" >&2; exit 1; }
+wp commit "$I" a --report "$(report_of a)" --trailer "Co-Authored-By: Bot <bot@example.com>"; expect_rc 0 "l: work-packages.sh commit wp-a"
+collect a --base "$l_base"; expect_rc 0 "l: collect wp-a after the commit"
+[[ "$(field .status)" == READY_FOR_MERGE && "$(field .evidence.commits)" == 1 && "$(field .evidence.dirty)" == false ]] \
+  || { echo "l: the committed package must collect as READY_FOR_MERGE: $out" >&2; exit 1; }
+[[ "$(git -C "$repo" log -1 --format=%s "issue/$I-wp-a" | tr -d '\r')" == 'feat(wp-a): delegated package a' ]] \
+  || { echo "l: the commit must carry the outer role's COMMIT_MESSAGE" >&2; exit 1; }
+# Negative fixture: no delegate, no self-implementation - BLOCKED, and the worktree has no diff.
+[[ "$(cat "$tmp/l-order-b")" == $'delegate-start tools:edit-helper background --effort high "fix it now"\ndelegate-failed\nreport' ]] \
+  || { echo "l: a missing delegate must go straight to the BLOCKED report: $(cat "$tmp/l-order-b")" >&2; exit 1; }
+collect b --base "$l_base"; expect_rc 7 "l: a missing delegate collects as BLOCKED"
+[[ "$(field .status)" == BLOCKED ]] && tr -d '\r' <"$(report_of b)" | grep -Fxq 'BLOCKER: delegate tools:edit-helper unavailable' \
+  || { echo "l: the missing delegate must be the BLOCKER: $out" >&2; exit 1; }
+[[ -z "$(git -C "$(wt_of b)" status --porcelain | tr -d '\r')" && "$(git -C "$repo" rev-list --count "$l_base..issue/$I-wp-b" | tr -d '\r')" -eq 0 ]] \
+  || { echo "l: a missing delegate must leave no source diff in the package worktree" >&2; exit 1; }
+for c in a b; do ctx_close "$c"; expect_rc 0 "l: close wp-$c"; done
+# The merge is unchanged: the committed delegated package merges like any other.
+wp merge "$I" "$l_base" "issue/$I-wp-a"; expect_rc 0 "l: merge wp-a"
+[[ "$(git -C "$repo" show "issue/$I-integration:a.txt" | tr -d '\r')" == 'a delegated' ]] \
+  || { echo "l: the integration branch must carry the delegated change" >&2; exit 1; }
+ctx_cleanup; expect_rc 0 "l: context cleanup"
+wp cleanup "$I" --force; expect_rc 0 "l: package cleanup"
+write_profiles "${impl_profile[@]}"
+
 # The skill distinguishes the runtime failure from a FAIL in so many words, and close runs as a
 # Herdr role through close-issue.sh only.
 close_skill="$plugin_root/skills/close-issue/SKILL.md"

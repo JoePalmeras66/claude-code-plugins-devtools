@@ -29,6 +29,15 @@
 #     commit    = self | orchestrator optional, default self: who commits the
 #                                     agent's work (the agent itself, or the
 #                                     orchestrator after the agent reports)
+#     delegate_agent = <subagent>     optional, kind = claude only, no
+#                                     whitespace: the Claude-Code subagent the
+#                                     outer role hands the editing to
+#     delegate_mode  = background | foreground
+#                                     required with delegate_agent, forbidden
+#                                     without it
+#     delegate_args  = <arguments>    optional, needs delegate_agent; shell-word
+#                                     split, quote-aware, never evaluated, no
+#                                     ${model} expansion
 #     fallback  = <other profile>     optional, depth 1, no cycles
 #     exhausted = <ERE>               optional, the pane text that means "this
 #                                     provider has no usage left"
@@ -166,14 +175,14 @@ read_config() {
     case "${section%%/*}" in
       profile)
         case "$key" in
-          kind | model | mode | args | gates | commit | fallback | exhausted)
+          kind | model | mode | args | gates | commit | delegate_agent | delegate_mode | delegate_args | fallback | exhausted)
             profile_values["${section#profile/}|$key"]="$value"
             ;;
           env)
             add_error env_unsupported "line $lineno: '[${section/\// }]' declares 'env'; Herdr 0.9.1 \`agent start\` cannot pass environment variables to an agent, so a profile must not rely on them"
             ;;
           *)
-            add_error invalid_profile "line $lineno: '[${section/\// }]' has no key '$key'; allowed: kind, model, mode, args, gates, commit, fallback, exhausted"
+            add_error invalid_profile "line $lineno: '[${section/\// }]' has no key '$key'; allowed: kind, model, mode, args, gates, commit, delegate_agent, delegate_mode, delegate_args, fallback, exhausted"
             ;;
         esac
         ;;
@@ -238,7 +247,11 @@ split_args() {
 # validate_profile <name>: appends every problem of one profile to parse_errors.
 validate_profile() {
   local name="$1" kind model mode args gates commit fallback exhausted target
+  local delegate_agent delegate_mode delegate_args
   kind="$(profile_value "$name" kind)"
+  delegate_agent="$(profile_value "$name" delegate_agent)"
+  delegate_mode="$(profile_value "$name" delegate_mode)"
+  delegate_args="$(profile_value "$name" delegate_args)"
   model="$(profile_value "$name" model)"
   mode="$(profile_value "$name" mode)"
   args="$(profile_value "$name" args)"
@@ -256,6 +269,25 @@ validate_profile() {
   fi
   if [[ -n "$commit" && "$commit" != self && "$commit" != orchestrator ]]; then
     add_error invalid_profile "[profile $name] commit '$commit' is unknown; allowed: self, orchestrator"
+  fi
+  if [[ -z "$delegate_agent" ]]; then
+    [[ -z "$delegate_mode" ]] \
+      || add_error invalid_profile "[profile $name] delegate_mode '$delegate_mode' needs a 'delegate_agent'"
+    [[ -z "$delegate_args" ]] \
+      || add_error invalid_profile "[profile $name] delegate_args need a 'delegate_agent'"
+  else
+    [[ "$kind" == claude ]] \
+      || add_error invalid_profile "[profile $name] delegate_agent '$delegate_agent' needs kind 'claude'; kind '$kind' cannot delegate to a Claude-Code subagent"
+    [[ ! "$delegate_agent" =~ [[:space:]] ]] \
+      || add_error invalid_profile "[profile $name] delegate_agent '$delegate_agent' must not contain whitespace"
+    if [[ -z "$delegate_mode" ]]; then
+      add_error invalid_profile "[profile $name] delegate_agent '$delegate_agent' has no 'delegate_mode'; allowed: background, foreground"
+    elif [[ "$delegate_mode" != background && "$delegate_mode" != foreground ]]; then
+      add_error invalid_profile "[profile $name] delegate_mode '$delegate_mode' is unknown; allowed: background, foreground"
+    fi
+  fi
+  if [[ -n "$delegate_args" ]] && ! split_args "$delegate_args"; then
+    add_error invalid_profile "[profile $name] delegate_args have an unbalanced quote: $delegate_args"
   fi
   if [[ "$args" == *'${model}'* && -z "$model" ]]; then
     add_error invalid_profile "[profile $name] args use \${model} but the profile has no 'model'"
@@ -330,14 +362,28 @@ emit_profile() {
   fi
   local args_json
   args_json="$(jq -cn '$ARGS.positional' --args -- ${split_args_out[@]+"${split_args_out[@]}"} | tr -d '\r')"
+  # The delegate: its args are split like `args`, never evaluated and never
+  # given ${model} — they belong to the subagent call, not to the runtime.
+  local delegate_agent delegate_args delegate_json=null
+  delegate_agent="$(profile_value "$name" delegate_agent)"
+  if [[ -n "$delegate_agent" ]]; then
+    delegate_args="$(profile_value "$name" delegate_args)"
+    split_args_out=()
+    if [[ -n "$delegate_args" ]]; then
+      split_args "$delegate_args" || fail 4 invalid_profile "[profile $name] delegate_args have an unbalanced quote: $delegate_args"
+    fi
+    delegate_json="$(jq -cn --arg a "$delegate_agent" --arg m "$(profile_value "$name" delegate_mode)" \
+      '{agent: $a, mode: $m, args: $ARGS.positional}' --args -- ${split_args_out[@]+"${split_args_out[@]}"} | tr -d '\r')"
+  fi
   jq -cn --arg profile "$name" --arg kind "$(profile_value "$name" kind)" --arg model "$model" \
     --arg mode "$(profile_value "$name" mode)" --arg gates "$(profile_value "$name" gates)" \
-    --arg commit "$(profile_value "$name" commit)" \
+    --arg commit "$(profile_value "$name" commit)" --argjson delegate "$delegate_json" \
     --arg fallback "$(profile_value "$name" fallback)" --arg exhausted "$(profile_value "$name" exhausted)" \
     --arg fallbackOf "$fallback_of" --argjson args "$args_json" \
     'def n: if . == "" then null else . end;
      {profile: $profile, kind: $kind, model: ($model | n), mode: ($mode | n), args: $args,
-      gates: ($gates | n), commit: (if $commit == "" then "self" else $commit end), fallback: ($fallback | n), exhausted: ($exhausted | n),
+      gates: ($gates | n), commit: (if $commit == "" then "self" else $commit end), delegate: $delegate,
+      fallback: ($fallback | n), exhausted: ($exhausted | n),
       fallbackOf: ($fallbackOf | n)}' | tr -d '\r'
 }
 
