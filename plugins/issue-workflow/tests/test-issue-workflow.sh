@@ -539,6 +539,37 @@ for script_file in "$scripts"/*.sh; do
   fi
 done
 grep -Fq 'profiles' "$roles_sh" || { echo "roles.sh must offer the profiles preflight (ISSUE-014)" >&2; exit 1; }
+# The shape of `roles.sh profiles` (ISSUE-024 A): every role resolved through herdr.sh and the REAL
+# resolver (only the Herdr binary is the fake of tests/fakes/herdr), each entry exactly
+# {kind, model, mode, gates, commit, fallback, delegate}; a delegate on one role, null on the others.
+pf_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-roles-profiles-test.XXXXXX")"
+trap 'rm -rf "$pf_dir" || true' EXIT
+mkdir -p "$pf_dir/fake" "$pf_dir/config"
+: >"$pf_dir/config/profiles.ini"
+while IFS= read -r pf_role; do
+  printf '[profile %s]\nkind = claude\n' "$pf_role" >>"$pf_dir/config/profiles.ini"
+  if [[ "$pf_role" == issue-implementer ]]; then
+    printf 'delegate_agent = helper-agent\ndelegate_mode = background\ndelegate_args = --x "a b"\n' >>"$pf_dir/config/profiles.ini"
+  fi
+done < <(bash "$roles_sh" list)
+pf_plugin_root="$(cd "$profiles_plugin" && pwd)"
+printf '%s\t%s\t%s\t%s\n' 'plugin list --json' 0 "$(jq -cn --arg r "$pf_plugin_root" \
+  '{type: "plugin_list", plugins: [{plugin_id: "issue-workflow.profiles", name: "issue-workflow profiles", version: "0.1.0", enabled: true, plugin_root: $r}]}' | tr -d '\r')\n" '' \
+  >"$pf_dir/fake/scenario"
+printf '%s\t%s\t%s\t%s\n' 'plugin config-dir issue-workflow.profiles' 0 "$pf_dir/config\n" '' >>"$pf_dir/fake/scenario"
+set +e
+pf_out="$(HERDR_FAKE_DIR="$pf_dir/fake" CLAUDE_ISSUE_HERDR_BIN="$plugin_root/tests/fakes/herdr" bash "$roles_sh" profiles 2>"$pf_dir/err")"
+pf_rc=$?
+set -e
+[[ $pf_rc -eq 0 ]] || { echo "roles.sh profiles on a valid configuration must exit 0, got $pf_rc: $(cat "$pf_dir/err")" >&2; exit 1; }
+jq -e --argjson roles "$(bash "$roles_sh" list | jq -Rsc 'split("\n") | map(select(length > 0))' | tr -d '\r')" '
+  .ok == true and (.profiles | keys_unsorted | sort) == ($roles | sort)
+  and ([.profiles[] | keys_unsorted] | all(. == ["kind","model","mode","gates","commit","fallback","delegate"]))
+  and .profiles["issue-implementer"].delegate == {agent: "helper-agent", mode: "background", args: ["--x", "a b"]}
+  and ([.profiles | to_entries[] | select(.key != "issue-implementer") | .value.delegate] | all(. == null))
+  and ([.profiles[] | .kind] | all(. == "claude"))' <<<"$pf_out" >/dev/null \
+  || { echo "roles.sh profiles must report {kind,model,mode,gates,commit,fallback,delegate} per role (ISSUE-024), got: $pf_out" >&2; exit 1; }
+rm -rf "$pf_dir"
 # Step 0 resolves every role before the first agent, as its own failure domain; the lifecycle
 # handles an exhausted provider with exactly one fallback start.
 skill_step0="$(sed -n '/^## 0\. Configuration gate/,/^## 1\. Select/p' "$skill")"
@@ -1102,6 +1133,41 @@ limitations="$(sed -n '/^## Known limitations/,/^## /p' safeguards.md)"
 for needle in 'hook trust' 'maxTurns' 'wait rounds' 'continuation'; do
   grep -Fiq "$needle" <<<"$limitations" || { echo "safeguards.md 'Known limitations' must name $needle ([S28], ISSUE-020)" >&2; exit 1; }
 done
+# [S30] ISSUE-024: a delegated subagent has no status or lifecycle authority. Only the implementer and
+# the fixer accept DELEGATE_*; the outer role starts exactly that subagent, checks the scope, runs the
+# focused tests and writes the report and the status itself; a missing delegate is BLOCKED, never a
+# silent self-implementation. The skill appends the DELEGATE_* lines from the record's .delegate, and
+# herdr-result.sh still reads the status only from the outer role's report.
+grep -Eq '^\| S30 \|' safeguards.md || { echo "safeguards.md must carry the S30 row ([S30], ISSUE-024)" >&2; exit 1; }
+for role in issue-implementer implementation-fixer; do
+  contract="roles/$role.md"
+  for needle in 'DELEGATE_AGENT' 'DELEGATE_MODE' 'DELEGATE_ARGS' '## Delegated execution' \
+    'Only when `DELEGATE_AGENT` is present' \
+    'Start exactly the subagent named by `DELEGATE_AGENT` through the subagent tool' \
+    "use the subagent tool's own background execution" 'wait for its completion before you continue' \
+    'The task text is the `DELEGATE_ARGS` text, a space, then a task limited to the needed paths and requirements' \
+    'forbids writing a REPORT or any status line, any git worktree, branch, commit or push action, any pull request or issue action, and running the full verification gate' \
+    'you yourself check `git status --short` against your scope, run the focused tests through `run-quiet.sh`' \
+    'The outer role alone sets the status: anything the delegate wrote as a status or a report is ignored' \
+    'finish with status `BLOCKED` and `BLOCKER: delegate <one line>`' \
+    'Never fall back to editing the sources yourself'; do
+    grep -Fq -- "$needle" "$contract" || { echo "$contract must state: $needle ([S30], ISSUE-024)" >&2; exit 1; }
+  done
+done
+for role in issue-selector issue-planner work-package-planner implementation-merger acceptance-verifier issue-close; do
+  grep -Fq 'DELEGATE_' "roles/$role.md" && { echo "roles/$role.md must not accept DELEGATE_* ([S30], ISSUE-024)" >&2; exit 1; } || true
+done
+for needle in 'read `jq -c .delegate .claude/workflow/issue-<number>/herdr/<ctx>.json`' \
+  'append `DELEGATE_AGENT: <agent>`, `DELEGATE_MODE: <mode>` and `DELEGATE_ARGS: <args>` (each unless already present)' \
+  'joined by one space' 'no args an empty value' \
+  'append the `DELEGATE_*` lines from `.delegate` of `herdr/role-fix.json` exactly as in step 4e.1' \
+  'every other role ignores a delegate'; do
+  grep -Fq -- "$needle" "$skill" || { echo "$skill must state: $needle ([S30], ISSUE-024)" >&2; exit 1; }
+done
+# Status authority stays with the outer report: the result reader never looks at the delegate.
+grep -Eq '\.delegate\b|DELEGATE_' "$scripts/herdr-result.sh" && { echo "herdr-result.sh must not read anything of the delegate ([S30], ISSUE-024)" >&2; exit 1; } || true
+grep -Fq 'role <number> role-fix --report <repo>/.claude/workflow/issue-<number>/fix-<attempt>.md --status-key FIX_STATUS' "$skill" || { echo "the fixer status must still come from its report ([S30], ISSUE-024)" >&2; exit 1; }
+bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the delegated execution rules ([S30], ISSUE-024)" >&2; exit 1; }
 # The released version.
 grep -Fq '"version": "0.5.0"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.5.0" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"

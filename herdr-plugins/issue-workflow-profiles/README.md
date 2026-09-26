@@ -35,7 +35,7 @@ but makes the workflow refuse to start agents (exit 64 `profile_capability_missi
 | Command | Output (one JSON line) | Exit codes |
 |---|---|---|
 | `bin/profiles.sh capabilities` | `{"plugin","protocol","resolve","respond","config"}` | 0, 64 |
-| `bin/profiles.sh resolve <role>` | `{"profile","kind","model","mode","args","gates","commit","fallback","exhausted","fallbackOf"}` (`commit` is never null: `self` unless the profile says `orchestrator`) | 0, 3 `unknown_profile`, 4 |
+| `bin/profiles.sh resolve <role>` | `{"profile","kind","model","mode","args","gates","commit","delegate","fallback","exhausted","fallbackOf"}` (`commit` is never null: `self` unless the profile says `orchestrator`; `delegate` is `null` or `{"agent","mode","args":[…]}`) | 0, 3 `unknown_profile`, 4 |
 | `bin/profiles.sh resolve <role> --fallback` | the same for the role's fallback profile | 0, 3 `no_fallback`/`unknown_profile`, 4 |
 | `bin/profiles.sh respond <kind> approve\|reject\|cancel` | `{"kind","decision","keys":[…]}` | 0, 3 `dialog_unsupported`, 64 |
 | `bin/profiles.sh doctor` | `{"config","profiles","dialogs","errors"}` | 0, 4 |
@@ -63,6 +63,11 @@ gates     = hooks               # optional, the only value today (the runtime in
 commit    = self | orchestrator # optional, default self: who commits a work package — the
                                 # implementer itself, or the workflow (`work-packages.sh commit`,
                                 # owned paths only) for a runtime whose sandbox keeps .git read-only
+delegate_agent = <subagent>     # optional, only with `kind = claude`, no whitespace: the Claude
+                                # Code subagent the implementer/fixer hands its editing to
+delegate_mode  = background | foreground # required with delegate_agent
+delegate_args  = <task prefix>  # optional, only with delegate_agent; quote-aware split like
+                                # `args`, never evaluated, no ${model} expansion
 fallback  = <other profile>     # optional, exactly one level deep, no cycles
 exhausted = <ERE>               # optional, the pane text that means "this provider has no
                                 # usage or tokens left"
@@ -134,6 +139,43 @@ with `work-packages.sh commit` outside the sandbox (a changed path outside them 
 With `commit = self` (the default) nothing changes: the implementer commits itself. Other values are
 exit 4 `invalid_profile`.
 
+### Delegated subagent (`delegate_agent`)
+
+Some providers cannot be started reliably by Herdr directly but are available as a Claude Code
+plugin subagent. `delegate_agent` nests such a subagent inside a `kind = claude` workflow role:
+
+```text
+Herdr runtime
+  → outer Claude workflow role
+      → optional delegated Claude-Code subagent
+```
+
+Herdr still starts the outer Claude role (`kind = claude`); `resolve` reports the delegate as
+`"delegate": {"agent","mode","args":[…]}` (else `null`), `herdr-agent.sh` stores it as `.delegate` in
+the context record and `roles.sh profiles` shows it. The workflow appends `DELEGATE_AGENT:`,
+`DELEGATE_MODE:` and `DELEGATE_ARGS:` to the prompt of `issue-implementer` and `implementation-fixer`
+only; other roles ignore a delegate. The outer role then starts exactly that subagent through its
+subagent tool — `background` means the tool's real background execution followed by waiting for its
+result, `foreground` a blocking call — with `delegate_args` as the prefix of a task limited to the
+allowed scope. Afterwards the outer role itself checks `git status` against the scope, runs the
+focused tests through `run-quiet.sh`, writes the report and sets the status.
+
+The delegate is not a Herdr agent and has no authority: it sets no status, gives no verifier PASS,
+does not drive the `work-packages.sh` lifecycle and does no git worktree, branch, commit, push, PR or
+issue action; anything it writes as a status or report is ignored. A missing or failed delegate makes
+the role `BLOCKED` — the outer role never silently implements the change itself.
+
+Contrast this with a provider Herdr starts directly (`kind = codex`): there Herdr runs the provider
+as the workflow role itself, with its own gate adapter (`gates = hooks`) and, if its sandbox needs
+it, `commit = orchestrator`. With a delegate the workflow role stays a Claude role, so its gates and
+commit behaviour are those of `kind = claude`.
+
+`delegate_agent`, `delegate_mode` and `delegate_args` on a profile whose `kind` is not `claude`, a
+`delegate_mode`/`delegate_args` without `delegate_agent`, a missing or unknown `delegate_mode`, a
+`delegate_agent` with whitespace or an unbalanced quote in `delegate_args` are exit 4
+`invalid_profile`. `delegate_args` follows the `args` splitting rules but nothing is expanded in it,
+not even `${model}`.
+
 ### Codex update prompts
 
 Set `check_for_update_on_startup = false` in the Codex profile the workflow uses
@@ -176,6 +218,13 @@ args  = --model ${model}
 [profile issue-selector]
 kind = claude
 
+# alternative: a Claude role that hands its editing to a plugin subagent (placeholder name)
+[profile implementer-delegated]
+kind           = claude
+delegate_agent = my-plugin:worker
+delegate_mode  = background
+delegate_args  = --effort high "keep changes minimal"
+
 [dialog codex]
 approve = y enter
 reject  = n enter
@@ -194,4 +243,4 @@ stops there instead of starting a default agent.
 
 `bash ../../plugins/issue-workflow/tests/test-profiles.sh` runs `bin/profiles.sh` against a temporary
 configuration directory (no Herdr server, no linked plugin): the shape of every command, the
-argument splitting and `${model}` expansion, the fallback and exhaustion keys, and every error code.
+argument splitting and `${model}` expansion, the fallback and exhaustion keys, the delegate keys, and every error code.

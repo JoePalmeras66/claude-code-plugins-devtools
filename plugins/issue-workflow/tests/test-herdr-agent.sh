@@ -843,6 +843,45 @@ run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 0 ]] || { echo "a start without a commit key must succeed: $err" >&2; exit 1; }
 jq -e '.commit == "self" and .profile.commit == "self"' "$records/wp-a.json" >/dev/null \
   || { echo "a profile without a commit key must be recorded as commit self: $(cat "$records/wp-a.json")" >&2; exit 1; }
+jq -e '.delegate == null and .profile.delegate == null' "$records/wp-a.json" >/dev/null \
+  || { echo "a profile without delegate keys must be recorded as delegate null: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# ISSUE-024 A: the record carries the resolved delegate of the profile actually started, top-level
+# and in .profile, exactly as the resolver split it; a --fallback start carries the fallback's own.
+write_profiles '[profile issue-implementer]' 'kind           = claude' 'delegate_agent = helper-agent' \
+  'delegate_mode  = background' "delegate_args  = --x \"a b\" 'c d' \$HOME"
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 ]] || { echo "a start with a delegate must succeed: $err" >&2; exit 1; }
+want_delegate='{"agent":"helper-agent","mode":"background","args":["--x","a b","c d","$HOME"]}'
+jq -e --argjson want "$want_delegate" '.delegate == $want and .profile.delegate == $want' "$records/wp-a.json" >/dev/null \
+  || { echo "the record must carry the resolved delegate: $(cat "$records/wp-a.json")" >&2; exit 1; }
+write_profiles '[profile issue-implementer]' 'kind           = claude' 'delegate_agent = primary-agent' \
+  'delegate_mode  = background' 'fallback       = implementer-fallback' \
+  '' '[profile implementer-fallback]' 'kind           = claude' 'delegate_agent = fallback-agent' 'delegate_mode  = foreground'
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer --fallback
+jq -e '.delegate == {agent: "fallback-agent", mode: "foreground", args: []} and .profile.delegate == .delegate' "$records/wp-a.json" >/dev/null \
+  || { echo "a --fallback start must record the fallback profile's delegate, got $rc: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# A delegate on a non-claude profile is invalid_profile at the resolver: the start fails before
+# any `agent start`.
+write_profiles '[profile issue-implementer]' 'kind           = codex' 'delegate_agent = helper-agent' 'delegate_mode  = background'
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 4 && "$err" == *"invalid_profile"* && -z "$(start_call)" ]] \
+  || { echo "a delegate on a codex profile must exit 4 invalid_profile before agent start, got $rc: $err $(start_call)" >&2; exit 1; }
+# The blocks below observe a started agent: start one again on the plain claude profiles.
+claude_profiles
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 ]] || { echo "a start on the plain claude profiles must succeed again: $err" >&2; exit 1; }
 # ISSUE-023 A3: a blocked agent shows its dialog on the visible screen; Herdr refuses the scrollback
 # read of a non-idle agent (agent_not_idle), so observe reads --source visible and reports the dialog.
 reset_fake

@@ -23,11 +23,12 @@
 #   roles.sh sync [<role>...]   writes the rendered adapter files under agents/
 #   roles.sh check-sync         exit 1 listing adapters that drifted
 #   roles.sh profiles           resolves every role through Herdr and prints
-#                               {"ok","profiles":{<role>:{kind,model,mode,gates}
-#                               |{error:{code,message}}}} — the preflight of the
-#                               develop-issue skill (exit 0, 3 when a role has
-#                               no profile, 4 when the configuration is invalid,
-#                               64 when the Herdr profile capability is missing)
+#                               {"ok","profiles":{<role>:{kind,model,mode,gates,
+#                               commit,fallback,delegate}|{error:{code,message}}}}
+#                               — the preflight of the develop-issue skill
+#                               (exit 0, 3 when a role has no profile, 4 when
+#                               the configuration is invalid, 64 when the Herdr
+#                               profile capability is missing)
 #
 # A role id is independent of any issue number, work-package id, Herdr agent
 # name (iw<issue>-<ctx>), pane or execution context: the same role runs in many
@@ -151,7 +152,7 @@ roles_profiles() {
     set -e
     case "$rc" in
       0)
-        line="$(printf '%s' "$reply" | jq -c '{kind: .kind, model: .model, mode: .mode, gates: .gates, commit: .commit, fallback: .fallback}' | tr -d '\r')"
+        line="$(printf '%s' "$reply" | jq -c '{kind: .kind, model: .model, mode: .mode, gates: .gates, commit: .commit, fallback: .fallback, delegate: .delegate}' | tr -d '\r')"
         ;;
       3 | 4)
         line="$(printf '%s' "$reply" | jq -c '{error: {code: (.error.code // "profile_error"), message: (.error.message // "")}}' | tr -d '\r')"

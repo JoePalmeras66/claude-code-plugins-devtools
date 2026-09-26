@@ -168,7 +168,7 @@ write_good_config
 run_profiles resolve issue-implementer
 assert_ok "resolve issue-implementer"
 jq -e '. == {profile: "issue-implementer", kind: "codex", model: "gpt-6-astra", mode: "background",
-             args: ["-m", "gpt-6-astra", "--profile", "background"], gates: "hooks", commit: "self",
+             args: ["-m", "gpt-6-astra", "--profile", "background"], gates: "hooks", commit: "self", delegate: null,
              fallback: "implementer-sonnet",
              exhausted: "usage limit|quota|rate limit|no available tokens", fallbackOf: null}' <<<"$out" >/dev/null \
   || { echo "resolve issue-implementer must match the README example, got: $out" >&2; exit 1; }
@@ -179,7 +179,7 @@ jq -e '. == {profile: "issue-implementer", kind: "codex", model: "gpt-6-astra", 
 run_profiles resolve implementation-fixer
 assert_ok "resolve implementation-fixer"
 jq -e '. == {profile: "implementation-fixer", kind: "codex", model: "gpt-6-astra", mode: "background",
-             args: ["-m", "gpt-6-astra", "--profile", "background"], gates: null, commit: "self",
+             args: ["-m", "gpt-6-astra", "--profile", "background"], gates: null, commit: "self", delegate: null,
              fallback: "fixer-sonnet",
              exhausted: "usage limit|quota|rate limit|no available tokens", fallbackOf: null}' <<<"$out" >/dev/null \
   || { echo "resolve implementation-fixer must match the README example, got: $out" >&2; exit 1; }
@@ -189,7 +189,7 @@ jq -e '. == {profile: "implementation-fixer", kind: "codex", model: "gpt-6-astra
 run_profiles resolve issue-selector
 assert_ok "resolve issue-selector"
 jq -e '. == {profile: "issue-selector", kind: "claude", model: null, mode: null, args: [],
-             gates: null, commit: "self", fallback: null, exhausted: null, fallbackOf: null}' <<<"$out" >/dev/null \
+             gates: null, commit: "self", delegate: null, fallback: null, exhausted: null, fallbackOf: null}' <<<"$out" >/dev/null \
   || { echo "a bare profile must report nulls and an empty args array, got: $out" >&2; exit 1; }
 
 # --- fallback and exhausted ------------------------------------------------
@@ -198,7 +198,7 @@ jq -e '. == {profile: "issue-selector", kind: "claude", model: null, mode: null,
 run_profiles resolve issue-implementer --fallback
 assert_ok "resolve issue-implementer --fallback"
 jq -e '. == {profile: "implementer-sonnet", kind: "claude", model: "sonnet", mode: null,
-             args: ["--model", "sonnet"], gates: null, commit: "self", fallback: null, exhausted: null,
+             args: ["--model", "sonnet"], gates: null, commit: "self", delegate: null, fallback: null, exhausted: null,
              fallbackOf: "issue-implementer"}' <<<"$out" >/dev/null \
   || { echo "--fallback must return the fallback profile itself, got: $out" >&2; exit 1; }
 run_profiles resolve implementation-fixer --fallback
@@ -278,6 +278,106 @@ assert_ok "resolve --fallback with commit = self"
 run_profiles doctor
 assert_ok "doctor with valid commit values"
 [[ "$(jq -c '.errors' <<<"$out")" == '[]' ]] || { echo "doctor must accept commit = self|orchestrator: $out" >&2; exit 1; }
+write_good_config
+
+# --- delegate: a Claude-Code subagent the outer claude role hands editing to --
+# Optional; absent is null. delegate_args are split like args but never
+# evaluated and never given ${model}: $HOME, $(...), backticks stay literal, and
+# a $(touch ...) in them must not create anything.
+write_config <<'INI'
+[profile issue-implementer]
+kind     = codex
+fallback = implementer-sonnet
+
+[profile implementer-sonnet]
+kind           = claude
+model          = sonnet
+args           = --model ${model}
+delegate_agent = codex:codex-rescue
+delegate_mode  = background
+delegate_args  = --x "a b" 'c d' $HOME $(id) `id` ${model} $(touch iw-delegate-marker)
+
+[profile implementation-fixer]
+kind           = claude
+delegate_agent = fixer-helper   # the subagent that edits
+delegate_mode  = foreground
+INI
+rm -f "$plugin_root/iw-delegate-marker" "$tmp/iw-delegate-marker"
+run_profiles resolve issue-implementer
+assert_ok "resolve of a profile without delegate keys"
+[[ "$(jq -c '.delegate' <<<"$out")" == 'null' ]] || { echo "a profile without delegate_agent must report delegate null: $out" >&2; exit 1; }
+run_profiles resolve issue-implementer --fallback
+assert_ok "resolve --fallback of a delegating profile"
+want_delegate_args="$(jq -cn '$ARGS.positional' --args -- '--x' 'a b' 'c d' '$HOME' '$(id)' '`id`' '${model}' '$(touch' 'iw-delegate-marker)' | tr -d '\r')"
+jq -e --argjson want "$want_delegate_args" \
+  '. == {profile: "implementer-sonnet", kind: "claude", model: "sonnet", mode: null, args: ["--model", "sonnet"],
+         gates: null, commit: "self", delegate: {agent: "codex:codex-rescue", mode: "background", args: $want},
+         fallback: null, exhausted: null, fallbackOf: "issue-implementer"}' <<<"$out" >/dev/null \
+  || { echo "the fallback profile must carry its own literal delegate, got: $out (want args $want_delegate_args)" >&2; exit 1; }
+[[ "$(jq -c 'keys_unsorted' <<<"$out")" == '["profile","kind","model","mode","args","gates","commit","delegate","fallback","exhausted","fallbackOf"]' ]] \
+  || { echo "delegate must follow commit in the resolve answer: $out" >&2; exit 1; }
+[[ ! -e "$plugin_root/iw-delegate-marker" && ! -e "$tmp/iw-delegate-marker" ]] \
+  || { echo "delegate_args must never be evaluated: \$(touch ...) created a file" >&2; exit 1; }
+home_value_d="${HOME:-}"
+if [[ ${#home_value_d} -gt 4 ]]; then
+  [[ "$out" != *"$home_value_d"* ]] || { echo "\$HOME must never be expanded in delegate_args, got: $out" >&2; exit 1; }
+fi
+run_profiles resolve implementation-fixer
+assert_ok "resolve of a foreground delegate without args"
+jq -e '.delegate == {agent: "fixer-helper", mode: "foreground", args: []}' <<<"$out" >/dev/null \
+  || { echo "a delegate without delegate_args must report args [], got: $out" >&2; exit 1; }
+run_profiles doctor
+assert_ok "doctor with valid delegate keys"
+[[ "$(jq -c '.errors' <<<"$out")" == '[]' ]] || { echo "doctor must accept the delegate keys: $out" >&2; exit 1; }
+
+# assert_delegate_invalid <what>: the config on stdin is invalid_profile (exit 4).
+assert_delegate_invalid() {
+  write_config
+  run_profiles resolve issue-implementer
+  assert_error "$1" 4 invalid_profile
+}
+assert_delegate_invalid "delegate_mode without delegate_agent" <<'INI'
+[profile issue-implementer]
+kind          = claude
+delegate_mode = background
+INI
+assert_delegate_invalid "delegate_args without delegate_agent" <<'INI'
+[profile issue-implementer]
+kind          = claude
+delegate_args = --x
+INI
+assert_delegate_invalid "an unknown delegate_mode" <<'INI'
+[profile issue-implementer]
+kind           = claude
+delegate_agent = helper
+delegate_mode  = sometimes
+INI
+[[ "$err" == *"delegate_mode 'sometimes'"* ]] || { echo "the diagnostic must name the bad delegate_mode: $err" >&2; exit 1; }
+assert_delegate_invalid "delegate_agent without delegate_mode" <<'INI'
+[profile issue-implementer]
+kind           = claude
+delegate_agent = helper
+INI
+assert_delegate_invalid "delegate_agent on a codex profile" <<'INI'
+[profile issue-implementer]
+kind           = codex
+delegate_agent = helper
+delegate_mode  = background
+INI
+[[ "$err" == *"kind 'claude'"* ]] || { echo "the diagnostic must say a delegate needs kind claude: $err" >&2; exit 1; }
+assert_delegate_invalid "delegate_agent with whitespace" <<'INI'
+[profile issue-implementer]
+kind           = claude
+delegate_agent = two words
+delegate_mode  = background
+INI
+assert_delegate_invalid "delegate_args with an unbalanced quote" <<'INI'
+[profile issue-implementer]
+kind           = claude
+delegate_agent = helper
+delegate_mode  = background
+delegate_args  = --x "a b
+INI
 write_good_config
 
 # --- configurations that cannot be trusted ---------------------------------
