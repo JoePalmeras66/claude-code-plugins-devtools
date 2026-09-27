@@ -37,7 +37,10 @@
 #                                     without it
 #     delegate_args  = <arguments>    optional, needs delegate_agent; shell-word
 #                                     split, quote-aware, never evaluated, no
-#                                     ${model} expansion
+#                                     ${model} expansion; with delegate_agent =
+#                                     codex:codex-rescue they must contain
+#                                     --fresh and none of --resume,
+#                                     --resume-last, --background, --wait
 #     fallback  = <other profile>     optional, depth 1, no cycles
 #     exhausted = <ERE>               optional, the pane text that means "this
 #                                     provider has no usage left"
@@ -286,8 +289,25 @@ validate_profile() {
       add_error invalid_profile "[profile $name] delegate_mode '$delegate_mode' is unknown; allowed: background, foreground"
     fi
   fi
+  split_args_out=()
   if [[ -n "$delegate_args" ]] && ! split_args "$delegate_args"; then
     add_error invalid_profile "[profile $name] delegate_args have an unbalanced quote: $delegate_args"
+  elif [[ "$delegate_agent" == codex:codex-rescue ]]; then
+    # Every rescue call is a fresh Codex task: parallel packages must never
+    # continue one shared implicit "latest" rescue thread, and the role waits
+    # through the subagent tool's own background execution, so codex-rescue's
+    # --background (returns at once) and --wait have no place here either.
+    local element has_fresh=false
+    for element in ${split_args_out[@]+"${split_args_out[@]}"}; do
+      case "$element" in
+        --fresh) has_fresh=true ;;
+        --resume | --resume=* | --resume-last | --resume-last=* | --background | --background=* | --wait | --wait=*)
+          add_error invalid_profile "[profile $name] delegate_args must not contain '$element' for delegate_agent 'codex:codex-rescue'; every rescue call is a fresh task (--fresh) the role waits for itself"
+          ;;
+      esac
+    done
+    [[ "$has_fresh" == true ]] \
+      || add_error invalid_profile "[profile $name] delegate_args must contain '--fresh' for delegate_agent 'codex:codex-rescue'; parallel packages must never share an implicit rescue thread"
   fi
   if [[ "$args" == *'${model}'* && -z "$model" ]]; then
     add_error invalid_profile "[profile $name] args use \${model} but the profile has no 'model'"

@@ -49,31 +49,22 @@ write_config() { cat >"$config"; }
 write_good_config() {
   write_config <<'INI'
 [profile issue-implementer]
-kind      = codex
-model     = gpt-6-astra
-mode      = background
-args      = -m ${model} --profile background
-gates     = hooks        # owner installed adapters/codex/hooks.json and trusted it
-exhausted = usage limit|quota|rate limit|no available tokens
-fallback  = implementer-sonnet
+kind           = claude
+delegate_agent = codex:codex-rescue
+delegate_mode  = background
+delegate_args  = --fresh --model gpt-6-astra --effort high
+commit         = orchestrator
+fallback       = implementer-claude
 
 [profile implementation-fixer]
-kind      = codex
-model     = gpt-6-astra
-mode      = background
-args      = -m ${model} --profile background
-exhausted = usage limit|quota|rate limit|no available tokens
-fallback  = fixer-sonnet
+kind           = claude
+delegate_agent = codex:codex-rescue
+delegate_mode  = background
+delegate_args  = --fresh --model gpt-6-astra --effort medium
 
-[profile implementer-sonnet]
-kind  = claude
-model = sonnet
-args  = --model ${model}
-
-[profile fixer-sonnet]
-kind  = claude
-model = sonnet
-args  = --model ${model}
+[profile implementer-claude]
+kind   = claude
+commit = self
 
 [profile issue-selector]
 kind = claude
@@ -167,23 +158,32 @@ run_profiles doctor
 write_good_config
 run_profiles resolve issue-implementer
 assert_ok "resolve issue-implementer"
-jq -e '. == {profile: "issue-implementer", kind: "codex", model: "gpt-6-astra", mode: "background",
-             args: ["-m", "gpt-6-astra", "--profile", "background"], gates: "hooks", commit: "self", delegate: null,
-             fallback: "implementer-sonnet",
-             exhausted: "usage limit|quota|rate limit|no available tokens", fallbackOf: null}' <<<"$out" >/dev/null \
+jq -e '. == {profile: "issue-implementer", kind: "claude", model: null, mode: null, args: [],
+             gates: null, commit: "orchestrator",
+             delegate: {agent: "codex:codex-rescue", mode: "background",
+                        args: ["--fresh", "--model", "gpt-6-astra", "--effort", "high"]},
+             fallback: "implementer-claude", exhausted: null, fallbackOf: null}' <<<"$out" >/dev/null \
   || { echo "resolve issue-implementer must match the README example, got: $out" >&2; exit 1; }
-[[ "$(jq -c '.args' <<<"$out")" == '["-m","gpt-6-astra","--profile","background"]' ]] \
-  || { echo "the args must be split with \${model} expanded, got: $out" >&2; exit 1; }
-[[ "$(jq -r '.gates' <<<"$out")" == "hooks" ]] || { echo "gates must survive the trailing comment: $out" >&2; exit 1; }
+[[ "$(jq -c '.delegate.args' <<<"$out")" == '["--fresh","--model","gpt-6-astra","--effort","high"]' ]] \
+  || { echo "the implementer delegate_args must be split literally, got: $out" >&2; exit 1; }
 
 run_profiles resolve implementation-fixer
 assert_ok "resolve implementation-fixer"
-jq -e '. == {profile: "implementation-fixer", kind: "codex", model: "gpt-6-astra", mode: "background",
-             args: ["-m", "gpt-6-astra", "--profile", "background"], gates: null, commit: "self", delegate: null,
-             fallback: "fixer-sonnet",
-             exhausted: "usage limit|quota|rate limit|no available tokens", fallbackOf: null}' <<<"$out" >/dev/null \
+jq -e '. == {profile: "implementation-fixer", kind: "claude", model: null, mode: null, args: [],
+             gates: null, commit: "self",
+             delegate: {agent: "codex:codex-rescue", mode: "background",
+                        args: ["--fresh", "--model", "gpt-6-astra", "--effort", "medium"]},
+             fallback: null, exhausted: null, fallbackOf: null}' <<<"$out" >/dev/null \
   || { echo "resolve implementation-fixer must match the README example, got: $out" >&2; exit 1; }
+[[ "$(jq -c '.delegate.args' <<<"$out")" == '["--fresh","--model","gpt-6-astra","--effort","medium"]' ]] \
+  || { echo "the fixer delegate_args must be split literally, got: $out" >&2; exit 1; }
 [[ "$(jq -r '.gates' <<<"$out")" == "null" ]] || { echo "a profile without gates must report null: $out" >&2; exit 1; }
+
+run_profiles resolve implementer-claude
+assert_ok "resolve implementer-claude"
+jq -e '. == {profile: "implementer-claude", kind: "claude", model: null, mode: null, args: [],
+             gates: null, commit: "self", delegate: null, fallback: null, exhausted: null, fallbackOf: null}' <<<"$out" >/dev/null \
+  || { echo "resolve implementer-claude must match the README example, got: $out" >&2; exit 1; }
 
 # A profile without model/mode/args reports null and an empty argument list.
 run_profiles resolve issue-selector
@@ -197,17 +197,50 @@ jq -e '. == {profile: "issue-selector", kind: "claude", model: null, mode: null,
 # the exhaustion pattern and knows there is somewhere to go.
 run_profiles resolve issue-implementer --fallback
 assert_ok "resolve issue-implementer --fallback"
-jq -e '. == {profile: "implementer-sonnet", kind: "claude", model: "sonnet", mode: null,
-             args: ["--model", "sonnet"], gates: null, commit: "self", delegate: null, fallback: null, exhausted: null,
+jq -e '. == {profile: "implementer-claude", kind: "claude", model: null, mode: null,
+             args: [], gates: null, commit: "self", delegate: null, fallback: null, exhausted: null,
              fallbackOf: "issue-implementer"}' <<<"$out" >/dev/null \
   || { echo "--fallback must return the fallback profile itself, got: $out" >&2; exit 1; }
-run_profiles resolve implementation-fixer --fallback
-assert_ok "resolve implementation-fixer --fallback"
-[[ "$(jq -r '.profile + "|" + .kind + "|" + .model + "|" + .fallbackOf' <<<"$out")" == "fixer-sonnet|claude|sonnet|implementation-fixer" ]] \
-  || { echo "--fallback must carry the asked role in fallbackOf, got: $out" >&2; exit 1; }
 # A profile without a fallback deliberately says so; it never invents one.
+run_profiles resolve implementation-fixer --fallback
+assert_error "resolve implementation-fixer --fallback" 3 no_fallback
 run_profiles resolve issue-selector --fallback
 assert_error "resolve issue-selector --fallback" 3 no_fallback
+
+# --- the documented kind = codex alternative ---------------------------------
+# Not the recommendation, but still a valid configuration: ${model} is expanded
+# in args, a trailing comment is stripped, exhausted and fallback pass through.
+write_config <<'INI'
+[profile issue-implementer]
+kind      = codex
+model     = gpt-6-astra
+mode      = background
+args      = -m ${model} --profile background
+gates     = hooks        # owner installed adapters/codex/hooks.json and trusted it
+exhausted = usage limit|quota|rate limit|no available tokens
+fallback  = implementer-sonnet
+
+[profile implementer-sonnet]
+kind  = claude
+model = sonnet
+args  = --model ${model}
+INI
+run_profiles resolve issue-implementer
+assert_ok "resolve of the kind = codex alternative"
+jq -e '. == {profile: "issue-implementer", kind: "codex", model: "gpt-6-astra", mode: "background",
+             args: ["-m", "gpt-6-astra", "--profile", "background"], gates: "hooks", commit: "self", delegate: null,
+             fallback: "implementer-sonnet",
+             exhausted: "usage limit|quota|rate limit|no available tokens", fallbackOf: null}' <<<"$out" >/dev/null \
+  || { echo "resolve of the kind = codex alternative is wrong, got: $out" >&2; exit 1; }
+[[ "$(jq -c '.args' <<<"$out")" == '["-m","gpt-6-astra","--profile","background"]' ]] \
+  || { echo "the args must be split with \${model} expanded, got: $out" >&2; exit 1; }
+[[ "$(jq -r '.gates' <<<"$out")" == "hooks" ]] || { echo "gates must survive the trailing comment: $out" >&2; exit 1; }
+run_profiles resolve issue-implementer --fallback
+assert_ok "resolve --fallback of the kind = codex alternative"
+[[ "$(jq -r '.profile + "|" + .kind + "|" + .model + "|" + .fallbackOf' <<<"$out")" == "implementer-sonnet|claude|sonnet|issue-implementer" ]] \
+  || { echo "--fallback must carry the asked role in fallbackOf, got: $out" >&2; exit 1; }
+[[ "$(jq -c '.args' <<<"$out")" == '["--model","sonnet"]' ]] || { echo "the fallback args must expand its own \${model}: $out" >&2; exit 1; }
+write_good_config
 
 # An unknown role is a deterministic "not configured", with nothing on stdout.
 run_profiles resolve nobody-configured-this
@@ -295,7 +328,7 @@ model          = sonnet
 args           = --model ${model}
 delegate_agent = codex:codex-rescue
 delegate_mode  = background
-delegate_args  = --x "a b" 'c d' $HOME $(id) `id` ${model} $(touch iw-delegate-marker)
+delegate_args  = --fresh --x "a b" 'c d' $HOME $(id) `id` ${model} $(touch iw-delegate-marker)
 
 [profile implementation-fixer]
 kind           = claude
@@ -308,7 +341,7 @@ assert_ok "resolve of a profile without delegate keys"
 [[ "$(jq -c '.delegate' <<<"$out")" == 'null' ]] || { echo "a profile without delegate_agent must report delegate null: $out" >&2; exit 1; }
 run_profiles resolve issue-implementer --fallback
 assert_ok "resolve --fallback of a delegating profile"
-want_delegate_args="$(jq -cn '$ARGS.positional' --args -- '--x' 'a b' 'c d' '$HOME' '$(id)' '`id`' '${model}' '$(touch' 'iw-delegate-marker)' | tr -d '\r')"
+want_delegate_args="$(jq -cn '$ARGS.positional' --args -- '--fresh' '--x' 'a b' 'c d' '$HOME' '$(id)' '`id`' '${model}' '$(touch' 'iw-delegate-marker)' | tr -d '\r')"
 jq -e --argjson want "$want_delegate_args" \
   '. == {profile: "implementer-sonnet", kind: "claude", model: "sonnet", mode: null, args: ["--model", "sonnet"],
          gates: null, commit: "self", delegate: {agent: "codex:codex-rescue", mode: "background", args: $want},
@@ -378,6 +411,70 @@ delegate_agent = helper
 delegate_mode  = background
 delegate_args  = --x "a b
 INI
+
+# --- delegate_agent = codex:codex-rescue: always a fresh task ---------------
+# Parallel packages must never share an implicit "latest" rescue thread, and the
+# role waits through the subagent tool's background execution itself: --fresh is
+# required, --resume/--resume-last/--background/--wait are refused (exact
+# elements, and their --flag=value form).
+assert_delegate_invalid "a codex-rescue delegate without --fresh" <<'INI'
+[profile issue-implementer]
+kind           = claude
+delegate_agent = codex:codex-rescue
+delegate_mode  = background
+delegate_args  = --model gpt-6-astra --effort high
+INI
+[[ "$err" == *"--fresh"* ]] || { echo "the diagnostic must ask for --fresh: $err" >&2; exit 1; }
+assert_delegate_invalid "a codex-rescue delegate without any delegate_args" <<'INI'
+[profile issue-implementer]
+kind           = claude
+delegate_agent = codex:codex-rescue
+delegate_mode  = background
+INI
+for forbidden in --resume --resume-last --background --wait --resume=last; do
+  assert_delegate_invalid "a codex-rescue delegate with $forbidden" <<INI
+[profile issue-implementer]
+kind           = claude
+delegate_agent = codex:codex-rescue
+delegate_mode  = background
+delegate_args  = --fresh $forbidden --model gpt-6-astra --effort high
+INI
+  [[ "$err" == *"'$forbidden'"* ]] || { echo "the diagnostic must name $forbidden: $err" >&2; exit 1; }
+done
+# Only an exact element counts: a quoted word that merely mentions a flag is fine.
+write_config <<'INI'
+[profile issue-implementer]
+kind           = claude
+delegate_agent = codex:codex-rescue
+delegate_mode  = foreground
+delegate_args  = --fresh --model gpt-6-astra --effort medium --note "no --resume here"
+INI
+run_profiles resolve issue-implementer
+assert_ok "a codex-rescue delegate with --fresh and a quoted mention of --resume"
+# Other delegate agents are not bound by the codex-rescue rule.
+write_config <<'INI'
+[profile issue-implementer]
+kind           = claude
+delegate_agent = fixer-helper
+delegate_mode  = background
+delegate_args  = --resume --background --wait
+INI
+run_profiles resolve issue-implementer
+assert_ok "a non-codex delegate without --fresh"
+jq -e '.delegate == {agent: "fixer-helper", mode: "background", args: ["--resume", "--background", "--wait"]}' <<<"$out" >/dev/null \
+  || { echo "a non-codex delegate must keep its args untouched, got: $out" >&2; exit 1; }
+# A plain claude profile without delegate_* is unchanged.
+write_config <<'INI'
+[profile issue-implementer]
+kind  = claude
+model = sonnet
+args  = --model ${model} --resume
+INI
+run_profiles resolve issue-implementer
+assert_ok "a plain claude profile without delegate keys"
+jq -e '. == {profile: "issue-implementer", kind: "claude", model: "sonnet", mode: null, args: ["--model", "sonnet", "--resume"],
+             gates: null, commit: "self", delegate: null, fallback: null, exhausted: null, fallbackOf: null}' <<<"$out" >/dev/null \
+  || { echo "a plain claude profile must resolve as before, got: $out" >&2; exit 1; }
 write_good_config
 
 # --- configurations that cannot be trusted ---------------------------------
@@ -494,7 +591,7 @@ assert_usage "respond without a decision"
 run_profiles doctor
 assert_ok "doctor on a good configuration"
 [[ "$(jq -c '.errors' <<<"$out")" == '[]' ]] || { echo "doctor must report no errors on a good configuration: $out" >&2; exit 1; }
-[[ "$(jq -c '.profiles' <<<"$out")" == '["issue-implementer","implementation-fixer","implementer-sonnet","fixer-sonnet","issue-selector"]' ]] \
+[[ "$(jq -c '.profiles' <<<"$out")" == '["issue-implementer","implementation-fixer","implementer-claude","issue-selector"]' ]] \
   || { echo "doctor must list every [profile] section name: $out" >&2; exit 1; }
 [[ "$(jq -c '.dialogs' <<<"$out")" == '["codex","claude"]' ]] || { echo "doctor must list every [dialog] section name: $out" >&2; exit 1; }
 [[ "$(jq -r '.config' <<<"$out")" == "$expected_config" ]] || { echo "doctor must name the configuration file: $out" >&2; exit 1; }

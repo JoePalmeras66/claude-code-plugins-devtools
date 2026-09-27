@@ -1180,6 +1180,47 @@ s31_step0="$(sed -n '/^## 0\. Configuration gate/,/^## R\. Role lifecycle/p' "$s
 for needle in 'Codex authentication missing' 'roles.sh" codex-required' 'codex-auth.sh" ensure' 'timeout: 600000' '! codex login --device-auth' 'Never retry the login'; do
   grep -Fq -- "$needle" <<<"$s31_step0" || { echo "step 0 of the skill must state: $needle ([S31], ISSUE-025)" >&2; exit 1; }
 done
+# [S32] ISSUE-026: the Codex rescue bridge (Herdr -> Claude role -> codex:codex-rescue in the background
+# -> Codex) keeps every gate. Both delegating contracts check the Codex auth state read-only and never
+# log in, require --fresh and refuse resume/background/wait flags, start a new delegate task on every
+# start, name the setup on a missing delegate and forbid git add; the skill passes DELEGATE_* unchanged.
+grep -Eq '^\| S32 \|' safeguards.md || { echo "safeguards.md must carry the S32 row ([S32], ISSUE-026)" >&2; exit 1; }
+for role in issue-implementer implementation-fixer; do
+  contract="roles/$role.md"
+  for needle in 'Before starting a delegate whose name starts with `codex:`, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/codex-auth.sh" status` (read-only' \
+    'Any state other than `authenticated` means: finish with status `BLOCKED` and `BLOCKER: delegate codex auth lost`' \
+    'the user re-runs the workflow after `! codex login`' \
+    'Never run `codex login`, `codex login --device-auth` or `codex-auth.sh ensure` yourself' \
+    '`DELEGATE_ARGS` must contain `--fresh` and must not contain `--resume`, `--resume-last`, `--background` or `--wait`' \
+    'in particular never add `--resume`' \
+    'Every start, `CONTINUE: yes` included, launches a new delegate task with `DELEGATE_ARGS` unchanged' \
+    'take the state only from the spec, the `## Progress` section, the worktree, `git status --short` and a path-limited `git diff`' \
+    'never take it from an earlier delegate thread' \
+    'explicitly forbids `git add` and writing any workflow report; build, test and lint are run by the outer role through `run-quiet.sh`' \
+    '`/plugin marketplace add openai/codex-plugin-cc`, `/plugin install codex@openai-codex`, `/reload-plugins`, `/codex:setup`' \
+    'After a failed `codex:` delegate, re-run the `codex-auth.sh" status` check'; do
+    grep -Fq -- "$needle" "$contract" || { echo "$contract must state: $needle ([S32], ISSUE-026)" >&2; exit 1; }
+  done
+done
+cmp -s <(sed -n '/^## Delegated execution/,$p' roles/issue-implementer.md) <(sed -n '/^## Delegated execution/,$p' roles/implementation-fixer.md)   || { echo "the Delegated execution sections of implementer and fixer must be identical ([S32], ISSUE-026)" >&2; exit 1; }
+grep -Fq 'finish with `IMPLEMENTATION_STATUS: BLOCKED` and `BLOCKER: delegate changed paths outside the owned paths' roles/issue-implementer.md \
+  || { echo "the implementer must block on delegate changes outside its owned paths ([S32], ISSUE-026)" >&2; exit 1; }
+for needle in 'the delegate receives only the proven failures from the verification report and the paths relevant to them' \
+  'It never writes or sets `VERIFICATION`' 'a fresh `acceptance-verifier` alone decides PASS, FAIL or BLOCKED'; do
+  grep -Fq -- "$needle" roles/implementation-fixer.md || { echo "roles/implementation-fixer.md must state: $needle ([S32], ISSUE-026)" >&2; exit 1; }
+done
+for needle in 'The `DELEGATE_*` lines are appended unchanged on every start, continuations (`CONTINUE: yes`) and fallback starts included; the skill never adds or removes `--fresh` or `--resume`.' \
+  'exactly as in step 4e.1 — unchanged on every start, fallback starts included, never adding or removing `--fresh` or `--resume`'; do
+  grep -Fq -- "$needle" "$skill" || { echo "$skill must state: $needle ([S32], ISSUE-026)" >&2; exit 1; }
+done
+for role in issue-selector issue-planner work-package-planner implementation-merger acceptance-verifier issue-close; do
+  grep -Fq 'DELEGATE_' "roles/$role.md" && { echo "roles/$role.md must not accept DELEGATE_* ([S32], ISSUE-026)" >&2; exit 1; } || true
+done
+s32_hits="$(grep -rEn 'gpt-[0-9]|astra|--effort (high|medium)' agents roles scripts skills README.md workflow-architecture.md safeguards.md .claude-plugin || true)"
+[[ -z "$s32_hits" ]] || { echo "no generic plugin file may name a Codex model or a default effort ([S32], ISSUE-026): $s32_hits" >&2; exit 1; }
+grep -Fq 'codex:codex-rescue (background subagent)' README.md || { echo "README.md must document the rescue bridge ([S32], ISSUE-026)" >&2; exit 1; }
+grep -Fq 'codex:codex-rescue (background) -> Codex' workflow-architecture.md || { echo "workflow-architecture.md must document the rescue bridge ([S32], ISSUE-026)" >&2; exit 1; }
+bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the rescue bridge rules ([S32], ISSUE-026)" >&2; exit 1; }
 # The released version.
 grep -Fq '"version": "0.5.0"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.5.0" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"

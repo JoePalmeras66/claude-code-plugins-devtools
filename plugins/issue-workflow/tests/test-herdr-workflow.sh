@@ -1481,7 +1481,7 @@ codex_required() {
 }
 # The ISSUE-024 delegate fixture with a Codex delegate: required.
 all_claude_profiles '[profile issue-implementer]' 'kind           = claude' 'commit         = orchestrator' \
-  'delegate_agent = codex:codex-rescue' 'delegate_mode  = background' 'delegate_args  = --effort high "fix it now"'
+  'delegate_agent = codex:codex-rescue' 'delegate_mode  = background' 'delegate_args  = --fresh --effort high "fix it now"'
 codex_required; expect_rc 0 "m: codex-required with a codex: delegate"
 [[ "$out" == '{"required":true,"roles":["issue-implementer"]}' ]] || { echo "m: a codex: delegate requires Codex auth: $out" >&2; exit 1; }
 # The same fixture with a non-Codex delegate (tools:edit-helper of section l): not required.
@@ -1520,6 +1520,235 @@ for m_needle in 'roles.sh" profiles' 'roles.sh" codex-required' 'codex-auth.sh" 
 done
 grep -Fq 'Codex authentication missing' <<<"$skill_step0_r" || { echo "m: step 0 must name the failure domain 'Codex authentication missing'" >&2; exit 1; }
 grep -Fq '! codex login --device-auth' <<<"$skill_step0_r" || { echo "m: step 0 must relay the device-auth fallback" >&2; exit 1; }
+
+# ---------------------------------------------------------------------------------------------
+# (n) Codex rescue bridge, issue 22 (ISSUE-026, [S32]): the README profiles - implementer and fixer
+# as outer `claude` roles with the `codex:codex-rescue` delegate (`--fresh`, background), the
+# implementer with `commit = orchestrator`. Herdr only ever sees Claude agents. The simulated outer
+# role follows "Delegated execution": the read-only `codex-auth.sh status` first (a fake `codex` on
+# the PATH), the `--fresh`/no-resume check, the delegate, then scope check, focused test and report
+# by itself. Packages: a b normal and parallel, c without the delegate, d with the Codex auth lost,
+# e with an out-of-scope edit, f cut off and continued. Then merge, FAIL -> delegated fix -> PASS.
+I=22
+issue_branch="issue/$I-topic"
+git -C "$repo" switch -q -c "$issue_branch" "$base_sha"
+issue_dir="$root/.claude/workflow/issue-$I"
+rm -rf "$issue_dir"
+n_pkgs=(a b c d e f)
+mkdir -p "$issue_dir/packages" "$tmp/delegates" "$tmp/n-bin" "$tmp/n-codex"
+{ printf 'mode = parallel\nissue = %s\n' "$I"
+  for c in "${n_pkgs[@]}"; do printf '\n[%s]\ngoal = Package %s\nowns = %s.txt\ntest = true\n' "$c" "$c" "$c"; done
+} >"$issue_dir/packages.ini"
+for c in "${n_pkgs[@]}"; do printf '# Package %s\n' "$c" >"$issue_dir/packages/wp-$c.md"; done
+n_args_impl='--fresh --model gpt-6-astra --effort high'
+n_args_fix='--fresh --model gpt-6-astra --effort medium'
+n_profiles=()
+for r in issue-selector issue-planner work-package-planner implementation-merger acceptance-verifier issue-close; do
+  n_profiles+=("[profile $r]" 'kind = claude')
+done
+write_profiles "${n_profiles[@]}" \
+  '[profile issue-implementer]' 'kind           = claude' 'delegate_agent = codex:codex-rescue' 'delegate_mode  = background' \
+  "delegate_args  = $n_args_impl" 'commit         = orchestrator' 'fallback       = implementer-claude' \
+  '[profile implementation-fixer]' 'kind           = claude' 'delegate_agent = codex:codex-rescue' 'delegate_mode  = background' \
+  "delegate_args  = $n_args_fix" \
+  '[profile implementer-claude]' 'kind   = claude' 'commit = self' \
+  '[dialog claude]' 'approve = enter' 'reject  = esc' 'cancel  = esc'
+# The fake `codex` (pattern of test-codex-auth.sh): logs every call; `login status` answers from the
+# state file (chatgpt | none); anything else is unexpected.
+cat >"$tmp/n-bin/codex" <<FAKE
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$tmp/n-codex/calls.log"
+if [[ "\$*" == "login status" ]]; then
+  case "\$(cat "$tmp/n-codex/state")" in
+    chatgpt) echo "Logged in using ChatGPT"; exit 0 ;;
+    *) echo "Not logged in" >&2; exit 1 ;;
+  esac
+fi
+exit 99
+FAKE
+chmod +x "$tmp/n-bin/codex"
+echo chatgpt >"$tmp/n-codex/state"
+: >"$tmp/n-codex/calls.log"
+: >"$tmp/delegates/codex:codex-rescue"
+# effect_codex <agent name> <order file> <report> <blocked status line> <body>: the outer role's
+# prelude of the contract (auth status, --fresh check, delegate start), then <body>.
+effect_codex() {
+  cat >"$fake_dir/effects/$1.sh" <<EOF
+set -euo pipefail
+prompt="$fake_dir/prompts/$1.txt"
+agent="\$(tr -d '\r' <"\$prompt" | sed -n 's/^DELEGATE_AGENT: //p')"
+mode="\$(tr -d '\r' <"\$prompt" | sed -n 's/^DELEGATE_MODE: //p')"
+args="\$(tr -d '\r' <"\$prompt" | sed -n 's/^DELEGATE_ARGS: //p')"
+mkdir -p "$(dirname "$3")"
+block() { printf 'delegate-failed %s\n' "\$1" >>"$2"; printf '# report\nCOMMITS: none\nBLOCKER: %s\n%s\n' "\$1" "$4" >"$3"; exit 0; }
+if [[ "\$agent" == codex:* ]]; then
+  state="\$(PATH="$tmp/n-bin:\$PATH" CLAUDE_ISSUE_CODEX_BIN= OPENAI_API_KEY= bash "$scripts/codex-auth.sh" status 2>/dev/null | tr -d '\r' | jq -r .state)" || true
+  printf 'auth %s\n' "\$state" >>"$2"
+  [[ "\$state" == authenticated ]] || block 'delegate codex auth lost'
+  [[ " \$args " == *" --fresh "* ]] || block 'delegate args --fresh'
+  for flag in --resume --resume-last --background --wait; do [[ " \$args " != *" \$flag "* ]] || block "delegate args \$flag"; done
+fi
+printf 'delegate-start %s %s %s\n' "\$agent" "\$mode" "\$args" >>"$2"
+[[ -f "$tmp/delegates/\$agent" ]] || block "delegate \$agent unavailable"
+$5
+EOF
+}
+# effect_n <ctx> <ok|oos|partial|finish>: the implementer body after the delegate started.
+effect_n() {
+  local c="$1" wt report body finish
+  wt="$(wt_of "$c")"; report="$(report_of "$c")"
+  finish="printf 'delegate-done\n' >>'$tmp/n-order-$c'
+[[ \"\$(git -C '$wt' status --short | tr -d '\r' | sed 's/^...//')\" == '$c.txt' ]]
+printf 'scope-check\n' >>'$tmp/n-order-$c'
+(cd '$wt' && CLAUDE_ISSUE_SIGNAL_PATTERN=FAIL bash '$scripts/run-quiet.sh' '$tmp/n-focused-$c.log' true >/dev/null)
+printf 'focused-test\n' >>'$tmp/n-order-$c'
+printf '# report\n## Progress\nDone: 1\nCOMMITS: none\nCOMMIT_MESSAGE: feat(wp-$c): codex package $c\n%s\n' '$ready_merge' >'$report'
+printf 'report\n' >>'$tmp/n-order-$c'"
+  case "$2" in
+    ok) body="printf '$c codex\n' >'$wt/$c.txt'
+$finish" ;;
+    # The delegate ignored the task text and the scope check was skipped: work-packages.sh commit is the backstop.
+    oos) body="printf '$c codex\n' >'$wt/$c.txt'; printf 'stray\n' >'$wt/stray.txt'
+printf '# report\nCOMMITS: none\n%s\n' '$ready_merge' >'$report'" ;;
+    partial) body="printf '$c partial\n' >'$wt/$c.txt'" ;;
+    # The continuation takes its state from the existing worktree only.
+    finish) body="[[ \"\$(tr -d '\r' <'$wt/$c.txt')\" == '$c partial' ]]
+printf '$c codex\n' >'$wt/$c.txt'
+$finish" ;;
+  esac
+  effect_codex "$(name_of "$c")" "$tmp/n-order-$c" "$report" "$blocked_status" "$body"
+}
+wp create "$I" "$base_sha" "${n_pkgs[@]}"; expect_rc 0 "n: create the packages"
+for c in "${n_pkgs[@]}"; do status[$c]=idle; prompt[$c]=idle; wait[$c]=idle; text[$c]=$'Implementing...\n'; rm -f "$tmp/n-order-$c"; done
+prompt[f]=working; wait[f]=gone
+render_scenario "${n_pkgs[@]}"
+effect_n a ok; effect_n b ok; effect_n c ok; effect_n d ok; effect_n e oos; effect_n f partial
+reset_calls
+n_delegate="{\"agent\":\"codex:codex-rescue\",\"mode\":\"background\",\"args\":$(jq -cn --arg a "$n_args_impl" '$a | split(" ")')}"
+for c in "${n_pkgs[@]}"; do
+  if [[ "$c" == c ]]; then rm -f "$tmp/delegates/codex:codex-rescue"; else : >"$tmp/delegates/codex:codex-rescue"; fi
+  if [[ "$c" == d ]]; then echo none >"$tmp/n-codex/state"; else echo chatgpt >"$tmp/n-codex/state"; fi
+  ctx_open "$c"; expect_rc 0 "n: open wp-$c"
+  write_prompt "$c" "$base_sha"
+  agent_start "$c"; expect_rc 0 "n: start wp-$c"
+  jq -e --argjson d "$n_delegate" '.agentKind == "claude" and .commit == "orchestrator" and .delegate == $d' "$issue_dir/herdr/wp-$c.json" >/dev/null \
+    || { echo "n: the record of wp-$c must carry the codex delegate: $(cat "$issue_dir/herdr/wp-$c.json")" >&2; exit 1; }
+  append_record_lines "$c"; append_record_lines "$c"
+  agent_prompt "$c"; expect_rc 0 "n: prompt wp-$c"
+  [[ "$(tr -d '\r' <"$fake_dir/prompts/$(name_of "$c").txt" | grep -Fxc -- "DELEGATE_ARGS: $n_args_impl")" -eq 1 ]] \
+    || { echo "n: the prompt of wp-$c must carry DELEGATE_ARGS exactly once" >&2; exit 1; }
+done
+: >"$tmp/delegates/codex:codex-rescue"; echo chatgpt >"$tmp/n-codex/state"
+# 1. Herdr saw Claude agents only, one start each; two separate delegate tasks, each after its own check.
+[[ "$(calls_joined)" != *"--kind codex"* && "$(kind_of_start "$(name_of a)")" == claude && "$(kind_of_start "$(name_of b)")" == claude ]] \
+  || { echo "n: Herdr must see only Claude agents: $(calls_joined)" >&2; exit 1; }
+n_ok="auth authenticated"$'\n'"delegate-start codex:codex-rescue background $n_args_impl"$'\n'"delegate-done"$'\n'"scope-check"$'\n'"focused-test"$'\n'"report"
+for c in a b; do
+  [[ "$(count_calls "agent start $(name_of "$c")")" -eq 1 && "$(cat "$tmp/n-order-$c")" == "$n_ok" ]] \
+    || { echo "n: wp-$c must run one delegate task after the auth check: $(cat "$tmp/n-order-$c")" >&2; exit 1; }
+  collect "$c" --base "$base_sha"; expect_rc 0 "n: collect wp-$c"
+  [[ "$(field .status)" == READY_FOR_COMMIT ]] || { echo "n: wp-$c must collect as READY_FOR_COMMIT: $out" >&2; exit 1; }
+  wp commit "$I" "$c" --report "$(report_of "$c")"; expect_rc 0 "n: work-packages.sh commit wp-$c"
+  [[ "$(git -C "$repo" rev-list --count "$base_sha..issue/$I-wp-$c" | tr -d '\r')" -eq 1 \
+    && "$(git -C "$repo" log -1 --format=%s "issue/$I-wp-$c" | tr -d '\r')" == "feat(wp-$c): codex package $c" ]] \
+    || { echo "n: wp-$c must have exactly one commit with the outer role's message" >&2; exit 1; }
+done
+# n_untouched <ctx>: no commit and no diff in the package worktree.
+n_untouched() {
+  [[ -z "$(git -C "$(wt_of "$1")" status --porcelain | tr -d '\r')" && "$(git -C "$repo" rev-list --count "$base_sha..issue/$I-wp-$1" | tr -d '\r')" -eq 0 ]] \
+    || { echo "n: wp-$1 must leave no diff and no commit" >&2; exit 1; }
+}
+# 2. and 3. A missing delegate and a lost Codex login end BLOCKED, without self-implementation or login.
+[[ "$(cat "$tmp/n-order-c")" == "auth authenticated"$'\n'"delegate-start codex:codex-rescue background $n_args_impl"$'\n'"delegate-failed delegate codex:codex-rescue unavailable" ]] \
+  || { echo "n: a missing delegate must go straight to BLOCKED: $(cat "$tmp/n-order-c")" >&2; exit 1; }
+[[ "$(cat "$tmp/n-order-d")" == $'auth not_authenticated\ndelegate-failed delegate codex auth lost' ]] \
+  || { echo "n: a lost Codex login must block before any delegate starts: $(cat "$tmp/n-order-d")" >&2; exit 1; }
+for c in c d; do
+  collect "$c" --base "$base_sha"; expect_rc 7 "n: wp-$c collects as BLOCKED"
+  [[ "$(field .status)" == BLOCKED ]] || { echo "n: wp-$c must be BLOCKED: $out" >&2; exit 1; }
+  n_untouched "$c"
+done
+tr -d '\r' <"$(report_of d)" | grep -Fxq 'BLOCKER: delegate codex auth lost' || { echo "n: the auth loss must be the BLOCKER" >&2; exit 1; }
+[[ "$(grep -cx 'login' "$tmp/n-codex/calls.log" || true)" -eq 0 && "$(grep -c 'device-auth' "$tmp/n-codex/calls.log" || true)" -eq 0 \
+  && "$(grep -cx 'login status' "$tmp/n-codex/calls.log")" -ge 5 ]] \
+  || { echo "n: the outer role may only run the read-only status, never a login: $(cat "$tmp/n-codex/calls.log")" >&2; exit 1; }
+[[ "$(count_calls "agent start iw$I-verify")" -eq 0 ]] || { echo "n: no verifier may start for a blocked package" >&2; exit 1; }
+# 4. An out-of-scope edit is refused by work-packages.sh commit; nothing is staged or committed.
+wp commit "$I" e --report "$(report_of e)"; expect_rc 7 "n: an out-of-scope edit blocks the commit"
+[[ "$(field '.outOfScopePaths | index("stray.txt")')" != null && -z "$(git -C "$(wt_of e)" diff --cached --name-only | tr -d '\r')" \
+  && "$(git -C "$repo" rev-list --count "$base_sha..issue/$I-wp-e" | tr -d '\r')" -eq 0 ]] \
+  || { echo "n: the out-of-scope path must be named and nothing committed: $out" >&2; exit 1; }
+# 5. Continuation: the cut-off agent left a partial edit; a fresh agent gets a NEW --fresh delegate task.
+status[f]=working; render_scenario "${n_pkgs[@]}"
+agent_wait f; expect_rc 10 "n: wait on the cut-off wp-f"
+status[f]=gone; render_scenario "${n_pkgs[@]}"
+collect f --base "$base_sha"; expect_rc 3 "n: collect the cut-off wp-f"
+ctx_close f; expect_rc 0 "n: close wp-f before the continuation"
+status[f]=idle; prompt[f]=idle; wait[f]=idle; render_scenario "${n_pkgs[@]}"
+effect_n f finish
+ctx_open f; expect_rc 0 "n: reopen wp-f"
+write_prompt f "$base_sha" CONTINUE
+agent_start f; expect_rc 0 "n: fresh start wp-f"
+append_record_lines f
+agent_prompt f; expect_rc 0 "n: prompt the continuation"
+n_cont="$(tr -d '\r' <"$fake_dir/prompts/$(name_of f).txt")"
+[[ "$(grep -Fxc 'CONTINUE: yes' <<<"$n_cont")" -eq 1 && "$(grep -Fxc -- "DELEGATE_ARGS: $n_args_impl" <<<"$n_cont")" -eq 1 && "$n_cont" != *--resume* ]] \
+  || { echo "n: the continuation must carry CONTINUE and --fresh, never --resume: $n_cont" >&2; exit 1; }
+[[ "$(tail -n 6 "$tmp/n-order-f")" == "$n_ok" && "$(count_calls "agent start $(name_of f)")" -eq 2 ]] \
+  || { echo "n: the continuation must finish with a new delegate task: $(cat "$tmp/n-order-f")" >&2; exit 1; }
+collect f --base "$base_sha"; expect_rc 0 "n: collect the continued wp-f"
+[[ "$(field .status)" == READY_FOR_COMMIT ]] || { echo "n: the continued wp-f must be READY_FOR_COMMIT: $out" >&2; exit 1; }
+for c in "${n_pkgs[@]}"; do ctx_close "$c"; expect_rc 0 "n: close wp-$c"; done
+# 6. and 7. Planner, merger, verifier and close keep .delegate null; the fixer delegates with its own
+# args, and only a fresh verifier says PASS.
+rm -f "$fake_dir/scenario"; scenario_profiles
+scenario 'agent list' 0 '{"type":"agent_list","agents":[]}\n'
+for r in plan merge verify fix close; do role_scenarios "$r" "issue-$I/role-$r" "iw$I-$r"; done
+n_no_delegate() { jq -e '.delegate == null' "$issue_dir/herdr/role-$1.json" >/dev/null || { echo "n: role-$1 must have no delegate" >&2; exit 1; }; }
+role_open "$I" plan; expect_rc 0 "n: open role-plan"
+role_start "$I" plan issue-planner; expect_rc 0 "n: start the planner"; n_no_delegate plan
+role_close "$I" plan; expect_rc 0 "n: close role-plan"
+effect_merge 1 READY_FOR_VERIFICATION no "$base_sha" "issue/$I-wp-a" "issue/$I-wp-b"
+role_open "$I" merge; expect_rc 0 "n: open role-merge"
+write_merge_prompt 1 "$base_sha" "a b" no
+role_start "$I" merge implementation-merger; expect_rc 0 "n: start the merger"; n_no_delegate merge
+role_prompt "$I" merge implementation-merger "$(merge_prompt_of)"; expect_rc 0 "n: prompt the merger"
+merge_result 1; expect_rc 0 "n: the merge result"
+role_close "$I" merge; expect_rc 0 "n: close role-merge"
+[[ "$(git -C "$repo" show "issue/$I-integration:a.txt" | tr -d '\r')" == 'a codex' && "$(git -C "$repo" show "issue/$I-integration:b.txt" | tr -d '\r')" == 'b codex' ]] \
+  || { echo "n: both delegated packages must be merged" >&2; exit 1; }
+mkdir -p "$issue_dir/reports"
+printf 'IMPLEMENTATION_STATUS: READY_FOR_VERIFICATION\n' >"$issue_dir/reports/single.md"
+run_verify 1 FAIL; expect_rc 0 "n: the first verdict"; n_no_delegate verify
+[[ "$(field .status)" == FAIL ]] || { echo "n: the first verdict must be FAIL: $out" >&2; exit 1; }
+role_close "$I" verify; expect_rc 0 "n: close role-verify after the FAIL"
+rm -f "$tmp/n-order-fix"
+effect_codex "iw$I-fix" "$tmp/n-order-fix" "$(fix_report_of 1)" 'FIX_STATUS: BLOCKED' \
+  "printf 'delegate-done\n' >>'$tmp/n-order-fix'; printf '# fix report\nCHANGED_PATHS: 1\nFIX_STATUS: READY_FOR_REVERIFICATION\n' >'$(fix_report_of 1)'"
+role_open "$I" fix; expect_rc 0 "n: open role-fix"
+write_fix_prompt 1 "$(verify_report_of 1)"
+role_start "$I" fix implementation-fixer; expect_rc 0 "n: start the fixer"
+jq -e '.delegate.agent == "codex:codex-rescue" and .delegate.args[-2:] == ["--effort", "medium"] and .delegate.args[0] == "--fresh"' \
+  "$issue_dir/herdr/role-fix.json" >/dev/null || { echo "n: the fixer record must carry its codex delegate: $(cat "$issue_dir/herdr/role-fix.json")" >&2; exit 1; }
+jq -r "$render_delegate" "$issue_dir/herdr/role-fix.json" | tr -d '\r' >>"$(fix_prompt_of)"
+role_prompt "$I" fix implementation-fixer "$(fix_prompt_of)"; expect_rc 0 "n: prompt the fixer"
+[[ "$(tr -d '\r' <"$fake_dir/prompts/iw$I-fix.txt" | grep -Fxc -- "DELEGATE_ARGS: $n_args_fix")" -eq 1 \
+  && "$(cat "$tmp/n-order-fix")" == "auth authenticated"$'\n'"delegate-start codex:codex-rescue background $n_args_fix"$'\n'"delegate-done" ]] \
+  || { echo "n: the fixer must delegate with its own args: $(cat "$tmp/n-order-fix")" >&2; exit 1; }
+fix_result 1; expect_rc 0 "n: the fix result"
+[[ "$(field .status)" == READY_FOR_REVERIFICATION ]] || { echo "n: the fixer must report READY_FOR_REVERIFICATION: $out" >&2; exit 1; }
+role_close "$I" fix; expect_rc 0 "n: close role-fix"
+run_verify 2 PASS; expect_rc 0 "n: the second verdict"; n_no_delegate verify
+[[ "$(field .status)" == PASS && "$(count_calls "agent start iw$I-verify")" -eq 2 ]] \
+  || { echo "n: a fresh verifier must say PASS: $out" >&2; exit 1; }
+role_close "$I" verify; expect_rc 0 "n: close role-verify after the PASS"
+role_open "$I" close; expect_rc 0 "n: open role-close"
+role_start "$I" close issue-close; expect_rc 0 "n: start issue-close"; n_no_delegate close
+role_close "$I" close; expect_rc 0 "n: close role-close"
+[[ "$(calls_joined)" != *"--kind codex"* ]] || { echo "n: no role may start on kind codex" >&2; exit 1; }
+ctx_cleanup; expect_rc 0 "n: context cleanup"
+wp cleanup "$I" --force; expect_rc 0 "n: package cleanup"
+write_profiles "${impl_profile[@]}"
 
 # The skill distinguishes the runtime failure from a FAIL in so many words, and close runs as a
 # Herdr role through close-issue.sh only.
