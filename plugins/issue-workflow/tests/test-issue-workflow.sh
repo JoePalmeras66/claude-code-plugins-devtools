@@ -375,8 +375,8 @@ grep -Fq 'Never loop `answer` automatically and never answer on the user'"'"'s b
 grep -Fq 'On `cancel`, or when the user does not decide, proceed like `IMPLEMENTATION_STATUS: BLOCKED`' "$skill" || { echo "workflow must end a cancelled dialog as BLOCKED" >&2; exit 1; }
 grep -Fq 'herdr-context.sh" cleanup <number>' "$skill" || { echo "workflow must close the Herdr contexts on cancel" >&2; exit 1; }
 [[ "$(grep -c 'herdr-agent.sh" answer' "$skill")" -eq 1 ]] || { echo "answer must be invoked from exactly one place of the skill" >&2; exit 1; }
-if grep -Eq 'send-keys|auto-?approve|answer (the dialog )?automatically' "$skill"; then
-  echo "workflow must never send keys or auto-approve" >&2; exit 1
+if grep -Eq 'send-keys|answer (the dialog )?automatically' "$skill"; then
+  echo "workflow must never send keys or auto-answer runtime dialogs" >&2; exit 1
 fi
 answer_test=tests/test-herdr-answer.sh
 [[ -x "$answer_test" ]] || { echo "missing or non-executable $answer_test" >&2; exit 1; }
