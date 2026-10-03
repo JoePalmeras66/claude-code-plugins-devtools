@@ -58,6 +58,12 @@ Prerequisites: `gh` authenticated for the repository, a remote named `origin`, G
 
 `APPROVE` stays the default mode. `AUTO` applies only when a run passes `mode=AUTO` explicitly; it is never inferred from earlier runs or configuration and never persisted.
 
+Example – run issue 42 fully autonomously for this one invocation:
+
+    /issue-workflow:develop-issue 42 mode=AUTO
+
+The plan is still persisted under `.claude/worktrees/workflow/issue-42/plan.md` and marked `auto-approved`, the PR is merged only after every gate passes, `close-issue` runs only after a confirmed merge, and a failed gate leaves the PR open for human intervention; omitting `mode=AUTO` runs in `APPROVE`.
+
 Runtime artifacts of a run live under `.claude/worktrees/workflow/issue-<n>/` — below `.claude/worktrees/` because Claude Code protects every other path under `.claude/` and would stop each Herdr agent at an approval for every plan, spec or report it writes; `work-packages.sh` removes only git worktrees there, so the artifacts stay until you delete them; a run started before this layout keeps its files in the old `.claude/workflow/` and is not picked up (`issue.json`, `plan.md`, `plan/*.md`, `packages.ini`, `packages/wp-<id>.md` with its detail files `packages/wp-<id>/`, `reports/` with `reports/*.d/`, `logs/`, `merge-<wave>.md` + `merge-<wave>.d/`, `verification-<attempt>.md` + `verification-<attempt>.d/`, `fix-<attempt>.md` + `fix-<attempt>.d/`); temporary worktrees under `.claude/worktrees/issue-<n>/`. Both are git-ignored. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh" status <n>` shows leftovers, `cleanup <n> --force` removes them.
 
 ## Conventions the workflow relies on
