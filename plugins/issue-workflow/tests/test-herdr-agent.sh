@@ -27,7 +27,7 @@ mkdir -p "$fake_dir"
 export HERDR_FAKE_DIR="$fake_dir"
 export CLAUDE_ISSUE_HERDR_BIN="$fake"
 unset CLAUDE_ISSUE_HERDR_SESSION CLAUDE_ISSUE_HERDR_AGENT_KIND CLAUDE_ISSUE_HERDR_PERMISSION_MODE \
-  CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS CLAUDE_PLUGIN_ROOT
+  CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS CLAUDE_PLUGIN_ROOT CLAUDE_ISSUE_VERIFY_CMD CLAUDE_ISSUE_VERIFIER_BASH_ALLOW
 
 # Temporary repository with two package worktrees from work-packages.sh and contexts from
 # herdr-context.sh; the agent script builds on both and owns neither.
@@ -44,7 +44,7 @@ git -C "$repo" switch -q -c issue/9-topic
 (cd "$repo" && bash "$wp_sh" create 9 HEAD a b issue-implementer >/dev/null)
 root="$(git -C "$repo" rev-parse --show-toplevel)"
 wp_a="$root/.claude/worktrees/issue-9/wp-a"
-records="$repo/.claude/workflow/issue-9/herdr"
+records="$repo/.claude/worktrees/workflow/issue-9/herdr"
 
 scenario() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >>"$fake_dir/scenario"; }
 reset_fake() { rm -f "$fake_dir/scenario" "$fake_dir/calls.jsonl"; }
@@ -242,13 +242,29 @@ while IFS= read -r known_role; do
   scenario 'agent start *' 0 "$started_a\n"
   run_agent start 9 wp-a --role "$known_role"
   [[ $rc -eq 0 ]] || { echo "role $known_role must start on kind claude through the adapter: $err" >&2; exit 1; }
-  start_call | jq -e --arg role "$known_role" '. == ["agent","start","iw9-wp-a","--kind","claude","--pane","pane-a","--timeout","60000","--","--agent",("issue-workflow:" + $role),"--permission-mode","acceptEdits"]' >/dev/null \
-    || { echo "the claude adapter of $known_role must load its own agent definition: $(start_call)" >&2; exit 1; }
+  # Only the verifier gets the browser: --chrome and an allowlist scoped to the claude-in-chrome server.
+  start_call | jq -e --arg role "$known_role" '. == ["agent","start","iw9-wp-a","--kind","claude","--pane","pane-a","--timeout","60000","--","--agent",("issue-workflow:" + $role),"--permission-mode","acceptEdits"]
+    + (if $role == "acceptance-verifier" then ["--chrome","--allowedTools","mcp__claude-in-chrome__*"] else [] end)' >/dev/null \
+    || { echo "the claude adapter of $known_role must load its own agent definition (browser flags for the verifier only): $(start_call)" >&2; exit 1; }
   gates_json="$(bash "$plugin_root/scripts/roles.sh" gates "$known_role" | jq -Rsc 'split("\n") | map(select(length > 0))')"
   jq -e --arg role "$known_role" --argjson gates "$gates_json" \
     '.role == $role and .adapter == "claude-agent" and .gates == $gates' "$records/wp-a.json" >/dev/null \
     || { echo "the record of $known_role must carry its adapter and gates: $(cat "$records/wp-a.json")" >&2; exit 1; }
 done < <(bash "$plugin_root/scripts/roles.sh" list)
+# The verifier runs unattended: its allowlist adds the complete verification command and every
+# `;`-separated prefix of CLAUDE_ISSUE_VERIFIER_BASH_ALLOW (trimmed, empty entries dropped), and no
+# other role gets any of it.
+for known_role in acceptance-verifier issue-implementer; do
+  live_context
+  scenario 'agent list' 0 "$empty_list
+"
+  scenario 'agent start *' 0 "$started_a
+"
+  CLAUDE_ISSUE_VERIFY_CMD='make verify' CLAUDE_ISSUE_VERIFIER_BASH_ALLOW=' npx vitest run * ;;git diff *;' run_agent start 9 wp-a --role "$known_role"
+  [[ $rc -eq 0 ]] || { echo "role $known_role must start with the verifier allowlist configured: $err" >&2; exit 1; }
+  start_call | jq -e --arg role "$known_role" '.[10:] == ["--agent",("issue-workflow:" + $role),"--permission-mode","acceptEdits"]
+    + (if $role == "acceptance-verifier" then ["--chrome","--allowedTools","mcp__claude-in-chrome__*","Bash(make verify)","Bash(npx vitest run *)","Bash(git diff *)"] else [] end)' >/dev/null     || { echo "the allowlist of $known_role is wrong: $(start_call)" >&2; exit 1; }
+done
 # A kind without an adapter passes a gate-free role through unchanged (ISSUE-016): the kind now comes
 # from the role's profile, so the configuration decides it, not an environment variable (ISSUE-014).
 write_profiles '[profile acceptance-verifier]' 'kind = codex' '[profile issue-implementer]' 'kind = codex' \

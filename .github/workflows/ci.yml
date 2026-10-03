@@ -26,6 +26,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-profiles.sh
       - name: Codex auth preflight tests (fake codex on the PATH; no Codex CLI, no network)
         run: bash plugins/issue-workflow/tests/test-codex-auth.sh
+      - name: Dev server tests (python -m http.server on localhost; skips without python or curl)
+        run: bash plugins/issue-workflow/tests/test-dev-server.sh
       - name: Manifest validation
         run: |
           npm install -g @anthropic-ai/claude-code

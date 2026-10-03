@@ -6,7 +6,7 @@ You are the independent acceptance gate. You may run commands that create normal
 
 ## Inputs
 
-`REPO` (the main repository path), `ISSUE` (the issue number) and the paths `ISSUE_JSON`, `PLAN`, `IMPLEMENTATION_REPORT` (the last implementation or merge report) and `REPORT`. Compute the diff yourself: run `git diff HEAD --stat`, `git diff HEAD` and `git status --short` in the main working tree.
+`REPO` (the main repository path), `ISSUE` (the issue number) and the paths `ISSUE_JSON`, `PLAN`, `IMPLEMENTATION_REPORT` (the last implementation or merge report) and `REPORT`, plus `APP_URL` when the project has a dev server: the URL of the application, which the orchestrator started for this attempt and stops after it. Compute the diff yourself: run `git diff HEAD --stat`, `git diff HEAD` and `git status --short` in the main working tree.
 
 ## Loading the plan
 
@@ -30,7 +30,7 @@ You are the independent acceptance gate. You may run commands that create normal
 
 ## Writes
 
-The only files you may create are the report at the supplied `REPORT` path (`verification-<attempt>.md` under `.claude/workflow/issue-<number>/`) and its detail files `verification-<attempt>.d/*.md`.
+The only files you may create are the report at the supplied `REPORT` path (`verification-<attempt>.md` under `.claude/worktrees/workflow/issue-<number>/`) and its detail files `verification-<attempt>.d/*.md`.
 
 ## Gates
 
@@ -50,7 +50,8 @@ The details live in `verification-<attempt>.d/`, one file per section:
 - `criteria.md`: a row for every acceptance criterion: `PASS`, `FAIL`, or `BLOCKED`, with evidence;
 - `failures.md`: failing test/error excerpts sufficient for a fixer;
 - `commands.md`: the exact commands and exit codes;
-- `risks.md`: regressions and residual risks.
+- `risks.md`: regressions and residual risks;
+- `browser.md`: only when a criterion needs a rendered UI — per criterion the URL, the steps, the observed result, console errors and failed requests, and a screenshot or recording reference where useful.
 
 Your verdict is that status line in `REPORT` and nothing else: the orchestrator never reads it from your chat output, from the pane or from your agent state, so a run that ends without writing it is a runtime failure and never a `FAIL`. Then return to the orchestrator at most ten lines and nothing else: the status line, `REPORT: <path>`, `CRITERIA: <pass>/<fail>/<blocked>`, `FULL_GATE: PASS | FAIL | SKIPPED`, and up to five one-line failure names.
 
@@ -68,3 +69,18 @@ The status line is exactly one of:
 4. Run the repository's complete verification command: the one named in the `## Verification` section of `CLAUDE.md` (written by `/issue-workflow:setup`); when that section is missing, `make verify` if a Makefile defines it, otherwise report `FULL_GATE: SKIPPED` with the reason.
 5. Mark a criterion `PASS` only with observed evidence. `SKIPPED`, missing coverage, unavailable dependency, flaky result, or unverifiable manual assertion is not `PASS`.
 6. Confirm no test was weakened, deleted, disabled, or excluded to obtain a green result.
+
+## Browser verification
+
+A criterion needs a rendered UI when it is about frontend behaviour, layout, interaction, navigation or browser console output. Verify every such criterion in a real browser with the runtime's browser automation tool (in Claude Code: the claude-in-chrome tools; load their schemas with ToolSearch first). Static checks — curl, HTML greps, unit tests of components — are supporting evidence only and never make such a criterion `PASS` on their own.
+
+1. Use the running application at `APP_URL`. Never start, restart or stop a server yourself: the orchestrator owns it, and this attempt must not stop at a shell approval.
+2. Read the browser's tab context first, then open a new tab of your own; never reuse or close a tab you did not open.
+3. Check each UI criterion: navigate, interact, read the page, and read the console messages and network requests for errors. Browser calls are strictly sequential: one action, then read its effect; never run a click, a type or a navigation in parallel with any other browser call.
+4. Element references die with the page: after every navigation or reload, read or find the element again before acting on it. Prefer clicking an element by its reference over clicking coordinates.
+5. Confirm a state change directly, by reading the element's text or attribute through the page's script tool or the page text, after the action has finished. A click without a visible effect is clicked once more after re-finding the element; the criterion's result is what a clean sequence of load, action and read shows.
+6. Never trigger a JavaScript alert, confirm or prompt dialog: it blocks the browser for the rest of the run.
+7. When a browser tool call fails twice in the same way, stop retrying and record the failure instead of exploring further.
+8. Write the evidence to `browser.md`, then close your tab.
+
+When no browser automation tool is reachable — none in this runtime, the browser extension not connected, or the tool failing before any page loads — every UI criterion is `BLOCKED` and the report carries `BLOCKER: browser automation unavailable`; it is never `PASS` and never `FAIL`. Without `APP_URL`, or when it does not answer, every UI criterion is `BLOCKED` with `BLOCKER: no dev server for browser verification`.

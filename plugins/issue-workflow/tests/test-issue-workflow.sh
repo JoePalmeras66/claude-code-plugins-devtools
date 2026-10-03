@@ -98,12 +98,28 @@ fi
 grep -Fq 'verification-<attempt>.md' $agents/acceptance-verifier.md || { echo "verifier must write its report file" >&2; exit 1; }
 grep -Fq 'git diff HEAD' $agents/acceptance-verifier.md || { echo "verifier must compute the diff itself" >&2; exit 1; }
 grep -Fq '## Verification' $agents/acceptance-verifier.md || { echo "verifier must take the gate command from CLAUDE.md" >&2; exit 1; }
+# The verifier checks UI criteria in a real browser and never passes them without one; no other role gets the browser.
+grep -Fxq '## Browser verification' $agents/acceptance-verifier.md || { echo "verifier must carry the browser verification procedure" >&2; exit 1; }
+grep -Fq '`browser.md`' $agents/acceptance-verifier.md || { echo "verifier must write browser evidence to browser.md" >&2; exit 1; }
+grep -Fq 'BLOCKER: browser automation unavailable' $agents/acceptance-verifier.md || { echo "verifier must report a missing browser as BLOCKED" >&2; exit 1; }
+for f in $agents/*.md; do
+  [[ "$f" == */acceptance-verifier.md ]] && continue
+  if grep -Eq '^tools:.*mcp__claude-in-chrome' "$f"; then echo "$f must not get the browser tools; only the verifier does" >&2; exit 1; fi
+done
+# The dev server belongs to the orchestrator (scripts/dev-server.sh), so a verifier attempt never
+# stops at a shell approval: the verifier only uses APP_URL and never starts a server itself.
+grep -Fq '`APP_URL`' $agents/acceptance-verifier.md || { echo "verifier must take the application URL as APP_URL" >&2; exit 1; }
+grep -Fq 'Never start, restart or stop a server yourself' $agents/acceptance-verifier.md || { echo "verifier must never start the dev server itself" >&2; exit 1; }
+grep -Fq 'BLOCKER: no dev server for browser verification' $agents/acceptance-verifier.md || { echo "verifier must report a UI criterion without APP_URL as BLOCKED" >&2; exit 1; }
+for needle in 'scripts/dev-server.sh" start <number>' 'scripts/dev-server.sh" stop <number>' '`APP_URL: <url>`' 'dev server did not start'; do
+  grep -Fq "$needle" "$skills/develop-issue/SKILL.md" || { echo "develop-issue step 5 must run the dev server around the verifier: missing '$needle'" >&2; exit 1; }
+done
 
-# The work-package planner writes the manifest and specs under .claude/workflow/ and nothing else.
+# The work-package planner writes the manifest and specs under .claude/worktrees/workflow/ and nothing else.
 wp_planner=$agents/work-package-planner.md
 grep -Eq '^tools:.*Write' "$wp_planner" || { echo "work-package-planner must be able to write its manifest" >&2; exit 1; }
 grep -Eq '^disallowedTools:.*Edit' "$wp_planner" || { echo "work-package-planner must not edit files" >&2; exit 1; }
-grep -Fq '.claude/workflow/issue-<number>/' "$wp_planner"
+grep -Fq '.claude/worktrees/workflow/issue-<number>/' "$wp_planner"
 grep -q 'WORK PACKAGES' "$wp_planner" || { echo "work-package-planner must produce work packages" >&2; exit 1; }
 grep -Fq 'packages.ini' "$wp_planner"
 grep -Fq '${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh" waves' "$wp_planner" || { echo "work-package-planner must validate via the plugin script" >&2; exit 1; }
@@ -149,7 +165,7 @@ grep -Fq 'CONTINUE: yes' "$skill" || { echo "workflow must continue interrupted 
 grep -q 'CLAUDE_ISSUE_MAX_CONTINUATIONS' "$skill" || { echo "workflow lacks the continuation limit" >&2; exit 1; }
 grep -Fq 'logs/planner' "$skill" || { echo "workflow must keep the planner logs" >&2; exit 1; }
 grep -q 'PLAN_STATUS: READY' "$skill" || { echo "workflow must check the plan file for PLAN_STATUS: READY" >&2; exit 1; }
-grep -Fq 'PLAN: <repo>/.claude/workflow/issue-<number>/plan.md' "$skill" || { echo "workflow must pass the plan path to the planner" >&2; exit 1; }
+grep -Fq 'PLAN: <repo>/.claude/worktrees/workflow/issue-<number>/plan.md' "$skill" || { echo "workflow must pass the plan path to the planner" >&2; exit 1; }
 if grep -q 'permissionMode: plan' "$skill"; then
   echo "workflow has stale plan-mode text" >&2
   exit 1
@@ -233,7 +249,7 @@ declare -A baseline_tools=(
   [work-package-planner]='Read, Grep, Glob, Bash, Write, Agent'
   [issue-implementer]='Read, Edit, Write, Grep, Glob, Bash, Agent'
   [implementation-merger]='Read, Edit, Write, Grep, Glob, Bash, Agent'
-  [acceptance-verifier]='Read, Grep, Glob, Bash, Write, Agent'
+  [acceptance-verifier]='Read, Grep, Glob, Bash, Write, Agent, ToolSearch, mcp__claude-in-chrome__tabs_context_mcp, mcp__claude-in-chrome__tabs_create_mcp, mcp__claude-in-chrome__tabs_close_mcp, mcp__claude-in-chrome__navigate, mcp__claude-in-chrome__computer, mcp__claude-in-chrome__read_page, mcp__claude-in-chrome__find, mcp__claude-in-chrome__get_page_text, mcp__claude-in-chrome__form_input, mcp__claude-in-chrome__javascript_tool, mcp__claude-in-chrome__read_console_messages, mcp__claude-in-chrome__read_network_requests, mcp__claude-in-chrome__resize_window, mcp__claude-in-chrome__gif_creator'
   [implementation-fixer]='Read, Edit, Write, Grep, Glob, Bash, Agent'
   [issue-close]='Bash'
 )
@@ -389,7 +405,7 @@ grep -Fq 'herdr-agent.sh" prompt <number> <ctx> --file <prompt file>' "$skill" |
 # role lifecycle of section R. A prompt is never sent from anywhere else.
 [[ "$(grep -c 'herdr-agent.sh" prompt' "$skill")" -eq 2 ]] || { echo "prompt must be invoked from exactly one place per lifecycle of the skill" >&2; exit 1; }
 grep -Fq 'herdr/single.prompt.md' "$skill" && grep -Fq 'herdr/wp-<id>.prompt.md' "$skill" || { echo "workflow must name the prompt files" >&2; exit 1; }
-for line in 'MODE: package' 'ROLE: issue-implementer' 'REPO: <main repository path>' 'ISSUE: <number>' 'PACKAGE: <id>' 'SPEC: <absolute spec path>' 'WORKTREE: <absolute worktree path>' 'BRANCH: issue/<number>-wp-<id>' 'BASE: <baseCommit>' 'TEST: <test command>' 'REPORT: <repo>/.claude/workflow/issue-<number>/reports/wp-<id>.md' 'MODE: single' 'REPORT: <repo>/.claude/workflow/issue-<number>/reports/single.md'; do
+for line in 'MODE: package' 'ROLE: issue-implementer' 'REPO: <main repository path>' 'ISSUE: <number>' 'PACKAGE: <id>' 'SPEC: <absolute spec path>' 'WORKTREE: <absolute worktree path>' 'BRANCH: issue/<number>-wp-<id>' 'BASE: <baseCommit>' 'TEST: <test command>' 'REPORT: <repo>/.claude/worktrees/workflow/issue-<number>/reports/wp-<id>.md' 'MODE: single' 'REPORT: <repo>/.claude/worktrees/workflow/issue-<number>/reports/single.md'; do
   grep -Fq "\`$line\`" "$skill" || { echo "the implementer prompt must carry $line" >&2; exit 1; }
 done
 grep -Fq 'paths only, never file contents' "$skill" || { echo "the prompt file must carry paths only" >&2; exit 1; }
@@ -647,7 +663,7 @@ for needle in \
   'open select role-sel' \
   'herdr-agent.sh" start <number> role-<short> --role <role>' \
   'herdr-result.sh" role <number> role-<short> --report <report path> --status-key <KEY>' \
-  'role select role-sel --report <repo>/.claude/workflow/select/select.md --status-key ISSUE_SELECTION --accept' \
+  'role select role-sel --report <repo>/.claude/worktrees/workflow/select/select.md --status-key ISSUE_SELECTION --accept' \
   'role <number> role-plan --report <plan path> --status-key PLAN_STATUS --accept' \
   "--status-key 'WORK PACKAGES' --accept 'single|[0-9]+ packages in [0-9]+ waves'" \
   'Close the context, always' \
@@ -757,7 +773,7 @@ for forbidden in '--agent issue-workflow:issue-implementer' 'CLAUDE_ISSUE_HERDR_
   fi
 done
 for needle in \
-  'role <number> role-merge --report <repo>/.claude/workflow/issue-<number>/merge-<k>.md --status-key MERGE_STATUS --accept' \
+  'role <number> role-merge --report <repo>/.claude/worktrees/workflow/issue-<number>/merge-<k>.md --status-key MERGE_STATUS --accept' \
   "'READY_FOR_VERIFICATION|READY_FOR_NEXT_WAVE'" \
   'ROLE: implementation-merger' \
   'CONTRACT: <plugin root>/roles/implementation-merger.md' \
@@ -807,9 +823,9 @@ if grep -Fq 'Delegate to ' <<<"$skill_text$close_skill_text"; then
   echo "no workflow role may be delegated to a subagent any more (ISSUE-019)" >&2; exit 1
 fi
 for needle in \
-  'role <number> role-verify --report <repo>/.claude/workflow/issue-<number>/verification-<attempt>.md --status-key VERIFICATION --accept' \
+  'role <number> role-verify --report <repo>/.claude/worktrees/workflow/issue-<number>/verification-<attempt>.md --status-key VERIFICATION --accept' \
   "'PASS|FAIL'" \
-  'role <number> role-fix --report <repo>/.claude/workflow/issue-<number>/fix-<attempt>.md --status-key FIX_STATUS --accept READY_FOR_REVERIFICATION' \
+  'role <number> role-fix --report <repo>/.claude/worktrees/workflow/issue-<number>/fix-<attempt>.md --status-key FIX_STATUS --accept READY_FOR_REVERIFICATION' \
   'ROLE: acceptance-verifier' \
   'CONTRACT: <plugin root>/roles/acceptance-verifier.md' \
   'ROLE: implementation-fixer' \
@@ -829,8 +845,8 @@ for needle in \
   'role-close' \
   'ROLE: issue-close' \
   'CONTRACT: <plugin root>/roles/issue-close.md' \
-  'CLOSE_JSON: <repo>/.claude/workflow/issue-<number>/close.json' \
-  'role <number> role-close --report <repo>/.claude/workflow/issue-<number>/close.md --status-key ISSUE_CLOSE --accept' \
+  'CLOSE_JSON: <repo>/.claude/worktrees/workflow/issue-<number>/close.json' \
+  'role <number> role-close --report <repo>/.claude/worktrees/workflow/issue-<number>/close.md --status-key ISSUE_CLOSE --accept' \
   "'CLOSED|SKIPPED'" \
   'scripts/close-issue.sh' \
   'is never an error to work around' \
@@ -1157,7 +1173,7 @@ done
 for role in issue-selector issue-planner work-package-planner implementation-merger acceptance-verifier issue-close; do
   grep -Fq 'DELEGATE_' "roles/$role.md" && { echo "roles/$role.md must not accept DELEGATE_* ([S30], ISSUE-024)" >&2; exit 1; } || true
 done
-for needle in 'read `jq -c .delegate .claude/workflow/issue-<number>/herdr/<ctx>.json`' \
+for needle in 'read `jq -c .delegate .claude/worktrees/workflow/issue-<number>/herdr/<ctx>.json`' \
   'append `DELEGATE_AGENT: <agent>`, `DELEGATE_MODE: <mode>` and `DELEGATE_ARGS: <args>` (each unless already present)' \
   'joined by one space' 'no args an empty value' \
   'append the `DELEGATE_*` lines from `.delegate` of `herdr/role-fix.json` exactly as in step 4e.1' \
@@ -1166,7 +1182,7 @@ for needle in 'read `jq -c .delegate .claude/workflow/issue-<number>/herdr/<ctx>
 done
 # Status authority stays with the outer report: the result reader never looks at the delegate.
 grep -Eq '\.delegate\b|DELEGATE_' "$scripts/herdr-result.sh" && { echo "herdr-result.sh must not read anything of the delegate ([S30], ISSUE-024)" >&2; exit 1; } || true
-grep -Fq 'role <number> role-fix --report <repo>/.claude/workflow/issue-<number>/fix-<attempt>.md --status-key FIX_STATUS' "$skill" || { echo "the fixer status must still come from its report ([S30], ISSUE-024)" >&2; exit 1; }
+grep -Fq 'role <number> role-fix --report <repo>/.claude/worktrees/workflow/issue-<number>/fix-<attempt>.md --status-key FIX_STATUS' "$skill" || { echo "the fixer status must still come from its report ([S30], ISSUE-024)" >&2; exit 1; }
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the delegated execution rules ([S30], ISSUE-024)" >&2; exit 1; }
 # [S31] ISSUE-025: no Codex-capable agent before a confirmed ChatGPT login, no secrets, no access to
 # the Codex credential store. The behaviour is pinned by tests/test-codex-auth.sh and part (m) of
@@ -1259,7 +1275,7 @@ expect_hook_rc() { # <hook> <expected-rc> <command>
 expect_hook_rc "$rq_hook" 2 'cd /wt && ./gradlew --console=plain test'
 expect_hook_rc "$rq_hook" 2 'make verify'
 expect_hook_rc "$rq_hook" 2 'bash scripts/verify.sh'
-expect_hook_rc "$rq_hook" 0 'cd /wt && bash /plugin/scripts/run-quiet.sh /repo/.claude/workflow/issue-9/logs/wp-a/01-test.log ./gradlew test'
+expect_hook_rc "$rq_hook" 0 'cd /wt && bash /plugin/scripts/run-quiet.sh /repo/.claude/worktrees/workflow/issue-9/logs/wp-a/01-test.log ./gradlew test'
 expect_hook_rc "$rq_hook" 0 'git -C /wt status --short'
 expect_hook_rc "$rq_hook" 0 'npm test'
 rm -rf "$rq_dir"
@@ -1279,7 +1295,7 @@ for c in 'git diff --stat' 'git diff HEAD -- src/main/java/Foo.java' 'git log --
   expect_hook_rc "$bi_hook" 0 "$c"
 done
 
-# [S3] The plan-write hook lets Write and Edit touch only .claude/workflow/issue-<n>/plan.md and plan/<name>.md.
+# [S3] The plan-write hook lets Write and Edit touch only .claude/worktrees/workflow/issue-<n>/plan.md and plan/<name>.md.
 expect_write_rc() { # <expected-rc> <json>
   local rc
   set +e
@@ -1289,31 +1305,31 @@ expect_write_rc() { # <expected-rc> <json>
   [[ "$rc" -eq "$1" ]] || { echo "restrict-plan-write must exit $1 for '$2' (got $rc)" >&2; exit 1; }
 }
 write_json() { printf '{"tool_name":"%s","tool_input":{"file_path":"%s","content":"x"}}' "$1" "$2"; }
-expect_write_rc 0 "$(write_json Write /c/repo/.claude/workflow/issue-14/plan.md)"
-expect_write_rc 0 "$(write_json Edit /c/repo/.claude/workflow/issue-14/plan.md)"
-expect_write_rc 0 "$(write_json Write 'C:\\Users\\r\\.claude\\workflow\\issue-14\\plan.md')"
-expect_write_rc 0 "$(write_json Write .claude/workflow/issue-14/plan.md)"
-expect_write_rc 0 '{"tool_name":"Edit","tool_input":{"file_path":".claude/workflow/issue-14/plan.md","old_string":"a","new_string":"\"file_path\":\"src/x.java\""}}'
+expect_write_rc 0 "$(write_json Write /c/repo/.claude/worktrees/workflow/issue-14/plan.md)"
+expect_write_rc 0 "$(write_json Edit /c/repo/.claude/worktrees/workflow/issue-14/plan.md)"
+expect_write_rc 0 "$(write_json Write 'C:\\Users\\r\\.claude\\worktrees\\workflow\\issue-14\\plan.md')"
+expect_write_rc 0 "$(write_json Write .claude/worktrees/workflow/issue-14/plan.md)"
+expect_write_rc 0 '{"tool_name":"Edit","tool_input":{"file_path":".claude/worktrees/workflow/issue-14/plan.md","old_string":"a","new_string":"\"file_path\":\"src/x.java\""}}'
 expect_write_rc 2 "$(write_json Write src/main/java/Foo.java)"
-expect_write_rc 2 "$(write_json Write .claude/workflow/issue-14/issue.json)"
-expect_write_rc 2 "$(write_json Edit .claude/workflow/issue-14/packages.ini)"
-expect_write_rc 2 "$(write_json Write .claude/workflow/issue-14/plan.md.bak)"
-expect_write_rc 2 "$(write_json Write .claude/workflow/issue-14/reports/plan.md)"
+expect_write_rc 2 "$(write_json Write .claude/worktrees/workflow/issue-14/issue.json)"
+expect_write_rc 2 "$(write_json Edit .claude/worktrees/workflow/issue-14/packages.ini)"
+expect_write_rc 2 "$(write_json Write .claude/worktrees/workflow/issue-14/plan.md.bak)"
+expect_write_rc 2 "$(write_json Write .claude/worktrees/workflow/issue-14/reports/plan.md)"
 expect_write_rc 2 '{"tool_name":"Write","tool_input":{"content":"x"}}'
 # ISSUE-021: the reference files plan/<name>.md next to the index are allowed as well; a
 # subdirectory, a dot in the name (so no `..`) and any other extension stay blocked.
-expect_write_rc 0 "$(write_json Write /c/repo/.claude/workflow/issue-14/plan/steps.md)"
-expect_write_rc 0 "$(write_json Edit /c/repo/.claude/workflow/issue-14/plan/current-state.md)"
-expect_write_rc 0 "$(write_json Write 'C:\\Users\\r\\.claude\\workflow\\issue-14\\plan\\steps.md')"
-expect_write_rc 0 "$(write_json Edit .claude/workflow/issue-14/plan/acceptance-matrix.md)"
-expect_write_rc 2 "$(write_json Write .claude/workflow/issue-14/plan/sub/x.md)"
-expect_write_rc 2 "$(write_json Write 'C:\\Users\\r\\.claude\\workflow\\issue-14\\plan\\sub\\x.md')"
-expect_write_rc 2 "$(write_json Write .claude/workflow/issue-14/plan/../x.md)"
-expect_write_rc 2 "$(write_json Write .claude/workflow/issue-14/plan/x.txt)"
-expect_write_rc 2 "$(write_json Write .claude/workflow/issue-14/plan/.md)"
-expect_write_rc 2 "$(write_json Edit .claude/workflow/issue-14/plan/steps.md.bak)"
-expect_write_rc 2 "$(write_json Edit .claude/workflow/issue-14/reports/plan.md)"
-expect_write_rc 2 "$(write_json Edit .claude/workflow/issue-14/plan.md.bak)"
+expect_write_rc 0 "$(write_json Write /c/repo/.claude/worktrees/workflow/issue-14/plan/steps.md)"
+expect_write_rc 0 "$(write_json Edit /c/repo/.claude/worktrees/workflow/issue-14/plan/current-state.md)"
+expect_write_rc 0 "$(write_json Write 'C:\\Users\\r\\.claude\\worktrees\\workflow\\issue-14\\plan\\steps.md')"
+expect_write_rc 0 "$(write_json Edit .claude/worktrees/workflow/issue-14/plan/acceptance-matrix.md)"
+expect_write_rc 2 "$(write_json Write .claude/worktrees/workflow/issue-14/plan/sub/x.md)"
+expect_write_rc 2 "$(write_json Write 'C:\\Users\\r\\.claude\\worktrees\\workflow\\issue-14\\plan\\sub\\x.md')"
+expect_write_rc 2 "$(write_json Write .claude/worktrees/workflow/issue-14/plan/../x.md)"
+expect_write_rc 2 "$(write_json Write .claude/worktrees/workflow/issue-14/plan/x.txt)"
+expect_write_rc 2 "$(write_json Write .claude/worktrees/workflow/issue-14/plan/.md)"
+expect_write_rc 2 "$(write_json Edit .claude/worktrees/workflow/issue-14/plan/steps.md.bak)"
+expect_write_rc 2 "$(write_json Edit .claude/worktrees/workflow/issue-14/reports/plan.md)"
+expect_write_rc 2 "$(write_json Edit .claude/worktrees/workflow/issue-14/plan.md.bak)"
 
 # [S22] The same three checkers, called provider-independently: `--command '<cmd>'` and
 # `--path '<file>'` synthesise the hook JSON themselves, so a runtime without tool-call hooks can
@@ -1328,20 +1344,20 @@ expect_checker_rc() { # <checker> <expected-rc> <flag> <value>
 }
 expect_checker_rc "$rq_hook" 2 --command 'make verify'
 expect_checker_rc "$rq_hook" 2 --command 'cd /wt && ./gradlew --console=plain test'
-expect_checker_rc "$rq_hook" 0 --command 'bash /plugin/scripts/run-quiet.sh /repo/.claude/workflow/issue-9/logs/wp-a/01-test.log ./gradlew test'
+expect_checker_rc "$rq_hook" 0 --command 'bash /plugin/scripts/run-quiet.sh /repo/.claude/worktrees/workflow/issue-9/logs/wp-a/01-test.log ./gradlew test'
 expect_checker_rc "$rq_hook" 0 --command 'git -C /wt status --short'
 expect_checker_rc "$bi_hook" 2 --command 'git log -p'
 expect_checker_rc "$bi_hook" 2 --command 'git show abc123:src/main/java/Foo.java'
 expect_checker_rc "$bi_hook" 0 --command 'git diff --stat'
 expect_checker_rc "$bi_hook" 0 --command 'git log --oneline -n 20 -- src/'
 expect_checker_rc "$pw_hook" 2 --path 'src/x.java'
-expect_checker_rc "$pw_hook" 2 --path '.claude/workflow/issue-14/reports/plan.md'
-expect_checker_rc "$pw_hook" 0 --path '.claude/workflow/issue-14/plan.md'
-expect_checker_rc "$pw_hook" 0 --path '/c/repo/.claude/workflow/issue-14/plan.md'
-expect_checker_rc "$pw_hook" 0 --path '.claude/workflow/issue-14/plan/steps.md'
-expect_checker_rc "$pw_hook" 0 --path 'C:\Users\r\.claude\workflow\issue-14\plan\steps.md'
+expect_checker_rc "$pw_hook" 2 --path '.claude/worktrees/workflow/issue-14/reports/plan.md'
+expect_checker_rc "$pw_hook" 0 --path '.claude/worktrees/workflow/issue-14/plan.md'
+expect_checker_rc "$pw_hook" 0 --path '/c/repo/.claude/worktrees/workflow/issue-14/plan.md'
+expect_checker_rc "$pw_hook" 0 --path '.claude/worktrees/workflow/issue-14/plan/steps.md'
+expect_checker_rc "$pw_hook" 0 --path 'C:\Users\r\.claude\worktrees\workflow\issue-14\plan\steps.md'
 for p in plan/sub/x.md plan/../x.md plan/x.txt reports/plan.md plan.md.bak; do
-  expect_checker_rc "$pw_hook" 2 --path ".claude/workflow/issue-14/$p"
+  expect_checker_rc "$pw_hook" 2 --path ".claude/worktrees/workflow/issue-14/$p"
 done
 # A command that quotes a double quote or a backslash is escaped, never misparsed into an allow.
 expect_checker_rc "$rq_hook" 2 --command 'make verify -Dmsg="a \ b"'
@@ -1936,15 +1952,15 @@ printf 'mode = parallel\n[a]\ngoal = a\nowns = a.txt\nsteps = 4-9\ntest = true\n
 expect_waves_rc 3 "$wp_dir/step-range.ini" "waves must reject step ranges"
 CLAUDE_ISSUE_MAX_PACKAGE_PATHS=abc expect_waves_rc 2 "$wp_dir/valid.ini" "waves must reject an invalid CLAUDE_ISSUE_MAX_PACKAGE_PATHS"
 CLAUDE_ISSUE_MAX_PACKAGE_STEPS=0 expect_waves_rc 2 "$wp_dir/valid.ini" "waves must reject an invalid CLAUDE_ISSUE_MAX_PACKAGE_STEPS"
-mkdir -p "$wp_repo/.claude/workflow/issue-9"
-printf 'mode = single\n' > "$wp_repo/.claude/workflow/issue-9/packages.ini"
-[[ "$(run_wp waves 9)" == '{"issue":9,"mode":"single"}' ]] || { echo "waves must default to .claude/workflow/issue-<n>/packages.ini" >&2; exit 1; }
+mkdir -p "$wp_repo/.claude/worktrees/workflow/issue-9"
+printf 'mode = single\n' > "$wp_repo/.claude/worktrees/workflow/issue-9/packages.ini"
+[[ "$(run_wp waves 9)" == '{"issue":9,"mode":"single"}' ]] || { echo "waves must default to .claude/worktrees/workflow/issue-<n>/packages.ini" >&2; exit 1; }
 
 # [S11][S14] Characterization of the plumbing's negative paths and isolation: usage and missing
 # refs are refused before anything is touched, a dirty integration worktree blocks merge and
 # finalize, non-forced cleanup keeps unintegrated work, cleanup is idempotent, and unrelated
 # branches, worktrees and files survive it. At this point HEAD carries the "integrated" commit and
-# only x.txt and .claude/workflow/ are untracked.
+# only x.txt and .claude/worktrees/workflow/ are untracked.
 expect_wp_rc() { # <expected-rc> <message> [args...]
   local rc
   set +e
@@ -2016,8 +2032,8 @@ git -C "$wp_repo" show-ref --verify --quiet refs/heads/issue/10-wp-a && [[ -d "$
 # [S4] commit: the orchestrator commits a package on behalf of an implementer that does not commit
 # itself. Only owned paths are staged, out-of-scope changes block without staging anything, a
 # second call is a no-op, the message comes from the report (fallback: the goal) plus trailers.
-mkdir -p "$wp_repo/.claude/workflow/issue-11"
-cat > "$wp_repo/.claude/workflow/issue-11/packages.ini" <<'EOF'
+mkdir -p "$wp_repo/.claude/worktrees/workflow/issue-11"
+cat > "$wp_repo/.claude/worktrees/workflow/issue-11/packages.ini" <<'EOF'
 mode = parallel
 issue = 11
 
@@ -2074,7 +2090,7 @@ expect_wp_rc 2 "commit must refuse a package worktree on the wrong branch" commi
 git -C "$wp_q" switch -q issue/11-wp-q
 run_wp cleanup 11 --force >/dev/null
 git -C "$wp_repo" branch -D elsewhere >/dev/null
-rm -rf "$wp_repo/.claude/workflow/issue-11"
+rm -rf "$wp_repo/.claude/worktrees/workflow/issue-11"
 expect_wp_rc 3 "commit must reject a package of a single-mode manifest" commit 9 a --report "$report_q"
 
 # CI runs the deterministic regression (this test), every Herdr integration test against the fake

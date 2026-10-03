@@ -56,14 +56,19 @@ If a known stack was chosen, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/stack-prop
 
 `CLAUDE_ISSUE_BUILD_PATTERN` and `CLAUDE_ISSUE_SIGNAL_PATTERN` are regular expressions; take them from the stack proposal and, when the user chose a verify command that the build pattern does not match (test with `grep -Eq`), extend the pattern with the command's first word. For an unknown stack ask for both as free text with one example each.
 
+Unattended verification (optional keys, asked in one more `AskUserQuestion` call; they are not part of the seven and never required). The `acceptance-verifier` runs in its own Herdr pane and must finish an attempt without any approval there:
+
+5. "Dev server for browser checks of UI criteria?" (only when the repository has a frontend — a `package.json` with a `dev`, `start` or `serve` script, an `index.html`, or a web framework; otherwise skip it) → `CLAUDE_ISSUE_DEV_SERVER_CMD` and `CLAUDE_ISSUE_DEV_SERVER_URL`, shown together as `cmd: npm run dev -- --port 5173 | url: http://localhost:5173/`; offer the evidence, `None` (no dev server) and `Other`. `scripts/dev-server.sh` starts and stops it around every verification attempt, so the command must keep running in the foreground and the URL must answer once it is up.
+6. "Commands the verifier may run without asking?" → `CLAUDE_ISSUE_VERIFIER_BASH_ALLOW`: `;`-separated permission prefixes for the focused tests and other read-only checks, e.g. `npx vitest run *;git diff *;git status *`; propose the focused test syntax with its test selector replaced by `*`. The complete verification command is always allowed and needs no entry.
+
 ## 5. Confirm
 
 Show the seven resulting values in a table and ask one `AskUserQuestion`: "Write this configuration?" with the options `Write it`, `Change a value` (then ask which one and loop back), and `Cancel`. Nothing is written before `Write it`.
 
 ## 6. Write
 
-1. `.claude/settings.json`: create the directory and file if missing. Merge, never overwrite other keys: keep every existing top-level key and every existing `env` entry, set or replace the seven `CLAUDE_ISSUE_*` entries. Escape backslashes and double quotes in the JSON strings (`\[` becomes `"\\["`). Keep two-space indentation. Read the file back and validate it with `python -c 'import json,sys; json.load(open(sys.argv[1]))' .claude/settings.json` or, when Python is unavailable, `node -e "JSON.parse(require('fs').readFileSync('.claude/settings.json','utf8'))"`; if neither exists, re-read the file with `Read` and check it visually.
-2. `.gitignore`: append the lines `.claude/workflow/` and `.claude/worktrees/` when they are missing (exact-line match with `grep -Fxq`). Do not touch other lines.
+1. `.claude/settings.json`: create the directory and file if missing. Merge, never overwrite other keys: keep every existing top-level key and every existing `env` entry, set or replace the seven `CLAUDE_ISSUE_*` entries and the optional keys of step 4 that have a value (remove an optional key the user set to `None`). Escape backslashes and double quotes in the JSON strings (`\[` becomes `"\\["`). Keep two-space indentation. Read the file back and validate it with `python -c 'import json,sys; json.load(open(sys.argv[1]))' .claude/settings.json` or, when Python is unavailable, `node -e "JSON.parse(require('fs').readFileSync('.claude/settings.json','utf8'))"`; if neither exists, re-read the file with `Read` and check it visually.
+2. `.gitignore`: append the line `.claude/worktrees/` when it is missing (it covers the workflow artifacts under `.claude/worktrees/workflow/` and the package worktrees) (exact-line match with `grep -Fxq`). Do not touch other lines.
 3. `CLAUDE.md`: insert or replace the block between the markers `<!-- issue-workflow:verification -->` and `<!-- /issue-workflow:verification -->`; when the markers are missing, append the block at the end of the file (create `CLAUDE.md` when it does not exist). The block:
 
    ```markdown
@@ -75,7 +80,8 @@ Show the seven resulting values in a table and ask one `AskUserQuestion`: "Write
    - Focused test command: `<CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX>`
    - Source roots: <CLAUDE_ISSUE_SOURCE_ROOTS> (extensions: <CLAUDE_ISSUE_SOURCE_EXT>)
    - Never read build output: <CLAUDE_ISSUE_IGNORE_DIRS>
-   - Workflow skills: `/issue-workflow:develop-issue [next|issue-number]`, `/issue-workflow:close-issue <issue-number> [pr-number]`, `/issue-workflow:github-issue-creator <to-do>`; runtime artifacts live under `.claude/workflow/issue-<number>/` and worktrees under `.claude/worktrees/issue-<number>/` (both git-ignored).
+   - Dev server for browser verification: `<CLAUDE_ISSUE_DEV_SERVER_CMD>` at `<CLAUDE_ISSUE_DEV_SERVER_URL>` (only when set; started and stopped by `scripts/dev-server.sh`)
+   - Workflow skills: `/issue-workflow:develop-issue [next|issue-number]`, `/issue-workflow:close-issue <issue-number> [pr-number]`, `/issue-workflow:github-issue-creator <to-do>`; runtime artifacts live under `.claude/worktrees/workflow/issue-<number>/` and worktrees under `.claude/worktrees/issue-<number>/` (both git-ignored).
    <!-- /issue-workflow:verification -->
    ```
 

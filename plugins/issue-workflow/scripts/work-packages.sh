@@ -310,7 +310,7 @@ delete_branches() {
 # reach awk through the environment because `awk -v` interprets backslashes.
 # The size caps keep every package small enough for one implementer context.
 cmd_waves() {
-  local manifest="${1:-.claude/workflow/issue-$issue/packages.ini}" spec_dir
+  local manifest="${1:-.claude/worktrees/workflow/issue-$issue/packages.ini}" spec_dir
   local max_paths="${CLAUDE_ISSUE_MAX_PACKAGE_PATHS:-8}" max_steps="${CLAUDE_ISSUE_MAX_PACKAGE_STEPS:-4}"
   [[ $# -le 1 ]] || usage
   [[ "$max_paths" =~ ^[1-9][0-9]*$ ]] || fail 2 "CLAUDE_ISSUE_MAX_PACKAGE_PATHS must be a positive integer, got '$max_paths'"
@@ -447,7 +447,7 @@ cmd_status() {
 
 # Stages and commits the owned paths of one package in its worktree (see header).
 cmd_commit() {
-  local id="${1:-}" report="" trailers=() manifest=".claude/workflow/issue-$issue/packages.ini"
+  local id="${1:-}" report="" trailers=() manifest=".claude/worktrees/workflow/issue-$issue/packages.ini"
   local lookup goal owns=() branch path current line value message subject entry xy p
   local changed=() out_of_scope=() stage=() owned in
   [[ "$id" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || usage

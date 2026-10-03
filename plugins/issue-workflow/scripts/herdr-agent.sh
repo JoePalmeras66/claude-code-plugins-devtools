@@ -43,7 +43,9 @@
 # gated role is refused with 64 gates_unenforceable BEFORE any Herdr call and
 # any record write; a gate-free role passes through on any kind. Gate
 # enforcement is confirmed, never assumed, and never worked around: this script
-# passes no permission bypass and no hook-trust bypass to any runtime, ever.
+# passes no permission bypass and no hook-trust bypass to any runtime, ever;
+# the one allowlist it passes (acceptance-verifier: the claude-in-chrome
+# server's tools, with --chrome) is scoped to a single read-only MCP server.
 # A reuse of a recorded agent whose role differs from --role is refused with
 # 5 role_mismatch.
 # The argv is, in this order, the adapter's own arguments (kind claude: what
@@ -99,7 +101,7 @@
 # from `agent get` without waiting.
 #
 # observe: `agent get` plus `agent read --source recent-unwrapped --lines <n>`
-# (default 200; `--source visible` when the agent is blocked, as in answer); the full text goes to .claude/workflow/issue-<n>/herdr/<ctx>.output.txt.
+# (default 200; `--source visible` when the agent is blocked, as in answer); the full text goes to .claude/worktrees/workflow/issue-<n>/herdr/<ctx>.output.txt.
 # stdout {"outcome", "status", "delivered": true|false|null, "seq",
 # "interactive", "tail", "outputFile"}; delivered = the marker of lastPrompt is
 # in the text (null without a lastPrompt); interactive = the tail looks like a
@@ -143,7 +145,7 @@
 # chosen here. The orchestrator reopens the context and starts once more with
 # --fallback.
 #
-# Record fields added to .claude/workflow/issue-<n>/herdr/<ctx>.json:
+# Record fields added to .claude/worktrees/workflow/issue-<n>/herdr/<ctx>.json:
 #   role (the logical workflow role of --role, stored apart from agentName,
 #         agentPaneId, agentKind and the context itself),
 #   profile {profile, kind, model, mode, gates, commit, delegate, args,
@@ -212,6 +214,8 @@ herdr_sh="$script_dir/herdr.sh"
 context_sh="$script_dir/herdr-context.sh"
 # The canonical role ids and their validation (no provider knowledge).
 source "$script_dir/roles.sh"
+# load_settings_env: the verifier allowlist reads the project's CLAUDE_ISSUE_* keys.
+source "$script_dir/config.sh"
 
 usage() {
   cat >&2 <<'USAGE'
@@ -267,7 +271,7 @@ ctx="${3:-}"
 [[ "$issue" =~ ^([1-9][0-9]*|select)$ ]] || usage
 [[ "$ctx" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single|role-[a-z]+)$ ]] || usage
 # The literal issue `select` belongs to the selection role, which runs before an
-# issue number exists; its workflow directory is .claude/workflow/select/.
+# issue number exists; its workflow directory is .claude/worktrees/workflow/select/.
 [[ "$issue" != select || "$ctx" == role-sel ]] || usage
 shift 3
 
@@ -278,9 +282,9 @@ cd "$root"
 jq --version >/dev/null 2>&1 || fail 64 "jq is required by the Herdr scripts of the issue-workflow plugin"
 
 if [[ "$issue" == select ]]; then
-  workflow_dir=".claude/workflow/select"
+  workflow_dir=".claude/worktrees/workflow/select"
 else
-  workflow_dir=".claude/workflow/issue-$issue"
+  workflow_dir=".claude/worktrees/workflow/issue-$issue"
 fi
 record_file="$workflow_dir/herdr/$ctx.json"
 # A role context names its agent after the role's short form (role-sel ->
@@ -349,6 +353,24 @@ claude_adapter_argv() {
   printf '%s\0' --agent "issue-workflow:$role" \
     --permission-mode "${CLAUDE_ISSUE_HERDR_PERMISSION_MODE:-acceptEdits}"
   [[ -z "${CLAUDE_PLUGIN_ROOT:-}" ]] || printf '%s\0' --plugin-dir "$CLAUDE_PLUGIN_ROOT"
+  # The verifier runs unattended: --chrome connects the claude-in-chrome server
+  # in the fresh process, and the allowlist names exactly what an attempt
+  # needs — that one browser server, the project's complete verification
+  # command and the command prefixes of CLAUDE_ISSUE_VERIFIER_BASH_ALLOW (`;`
+  # separated, written by /issue-workflow:setup). It is no bypass: every other
+  # tool and command keeps the permission mode above, and the browser
+  # extension keeps its own site access.
+  [[ "$role" == acceptance-verifier ]] || return 0
+  local rule
+  local -a rules=('mcp__claude-in-chrome__*')
+  load_settings_env CLAUDE_ISSUE_VERIFY_CMD CLAUDE_ISSUE_VERIFIER_BASH_ALLOW
+  [[ -z "${CLAUDE_ISSUE_VERIFY_CMD:-}" ]] || rules+=("Bash($CLAUDE_ISSUE_VERIFY_CMD)")
+  while IFS= read -r -d ';' rule; do
+    rule="${rule#"${rule%%[![:space:]]*}"}"
+    rule="${rule%"${rule##*[![:space:]]}"}"
+    [[ -z "$rule" ]] || rules+=("Bash($rule)")
+  done <<<"${CLAUDE_ISSUE_VERIFIER_BASH_ALLOW:-};"
+  printf '%s\0' --chrome --allowedTools "${rules[@]}"
 }
 
 cmd_start() {

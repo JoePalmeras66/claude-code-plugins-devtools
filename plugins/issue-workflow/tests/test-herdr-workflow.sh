@@ -79,7 +79,7 @@ git -C "$repo" config commit.gpgsign false
 printf 'a\n' >"$repo/a.txt"
 printf 'b\n' >"$repo/b.txt"
 printf 'c\n' >"$repo/c.txt"
-printf '.claude/workflow/\n.claude/worktrees/\n' >"$repo/.gitignore"
+printf '.claude/worktrees/workflow/\n.claude/worktrees/\n' >"$repo/.gitignore"
 git -C "$repo" add -A
 git -C "$repo" commit -q -m base
 git -C "$repo" switch -q -c issue/9-topic
@@ -192,8 +192,8 @@ wp() { run "$wp_sh" "$@"; }
 ctx_open() { run "$ctx_sh" open "$I" "$(ctx_of "$1")"; }
 ctx_close() { run "$ctx_sh" close "$I" "$(ctx_of "$1")"; }
 ctx_cleanup() { run "$ctx_sh" cleanup "$I"; }
-report_of() { if [[ "$1" == single ]]; then printf '%s/.claude/workflow/issue-%s/reports/single.md' "$root" "$I"; else printf '%s/.claude/workflow/issue-%s/reports/wp-%s.md' "$root" "$I" "$1"; fi; }
-prompt_file_of() { printf '%s/.claude/workflow/issue-%s/herdr/%s.prompt.md' "$root" "$I" "$(ctx_of "$1")"; }
+report_of() { if [[ "$1" == single ]]; then printf '%s/.claude/worktrees/workflow/issue-%s/reports/single.md' "$root" "$I"; else printf '%s/.claude/worktrees/workflow/issue-%s/reports/wp-%s.md' "$root" "$I" "$1"; fi; }
+prompt_file_of() { printf '%s/.claude/worktrees/workflow/issue-%s/herdr/%s.prompt.md' "$root" "$I" "$(ctx_of "$1")"; }
 # write_prompt <ctx> <base> [CONTINUE]: the prompt file with exactly the inputs of step 4b.2 / 4a.2.
 write_prompt() {
   local c="$1" base="${2:-}" f
@@ -201,12 +201,12 @@ write_prompt() {
   mkdir -p "$(dirname "$f")"
   if [[ "$c" == single ]]; then
     {
-      printf 'MODE: single\nROLE: issue-implementer\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/.claude/workflow/issue-%s/issue.json\nPLAN: %s/.claude/workflow/issue-%s/plan.md\nREPORT: %s\nBRANCH: %s\nSTATUS:\n' \
+      printf 'MODE: single\nROLE: issue-implementer\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/.claude/worktrees/workflow/issue-%s/issue.json\nPLAN: %s/.claude/worktrees/workflow/issue-%s/plan.md\nREPORT: %s\nBRANCH: %s\nSTATUS:\n' \
         "$contract" "$root" "$I" "$root" "$I" "$root" "$I" "$(report_of single)" "$(git -C "$repo" symbolic-ref --short HEAD)"
       git -C "$repo" status --short
     } >"$f"
   else
-    printf 'MODE: package\nROLE: issue-implementer\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nPACKAGE: %s\nSPEC: %s/.claude/workflow/issue-%s/packages/wp-%s.md\nWORKTREE: %s\nBRANCH: issue/%s-wp-%s\nBASE: %s\nTEST: true\nREPORT: %s\n' \
+    printf 'MODE: package\nROLE: issue-implementer\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nPACKAGE: %s\nSPEC: %s/.claude/worktrees/workflow/issue-%s/packages/wp-%s.md\nWORKTREE: %s\nBRANCH: issue/%s-wp-%s\nBASE: %s\nTEST: true\nREPORT: %s\n' \
       "$contract" "$root" "$I" "$c" "$root" "$I" "$c" "$(wt_of "$c")" "$I" "$c" "$base" "$(report_of "$c")" >"$f"
   fi
   [[ "${3:-}" != CONTINUE ]] || printf 'CONTINUE: yes\n' >>"$f"
@@ -282,13 +282,13 @@ role_prompt() { run "$agent_sh" prompt "$1" "role-$2" --file "$4"; }
 # one prompt per wave, the MERGE_STATUS read from merge-<wave>.md by `herdr-result.sh role`, and
 # the context closed after every wave. The simulated merger does exactly what its contract
 # prescribes — all git plumbing through work-packages.sh, never git itself — and writes the report.
-merge_report_of() { printf '%s/.claude/workflow/issue-%s/merge-%s.md' "$root" "$I" "$1"; }
-merge_prompt_of() { printf '%s/.claude/workflow/issue-%s/herdr/role-merge.prompt.md' "$root" "$I"; }
+merge_report_of() { printf '%s/.claude/worktrees/workflow/issue-%s/merge-%s.md' "$root" "$I" "$1"; }
+merge_prompt_of() { printf '%s/.claude/worktrees/workflow/issue-%s/herdr/role-merge.prompt.md' "$root" "$I"; }
 # write_merge_prompt <wave> <base-ref> <packages> <finalize yes|no>: exactly the lines of step 4b.6.
 write_merge_prompt() {
   local f; f="$(merge_prompt_of)"
   mkdir -p "$(dirname "$f")"
-  printf 'ROLE: implementation-merger\nCONTRACT: %s\nISSUE: %s\nISSUE_JSON: %s/.claude/workflow/issue-%s/issue.json\nPLAN: %s/.claude/workflow/issue-%s/plan.md\nREPO: %s\nISSUE_BRANCH: %s\nBASE_REF: %s\nWAVE: %s\nPACKAGES: %s\nREPORTS: %s/.claude/workflow/issue-%s/reports/\nREPORT: %s\nFINALIZE: %s\n' \
+  printf 'ROLE: implementation-merger\nCONTRACT: %s\nISSUE: %s\nISSUE_JSON: %s/.claude/worktrees/workflow/issue-%s/issue.json\nPLAN: %s/.claude/worktrees/workflow/issue-%s/plan.md\nREPO: %s\nISSUE_BRANCH: %s\nBASE_REF: %s\nWAVE: %s\nPACKAGES: %s\nREPORTS: %s/.claude/worktrees/workflow/issue-%s/reports/\nREPORT: %s\nFINALIZE: %s\n' \
     "$merger_contract" "$I" "$root" "$I" "$root" "$I" "$root" "$issue_branch" "$2" "$1" "$3" "$root" "$I" "$(merge_report_of "$1")" "$4" >"$f"
 }
 # effect_merge <wave> <status> <finalize yes|no> <base-ref> <branch>...
@@ -317,8 +317,8 @@ merge_result() {
 # (a) Normal path, issue 9: wave 1 = a b, wave 2 = c (depends on a and b); every implementer
 # reports READY_FOR_MERGE; merged wave by wave, finalized, cleaned up.
 I=9
-mkdir -p "$repo/.claude/workflow/issue-9"
-cat >"$repo/.claude/workflow/issue-9/packages.ini" <<'EOF'
+mkdir -p "$repo/.claude/worktrees/workflow/issue-9"
+cat >"$repo/.claude/worktrees/workflow/issue-9/packages.ini" <<'EOF'
 mode = parallel
 issue = 9
 
@@ -338,9 +338,9 @@ owns = c.txt
 depends = a b
 test = true
 EOF
-mkdir -p "$repo/.claude/workflow/issue-9/packages"
+mkdir -p "$repo/.claude/worktrees/workflow/issue-9/packages"
 for c in a b c; do printf '# Package %s
-' "$c" >"$repo/.claude/workflow/issue-9/packages/wp-$c.md"; done
+' "$c" >"$repo/.claude/worktrees/workflow/issue-9/packages/wp-$c.md"; done
 wp waves 9; expect_rc 0 "waves"
 [[ "$out" == *'"waves":[["a","b"],["c"]]'* ]] || { echo "waves must be [[a,b],[c]]: $out" >&2; exit 1; }
 
@@ -361,8 +361,8 @@ for c in a b; do
   jq -e '.agentKind == "codex" and .profile.model == "gpt-6-astra" and .profile.mode == "background"
     and .gates == ["run-quiet"] and .gatesEnforcedBy == "profile:hooks" and .adapter == "none"
     and .argv == ["-m","gpt-6-astra","--profile","background"]' \
-    "$root/.claude/workflow/issue-9/herdr/wp-$c.json" >/dev/null \
-    || { echo "wp-$c must run on the profile's runtime with confirmed gates: $(cat "$root/.claude/workflow/issue-9/herdr/wp-$c.json")" >&2; exit 1; }
+    "$root/.claude/worktrees/workflow/issue-9/herdr/wp-$c.json" >/dev/null \
+    || { echo "wp-$c must run on the profile's runtime with confirmed gates: $(cat "$root/.claude/worktrees/workflow/issue-9/herdr/wp-$c.json")" >&2; exit 1; }
   agent_prompt "$c"; expect_rc 0 "prompt wp-$c"
   [[ "$(field .outcome)" == working && "$(field .seq)" == 1 ]] || { echo "a delivered prompt to a working agent must be outcome working: $out" >&2; exit 1; }
   status[$c]=working
@@ -371,7 +371,7 @@ render_scenario a b
 # The delivered text is exactly the prompt file plus the marker as its last line: paths only.
 delivered="$(cat "$fake_dir/prompts/iw9-wp-a.txt")"
 [[ "$delivered" == "$(cat "$(prompt_file_of a)")"$'\n''<!-- iw-delivery 9/wp-a/1 -->' ]] || { echo "the delivered text must be the prompt file plus the marker: $delivered" >&2; exit 1; }
-for line in 'MODE: package' 'ROLE: issue-implementer' "CONTRACT: $contract" "REPO: $root" 'ISSUE: 9' 'PACKAGE: a' "SPEC: $root/.claude/workflow/issue-9/packages/wp-a.md" "WORKTREE: $(wt_of a)" 'BRANCH: issue/9-wp-a' "BASE: $base_sha" 'TEST: true' "REPORT: $(report_of a)"; do
+for line in 'MODE: package' 'ROLE: issue-implementer' "CONTRACT: $contract" "REPO: $root" 'ISSUE: 9' 'PACKAGE: a' "SPEC: $root/.claude/worktrees/workflow/issue-9/packages/wp-a.md" "WORKTREE: $(wt_of a)" 'BRANCH: issue/9-wp-a' "BASE: $base_sha" 'TEST: true' "REPORT: $(report_of a)"; do
   printf '%s\n' "$delivered" | grep -Fxq "$line" || { echo "the prompt must carry the line '$line'" >&2; exit 1; }
 done
 if printf '%s' "$delivered" | grep -Eq '^(a|b|c)$|^diff |^\+\+\+ '; then echo "the prompt must never carry file contents or diffs" >&2; exit 1; fi
@@ -391,12 +391,12 @@ for c in a b; do
   [[ "$(field .status)" == READY_FOR_MERGE && "$(field .evidence.commits)" == 1 && "$(field .evidence.dirty)" == false ]] || { echo "a committed READY package must collect as READY_FOR_MERGE: $out" >&2; exit 1; }
   # The logical role of the started agent travels into the collected result (ISSUE-013, diagnostic only).
   [[ "$(field .role)" == issue-implementer ]] || { echo "the collected result of wp-$c must carry the role it was started with: $out" >&2; exit 1; }
-  [[ "$(jq -r '.role' "$repo/.claude/workflow/issue-$I/herdr/wp-$c.json" | tr -d '\r')" == issue-implementer ]] || { echo "the record of wp-$c must carry the role" >&2; exit 1; }
+  [[ "$(jq -r '.role' "$repo/.claude/worktrees/workflow/issue-$I/herdr/wp-$c.json" | tr -d '\r')" == issue-implementer ]] || { echo "the record of wp-$c must carry the role" >&2; exit 1; }
 done
 [[ "$(cat "$(wt_of a)/a.txt")" == "a 2" ]] || { echo "the simulated implementer must have committed in the worktree" >&2; exit 1; }
 # Contexts are closed before the merger touches git.
 for c in a b; do ctx_close "$c"; expect_rc 0 "close wp-$c"; done
-[[ ! -f "$repo/.claude/workflow/issue-9/herdr/wp-a.json" && ! -f "$repo/.claude/workflow/issue-9/herdr/wp-b.json" ]] || { echo "close must delete the records" >&2; exit 1; }
+[[ ! -f "$repo/.claude/worktrees/workflow/issue-9/herdr/wp-a.json" && ! -f "$repo/.claude/worktrees/workflow/issue-9/herdr/wp-b.json" ]] || { echo "close must delete the records" >&2; exit 1; }
 for c in a b; do
   [[ "$(verbs_of "$c")" == "worktree open|agent start|agent prompt|agent wait|workspace close|" ]] || { echo "argv sequence of wp-$c must be open, start, prompt, wait, close; got $(verbs_of "$c")" >&2; exit 1; }
 done
@@ -416,20 +416,20 @@ role_open "$I" merge; expect_rc 0 "open role-merge"
 write_merge_prompt 1 "$base_sha" "a b" no
 role_start "$I" merge implementation-merger; expect_rc 0 "start iw$I-merge"
 jq -e '.role == "implementation-merger" and .agentKind == "codex" and .gates == [] and .gatesEnforcedBy == null
-  and (.argv | index("--agent")) == null' "$root/.claude/workflow/issue-$I/herdr/role-merge.json" >/dev/null \
-  || { echo "the merger record must name the role and the profile runtime: $(cat "$root/.claude/workflow/issue-$I/herdr/role-merge.json")" >&2; exit 1; }
+  and (.argv | index("--agent")) == null' "$root/.claude/worktrees/workflow/issue-$I/herdr/role-merge.json" >/dev/null \
+  || { echo "the merger record must name the role and the profile runtime: $(cat "$root/.claude/worktrees/workflow/issue-$I/herdr/role-merge.json")" >&2; exit 1; }
 role_prompt "$I" merge implementation-merger "$(merge_prompt_of)"; expect_rc 0 "prompt iw$I-merge"
 merge_delivered="$(cat "$fake_dir/prompts/iw$I-merge.txt")"
 for line in 'ROLE: implementation-merger' "CONTRACT: $merger_contract" 'ISSUE: 9' "REPO: $root" \
   "ISSUE_BRANCH: $issue_branch" "BASE_REF: $base_sha" 'WAVE: 1' 'PACKAGES: a b' \
-  "REPORTS: $root/.claude/workflow/issue-9/reports/" "REPORT: $(merge_report_of 1)" 'FINALIZE: no'; do
+  "REPORTS: $root/.claude/worktrees/workflow/issue-9/reports/" "REPORT: $(merge_report_of 1)" 'FINALIZE: no'; do
   printf '%s\n' "$merge_delivered" | grep -Fxq "$line" || { echo "the merger prompt must carry the line '$line'" >&2; exit 1; }
 done
 merge_result 1; expect_rc 0 "role role-merge wave 1"
 [[ "$(field .status)" == READY_FOR_NEXT_WAVE ]] || { echo "wave 1 must be READY_FOR_NEXT_WAVE: $out" >&2; exit 1; }
 git -C "$repo" show-ref --verify --quiet refs/heads/issue/9-integration || { echo "the merger must have merged wave 1 through work-packages.sh" >&2; exit 1; }
 role_close "$I" merge; expect_rc 0 "close role-merge after wave 1"
-[[ ! -f "$root/.claude/workflow/issue-$I/herdr/role-merge.json" ]] || { echo "the merger record must be gone after close" >&2; exit 1; }
+[[ ! -f "$root/.claude/worktrees/workflow/issue-$I/herdr/role-merge.json" ]] || { echo "the merger record must be gone after close" >&2; exit 1; }
 
 # Wave 2 on top of the integration branch.
 wp create 9 issue/9-integration c; expect_rc 0 "create wave 2"
@@ -499,14 +499,14 @@ agent_prompt b; expect_rc 7 "prompt to a blocked agent"
 agent_wait b; expect_rc 7 "wait on a blocked agent"
 agent_observe b; expect_rc 7 "observe of a blocked agent"
 [[ "$(field .outcome)" == blocked && "$(field .interactive)" == true ]] || { echo "observe must report blocked with a visible dialog: $out" >&2; exit 1; }
-[[ -f "$repo/.claude/workflow/issue-10/herdr/wp-b.output.txt" ]] || { echo "observe must save the screen for the user" >&2; exit 1; }
+[[ -f "$repo/.claude/worktrees/workflow/issue-10/herdr/wp-b.output.txt" ]] || { echo "observe must save the screen for the user" >&2; exit 1; }
 [[ "$(count_calls 'agent prompt')" -eq 2 ]] || { echo "a blocked agent must not receive another prompt, got $(count_calls 'agent prompt') prompts" >&2; exit 1; }
 [[ "$(calls_joined)" != *"send-keys"* ]] || { echo "the blocked path must never send keys" >&2; exit 1; }
 # Step 4c.4 on a non-claude runtime (ISSUE-015): the user decided `approve`, and how that decision
 # is expressed is the Herdr profile's answer — for kind `codex` two keys, delivered in ONE
 # send-keys call. The agent stays blocked, so answer exits 7 and the orchestrator asks again; it
 # never repeats the decision on its own, so exactly one send-keys call exists afterwards.
-b_record="$repo/.claude/workflow/issue-10/herdr/wp-b.json"
+b_record="$repo/.claude/worktrees/workflow/issue-10/herdr/wp-b.json"
 write_profiles "${impl_profile[@]}" '' '[dialog codex]' 'approve = y enter' 'reject = esc' 'cancel = esc'
 jq -c '.agentKind = "codex"' "$b_record" | tr -d '\r' >"$b_record.tmp" && mv "$b_record.tmp" "$b_record"
 render_scenario a b
@@ -563,7 +563,7 @@ status[a]=working; text[a]=$'Working on a\n<!-- iw-delivery 11/wp-a/1 -->\nstill
 render_scenario a b
 agent_observe a; expect_rc 0 "observe after stall"
 [[ "$(field .delivered)" == true && "$(field .interactive)" == false ]] || { echo "observe must prove delivery by the marker: $out" >&2; exit 1; }
-[[ "$(jq -r '.lastPrompt.outcome' "$repo/.claude/workflow/issue-11/herdr/wp-a.json" | tr -d '\r')" == delivered ]] || { echo "observe must resolve the prompt to delivered" >&2; exit 1; }
+[[ "$(jq -r '.lastPrompt.outcome' "$repo/.claude/worktrees/workflow/issue-11/herdr/wp-a.json" | tr -d '\r')" == delivered ]] || { echo "observe must resolve the prompt to delivered" >&2; exit 1; }
 agent_wait a; expect_rc 0 "wait a"
 [[ "$(field .outcome)" == settled ]] || { echo "wait a must settle: $out" >&2; exit 1; }
 status[a]=idle
@@ -607,7 +607,7 @@ reset_calls
 ctx_open a; expect_rc 0 "open"
 write_prompt a "$base_sha"
 agent_start a; expect_rc 0 "start"
-first_start="$(jq -r '.startedAt' "$repo/.claude/workflow/issue-12/herdr/wp-a.json" | tr -d '\r')"
+first_start="$(jq -r '.startedAt' "$repo/.claude/worktrees/workflow/issue-12/herdr/wp-a.json" | tr -d '\r')"
 agent_prompt a; expect_rc 0 "prompt"
 status[a]=working
 render_scenario a
@@ -637,7 +637,7 @@ for n in 1 2; do
   collect a --base "$base_sha"; expect_rc 3 "collect continuation $n"
   [[ "$(field .status)" == MISSING ]] || { echo "still MISSING: $out" >&2; exit 1; }
 done
-[[ "$(jq -r '.startedAt' "$repo/.claude/workflow/issue-12/herdr/wp-a.json" | tr -d '\r')" != "$first_start" ]] || { echo "the record must belong to the fresh agent" >&2; exit 1; }
+[[ "$(jq -r '.startedAt' "$repo/.claude/worktrees/workflow/issue-12/herdr/wp-a.json" | tr -d '\r')" != "$first_start" ]] || { echo "the record must belong to the fresh agent" >&2; exit 1; }
 [[ "$(count_calls 'agent start iw12-wp-a')" -eq 3 && "$(count_calls 'agent prompt iw12-wp-a')" -eq 3 ]] || { echo "one start and one prompt per attempt (1 + 2 continuations)" >&2; exit 1; }
 [[ "$(count_calls 'workspace close ws-a')" -eq 2 && "$(count_calls 'worktree open')" -eq 3 ]] || { echo "each continuation closes and reopens the context" >&2; exit 1; }
 # Budget exhausted after 2 continuations -> BLOCKED: contexts closed, merge refused.
@@ -730,8 +730,8 @@ wpp_contract="$plugin_root/roles/work-package-planner.md"
 for f in "$sel_contract" "$plan_contract" "$wpp_contract"; do
   [[ -f "$f" ]] || { echo "$f must exist" >&2; exit 1; }
 done
-select_dir="$root/.claude/workflow/select"
-issue_dir="$root/.claude/workflow/issue-$I"
+select_dir="$root/.claude/worktrees/workflow/select"
+issue_dir="$root/.claude/worktrees/workflow/issue-$I"
 rm -rf "$select_dir" "$issue_dir/herdr" "$issue_dir/reports"
 select_report="$select_dir/select.md"
 plan_file="$issue_dir/plan.md"
@@ -774,7 +774,7 @@ EOF
 cat >"$fake_dir/effects/iw$I-wpp.sh" <<EOF
 set -euo pipefail
 mkdir -p "$issue_dir/reports"
-printf 'WORK PACKAGES: 2 packages in 1 waves\nMANIFEST: .claude/workflow/issue-$I/packages.ini\nWAVES: [["a","b"]]\n' >"$packages_report"
+printf 'WORK PACKAGES: 2 packages in 1 waves\nMANIFEST: .claude/worktrees/workflow/issue-$I/packages.ini\nWAVES: [["a","b"]]\n' >"$packages_report"
 EOF
 
 # 1. Select: the literal issue `select`, the context role-sel, the report under workflow/select/.
@@ -783,7 +783,7 @@ role_open select sel; expect_rc 0 "open select role-sel"
   || { echo "role-sel must be a workspace on the repository root: $out" >&2; exit 1; }
 sel_prompt="$select_dir/herdr/role-sel.prompt.md"
 mkdir -p "$(dirname "$sel_prompt")"
-printf 'ROLE: issue-selector\nCONTRACT: %s\nSELECTOR: next\nWORKFLOW_DIR: %s/.claude/workflow\nREPORT: %s\n' \
+printf 'ROLE: issue-selector\nCONTRACT: %s\nSELECTOR: next\nWORKFLOW_DIR: %s/.claude/worktrees/workflow\nREPORT: %s\n' \
   "$sel_contract" "$root" "$select_report" >"$sel_prompt"
 role_start select sel issue-selector; expect_rc 0 "start iwselect-sel"
 role_prompt select sel issue-selector "$sel_prompt"; expect_rc 0 "prompt iwselect-sel"
@@ -904,7 +904,7 @@ fixer_contract="$plugin_root/roles/implementation-fixer.md"
 for f in "$verifier_contract" "$fixer_contract"; do
   [[ -f "$f" ]] || { echo "$f must exist" >&2; exit 1; }
 done
-issue_dir="$root/.claude/workflow/issue-$I"
+issue_dir="$root/.claude/worktrees/workflow/issue-$I"
 verify_report_of() { printf '%s/verification-%s.md' "$issue_dir" "$1"; }
 fix_report_of() { printf '%s/fix-%s.md' "$issue_dir" "$1"; }
 verify_prompt_of() { printf '%s/herdr/role-verify.prompt.md' "$issue_dir"; }
@@ -1080,8 +1080,8 @@ I=20
 issue_branch="issue/$I-topic"
 git -C "$repo" reset -q --hard "$base_sha"
 git -C "$repo" switch -q -c "$issue_branch"
-issue_dir="$root/.claude/workflow/issue-$I"
-select_dir="$root/.claude/workflow/select"
+issue_dir="$root/.claude/worktrees/workflow/issue-$I"
+select_dir="$root/.claude/worktrees/workflow/select"
 rm -rf "$issue_dir" "$select_dir"
 mixed_profiles=(
   '[profile issue-selector]' 'kind  = claude' 'args  = --verbose'
@@ -1157,13 +1157,13 @@ EOF
 cat >"$fake_dir/effects/iw$I-wpp.sh" <<EOF
 set -euo pipefail
 mkdir -p "$issue_dir/reports"
-printf 'WORK PACKAGES: 2 packages in 1 waves\nMANIFEST: .claude/workflow/issue-$I/packages.ini\nWAVES: [["a","b"]]\n' >"$packages_report"
+printf 'WORK PACKAGES: 2 packages in 1 waves\nMANIFEST: .claude/worktrees/workflow/issue-$I/packages.ini\nWAVES: [["a","b"]]\n' >"$packages_report"
 EOF
 
 role_open select sel; expect_rc 0 "k: open role-sel"
 sel_prompt="$select_dir/herdr/role-sel.prompt.md"
 mkdir -p "$(dirname "$sel_prompt")"
-printf 'ROLE: issue-selector\nCONTRACT: %s\nSELECTOR: %s\nWORKFLOW_DIR: %s/.claude/workflow\nREPORT: %s\n' \
+printf 'ROLE: issue-selector\nCONTRACT: %s\nSELECTOR: %s\nWORKFLOW_DIR: %s/.claude/worktrees/workflow\nREPORT: %s\n' \
   "$sel_contract" "$I" "$root" "$select_report" >"$sel_prompt"
 role_start select sel issue-selector; expect_rc 0 "k: start the selector"
 jq -e '.role == "issue-selector" and .agentKind == "claude" and .adapter == "claude-agent" and .gatesEnforcedBy == "claude-agent"' \
@@ -1355,7 +1355,7 @@ write_profiles "${impl_profile[@]}"
 # report. The workflow is unchanged behind it: READY_FOR_COMMIT, work-packages.sh commit, merge.
 # Negative fixture b: the delegate is missing, the outer role reports BLOCKED and edits nothing.
 I=21
-issue_dir="$root/.claude/workflow/issue-$I"
+issue_dir="$root/.claude/worktrees/workflow/issue-$I"
 rm -rf "$issue_dir"
 l_base="$(git -C "$repo" rev-parse HEAD | tr -d '\r')"
 mkdir -p "$issue_dir/packages" "$tmp/delegates"
@@ -1532,7 +1532,7 @@ grep -Fq '! codex login --device-auth' <<<"$skill_step0_r" || { echo "m: step 0 
 I=22
 issue_branch="issue/$I-topic"
 git -C "$repo" switch -q -c "$issue_branch" "$base_sha"
-issue_dir="$root/.claude/workflow/issue-$I"
+issue_dir="$root/.claude/worktrees/workflow/issue-$I"
 rm -rf "$issue_dir"
 n_pkgs=(a b c d e f)
 mkdir -p "$issue_dir/packages" "$tmp/delegates" "$tmp/n-bin" "$tmp/n-codex"
