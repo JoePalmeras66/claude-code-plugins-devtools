@@ -17,6 +17,7 @@ flowchart LR
         S1["/issue-workflow:develop-issue"]
         S2["/issue-workflow:close-issue"]
         S3["/issue-workflow:github-issue-creator"]
+        S4["/issue-workflow:atomic-commits-and-open-PR"]
     end
 
     subgraph agents["Roles on Herdr (role-&lt;short&gt; contexts)"]
@@ -46,6 +47,7 @@ flowchart LR
         C4["run-quiet.sh"]
         C5["outline.sh"]
         C6["close-issue.sh"]
+        C7["atomic-pr.sh<br/>prepare · gate · merge"]
         H1["hook require-run-quiet.sh"]
         H2["hook require-bounded-inspection.sh"]
         H3["hook restrict-plan-write.sh"]
@@ -127,7 +129,7 @@ sequenceDiagram
     participant FIX as implementation-fixer (role-fix on Herdr)
     participant GH as GitHub
 
-    U->>O: /issue-workflow:develop-issue [next|n]
+    U->>O: /issue-workflow:develop-issue [next|n] [mode=APPROVE|mode=AUTO]
     O->>O: 0. config gate: require_all_config (exit 64 → "run /issue-workflow:setup")
     O->>H: 0. herdr.sh probe → "server":true (else stop: Herdr unavailable)
     O->>H: 1. context open select role-sel → agent start --role issue-selector → prompt → wait
@@ -218,20 +220,21 @@ flowchart LR
     INT -- "create n issue/n-integration c" --> WC["worktree wp-c (wave 2)<br/>branch issue/n-wp-c"]
     WC -- "merge n issue/n-integration …" --> INT
     INT -- "finalize n issue/n-slug<br/>(squash, staged, no commit;<br/>removes worktrees + temp branches)" --> ST["issue/n-slug<br/>staged changes"]
-    ST -- "user commits + pushes" --> PR["pull request<br/>head issue/n-slug → default branch"]
-    PR -- "merge on GitHub" --> DEF["default branch"]
-    DEF -- "/issue-workflow:close-issue n" --> CL["close-issue.sh: close issue,<br/>delete issue/n-* branches,<br/>fast-forward local default branch"]
+    ST -- "APPROVE: user invokes PR skill<br/>AUTO: develop-issue invokes it" --> APR["atomic-commits-and-open-PR"]
+    APR --> PR["commit + push + pull request<br/>head issue/n-slug → default branch"]
+    PR -- "APPROVE: manual merge<br/>AUTO: atomic-pr.sh gate → merge" --> DEF["default branch"]
+    DEF -- "close-issue: explicit args or context resolution" --> CL["close-issue.sh: close issue,<br/>delete issue/n-* branches,<br/>fast-forward local default branch"]
 ```
 
 Exit codes of `work-packages.sh` that the agents react to: 3 invalid manifest, 5 package not ready (dirty worktree, no commits, unresolved merge), 6 merge conflict (resolved by the merger inside the integration worktree), 7 main working tree has staged or overlapping changes.
 
 Who commits on a package branch follows from the implementer's Herdr profile, recorded as `commit` in its context record. `commit = self` (the default): the implementer commits itself (checkpoints plus the final commit). `commit = orchestrator` (a runtime whose sandbox keeps `.git` read-only, e.g. Codex `workspace-write`): the implementer never commits, `herdr-result.sh collect` reports `READY_FOR_COMMIT` for its dirty worktree, and the orchestrator runs `work-packages.sh commit <n> <id> --report <path> --trailer <attribution>` from the main working tree. It stages only the owned paths (`add -A -- <owns>`) and commits with the report's `COMMIT_MESSAGE:` line (fallback `feat(wp-<id>): <goal>`); a changed path outside the owned paths is exit 7 with `outOfScopePaths` and nothing staged — the package is then `BLOCKED`. Exit 5 means the report is not `READY_FOR_MERGE` or `git commit` failed, exit 2 a precondition (worktree, branch, report), exit 3 an unknown package; a second call without changes prints `"committed":false` (idempotent). The merger and `finalize` see the same committed package branch either way.
 
-## 4. `close-issue` and `github-issue-creator`
+## 4. `atomic-commits-and-open-PR`, `close-issue` and `github-issue-creator`
 
 ```mermaid
 flowchart TD
-    subgraph close["/issue-workflow:close-issue n [pr]"]
+    subgraph close["/issue-workflow:close-issue [n] [pr]"]
         C1[close-issue skill] --> C0["herdr.sh profile resolve issue-close"] --> C2["issue-close (role-close on Herdr)"] --> C3["close-issue.sh > CLOSE_JSON"]
         C3 --> C4{PR with head issue/n-*<br/>MERGED into default branch?}
         C4 -- no --> C5["exit 3 or 5 → ISSUE_CLOSE: SKIPPED<br/>(names the candidates)"]
@@ -251,8 +254,8 @@ flowchart TD
     subgraph creator["/issue-workflow:github-issue-creator <to-do>"]
         I1["gh repo view → repository"] --> I2["env CLAUDE_ISSUE_ID_PREFIX (default ISSUE)<br/>gh issue list → language, width"]
         I2 --> I3["CLAUDE.md ## Issue conventions<br/>## Verification (verify command)"]
-        I3 --> I4["max(PREFIX-NNN) over issues + PRs → next ID"]
-        I4 --> I5["draft: title + sections in backlog language"]
+        I3 --> I4["recent issue Metadata schema + max(PREFIX-NNN) over issues + PRs → next ID"]
+        I4 --> I5["draft: YAML Metadata + title + sections in backlog language"]
         I5 --> I6{AskUserQuestion:<br/>create as shown?}
         I6 -- adjust --> I5
         I6 -- yes --> I7["re-check ID free → gh issue create --body-file"]

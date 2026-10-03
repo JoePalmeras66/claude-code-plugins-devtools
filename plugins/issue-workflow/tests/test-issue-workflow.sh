@@ -21,7 +21,7 @@ required_agents=(
   implementation-merger
 )
 all_agents=("${required_agents[@]}" issue-close)
-all_skills=(setup develop-issue close-issue github-issue-creator)
+all_skills=(setup develop-issue close-issue github-issue-creator atomic-commits-and-open-PR)
 
 # Plugin manifests: only plugin.json inside .claude-plugin, forward-slash paths.
 [[ -f .claude-plugin/plugin.json ]] || { echo "missing .claude-plugin/plugin.json" >&2; exit 1; }
@@ -178,6 +178,36 @@ grep -Fq 'git diff HEAD' $agents/implementation-fixer.md || { echo "fixer must c
 grep -Fq '${CLAUDE_PLUGIN_ROOT}/scripts/select-issue.sh' $agents/issue-selector.md || { echo "selector must call the plugin script" >&2; exit 1; }
 grep -Fq '${CLAUDE_PLUGIN_ROOT}/scripts/close-issue.sh' $agents/issue-close.md || { echo "issue-close must call the plugin script" >&2; exit 1; }
 
+
+# [S33] Explicit AUTO mode, guarded PR automation and close context resolution.
+atomic_skill="$skills/atomic-commits-and-open-PR/SKILL.md"
+for needle in \
+  'mode=APPROVE|mode=AUTO' \
+  '`AUTO` is opt-in per invocation' \
+  'scripts/atomic-pr.sh" prepare <issue>' \
+  'scripts/atomic-pr.sh" gate <issue> <pr>' \
+  'scripts/atomic-pr.sh" merge <issue> <pr>' \
+  'human intervention required' \
+  '/issue-workflow:close-issue <issue> <pr>' \
+  ; do
+  grep -Fq -- "$needle" "$atomic_skill" || { echo "atomic PR skill must carry '$needle' (S33)" >&2; exit 1; }
+done
+for needle in \
+  'mode=APPROVE|mode=AUTO' \
+  'planApproval: auto-approved' \
+  '/issue-workflow:atomic-commits-and-open-PR <number> mode=AUTO' \
+  'In `APPROVE` mode, preserve the existing behavior' \
+  ; do
+  grep -Fq -- "$needle" "$skill" || { echo "develop-issue must carry '$needle' (S33)" >&2; exit 1; }
+done
+for needle in 'closing reference in the resolved PR body' 'Explicit arguments always win' 'issue/<issue>-*'; do
+  grep -Fq -- "$needle" "$skills/close-issue/SKILL.md" || { echo "close-issue must carry '$needle' (S33)" >&2; exit 1; }
+done
+for needle in '## Metadata' 'issue_type:' 'risk_level:' 'verification_type:' 'Explicit user-supplied metadata always wins'; do
+  grep -Fq -- "$needle" "$creator" || { echo "github-issue-creator must carry '$needle' metadata contract" >&2; exit 1; }
+done
+bash -n "$scripts/atomic-pr.sh"
+
 # [S12] Bounded loops: an interrupted planner or implementer is continued at most
 # CLAUDE_ISSUE_MAX_CONTINUATIONS times (default 2) by a fresh agent, the fix loop runs at most
 # CLAUDE_ISSUE_MAX_FIX_ATTEMPTS times (default 5), and reaching a limit is reported, never called done.
@@ -234,7 +264,7 @@ grep -Fq 'Change only the owned paths' "$implementer" || { echo "implementer mus
 grep -Fq 'CROSS_PACKAGE_NEEDS' "$implementer" || { echo "implementer must report cross-package needs instead of acting" >&2; exit 1; }
 grep -Fq 'never run `git worktree` or `git branch -D` yourself' $agents/implementation-merger.md || { echo "merger must leave worktrees to the script" >&2; exit 1; }
 grep -Fq 'Never commit on the issue branch' $agents/implementation-merger.md || { echo "merger must not commit on the issue branch" >&2; exit 1; }
-grep -Fq 'Do not close the issue, push, commit' "$skill" || { echo "workflow must not push or close" >&2; exit 1; }
+grep -Fq 'In `APPROVE` mode, preserve the existing behavior: do not close the issue, push, commit' "$skill" || { echo "APPROVE mode must preserve the manual push/close boundary" >&2; exit 1; }
 
 # The Claude Code adapter surface ([S28], ISSUE-020): every file under agents/ is inventoried with its
 # tool set and its hook registration, because those are what makes agents/<role>.md the adapter that
@@ -345,8 +375,8 @@ grep -Fq 'Never loop `answer` automatically and never answer on the user'"'"'s b
 grep -Fq 'On `cancel`, or when the user does not decide, proceed like `IMPLEMENTATION_STATUS: BLOCKED`' "$skill" || { echo "workflow must end a cancelled dialog as BLOCKED" >&2; exit 1; }
 grep -Fq 'herdr-context.sh" cleanup <number>' "$skill" || { echo "workflow must close the Herdr contexts on cancel" >&2; exit 1; }
 [[ "$(grep -c 'herdr-agent.sh" answer' "$skill")" -eq 1 ]] || { echo "answer must be invoked from exactly one place of the skill" >&2; exit 1; }
-if grep -Eq 'send-keys|auto-?approve|answer (the dialog )?automatically' "$skill"; then
-  echo "workflow must never send keys or auto-approve" >&2; exit 1
+if grep -Eq 'send-keys|answer (the dialog )?automatically' "$skill"; then
+  echo "workflow must never send keys or auto-answer runtime dialogs" >&2; exit 1
 fi
 answer_test=tests/test-herdr-answer.sh
 [[ -x "$answer_test" ]] || { echo "missing or non-executable $answer_test" >&2; exit 1; }
@@ -650,7 +680,7 @@ done
 # section R instead of delegating to a subagent, and their status comes from the report file only,
 # read by `herdr-result.sh role` — never from the pane text and never from the agent state. The
 # planner still writes nothing but the plan, its continuation stays bounded and starts a fresh
-# agent, and the user's plan approval stays mandatory.
+# agent. APPROVE keeps the user plan gate; explicit AUTO records auto-approved and continues.
 skill_text="$(cat "$skill")"
 for role_id in issue-selector issue-planner work-package-planner; do
   if grep -Fq "Delegate to \`$role_id\`" <<<"$skill_text"; then
@@ -677,7 +707,8 @@ for needle in \
   'start a fresh `issue-planner` agent with exactly the same inputs plus `CONTINUE: yes`' \
   'planner turn budget exhausted after <n> continuations' \
   'CLAUDE_ISSUE_MAX_CONTINUATIONS' \
-  'obtain approval before source changes' \
+  'In `APPROVE` mode, obtain explicit user approval exactly as before.' \
+  'planApproval: auto-approved' \
   ; do
   grep -Fq "$needle" <<<"$skill_text" || { echo "the planner gate must keep '$needle' (ISSUE-017)" >&2; exit 1; }
 done

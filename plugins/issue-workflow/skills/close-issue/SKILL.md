@@ -1,7 +1,7 @@
 ---
 name: close-issue
 description: Close one GitHub issue after its pull request was merged into the default branch, delete the merged feature branch, and fast-forward the local default branch.
-argument-hint: "<issue-number> [pr-number]"
+argument-hint: "[issue-number] [pr-number]"
 disable-model-invocation: true
 model: inherit
 ---
@@ -10,9 +10,27 @@ model: inherit
 
 Interpret `$ARGUMENTS` as follows:
 
-- a positive integer: the issue to close;
-- a positive integer followed by a second positive integer: the issue and the pull request to use instead of auto-detection;
+- empty: resolve both issue and pull request from the current repository/workflow context;
+- a positive integer: use that issue and resolve the pull request from context;
+- a positive integer followed by a second positive integer: explicit override; use exactly that issue and pull request;
 - anything else: stop and show the accepted syntax.
+
+Explicit arguments always win. Automatic resolution is fail-closed:
+
+1. Resolve the current repository with `gh repo view --json nameWithOwner`.
+2. Resolve the current branch with `git branch --show-current`.
+3. Resolve the pull request in this precedence order:
+   - the unique PR whose head is the current branch (`gh pr list --state all --head <branch>`);
+   - when running from an issue-workflow completion that supplied a PR number, that propagated PR number;
+   - otherwise stop if none or more than one candidate remains. Never choose the newest candidate as a guess.
+4. Resolve the issue in this precedence order:
+   - a closing reference in the resolved PR body (`Closes #<n>`, `Fixes #<n>`, or `Resolves #<n>`, case-insensitive); exactly one distinct issue number must result;
+   - the current branch prefix `issue/<n>-`;
+   - the unique active workflow directory `.claude/worktrees/workflow/issue-<n>/` associated with the resolved branch/PR;
+   - otherwise stop on ambiguity.
+5. Cross-check all resolved evidence before any write: the PR head must be `issue/<issue>-*`, its base must be the configured/default branch, and a supplied/derived issue number must agree with any closing reference. A mismatch is human intervention required, never something to repair automatically.
+
+This keeps `close-issue <issue-number> <pr-number>` fully backward-compatible while making the zero-argument form safe for the autonomous workflow.
 
 You are the workflow orchestrator. `issue-close` is not a subagent: it runs exactly once as a Herdr agent, in the role context `role-close` on the repository root.
 
@@ -21,12 +39,12 @@ Resolve its runtime first, before any context is opened: `bash "${CLAUDE_PLUGIN_
 Then run the role through the lifecycle of section R of the `develop-issue` skill, with `<number>` = the issue number and `<short> = close`:
 
 1. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-context.sh" open <number> role-close`.
-2. Write `.claude/worktrees/workflow/issue-<number>/herdr/role-close.prompt.md` with exactly the lines `ROLE: issue-close`, `CONTRACT: <plugin root>/roles/issue-close.md`, `REPO: <main repository path>`, `ISSUE: <number>`, `PR: <number>` only when the user supplied one, `REPORT: <repo>/.claude/worktrees/workflow/issue-<number>/close.md`, `CLOSE_JSON: <repo>/.claude/worktrees/workflow/issue-<number>/close.json`. Paths only — never the text of a contract, an issue or a report.
+2. Write `.claude/worktrees/workflow/issue-<number>/herdr/role-close.prompt.md` with exactly the lines `ROLE: issue-close`, `CONTRACT: <plugin root>/roles/issue-close.md`, `REPO: <main repository path>`, `ISSUE: <resolved number>`, `PR: <resolved number>` whenever a PR was resolved or explicitly supplied, `REPORT: <repo>/.claude/worktrees/workflow/issue-<number>/close.md`, `CLOSE_JSON: <repo>/.claude/worktrees/workflow/issue-<number>/close.json`. Paths only — never the text of a contract, an issue or a report.
 3. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-agent.sh" start <number> role-close --role issue-close`, then `prompt … --file <prompt file>` exactly once, then `wait` in bounded rounds — the rules of section R and step 4e apply unchanged.
 4. Read the result with `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-result.sh" role <number> role-close --report <repo>/.claude/worktrees/workflow/issue-<number>/close.md --status-key ISSUE_CLOSE --accept 'CLOSED|SKIPPED'`. Exit 0 is the accepted `status`; exit 7 is `ISSUE_CLOSE: BLOCKED` with `fields.BLOCKER`; exit 3 (`MISSING` or `MALFORMED`) is a runtime failure, not a close verdict — stop and name the report path and the pane path `.claude/worktrees/workflow/issue-<number>/logs/role-close/herdr-agent.txt`, and never assume the issue was closed or left open.
 5. Close the context in every case: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-context.sh" close <number> role-close`.
 
-The role changes state only through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/close-issue.sh"`, whose JSON it writes to the `CLOSE_JSON` path; name that path to the user and never read its contents into this context. Without an explicit pull request number, the script matches pull requests whose head branch starts with `issue/<number>-`. The issue is closed only when such a pull request is merged into the default branch; the merged feature branch is deleted remotely and, when it matches its pushed state, locally. Afterwards the local default branch is fast-forwarded to its remote counterpart; a diverged local default branch is kept untouched. An issue that GitHub already closed on merge is left as is and only its branch is cleaned up.
+The role changes state only through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/close-issue.sh"`, whose JSON it writes to the `CLOSE_JSON` path; name that path to the user and never read its contents into this context. Normally the skill resolves and supplies the PR number before starting the role. The underlying script still retains its backward-compatible fallback: without a PR number, it matches pull requests whose head branch starts with `issue/<number>-`. The issue is closed only when such a pull request is merged into the default branch; the merged feature branch is deleted remotely and, when it matches its pushed state, locally. Afterwards the local default branch is fast-forwarded to its remote counterpart; a diverged local default branch is kept untouched. An issue that GitHub already closed on merge is left as is and only its branch is cleaned up.
 
 Report to the user:
 
