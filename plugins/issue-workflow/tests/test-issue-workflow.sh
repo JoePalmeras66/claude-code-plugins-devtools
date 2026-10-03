@@ -183,7 +183,7 @@ grep -Fq '${CLAUDE_PLUGIN_ROOT}/scripts/close-issue.sh' $agents/issue-close.md |
 atomic_skill="$skills/atomic-commits-and-open-PR/SKILL.md"
 for needle in \
   'mode=APPROVE|mode=AUTO' \
-  'AUTO is opt-in per invocation' \
+  '`AUTO` is opt-in per invocation' \
   'scripts/atomic-pr.sh" prepare <issue>' \
   'scripts/atomic-pr.sh" gate <issue> <pr>' \
   'scripts/atomic-pr.sh" merge <issue> <pr>' \
