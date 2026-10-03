@@ -82,10 +82,19 @@ EOF
     [[ "$pr" =~ ^[1-9][0-9]*$ ]] || usage
     "$0" gate "$issue" "$pr" >/dev/null
     methods="$(gh repo view "$repo" --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed)"
-    if jq -e '.squashMergeAllowed == true' <<<"$methods" >/dev/null; then method="--squash"
-    elif jq -e '.mergeCommitAllowed == true' <<<"$methods" >/dev/null; then method="--merge"
-    elif jq -e '.rebaseMergeAllowed == true' <<<"$methods" >/dev/null; then method="--rebase"
-    else fail 7 "repository exposes no allowed merge strategy"
+    allowed_count="$(jq '[.mergeCommitAllowed,.squashMergeAllowed,.rebaseMergeAllowed] | map(select(. == true)) | length' <<<"$methods")"
+    if [[ "$allowed_count" -eq 1 ]]; then
+      if jq -e '.mergeCommitAllowed == true' <<<"$methods" >/dev/null; then method="--merge"
+      elif jq -e '.squashMergeAllowed == true' <<<"$methods" >/dev/null; then method="--squash"
+      else method="--rebase"
+      fi
+    elif jq -e '.mergeCommitAllowed == true' <<<"$methods" >/dev/null \
+      && gh api "repos/$repo/commits?sha=$base&per_page=20" --jq '.[].commit.message' \
+        | grep -q '^Merge pull request #[0-9]'; then
+      # Follow an observed repository convention instead of inventing a preference.
+      method="--merge"
+    else
+      fail 7 "multiple merge strategies are enabled and no unambiguous repository convention was detected"
     fi
     gh pr merge "$pr" --repo "$repo" "$method" --delete-branch
     gh pr view "$pr" --repo "$repo" --json number,mergedAt,url,mergeCommit       --jq '{merged:(.mergedAt != null),pr:.number,url,mergedAt,mergeCommit:(.mergeCommit.oid // null)}'
