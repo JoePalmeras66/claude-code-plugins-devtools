@@ -1,7 +1,7 @@
 ---
 name: develop-issue
 description: Run the guarded end-to-end workflow for one GitHub issue: select, plan, split into work packages, implement them as Herdr agents in parallel git worktrees, independently verify, and fix/re-verify until all gates pass.
-argument-hint: "[next|issue-number]"
+argument-hint: "[next|issue-number] [mode=APPROVE|mode=AUTO]"
 disable-model-invocation: true
 model: inherit
 ---
@@ -10,9 +10,14 @@ model: inherit
 
 Interpret `$ARGUMENTS` as follows:
 
-- empty or `next`: select the open issue with the smallest issue number;
-- a positive integer: select exactly that open issue;
+- empty or `next`: select the open issue with the smallest issue number, mode `APPROVE`;
+- a positive integer: select exactly that open issue, mode `APPROVE`;
+- either selector followed by `mode=APPROVE`: explicit approval-driven mode;
+- either selector followed by `mode=AUTO`: autonomous mode;
+- when mode is omitted, use `APPROVE`; `AUTO` is valid only when explicitly supplied for this run and is never inferred or persisted;
 - anything else: stop and show the accepted syntax.
+
+Keep the selected mode as top-level workflow state and propagate it to the post-verification skill. `AUTO` changes only three intervention points: plan approval, PR merge and close invocation. Every other safety gate, runtime dialog and failure domain remains unchanged.
 
 You are the workflow orchestrator. You never orchestrate a workflow role from inside another one. Invoke only one workflow agent at a time and wait for its completed result before continuing, regardless of whether Claude Code displays it as a foreground task or a background/fork task. Every workflow role runs as a Herdr agent: `issue-selector`, `issue-planner`, `work-package-planner`, `implementation-merger`, `acceptance-verifier`, `implementation-fixer` and `issue-close` each in a `role-<short>` context (section R), the implementers in their own execution context (one agent process per context, started through `scripts/herdr-agent.sh`); in step 4b the implementers of one work-package batch run concurrently, so wait for every context of the batch to settle before continuing.
 
@@ -54,7 +59,11 @@ Remove a leftover `plan.md`, `plan/` and `logs/planner/` under `.claude/worktree
 
 Interrupted planner: exit 3 — `MISSING` or `MALFORMED`, the plan carries no `PLAN_STATUS:` line because the agent hit its turn limit — is interrupted, not failed. Never resume that agent; its context is what ran out. Set `max_continuations` from `CLAUDE_ISSUE_MAX_CONTINUATIONS`, defaulting to `2`; if the value is not a positive integer, stop and report the invalid configuration. Close the context, open it again and start a fresh `issue-planner` agent with exactly the same inputs plus `CONTINUE: yes` (section R from step 1), once per interruption and at most `max_continuations` times. When the limit is reached, stop with the blocker `planner turn budget exhausted after <n> continuations` and the plan path. Before presenting a plan, check it without reading it: `grep -c '^## Progress' <plan>` must print `0` and `grep -q '^PLAN_STATUS: READY$' <plan>` must succeed; otherwise treat the planner as interrupted. Close the context before the approval question.
 
-Present the planner's returned lines and the path of `plan.md` to the user and obtain approval before source changes; the user reads the plan in the editor, and details are named by path, never read into this context. A user's explicit request to run this workflow autonomously counts as plan approval only when they also supplied an explicit issue number; automatic `next` selection still requires confirmation of the selected issue and plan.
+Present the planner's returned lines and the path of `plan.md` to the user before source changes; the user reads the plan in the editor, and details are named by path, never read into this context.
+
+- In `APPROVE` mode, obtain explicit user approval exactly as before.
+- In `AUTO` mode, the complete plan is still persisted and shown for auditability, then mark the workflow state `planApproval: auto-approved` and continue without asking. This automatic approval is valid only because the run explicitly supplied `mode=AUTO`; never infer it from prior conversation or configuration.
+- A failed/blocked planner, ambiguous selection, invalid plan, or any other safety gate is never auto-approved. Stop in human-intervention-required state.
 
 ## 3. Split into work packages
 
@@ -167,9 +176,10 @@ At the limit, stop with the remaining failures from the verifier's short return 
 
 Only after `VERIFICATION: PASS`:
 
-1. Show the issue number, `git diff HEAD --stat`, the verifier's summary lines, the paths of `plan.md` and the final verification report, and in parallel mode `packages.ini`, the number of packages and waves, and the merge report paths. Name every context that ran on a fallback profile after an `exhausted` outcome, e.g. "`issue-implementer` ran on the fallback profile `<name>` because `<primary>` reported exhaustion".
+1. Show the issue number, selected workflow mode, `git diff HEAD --stat`, the verifier's summary lines, the paths of `plan.md` and the final verification report, and in parallel mode `packages.ini`, the number of packages and waves, and the merge report paths. Name every context that ran on a fallback profile after an `exhausted` outcome, e.g. "`issue-implementer` ran on the fallback profile `<name>` because `<primary>` reported exhaustion".
 2. Show `git status --short`, the current branch, and confirm `git worktree list` shows only the main working tree and `.claude/worktrees/workflow/issue-<number>/herdr/` holds no context record (run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-context.sh" cleanup <number>` when it does; it is idempotent and touches no git state).
-3. Do not close the issue, push, commit, or create/merge a pull request unless the user explicitly asks.
-4. State exactly: `WORKFLOW_RESULT: PASS`.
+3. In `APPROVE` mode, preserve the existing behavior: do not close the issue, push, commit, or create/merge a pull request unless the user explicitly invokes `/issue-workflow:atomic-commits-and-open-PR <number> [mode=APPROVE]` (or otherwise explicitly asks). Do not invoke `close-issue` automatically.
+4. In `AUTO` mode, invoke `/issue-workflow:atomic-commits-and-open-PR <number> mode=AUTO`. That skill owns commit → push → PR → gated merge and invokes `close-issue` only after a confirmed merge. If it reports a failed gate, merge rejection, ambiguous context, `SKIPPED` close or `BLOCKED` close, stop in human-intervention-required state while preserving the branch/PR and report its URL. Never bypass or retry around the failed gate.
+5. State exactly: `WORKFLOW_RESULT: PASS` only after the mode-specific completion path above has finished.
 
 Whenever this workflow stops before Completion, in any step, close the Herdr contexts first (`herdr-context.sh cleanup <number>`, idempotent; `herdr-context.sh cleanup select` when the run stopped in step 1, before an issue number existed — it closes the `role-*` contexts of section R as well) and only then name `work-packages.sh status|cleanup`; never run `work-packages.sh cleanup` yourself.
