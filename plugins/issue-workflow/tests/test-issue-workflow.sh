@@ -264,7 +264,7 @@ grep -Fq 'Change only the owned paths' "$implementer" || { echo "implementer mus
 grep -Fq 'CROSS_PACKAGE_NEEDS' "$implementer" || { echo "implementer must report cross-package needs instead of acting" >&2; exit 1; }
 grep -Fq 'never run `git worktree` or `git branch -D` yourself' $agents/implementation-merger.md || { echo "merger must leave worktrees to the script" >&2; exit 1; }
 grep -Fq 'Never commit on the issue branch' $agents/implementation-merger.md || { echo "merger must not commit on the issue branch" >&2; exit 1; }
-grep -Fq 'Do not close the issue, push, commit' "$skill" || { echo "workflow must not push or close" >&2; exit 1; }
+grep -Fq 'In `APPROVE` mode, preserve the existing behavior: do not close the issue, push, commit' "$skill" || { echo "APPROVE mode must preserve the manual push/close boundary" >&2; exit 1; }
 
 # The Claude Code adapter surface ([S28], ISSUE-020): every file under agents/ is inventoried with its
 # tool set and its hook registration, because those are what makes agents/<role>.md the adapter that
