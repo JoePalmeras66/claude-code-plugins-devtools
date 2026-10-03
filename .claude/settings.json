@@ -8,5 +8,8 @@
     "CLAUDE_ISSUE_IGNORE_DIRS": ".claude/worktrees",
     "CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX": "bash plugins/issue-workflow/tests/test-herdr-agent.sh",
     "CLAUDE_ISSUE_VERIFIER_BASH_ALLOW": "bash plugins/issue-workflow/tests/*;git diff *;git status *;git log *"
+  },
+  "enabledPlugins": {
+    "issue-workflow@devtools": true
   }
 }
