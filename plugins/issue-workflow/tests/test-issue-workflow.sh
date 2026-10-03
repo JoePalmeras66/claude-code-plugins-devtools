@@ -1036,8 +1036,9 @@ bash -n "$rq" "$rq_hook" "$ol" "$bi_hook" "$pw_hook"
 expect_unconfigured() { # <description> <command...>
   local rc out
   set +e
+  # GIT_DIR hides the repository's own .claude/settings.json from load_settings_env.
   out="$(env -u CLAUDE_ISSUE_VERIFY_CMD -u CLAUDE_ISSUE_BUILD_PATTERN -u CLAUDE_ISSUE_SIGNAL_PATTERN -u CLAUDE_ISSUE_SOURCE_EXT \
-    -u CLAUDE_ISSUE_SOURCE_ROOTS -u CLAUDE_ISSUE_IGNORE_DIRS -u CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX "${@:2}" 2>&1 </dev/null)"
+    -u CLAUDE_ISSUE_SOURCE_ROOTS -u CLAUDE_ISSUE_IGNORE_DIRS -u CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX GIT_DIR=/nonexistent "${@:2}" 2>&1 </dev/null)"
   rc=$?
   set -e
   [[ "$rc" -eq 64 && "$out" == *"/issue-workflow:setup"* ]] || { echo "$1 must exit 64 with a setup hint when unconfigured (got $rc: $out)" >&2; exit 1; }
