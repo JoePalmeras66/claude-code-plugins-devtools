@@ -20,6 +20,9 @@
 #
 # Optional keys (same "env" block, never required by require_config):
 #   CLAUDE_ISSUE_ID_PREFIX           domain-ID prefix of new issues (github-issue-creator), default ISSUE
+#   CLAUDE_ISSUE_DEV_SERVER_CMD      dev server for browser checks (scripts/dev-server.sh)
+#   CLAUDE_ISSUE_DEV_SERVER_URL      URL that answers once that server is up
+#   CLAUDE_ISSUE_VERIFIER_BASH_ALLOW `;`-separated command prefixes the verifier runs unasked
 
 ISSUE_WORKFLOW_CONFIG_KEYS=(
   CLAUDE_ISSUE_VERIFY_CMD

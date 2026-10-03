@@ -43,7 +43,7 @@ git -C "$repo" switch -q -c issue/9-topic
 root="$(git -C "$repo" rev-parse --show-toplevel)"
 wp_a="$root/.claude/worktrees/issue-9/wp-a"
 wp_b="$root/.claude/worktrees/issue-9/wp-b"
-records="$repo/.claude/workflow/issue-9/herdr"
+records="$repo/.claude/worktrees/workflow/issue-9/herdr"
 
 scenario() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >>"$fake_dir/scenario"; }
 reset_fake() { rm -f "$fake_dir/scenario" "$fake_dir/calls.jsonl"; }
@@ -162,7 +162,7 @@ run_ctx open 9 wp-b
 
 # open failure: a Herdr error leaves no record, exits 1 and names the error code on stderr.
 reset_fake
-rm -rf "$repo/.claude/workflow/issue-9/herdr/wp-b.json"
+rm -rf "$repo/.claude/worktrees/workflow/issue-9/herdr/wp-b.json"
 scenario 'worktree open *' 1 '' '{"id":"r","error":{"code":"repository_not_trusted","message":"trust the repository first"}}\n'
 run_ctx open 9 wp-b
 [[ $rc -eq 1 ]] || { echo "Herdr error on open must exit 1, got $rc" >&2; exit 1; }
@@ -267,8 +267,8 @@ git -C "$repo" show-ref --verify --quiet refs/heads/issue/9-wp-a || { echo "pack
 reset_fake
 scenario 'worktree open *' 0 "$opened_a\n"
 run_ctx open 9 wp-a; [[ $rc -eq 0 ]] || { echo "reopen wp-a: $err" >&2; exit 1; }
-mkdir -p "$repo/.claude/workflow/issue-10/herdr"
-printf '{"issue":10,"ctx":"single","kind":"workspace","path":"%s","branch":"x","workspaceId":"ws-10","tabId":null,"paneId":null,"label":"issue-10","openedAt":"t","alreadyOpen":false}\n' "$root" >"$repo/.claude/workflow/issue-10/herdr/single.json"
+mkdir -p "$repo/.claude/worktrees/workflow/issue-10/herdr"
+printf '{"issue":10,"ctx":"single","kind":"workspace","path":"%s","branch":"x","workspaceId":"ws-10","tabId":null,"paneId":null,"label":"issue-10","openedAt":"t","alreadyOpen":false}\n' "$root" >"$repo/.claude/worktrees/workflow/issue-10/herdr/single.json"
 # herdr-result.sh keeps <ctx>.result.json next to the records (ISSUE-008); it is not a context.
 printf '{"status":"READY_FOR_MERGE"}\n' >"$records/wp-a.result.json"
 reset_fake
@@ -284,7 +284,7 @@ verb_counts="$(jq -r '.[0] + " " + .[1]' "$fake_dir/calls.jsonl" | tr -d '\r' | 
   || { echo "cleanup must call workspace close once per record: $(calls_joined)" >&2; exit 1; }
 if grep -q 'ws-10' "$fake_dir/calls.jsonl"; then echo "cleanup must not touch other issues' workspaces" >&2; exit 1; fi
 [[ ! -e "$records" ]] || { echo "cleanup must remove the empty record directory" >&2; exit 1; }
-[[ -f "$repo/.claude/workflow/issue-10/herdr/single.json" ]] || { echo "cleanup must leave other issues' records alone" >&2; exit 1; }
+[[ -f "$repo/.claude/worktrees/workflow/issue-10/herdr/single.json" ]] || { echo "cleanup must leave other issues' records alone" >&2; exit 1; }
 run_ctx cleanup 9
 [[ $rc -eq 0 && "$out" == '{"closed":0}' && "$(ncalls)" -eq 2 ]] || { echo "cleanup twice must be a no-op, got rc=$rc out=$out calls=$(ncalls)" >&2; exit 1; }
 run_ctx cleanup 11
@@ -309,9 +309,9 @@ set -e
 
 # Role contexts (ISSUE-017): role-<short> opens a workspace on the repository root, exactly like
 # single, and is closed by close/cleanup. The literal issue `select` runs the selection role before
-# an issue number exists and keeps its records under .claude/workflow/select/.
-role_records="$repo/.claude/workflow/issue-9/herdr"
-select_records="$repo/.claude/workflow/select/herdr"
+# an issue number exists and keeps its records under .claude/worktrees/workflow/select/.
+role_records="$repo/.claude/worktrees/workflow/issue-9/herdr"
+select_records="$repo/.claude/worktrees/workflow/select/herdr"
 created_plan='{"type":"workspace_created","workspace":{"workspace_id":"ws-plan","number":3,"label":"issue-9/role-plan","focused":false,"pane_count":1,"tab_count":1,"active_tab_id":"tab-plan","agent_status":"unknown"},"tab":{"tab_id":"tab-plan"},"root_pane":{"pane_id":"pane-plan"},"already_open":false}'
 created_sel='{"type":"workspace_created","workspace":{"workspace_id":"ws-sel","number":4,"label":"select/role-sel","focused":false,"pane_count":1,"tab_count":1,"active_tab_id":"tab-sel","agent_status":"unknown"},"tab":{"tab_id":"tab-sel"},"root_pane":{"pane_id":"pane-sel"},"already_open":false}'
 
@@ -343,7 +343,7 @@ run_ctx open select role-sel
 [[ $rc -eq 0 ]] || { echo "open select role-sel must succeed: $err" >&2; exit 1; }
 call_n 1 | jq -e --arg root "$root" '. == ["workspace","create","--cwd",$root,"--label","select/role-sel","--no-focus"]' >/dev/null \
   || { echo "role-sel must open a workspace on the repository root: $(call_n 1)" >&2; exit 1; }
-[[ -f "$select_records/role-sel.json" ]] || { echo "the selector record must live under .claude/workflow/select/herdr" >&2; exit 1; }
+[[ -f "$select_records/role-sel.json" ]] || { echo "the selector record must live under .claude/worktrees/workflow/select/herdr" >&2; exit 1; }
 jq -e '.issue == "select" and .ctx == "role-sel" and .kind == "workspace" and .workspaceId == "ws-sel"' "$select_records/role-sel.json" >/dev/null \
   || { echo "the role-sel record is wrong: $(cat "$select_records/role-sel.json")" >&2; exit 1; }
 

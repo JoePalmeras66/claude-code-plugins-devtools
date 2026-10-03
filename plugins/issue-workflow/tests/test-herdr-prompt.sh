@@ -45,7 +45,7 @@ git -C "$repo" switch -q -c issue/9-topic
 (cd "$repo" && bash "$wp_sh" create 9 HEAD a >/dev/null)
 root="$(git -C "$repo" rev-parse --show-toplevel)"
 wp_a="$root/.claude/worktrees/issue-9/wp-a"
-records="$repo/.claude/workflow/issue-9/herdr"
+records="$repo/.claude/worktrees/workflow/issue-9/herdr"
 record="$records/wp-a.json"
 output_file="$records/wp-a.output.txt"
 
@@ -111,7 +111,7 @@ started_agent() {
   reset_fake
 }
 prompt_file="$tmp/prompt.md"
-printf 'Implement package a.\n\nSPEC: .claude/workflow/issue-9/wp-a.md\nQuote "double" and '"'"'single'"'"', `backticks`, $HOME and \\backslash.\n' >"$prompt_file"
+printf 'Implement package a.\n\nSPEC: .claude/worktrees/workflow/issue-9/wp-a.md\nQuote "double" and '"'"'single'"'"', `backticks`, $HOME and \\backslash.\n' >"$prompt_file"
 prompt_text="$(cat "$prompt_file")"
 
 # Usage: missing/invalid arguments exit 64 before anything touches Herdr or the record.

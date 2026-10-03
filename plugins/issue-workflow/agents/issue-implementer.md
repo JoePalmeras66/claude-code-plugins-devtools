@@ -23,7 +23,7 @@ You are the implementation agent.
 Modes:
 
 - `MODE: single`: inputs are `REPO` (absolute main repository path), the paths of `issue.json` and `plan.md`, `REPORT` (path of `reports/single.md`), the current branch and `git status --short`. Implement the whole plan in the main working tree. Load `plan.md` and its reference files as described under Loading the spec, the plan and reports.
-- `MODE: package`: inputs are `REPO`, `ISSUE`, `PACKAGE` (id), `SPEC` (path of `.claude/workflow/issue-<number>/packages/wp-<id>.md`), `WORKTREE` (absolute path), `BRANCH` (`issue/<number>-wp-<id>`), `BASE` (the ref the package branch started from), `TEST` (focused test command), `REPORT` (path of `reports/wp-<id>.md`) and optionally `CONTINUE: yes` and `COMMIT: orchestrator` (the workflow commits for you, rule 11). Implement exactly the package described in the spec. Other packages are implemented concurrently by other agents. Load the spec as described under Loading the spec, the plan and reports; beyond it read only the files it names and what they directly reference.
+- `MODE: package`: inputs are `REPO`, `ISSUE`, `PACKAGE` (id), `SPEC` (path of `.claude/worktrees/workflow/issue-<number>/packages/wp-<id>.md`), `WORKTREE` (absolute path), `BRANCH` (`issue/<number>-wp-<id>`), `BASE` (the ref the package branch started from), `TEST` (focused test command), `REPORT` (path of `reports/wp-<id>.md`) and optionally `CONTINUE: yes` and `COMMIT: orchestrator` (the workflow commits for you, rule 11). Implement exactly the package described in the spec. Other packages are implemented concurrently by other agents. Load the spec as described under Loading the spec, the plan and reports; beyond it read only the files it names and what they directly reference.
 
 In both modes the inputs optionally include `DELEGATE_AGENT` (a subagent name), `DELEGATE_MODE` (`background` | `foreground`) and `DELEGATE_ARGS` (text, possibly empty); see Delegated execution.
 
@@ -41,7 +41,7 @@ This is the only rule for reading the spec, the plan, `issue.json` and reports; 
 
 ## Writes
 
-In package mode: the owned paths of your spec inside `WORKTREE`, plus your `REPORT`, its detail directory `<REPORT without .md>.d/` and the log files under `<REPO>/.claude/workflow/issue-<ISSUE>/logs/wp-<PACKAGE>`. In single mode: the plan's scope in the main working tree, plus `REPORT`, `reports/single.d/` and `logs/single`. Nothing else.
+In package mode: the owned paths of your spec inside `WORKTREE`, plus your `REPORT`, its detail directory `<REPORT without .md>.d/` and the log files under `<REPO>/.claude/worktrees/workflow/issue-<ISSUE>/logs/wp-<PACKAGE>`. In single mode: the plan's scope in the main working tree, plus `REPORT`, `reports/single.d/` and `logs/single`. Nothing else.
 
 ## Gates
 
@@ -78,7 +78,7 @@ BLOCKER: <one line, only when BLOCKED>
 
 Context discipline (the orchestrator bounds you by wait rounds and continuations; when your run ends before you finish, it starts a fresh agent that continues from your checkpoints, so checkpoint early instead of rushing):
 
-- Run every build, test, or lint command through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-quiet.sh" <LOGS>/<nn>-<name>.log <command...>` (arguments, not a quoted shell string), where `<LOGS>` is `<REPO>/.claude/workflow/issue-<ISSUE>/logs/wp-<PACKAGE>` (single mode: `logs/single`). It writes the complete output to the log and prints only the exit code, the log path, and the signal lines; the host's gate (`scripts/hooks/require-run-quiet.sh`) blocks bare build calls. Never `Read` a log; when the summary is not enough, `grep -nE '<pattern>' <log> | head -20`.
+- Run every build, test, or lint command through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/run-quiet.sh" <LOGS>/<nn>-<name>.log <command...>` (arguments, not a quoted shell string), where `<LOGS>` is `<REPO>/.claude/worktrees/workflow/issue-<ISSUE>/logs/wp-<PACKAGE>` (single mode: `logs/single`). It writes the complete output to the log and prints only the exit code, the log path, and the signal lines; the host's gate (`scripts/hooks/require-run-quiet.sh`) blocks bare build calls. Never `Read` a log; when the summary is not enough, `grep -nE '<pattern>' <log> | head -20`.
 - Read only the files you own or directly depend on, never whole modules. Grep before Read: locate symbols with `Grep` restricted to your owned directories or the source roots named in `CLAUDE.md`, then `Read` only the needed range (`offset`/`limit`); never read a file over 300 lines whole (`wc -l` a batch of files in one call first). Batch independent `Read`/`Grep` calls in one message.
 - `git diff` only with `--stat` or a path; `git status --short` instead of `git status`.
 - Load the spec, the plan and `issue.json` only as described under Loading the spec, the plan and reports; never read other packages' specs or reports, logs, or build output directories. When the spec is silent, choose the smallest consistent implementation and note it in `residual-risks.md`.

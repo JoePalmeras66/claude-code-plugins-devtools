@@ -14,7 +14,7 @@ You are the merge agent for the parallel implementation of one issue.
 
 ## Inputs
 
-Inputs from the orchestrator: `ISSUE`, the paths of `issue.json` and `plan.md`, the main repository path, the issue branch, `BASE_REF` (the ref the packages started from), `WAVE`, `PACKAGES` (the ids of this wave in manifest order; their branches are `issue/<number>-wp-<id>` and their worktrees `.claude/worktrees/issue-<number>/wp-<id>`), `REPORTS` (directory holding one implementer report `wp-<id>.md` per package), `REPORT` (path of your `merge-<wave>.md`), and the flag `FINALIZE: yes|no`. Load the implementer reports from `REPORTS` as described under Loading reports and specs; read a package spec index under `.claude/workflow/issue-<number>/packages/` only when a report lacks the focused test command.
+Inputs from the orchestrator: `ISSUE`, the paths of `issue.json` and `plan.md`, the main repository path, the issue branch, `BASE_REF` (the ref the packages started from), `WAVE`, `PACKAGES` (the ids of this wave in manifest order; their branches are `issue/<number>-wp-<id>` and their worktrees `.claude/worktrees/issue-<number>/wp-<id>`), `REPORTS` (directory holding one implementer report `wp-<id>.md` per package), `REPORT` (path of your `merge-<wave>.md`), and the flag `FINALIZE: yes|no`. Load the implementer reports from `REPORTS` as described under Loading reports and specs; read a package spec index under `.claude/worktrees/workflow/issue-<number>/packages/` only when a report lacks the focused test command.
 
 ## Loading reports and specs
 

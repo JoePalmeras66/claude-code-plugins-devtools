@@ -19,7 +19,7 @@
 # <ctx> is wp-<id> (package mode: the implementer committed on its package
 # branch inside .claude/worktrees/issue-<n>/wp-<id>) or single (the implementer
 # worked uncommitted in the main working tree). The context record of
-# herdr-context.sh/herdr-agent.sh (.claude/workflow/issue-<n>/herdr/<ctx>.json)
+# herdr-context.sh/herdr-agent.sh (.claude/worktrees/workflow/issue-<n>/herdr/<ctx>.json)
 # names the path, the branch, the agent and the outcome of the last prompt and
 # answer.
 #
@@ -45,7 +45,7 @@
 #             longer knows the agent, unavailable when Herdr cannot be reached,
 #             unstarted when no agent was ever started); the pane text of
 #             `agent read --source recent-unwrapped --lines <n>` (default 200)
-#             is saved to .claude/workflow/issue-<n>/logs/<ctx>/herdr-agent.txt
+#             is saved to .claude/worktrees/workflow/issue-<n>/logs/<ctx>/herdr-agent.txt
 #             (outputFile). A Herdr failure is reported in evidence.herdrError
 #             {code, message} and changes no status.
 #
@@ -79,7 +79,7 @@
 # saved pane text matches the `exhausted` pattern of the record's profile,
 # false when it does not, null when the profile declares none — it never
 # changes the status), "outputFile"}, "reasons": [...]},
-# also written to .claude/workflow/issue-<n>/herdr/<ctx>.result.json.
+# also written to .claude/worktrees/workflow/issue-<n>/herdr/<ctx>.result.json.
 #
 # Exit codes: 0 READY_FOR_MERGE or READY_FOR_VERIFICATION (hand over to the
 # merger/verifier) or READY_FOR_COMMIT (the orchestrator commits the owned
@@ -167,7 +167,7 @@ cmd_role() {
   jq --version >/dev/null 2>&1 || fail 64 "jq is required by the Herdr scripts of the issue-workflow plugin"
 
   local workflow_dir
-  if [[ "$issue" == select ]]; then workflow_dir=".claude/workflow/select"; else workflow_dir=".claude/workflow/issue-$issue"; fi
+  if [[ "$issue" == select ]]; then workflow_dir=".claude/worktrees/workflow/select"; else workflow_dir=".claude/worktrees/workflow/issue-$issue"; fi
 
   local reasons=()
   role_reason() { reasons+=("$1"); }
@@ -353,7 +353,7 @@ root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail 2 "not inside a git 
 cd "$root"
 jq --version >/dev/null 2>&1 || fail 64 "jq is required by the Herdr scripts of the issue-workflow plugin"
 
-record_file=".claude/workflow/issue-$issue/herdr/$ctx.json"
+record_file=".claude/worktrees/workflow/issue-$issue/herdr/$ctx.json"
 [[ -f "$record_file" ]] || fail 2 "no context record for issue $issue/$ctx ($record_file); nothing to collect"
 record="$(cat "$record_file")"
 printf '%s' "$record" | jq -e '(.path | type == "string") and (.branch | type == "string")' >/dev/null 2>&1 \
@@ -498,7 +498,7 @@ if [[ -n "$agent_name" ]]; then
   if [[ "$agent_status" != gone && "$agent_status" != unavailable ]]; then
     herdr_call agent read "$agent_name" --source recent-unwrapped --lines "$lines"
     if [[ "$rc" -eq 0 ]] && printf '%s' "$reply" | jq -e '.type == "pane_read" and (.read.text | type == "string")' >/dev/null 2>&1; then
-      log_dir=".claude/workflow/issue-$issue/logs/$ctx"
+      log_dir=".claude/worktrees/workflow/issue-$issue/logs/$ctx"
       mkdir -p "$log_dir"
       printf '%s' "$reply" | jq -r '.read.text' | tr -d '\r' >"$log_dir/herdr-agent.txt.tmp"
       mv "$log_dir/herdr-agent.txt.tmp" "$log_dir/herdr-agent.txt"
@@ -613,7 +613,7 @@ result="$(jq -cn \
       branch: $branch, branchMismatch: $branchMismatch, agentStatus: $agentStatus, herdrError: $herdrError,
       exhausted: $exhausted, outputFile: $outputFile},
     reasons: $ARGS.positional}' -- "${reasons[@]}" | tr -d '\r')"
-result_file=".claude/workflow/issue-$issue/herdr/$ctx.result.json"
+result_file=".claude/worktrees/workflow/issue-$issue/herdr/$ctx.result.json"
 printf '%s\n' "$result" >"$result_file.tmp"
 mv "$result_file.tmp" "$result_file"
 printf '%s\n' "$result"

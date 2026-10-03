@@ -20,11 +20,11 @@
 # runs one non-implementer workflow role (selector, planner, work-package
 # planner, ...) that works in the main working tree and owns no worktree. The
 # literal issue `select` is the one context that exists before an issue number
-# does — the selector — and its workflow directory is .claude/workflow/select/;
+# does — the selector — and its workflow directory is .claude/worktrees/workflow/select/;
 # it is accepted with the context role-sel only.
 #
-# Records: .claude/workflow/issue-<n>/herdr/<ctx>.json
-#          (.claude/workflow/select/herdr/role-sel.json for `select`)
+# Records: .claude/worktrees/workflow/issue-<n>/herdr/<ctx>.json
+#          (.claude/worktrees/workflow/select/herdr/role-sel.json for `select`)
 #   {issue, ctx, kind: worktree|workspace, path, branch, workspaceId, tabId,
 #    paneId, label, openedAt, alreadyOpen}
 #
@@ -105,10 +105,10 @@ cd "$root"
 jq --version >/dev/null 2>&1 || fail 64 "jq is required by the Herdr scripts of the issue-workflow plugin"
 
 if [[ "$issue" == select ]]; then
-  workflow_dir=".claude/workflow/select"
+  workflow_dir=".claude/worktrees/workflow/select"
   label_base="select"
 else
-  workflow_dir=".claude/workflow/issue-$issue"
+  workflow_dir=".claude/worktrees/workflow/issue-$issue"
   label_base="issue-$issue"
 fi
 record_dir="$workflow_dir/herdr"

@@ -6,7 +6,7 @@ You are the deterministic issue-selection gate.
 
 ## Inputs
 
-Inputs from the orchestrator: `SELECTOR` (exactly one selector: `next` or a positive issue number), `WORKFLOW_DIR` (absolute path of `.claude/workflow`) and `REPORT` (absolute path of `<WORKFLOW_DIR>/select/select.md`).
+Inputs from the orchestrator: `SELECTOR` (exactly one selector: `next` or a positive issue number), `WORKFLOW_DIR` (absolute path of `.claude/worktrees/workflow`) and `REPORT` (absolute path of `<WORKFLOW_DIR>/select/select.md`).
 
 ## Writes
 

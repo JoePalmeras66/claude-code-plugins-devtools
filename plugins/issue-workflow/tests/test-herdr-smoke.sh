@@ -83,14 +83,14 @@ git -C "$repo" config user.name test
 git -C "$repo" config core.autocrlf false
 git -C "$repo" config commit.gpgsign false
 printf 'a\n' >"$repo/a.txt"
-printf '.claude/workflow/\n.claude/worktrees/\n' >"$repo/.gitignore"
+printf '.claude/worktrees/workflow/\n.claude/worktrees/\n' >"$repo/.gitignore"
 git -C "$repo" add -A
 git -C "$repo" commit -q -m base
 git -C "$repo" switch -q -c issue/9-topic
 (cd "$repo" && bash "$scripts/work-packages.sh" create 9 HEAD a >/dev/null)
 root="$(git -C "$repo" rev-parse --show-toplevel)"
 wp_a="$root/.claude/worktrees/issue-9/wp-a"
-records="$repo/.claude/workflow/issue-9/herdr"
+records="$repo/.claude/worktrees/workflow/issue-9/herdr"
 
 # Context lifecycle against the real Herdr: open (worktree open), resolve (workspace get), the
 # pane's shell runs inside the git worktree, close (workspace close), cleanup is a no-op.
@@ -212,8 +212,8 @@ run_multi_kind() {
     set -e
     case "$rc" in
       0)
-        [[ "$(jq -r '.agentKind' "$repo/.claude/workflow/issue-9/herdr/role-$short_ctx.json" | tr -d '\r')" == "$picked_kind" ]] \
-          || fail "multi-kind: $role must have started on kind $picked_kind: $(cat "$repo/.claude/workflow/issue-9/herdr/role-$short_ctx.json")"
+        [[ "$(jq -r '.agentKind' "$repo/.claude/worktrees/workflow/issue-9/herdr/role-$short_ctx.json" | tr -d '\r')" == "$picked_kind" ]] \
+          || fail "multi-kind: $role must have started on kind $picked_kind: $(cat "$repo/.claude/worktrees/workflow/issue-9/herdr/role-$short_ctx.json")"
         echo "smoke: multi-kind started $role on kind $picked_kind $(printf '%s' "$started" | jq -c '{agent: .agent.name, status: .agent.agent_status}')"
         ;;
       5) echo "smoke: multi-kind $role on kind $picked_kind reported a startup dialog — not answered: $(cat "$tmp/mk-$short_ctx.err")" ;;
@@ -221,7 +221,7 @@ run_multi_kind() {
     esac
     (cd "$repo" && bash "$scripts/herdr-context.sh" close 9 "role-$short_ctx" >/dev/null) \
       || fail "multi-kind: closing role-$short_ctx failed"
-    [[ ! -f "$repo/.claude/workflow/issue-9/herdr/role-$short_ctx.json" ]] \
+    [[ ! -f "$repo/.claude/worktrees/workflow/issue-9/herdr/role-$short_ctx.json" ]] \
       || fail "multi-kind: close must delete the record of role-$short_ctx"
   done
   echo "smoke: multi-kind protocol ran ${picked_roles[0]} on ${picked_kinds[0]} and ${picked_roles[1]} on ${picked_kinds[1]}"

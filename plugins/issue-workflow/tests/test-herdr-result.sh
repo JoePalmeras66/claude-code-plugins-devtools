@@ -67,7 +67,7 @@ git -C "$repo" config core.autocrlf false
 git -C "$repo" config commit.gpgsign false
 printf 'a\n' >"$repo/a.txt"
 # The skill's step 0 guarantees these ignore lines in every project.
-printf '.claude/workflow/\n.claude/worktrees/\n' >"$repo/.gitignore"
+printf '.claude/worktrees/workflow/\n.claude/worktrees/\n' >"$repo/.gitignore"
 git -C "$repo" add -A
 git -C "$repo" commit -q -m base
 git -C "$repo" switch -q -c issue/9-topic
@@ -75,12 +75,12 @@ git -C "$repo" switch -q -c issue/9-topic
 root="$(git -C "$repo" rev-parse --show-toplevel)"
 main_head="$(git -C "$repo" rev-parse HEAD)"
 wp_a="$root/.claude/worktrees/issue-9/wp-a"
-records="$repo/.claude/workflow/issue-9/herdr"
+records="$repo/.claude/worktrees/workflow/issue-9/herdr"
 record="$records/wp-a.json"
 result_file="$records/wp-a.result.json"
-reports="$repo/.claude/workflow/issue-9/reports"
+reports="$repo/.claude/worktrees/workflow/issue-9/reports"
 report="$reports/wp-a.md"
-log_file="$repo/.claude/workflow/issue-9/logs/wp-a/herdr-agent.txt"
+log_file="$repo/.claude/worktrees/workflow/issue-9/logs/wp-a/herdr-agent.txt"
 mkdir -p "$reports"
 
 scenario() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >>"$fake_dir/scenario"; }
@@ -178,7 +178,7 @@ collect; expect_status MISSING 3
 # of reportFile is compared.)
 out_check '.reportStatus == null and (.reportFile | endswith("reports/wp-a.md")) and .mode == "package"' "MISSING must report a null reportStatus"
 out_check '.evidence.agentStatus == "idle" and .evidence.herdrError == null' "agent evidence must be idle without herdrError"
-out_check '.evidence.outputFile == ".claude/workflow/issue-9/logs/wp-a/herdr-agent.txt"' "outputFile must point into logs/wp-a"
+out_check '.evidence.outputFile == ".claude/worktrees/workflow/issue-9/logs/wp-a/herdr-agent.txt"' "outputFile must point into logs/wp-a"
 [[ -f "$log_file" && "$(cat "$log_file")" == "$pane_text" ]] || { echo "the pane text must be saved to $log_file" >&2; exit 1; }
 [[ "$(calls_joined)" == "agent get iw9-wp-a|agent read iw9-wp-a --source recent-unwrapped --lines 200|" ]] || { echo "collect must only get and read the agent, got $(calls_joined)" >&2; exit 1; }
 out_check '.reasons | any(test("does not exist"))' "MISSING must name the missing report"
@@ -466,7 +466,7 @@ scenario 'agent read iw9-wp-b *' 0 "$(read_reply 'b')"
 run_collect collect 9 wp-b --report "$report_b"
 [[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.status == "READY_FOR_MERGE" and .evidence.base == "issue/9-integration" and .evidence.commits == 1' >/dev/null \
   || { echo "a committed wave-2 package must be READY_FOR_MERGE: $rc $out" >&2; exit 1; }
-[[ -f "$repo/.claude/workflow/issue-9/logs/wp-b/herdr-agent.txt" ]] || { echo "the wave-2 pane text must be saved under logs/wp-b" >&2; exit 1; }
+[[ -f "$repo/.claude/worktrees/workflow/issue-9/logs/wp-b/herdr-agent.txt" ]] || { echo "the wave-2 pane text must be saved under logs/wp-b" >&2; exit 1; }
 
 # Single mode: the implementer works uncommitted in the main working tree, so a dirty tree is the
 # expected state and READY_FOR_VERIFICATION passes (0); commits is null without --base.
@@ -486,7 +486,7 @@ run_collect collect 9 single --report "$report_s"
   || { echo "single mode must accept a dirty main tree: $rc $out" >&2; exit 1; }
 printf '%s' "$out" | jq -e '.role == "issue-implementer"' >/dev/null || { echo "the result must carry the logical role of the record (ISSUE-013): $out" >&2; exit 1; }
 [[ "$(cat "$records/single.result.json")" == "$out" ]] || { echo "the single result file must equal stdout" >&2; exit 1; }
-[[ -f "$repo/.claude/workflow/issue-9/logs/single/herdr-agent.txt" ]] || { echo "the single pane text must be saved under logs/single" >&2; exit 1; }
+[[ -f "$repo/.claude/worktrees/workflow/issue-9/logs/single/herdr-agent.txt" ]] || { echo "the single pane text must be saved under logs/single" >&2; exit 1; }
 # With --base the commits are counted; a branch mismatch still downgrades single mode.
 reset_fake
 scenario 'agent get iw9-single' 0 "$(printf '{"type":"agent_info","agent":%s}\n' "$(agent_json iw9-single pane-s idle)")"
@@ -512,7 +512,7 @@ rm -f "$repo/new.txt"
 # file alone. The key may contain a space, the LAST matching line decides, `fields` carries the
 # last value of every `^[A-Z][A-Z_ ]*:` line, the agent evidence is best effort and decides
 # nothing, and no git command runs at all.
-role_reports="$repo/.claude/workflow/issue-9/reports"
+role_reports="$repo/.claude/worktrees/workflow/issue-9/reports"
 mkdir -p "$role_reports"
 role_report="$role_reports/packages.md"
 role_result="$records/role-wpp.result.json"
@@ -543,12 +543,12 @@ out_check '.status == "MISSING" and .reportStatus == null and .fields == {}' "a 
 
 # Accepted value, a key with a space, the last line winning, and the named fields.
 reset_fake
-printf 'WORK PACKAGES: BLOCKED\nMANIFEST: .claude/workflow/issue-9/packages.ini\nWAVES: [["a"],["b"]]\nDIRTY_OWNED_PATHS: no\n- a (wave 1): goal | owns 2 paths | test: true\nWORK PACKAGES: 3 packages in 2 waves\n' >"$role_report"
+printf 'WORK PACKAGES: BLOCKED\nMANIFEST: .claude/worktrees/workflow/issue-9/packages.ini\nWAVES: [["a"],["b"]]\nDIRTY_OWNED_PATHS: no\n- a (wave 1): goal | owns 2 paths | test: true\nWORK PACKAGES: 3 packages in 2 waves\n' >"$role_report"
 run_role
 [[ $rc -eq 0 ]] || { echo "an accepted role status must exit 0, got $rc: $out $err" >&2; exit 1; }
 out_check '.status == "3 packages in 2 waves" and .statusKey == "WORK PACKAGES" and .ctx == "role-wpp"' "the last WORK PACKAGES line must decide"
 out_check '.fields["WORK PACKAGES"] == "3 packages in 2 waves"' "fields must carry the last value of a key with a space"
-out_check '.fields.MANIFEST == ".claude/workflow/issue-9/packages.ini" and .fields.WAVES == "[[\"a\"],[\"b\"]]" and .fields.DIRTY_OWNED_PATHS == "no"' "fields must carry every uppercase line"
+out_check '.fields.MANIFEST == ".claude/worktrees/workflow/issue-9/packages.ini" and .fields.WAVES == "[[\"a\"],[\"b\"]]" and .fields.DIRTY_OWNED_PATHS == "no"' "fields must carry every uppercase line"
 out_check '.evidence.agentStatus == "unstarted" and .evidence.herdrError == null' "without a record there is no agent evidence"
 [[ "$(ncalls)" -eq 0 ]] || { echo "a role result without a context record must not call Herdr, got $(ncalls)" >&2; exit 1; }
 
@@ -580,7 +580,7 @@ out_check '.status == "MALFORMED" and .reportStatus == null and .fields.MANIFEST
 
 # The planner path: PLAN_STATUS as the last line of plan.md, and the interrupted plan (no status
 # line at all) as the exit 3 that starts a bounded continuation.
-plan_file="$repo/.claude/workflow/issue-9/plan.md"
+plan_file="$repo/.claude/worktrees/workflow/issue-9/plan.md"
 reset_fake
 printf '# Plan for issue #9\n\n## Progress\n\nNext: section 3\n' >"$plan_file"
 run_collect role 9 role-plan --report "$plan_file" --status-key PLAN_STATUS --accept 'READY'
@@ -698,19 +698,19 @@ printf '# Plan for issue #9\n\n## Progress\n' >"$plan_file"
 run_collect role 9 role-plan --report "$plan_file" --status-key PLAN_STATUS --accept 'READY'
 [[ $rc -eq 3 ]] || { echo "an idle agent must not complete a role, got $rc: $out" >&2; exit 1; }
 out_check '.status == "MALFORMED" and .evidence.agentStatus == "idle"' "the pane text must never become a status"
-[[ -f "$repo/.claude/workflow/issue-9/logs/role-plan/herdr-agent.txt" ]] || { echo "the role pane text must be saved under logs/role-plan" >&2; exit 1; }
+[[ -f "$repo/.claude/worktrees/workflow/issue-9/logs/role-plan/herdr-agent.txt" ]] || { echo "the role pane text must be saved under logs/role-plan" >&2; exit 1; }
 if grep -Eq 'send-keys|agent prompt|agent start|agent wait' <<<"$(calls_joined)"; then
   echo "the role reader must only read the agent, never act on it: $(calls_joined)" >&2; exit 1
 fi
 
 # The selector runs before an issue number exists: its result lives under workflow/select/.
 reset_fake
-mkdir -p "$repo/.claude/workflow/select"
-printf 'ISSUE_SELECTION: READY\nISSUE_NUMBER: 42\nISSUE_JSON: %s/.claude/workflow/issue-42/issue.json\nTITLE: something\n' "$root" >"$repo/.claude/workflow/select/select.md"
-run_collect role select role-sel --report "$repo/.claude/workflow/select/select.md" --status-key ISSUE_SELECTION --accept 'READY'
+mkdir -p "$repo/.claude/worktrees/workflow/select"
+printf 'ISSUE_SELECTION: READY\nISSUE_NUMBER: 42\nISSUE_JSON: %s/.claude/worktrees/workflow/issue-42/issue.json\nTITLE: something\n' "$root" >"$repo/.claude/worktrees/workflow/select/select.md"
+run_collect role select role-sel --report "$repo/.claude/worktrees/workflow/select/select.md" --status-key ISSUE_SELECTION --accept 'READY'
 [[ $rc -eq 0 ]] || { echo "the selector result must exit 0, got $rc: $out $err" >&2; exit 1; }
 out_check '.status == "READY" and .fields.ISSUE_NUMBER == "42" and (.fields.TITLE == "something")' "the selector result must carry the issue number"
-[[ -f "$repo/.claude/workflow/select/herdr/role-sel.result.json" ]] || { echo "the selector result file must live under workflow/select/herdr" >&2; exit 1; }
+[[ -f "$repo/.claude/worktrees/workflow/select/herdr/role-sel.result.json" ]] || { echo "the selector result file must live under workflow/select/herdr" >&2; exit 1; }
 
 # The role reader touches no git state at all: it only locates the repository root.
 role_body="$(awk '/^cmd_role\(\) \{/, /^\}/' "$result_sh" | grep -v '^[[:space:]]*#' || true)"
