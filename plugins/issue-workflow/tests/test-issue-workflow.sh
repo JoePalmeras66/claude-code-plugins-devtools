@@ -596,6 +596,20 @@ set -e
 bash "$sync_dir/scripts/roles.sh" sync issue-implementer >/dev/null
 bash "$sync_dir/scripts/roles.sh" check-sync >/dev/null || { echo "roles.sh sync must repair the drift (ISSUE-016)" >&2; exit 1; }
 rm -rf "$sync_dir"
+# Long-running commands (issue #69): every role that runs builds or the verification gate
+# carries a `## Long-running commands` section telling it to run them in the foreground instead of a
+# background shell, and the verifier's verification step 4 points the complete gate at that section.
+for role in acceptance-verifier issue-implementer implementation-fixer implementation-merger; do
+  contract="$roles_dir/$role.md"
+  grep -Fxq '## Long-running commands' "$contract" || { echo "$contract must carry the section '## Long-running commands' (issue #69)" >&2; exit 1; }
+  long_running_body="$(awk '/^## Long-running commands$/ { inside = 1; next } inside && /^## / { exit } inside { print }' "$contract")"
+  for phrase in 'in the foreground' 'background shell'; do
+    [[ "$long_running_body" == *"$phrase"* ]] || { echo "$contract '## Long-running commands' must contain '$phrase' (issue #69)" >&2; exit 1; }
+  done
+done
+verifier_step4="$(awk '/^## Verification procedure$/ { inside = 1; next } inside && /^## / { exit } inside && /^4\. / { print }' "$roles_dir/acceptance-verifier.md")"
+[[ -n "$verifier_step4" ]] || { echo "$roles_dir/acceptance-verifier.md '## Verification procedure' must carry a step 4 (issue #69)" >&2; exit 1; }
+[[ "$verifier_step4" == *'Long-running commands'* ]] || { echo "$roles_dir/acceptance-verifier.md verification step 4 must reference '## Long-running commands' (issue #69)" >&2; exit 1; }
 # The contract travels to the implementer as a path, next to the other paths-only prompt lines, and
 # the skill explains contract versus adapter and the refusal of a gated role without an adapter.
 [[ "$(grep -c 'CONTRACT: <plugin root>/roles/issue-implementer.md' "$skill")" -eq 2 ]] || { echo "both implementer prompt files must carry the CONTRACT path (ISSUE-016)" >&2; exit 1; }

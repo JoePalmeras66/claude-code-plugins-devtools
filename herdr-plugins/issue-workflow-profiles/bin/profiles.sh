@@ -44,6 +44,9 @@
 #     fallback  = <other profile>     optional, depth 1, no cycles
 #     exhausted = <ERE>               optional, the pane text that means "this
 #                                     provider has no usage left"
+#     busy      = <ERE>               optional, the pane text that means "the
+#                                     turn ended but a background shell/task
+#                                     of the agent still runs"
 #   [dialog <kind>]    <kind> matches ^[a-z][a-z0-9_-]*$
 #     approve|reject|cancel = <key names, space separated>
 #
@@ -178,14 +181,14 @@ read_config() {
     case "${section%%/*}" in
       profile)
         case "$key" in
-          kind | model | mode | args | gates | commit | delegate_agent | delegate_mode | delegate_args | fallback | exhausted)
+          kind | model | mode | args | gates | commit | delegate_agent | delegate_mode | delegate_args | fallback | exhausted | busy)
             profile_values["${section#profile/}|$key"]="$value"
             ;;
           env)
             add_error env_unsupported "line $lineno: '[${section/\// }]' declares 'env'; Herdr 0.9.1 \`agent start\` cannot pass environment variables to an agent, so a profile must not rely on them"
             ;;
           *)
-            add_error invalid_profile "line $lineno: '[${section/\// }]' has no key '$key'; allowed: kind, model, mode, args, gates, commit, delegate_agent, delegate_mode, delegate_args, fallback, exhausted"
+            add_error invalid_profile "line $lineno: '[${section/\// }]' has no key '$key'; allowed: kind, model, mode, args, gates, commit, delegate_agent, delegate_mode, delegate_args, fallback, exhausted, busy"
             ;;
         esac
         ;;
@@ -249,7 +252,7 @@ split_args() {
 
 # validate_profile <name>: appends every problem of one profile to parse_errors.
 validate_profile() {
-  local name="$1" kind model mode args gates commit fallback exhausted target
+  local name="$1" kind model mode args gates commit fallback exhausted busy target
   local delegate_agent delegate_mode delegate_args
   kind="$(profile_value "$name" kind)"
   delegate_agent="$(profile_value "$name" delegate_agent)"
@@ -262,6 +265,7 @@ validate_profile() {
   commit="$(profile_value "$name" commit)"
   fallback="$(profile_value "$name" fallback)"
   exhausted="$(profile_value "$name" exhausted)"
+  busy="$(profile_value "$name" busy)"
   [[ -n "$kind" ]] || add_error invalid_profile "[profile $name] has no 'kind'; a profile without an agent kind resolves to nothing"
   [[ -z "$kind" || "$kind" =~ ^[a-z][a-z0-9_-]*$ ]] \
     || add_error invalid_profile "[profile $name] kind '$kind' is not a Herdr agent kind (^[a-z][a-z0-9_-]*\$)"
@@ -315,17 +319,20 @@ validate_profile() {
   if [[ -n "$args" ]] && ! split_args "$args"; then
     add_error invalid_profile "[profile $name] args have an unbalanced quote: $args"
   fi
-  if [[ -n "$exhausted" ]]; then
-    # A here-string, never a pipeline into grep: an early-exiting consumer of a
-    # pipe gets EPIPE under `set -o pipefail`. grep answers 0/1 for a usable
-    # pattern and 2 for a broken one.
-    local grep_rc=0
+  # A here-string, never a pipeline into grep: an early-exiting consumer of a
+  # pipe gets EPIPE under `set -o pipefail`. grep answers 0/1 for a usable
+  # pattern and 2 for a broken one.
+  local grep_rc ere_key ere_value
+  for ere_key in exhausted busy; do
+    ere_value="${!ere_key}"
+    [[ -n "$ere_value" ]] || continue
+    grep_rc=0
     set +e
-    grep -Eq -- "$exhausted" <<<"" >/dev/null 2>&1
+    grep -Eq -- "$ere_value" <<<"" >/dev/null 2>&1
     grep_rc=$?
     set -e
-    [[ $grep_rc -le 1 ]] || add_error invalid_profile "[profile $name] exhausted '$exhausted' is not a valid extended regular expression"
-  fi
+    [[ $grep_rc -le 1 ]] || add_error invalid_profile "[profile $name] $ere_key '$ere_value' is not a valid extended regular expression"
+  done
   if [[ -n "$fallback" ]]; then
     if [[ "$fallback" == "$name" ]]; then
       add_error invalid_profile "[profile $name] falls back to itself"
@@ -398,12 +405,12 @@ emit_profile() {
   jq -cn --arg profile "$name" --arg kind "$(profile_value "$name" kind)" --arg model "$model" \
     --arg mode "$(profile_value "$name" mode)" --arg gates "$(profile_value "$name" gates)" \
     --arg commit "$(profile_value "$name" commit)" --argjson delegate "$delegate_json" \
-    --arg fallback "$(profile_value "$name" fallback)" --arg exhausted "$(profile_value "$name" exhausted)" \
+    --arg fallback "$(profile_value "$name" fallback)" --arg exhausted "$(profile_value "$name" exhausted)"     --arg busy "$(profile_value "$name" busy)" \
     --arg fallbackOf "$fallback_of" --argjson args "$args_json" \
     'def n: if . == "" then null else . end;
      {profile: $profile, kind: $kind, model: ($model | n), mode: ($mode | n), args: $args,
       gates: ($gates | n), commit: (if $commit == "" then "self" else $commit end), delegate: $delegate,
-      fallback: ($fallback | n), exhausted: ($exhausted | n),
+      fallback: ($fallback | n), exhausted: ($exhausted | n), busy: ($busy | n),
       fallbackOf: ($fallbackOf | n)}' | tr -d '\r'
 }
 

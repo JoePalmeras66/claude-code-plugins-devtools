@@ -81,6 +81,10 @@ Package mode additionally:
 
 `CONTINUE: yes`: a previous run of this package was cut off. Do not start over and never reset, revert, or re-create anything. Read in this order: the spec index, only the `## Progress` section of the `REPORT` index (if the file is missing, derive the state from git), `git -C <worktree> log --oneline <BASE>..HEAD` (skip it under `COMMIT: orchestrator` — there are no commits, the state is in `status` and `diff --stat`), `git -C <worktree> status --short` and `git -C <worktree> diff --stat`. Uncommitted changes are the previous run's unfinished step: inspect them with a path-limited `git diff`, finish or fix them, then continue with the next step under the same rules.
 
+## Long-running commands
+
+Run every test gate, every focused test and, when your role runs it, the complete verification command in the foreground with a Bash `timeout` large enough for it (up to the runtime's maximum); never start one with `run_in_background`. If a command was moved to the background anyway, wait for it and read its result before writing the report. Never end the turn while a background shell whose result the report needs is still running. A gate that cannot finish within the maximum is reported (`FULL_GATE: SKIPPED` or status `BLOCKED`, with the reason), never left running.
+
 ## Delegated execution
 
 Only when `DELEGATE_AGENT` is present; without it you implement yourself under the rules above.

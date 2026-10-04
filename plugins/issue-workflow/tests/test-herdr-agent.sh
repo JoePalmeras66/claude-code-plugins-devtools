@@ -755,6 +755,147 @@ run_agent wait 9 wp-a
 [[ $rc -eq 0 && "$(calls_joined)" == 'agent get iw9-wp-a|' ]] \
   || { echo "without an exhaustion pattern wait must not read the pane: $rc $(calls_joined)" >&2; exit 1; }
 
+# Background work (issue #69): an agent that ended its turn (idle/done) while a background shell it
+# started still runs has no result yet. The profile's `busy` pattern (Herdr's text, never the
+# script's) on the screen bottom makes wait/prompt/observe report `working`, never `settled`; wait
+# polls within its round. Rounds of 1 s, polls of 100 ms: the poll budget counts sleeps, so the
+# number of calls per round is fixed and asserted instead of wall time.
+busy_re='[0-9]+ shells?( still running)?'
+write_profiles '[profile issue-implementer]' 'kind = claude' "busy = $busy_re"
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 ]] || { echo "start with a busy profile must succeed: $err" >&2; exit 1; }
+jq -e --arg re "$busy_re" '.profile.busy == $re' "$records/wp-a.json" >/dev/null \
+  || { echo "the record must carry the profile's busy pattern: $(cat "$records/wp-a.json")" >&2; exit 1; }
+export CLAUDE_ISSUE_HERDR_BUSY_POLL_MS=100
+shell_text="$(printf 'running the full verification gate\n✻ Crunched for 10m 32s · done 8:47 PM · 1 shell still running\n⏵⏵ auto mode on · 1 shell · ↓ to manage\n')"
+clean_text="$(printf 'VERIFICATION: PASS\n⏵⏵ auto mode on\n')"
+# count_calls <verb>: how many `agent <verb>` calls the fake saw.
+count_calls() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -s --arg v "$1" '[.[] | select(.[0] == "agent" and .[1] == $v)] | length' "$fake_dir/calls.jsonl" | tr -d '\r'; else echo 0; fi; }
+get_reply() { printf '{"type":"agent_info","agent":%s}\\n' "$(agent_json iw9-wp-a pane-a "$1")"; }
+# a/b. idle and done with a running shell on the screen bottom: the whole round is polled
+# (1 read + 10 polls of 100 ms), the outcome stays working with the real status, nothing is sent.
+for st in idle done; do
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "$(get_reply "$st")"
+  scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$shell_text")"
+  run_agent wait 9 wp-a --timeout 1000
+  [[ $rc -eq 0 ]] || { echo "wait on a busy $st agent must exit 0, got $rc: $err $out" >&2; exit 1; }
+  printf '%s' "$out" | jq -e --arg st "$st" '.outcome == "working" and .status == $st and (.reason | test("detached shell"))' >/dev/null \
+    || { echo "wait on a busy $st agent must report working with status $st, never settled: $out" >&2; exit 1; }
+  [[ "$(count_calls read)" -eq 11 && "$(count_calls get)" -eq 11 ]] \
+    || { echo "wait on a busy $st agent must poll the round (11 reads, 11 gets), got $(count_calls read)/$(count_calls get): $(calls_joined)" >&2; exit 1; }
+  [[ "$(calls_joined)" != *"send-keys"* && "$(calls_joined)" != *"agent prompt"* && "$(calls_joined)" != *"agent wait"* ]] \
+    || { echo "wait on a busy $st agent must send nothing: $(calls_joined)" >&2; exit 1; }
+  jq -e --arg re "$busy_re" '.backgroundBusy.pattern == $re and .backgroundBusy.where == "wait" and (.backgroundBusy.outputFile | type == "string")' "$records/wp-a.json" >/dev/null \
+    || { echo "wait on a busy $st agent must record backgroundBusy: $(cat "$records/wp-a.json")" >&2; exit 1; }
+done
+# b. the `agent_info` reply to `agent wait` (the agent turned done while Herdr waited) is busy too.
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply working)"
+scenario 'agent wait iw9-wp-a *' 0 "$(get_reply done)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$shell_text")"
+cat >"$fake_dir/on-call" <<'HOOK'
+#!/usr/bin/env bash
+# After the first `agent wait`, `agent get` reports done like the wait did.
+[[ "$1 $2" == "agent wait" ]] || exit 0
+sed -i 's/"agent_status":"working"/"agent_status":"done"/' "$HERDR_FAKE_DIR/scenario"
+HOOK
+chmod +x "$fake_dir/on-call"
+run_agent wait 9 wp-a --timeout 1000
+rm -f "$fake_dir/on-call"
+[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.outcome == "working" and .status == "done"' >/dev/null \
+  || { echo "an agent_info reply of a busy done agent must stay working, got $rc: $out $err" >&2; exit 1; }
+[[ "$(count_calls wait)" -eq 1 && "$(count_calls read)" -eq 11 ]] \
+  || { echo "the agent_info path must poll the rest of the round, got $(calls_joined)" >&2; exit 1; }
+jq -e '.backgroundBusy.pattern' "$records/wp-a.json" >/dev/null || { echo "the agent_info path must record backgroundBusy" >&2; exit 1; }
+# c. the shell ends within the round: two busy reads, then the report without a shell line ->
+# the same wait call ends settled and backgroundBusy is gone (proxy of a > 120 s suite).
+reset_fake
+rm -f "$fake_dir/reads"
+scenario 'agent get iw9-wp-a' 0 "$(get_reply idle)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$shell_text")"
+{ printf 'agent get iw9-wp-a\t0\t%s\t\n' "$(get_reply idle)"; printf 'agent read iw9-wp-a *\t0\t%s\t\n' "$(read_reply "$clean_text")"; } >"$fake_dir/scenario.after"
+cat >"$fake_dir/on-call" <<'HOOK'
+#!/usr/bin/env bash
+# The third pane read finds the shell finished.
+[[ "$1 $2" == "agent read" ]] || exit 0
+n=$(( $(cat "$HERDR_FAKE_DIR/reads" 2>/dev/null || echo 0) + 1 ))
+echo "$n" >"$HERDR_FAKE_DIR/reads"
+if [[ $n -ge 3 ]]; then cp "$HERDR_FAKE_DIR/scenario.after" "$HERDR_FAKE_DIR/scenario"; fi
+HOOK
+chmod +x "$fake_dir/on-call"
+run_agent wait 9 wp-a --timeout 1000
+rm -f "$fake_dir/on-call" "$fake_dir/reads" "$fake_dir/scenario.after"
+[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.outcome == "settled" and .status == "idle"' >/dev/null \
+  || { echo "wait must settle once the shell line is gone, got $rc: $out $err" >&2; exit 1; }
+[[ "$(count_calls read)" -eq 3 ]] || { echo "wait must settle on the first read without the shell line (3 reads), got $(calls_joined)" >&2; exit 1; }
+jq -e 'has("backgroundBusy") | not' "$records/wp-a.json" >/dev/null \
+  || { echo "a finished background shell must remove backgroundBusy: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# d. the pattern only in old scrollback (above the last CLAUDE_ISSUE_HERDR_BUSY_LINES=10 lines) is not busy.
+reset_fake
+old_text="$shell_text"$'\n'"$(printf 'line %s\n' 1 2 3 4 5 6 7 8 9 10 11 12)"
+scenario 'agent get iw9-wp-a' 0 "$(get_reply idle)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$old_text")"
+run_agent wait 9 wp-a --timeout 1000
+[[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.outcome')" == settled && "$(count_calls read)" -eq 1 ]] \
+  || { echo "a shell line only in old scrollback must not keep the agent busy, got $rc: $out $(calls_joined)" >&2; exit 1; }
+# The window is configurable: 20 lines reach the old shell line again.
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply idle)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$old_text")"
+set +e
+(cd "$repo" && CLAUDE_ISSUE_HERDR_BUSY_LINES=20 bash "$agent_sh" observe 9 wp-a) >"$tmp/out" 2>"$tmp/err"; rc=$?
+set -e
+[[ $rc -eq 0 && "$(jq -r '.outcome' "$tmp/out" | tr -d '\r')" == working ]] \
+  || { echo "CLAUDE_ISSUE_HERDR_BUSY_LINES=20 must include the shell line, got $rc: $(cat "$tmp/out" "$tmp/err")" >&2; exit 1; }
+# Invalid knobs are usage errors.
+for knob in CLAUDE_ISSUE_HERDR_BUSY_POLL_MS=50 CLAUDE_ISSUE_HERDR_BUSY_LINES=0; do
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "$(get_reply idle)"
+  scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$shell_text")"
+  set +e
+  (cd "$repo" && env "$knob" bash "$agent_sh" wait 9 wp-a --timeout 1000) >"$tmp/out" 2>"$tmp/err"; rc=$?
+  set -e
+  [[ $rc -eq 64 ]] || { echo "$knob must exit 64, got $rc: $(cat "$tmp/err")" >&2; exit 1; }
+done
+# e. observe and prompt on an idle busy agent report working (exit 0), never settled.
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply idle)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$shell_text")"
+run_agent observe 9 wp-a
+[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.outcome == "working" and .status == "idle"' >/dev/null \
+  || { echo "observe of a busy idle agent must report working, got $rc: $out $err" >&2; exit 1; }
+[[ "$(count_calls read)" -eq 1 ]] || { echo "observe must decide busy from its own single pane read: $(calls_joined)" >&2; exit 1; }
+jq -e '.backgroundBusy.where == "observe"' "$records/wp-a.json" >/dev/null || { echo "observe must record backgroundBusy" >&2; exit 1; }
+put_record wp-a 'del(.lastPrompt)'
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply idle)"
+scenario 'agent prompt iw9-wp-a *' 0 "{\"type\":\"agent_prompted\",\"agent\":$(agent_json iw9-wp-a pane-a idle)}\n"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$shell_text")"
+run_agent prompt 9 wp-a --file "$tmp/prompt.md"
+[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.outcome == "working" and .status == "idle" and .recorded == "delivered"' >/dev/null \
+  || { echo "prompt answered idle with a running shell must report working (delivered), got $rc: $out $err" >&2; exit 1; }
+jq -e '.lastPrompt.outcome == "delivered" and .backgroundBusy.where == "prompt"' "$records/wp-a.json" >/dev/null \
+  || { echo "prompt must record the delivery and backgroundBusy: $(cat "$records/wp-a.json")" >&2; exit 1; }
+put_record wp-a 'del(.lastPrompt) | del(.backgroundBusy)'
+# f. a profile without `busy` reads no pane: wait on an idle agent is unchanged (one agent get).
+claude_profiles
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply idle)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$shell_text")"
+run_agent wait 9 wp-a --timeout 1000
+[[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.outcome')" == settled && "$(calls_joined)" == 'agent get iw9-wp-a|' ]] \
+  || { echo "without a busy pattern wait must settle without reading the pane: $rc $out $(calls_joined)" >&2; exit 1; }
+jq -e 'has("backgroundBusy") | not' "$records/wp-a.json" >/dev/null || { echo "without a busy pattern nothing is recorded" >&2; exit 1; }
+unset CLAUDE_ISSUE_HERDR_BUSY_POLL_MS
+
 # Session scoping reaches Herdr through the boundary on every call.
 live_context
 put_record wp-a '.agentName = "iw9-wp-a" | .agentPaneId = "pane-a"'
