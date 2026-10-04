@@ -2,7 +2,7 @@
 name: atomic-commits-and-open-PR
 description: After issue-workflow verification passes, atomically commit the verified issue branch, push it, open or reuse its pull request, and optionally perform a fail-closed gated merge in AUTO mode.
 argument-hint: "<issue-number> [mode=APPROVE|mode=AUTO]"
-disable-model-invocation: true
+disable-model-invocation: false
 model: inherit
 ---
 

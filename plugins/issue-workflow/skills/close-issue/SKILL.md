@@ -2,7 +2,7 @@
 name: close-issue
 description: Close one GitHub issue after its pull request was merged into the default branch, delete the merged feature branch, and fast-forward the local default branch.
 argument-hint: "[issue-number] [pr-number]"
-disable-model-invocation: true
+disable-model-invocation: false
 model: inherit
 ---
 

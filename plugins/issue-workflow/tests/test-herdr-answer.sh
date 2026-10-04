@@ -250,14 +250,14 @@ after 'agent read *' 0 "$(read_reply "$(printf 'Bash command\n\n  rm -rf build\n
 lastprompt_before="$(record_field '.lastPrompt | tojson')"
 run_agent answer 9 wp-a --decision approve --expect "$expect"
 [[ $rc -eq 0 ]] || { echo "approve must succeed: $err" >&2; exit 1; }
-[[ "$(calls_joined)" == "${profile_calls}agent get iw9-wp-a|agent read iw9-wp-a --source visible --lines 200|agent send-keys iw9-wp-a enter|agent get iw9-wp-a|agent read iw9-wp-a --source recent-unwrapped --lines 200|" ]] \
+[[ "$(calls_joined)" == "${profile_calls}agent get iw9-wp-a|agent read iw9-wp-a --source visible --lines 200|agent send-keys iw9-wp-a enter|agent get iw9-wp-a|agent read iw9-wp-a --source visible --lines 200|" ]] \
   || { echo "answer call sequence wrong: $(calls_joined)" >&2; exit 1; }
 # The dialog profile is asked before the agent is resolved: no `agent` call precedes it.
 first_call="$(head -n 1 "$fake_dir/calls.jsonl" | jq -r 'join(" ")' | tr -d '\r')"
 [[ "$first_call" == 'plugin list --json' ]] || { echo "answer must ask the dialog profile first, not $first_call" >&2; exit 1; }
 call_of send-keys | jq -e '. == ["agent","send-keys","iw9-wp-a","enter"]' >/dev/null || { echo "approve must send exactly the profile's key: $(call_of send-keys)" >&2; exit 1; }
 [[ "$(nsend)" -eq 1 ]] || { echo "exactly one send-keys call expected" >&2; exit 1; }
-out_check '.answered == true and .decision == "approve" and .keys == ["enter"] and .statusBefore == "blocked" and .statusAfter == "working" and .stillInteractive == false and (.outputFile | endswith("herdr/wp-a.output.txt"))' "approve output wrong"
+out_check '.answered == true and .decision == "approve" and .keys == ["enter"] and .statusBefore == "blocked" and .statusAfter == "working" and .stillInteractive == false and .reread == "ok" and (.outputFile | endswith("herdr/wp-a.output.txt"))' "approve output wrong"
 record_check '.lastAnswer.decision == "approve" and .lastAnswer.keys == ["enter"] and .lastAnswer.expect == "Do you want to proceed?" and (.lastAnswer.at | test("^[0-9]{4}-")) and .lastAnswer.statusAfter == "working" and .agentStatus == "working"' "record after approve wrong"
 [[ "$(record_field '.lastPrompt | tojson')" == "$lastprompt_before" ]] || { echo "answer must leave lastPrompt untouched" >&2; exit 1; }
 grep -Fq 'Running...' "$output_file" || { echo "answer must write the re-read screen to $output_file" >&2; exit 1; }
@@ -273,6 +273,23 @@ after 'agent get iw9-wp-a' 0 "$(agent_info idle)"
 after 'agent read *' 0 "$(read_reply 'done.')"
 run_agent answer 9 wp-a --decision approve --expect "$expect" --lines 40
 [[ $rc -eq 0 && "$(calls_joined)" == *'--lines 40|agent send-keys'*'--lines 40|' ]] || { echo "--lines must reach both reads, got $rc: $(calls_joined)" >&2; exit 1; }
+[[ "$(calls_joined)" == *'agent send-keys iw9-wp-a enter|agent get iw9-wp-a|agent read iw9-wp-a --source recent-unwrapped --lines 40|' ]] \
+  || { echo "the re-read of an idle agent must keep --source recent-unwrapped: $(calls_joined)" >&2; exit 1; }
+# ISSUE-086: a re-read after the key that fails for another reason never turns the delivered key
+# into a failure: reread "failed", a warning on stderr, the resolved status recorded, exit 0.
+started_agent
+scenario_profiles "$profiles_dir"
+scenario 'agent get iw9-wp-a' 0 "$(agent_info blocked)"
+scenario 'agent read *' 0 "$(read_reply "$dialog")"
+scenario 'agent send-keys *' 0 "$ok_reply"
+after 'agent get iw9-wp-a' 0 "$(agent_info working)"
+after 'agent read *' 1 '' "$(herdr_error internal_error 'read broke')"
+run_agent answer 9 wp-a --decision approve --expect "$expect"
+[[ $rc -eq 0 ]] || { echo "a failed re-read after the key must exit 0, got $rc: $err" >&2; exit 1; }
+out_check '.answered == true and .statusAfter == "working" and .stillInteractive == false and .reread == "failed"' "a failed re-read must be reported as reread failed"
+[[ "$err" == *"internal_error"* && "$err" == *"the keys were delivered"* ]] || { echo "a failed re-read must warn on stderr: $err" >&2; exit 1; }
+record_check '.lastAnswer.statusAfter == "working" and .agentStatus == "working"' "a failed re-read must still record statusAfter"
+[[ "$(nsend)" -eq 1 ]] || { echo "a failed re-read must never repeat the key" >&2; exit 1; }
 
 # reject and cancel send `esc`; nothing else.
 for decision in reject cancel; do

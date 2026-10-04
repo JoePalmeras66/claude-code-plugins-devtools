@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This document is the single description of the AUTO path that follows an independent `VERIFICATION: PASS`: commit and open or reuse the pull request, gate it, merge it, and close the issue. Every workflow skill is `disable-model-invocation: true`, so the orchestrator executes these steps itself, directly through the plugin scripts and Herdr roles; it never invokes a workflow skill from this path. The steps run strictly in the order A1 to A4, and each step starts only after the previous one succeeded.
+This document is the single description of the AUTO path that follows an independent `VERIFICATION: PASS`: commit and open or reuse the pull request, gate it, merge it, and close the issue. The orchestrator executes these steps itself, directly through the plugin scripts and Herdr roles; it never invokes a workflow skill from this path. The steps run strictly in the order A1 to A4, and each step starts only after the previous one succeeded.
 
 `<issue>` is the issue number, `<pr>` the pull request number recorded in A1, and `<repo>` the main repository path.
 

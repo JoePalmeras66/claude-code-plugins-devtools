@@ -145,9 +145,22 @@
 # that one call); then the state is re-read after
 # CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS and stdout carries {"answered": true,
 # "decision", "keys", "statusBefore", "statusAfter", "stillInteractive",
-# "outputFile"}: exit 0 when the agent is no longer blocked and no dialog is
-# visible, 7 when it still is (ask the user again — answer never loops).
-# lastPrompt is left untouched; the context stays open in every path.
+# "reread", "outputFile"}: exit 0 when the agent is no longer blocked and no
+# dialog is visible, 7 when it still is (ask the user again — answer never
+# loops). The re-read uses --source visible unless the agent is idle/done
+# (Herdr refuses the scrollback read of a non-idle agent). Once the keys are
+# delivered, a refused re-read never fails the call: agent_not_idle means the
+# agent works again (statusAfter "working", reread "agent_not_idle", exit 0);
+# any other re-read error keeps the resolved status, prints a warning and
+# reports reread "failed" (0 or 7 by that status); in both cases outputFile is
+# the pre-send screen. lastAnswer.statusAfter and agentStatus are always
+# written. Exit codes of answer: 0 answered; 7 still blocked or a dialog is
+# still visible; 5 expectation_mismatch/not_interactive (nothing sent);
+# 64 usage/no_dialog_profile (nothing sent); 4 untrusted dialog profile;
+# 10 agent_gone (before or after the key); 1 a failed Herdr call up to and
+# including `agent send-keys` (inspect the pane); 65 unexpected reply shape of the pre-send read or of
+# `agent send-keys`. lastPrompt is left untouched; the context stays open in
+# every path.
 #
 # Provider exhaustion (a runtime state, never a verdict on the work): when the
 # profile of the record declares `exhausted` — an ERE that Herdr's configuration
@@ -183,7 +196,7 @@
 #   startupError (only when Herdr reported agent_not_ready or timeout),
 #   lastPrompt {seq, marker, promptFile, sentAt, outcome, herdrResult,
 #               observedAt}
-#   lastAnswer {decision, key, expect, at, statusAfter}
+#   lastAnswer {decision, keys, expect, at, statusAfter}
 #   backgroundBusy {at, where, pattern, outputFile} (only while an idle/done
 #                  agent's screen bottom matches the profile's `busy` pattern)
 #
@@ -1083,6 +1096,52 @@ read_pane() {
   pane_read_done=1
 }
 
+# answer_reread_source <status>: the source of the re-read after `answer` sent
+# its keys. Herdr refuses the scrollback read of any non-idle agent
+# (agent_not_idle), and right after a key the agent is usually working, so
+# only an idle/done agent is read from recent-unwrapped; every other status
+# (blocked, working, unknown) is read from visible.
+answer_reread_source() {
+  case "$1" in
+    idle | done) echo recent-unwrapped ;;
+    *) echo visible ;;
+  esac
+}
+
+# read_pane_after_answer <lines> <source>: the re-read of `answer` after the
+# keys were delivered. Same read and same writes as read_pane, but it never
+# ends the script for a refused or broken read, because the decision has
+# already reached the agent: 0 read ok; 3 when Herdr refuses the read with
+# agent_not_idle (the agent works again); 4 on any other Herdr error or an
+# unexpected reply ($text/$tail stay empty). An agent Herdr no longer knows
+# still ends with 10 agent_gone.
+read_pane_after_answer() {
+  herdr_call agent read "$recorded_name" --source "$2" --lines "$1"
+  if [[ $rc -ne 0 ]]; then
+    case "$(error_code)" in
+      not_found | agent_not_found) fail 10 "agent_gone: Herdr no longer knows agent $recorded_name after the keys were sent ($(error_message))" ;;
+      agent_not_idle) return 3 ;;
+      *)
+        text=""
+        tail=""
+        return 4
+        ;;
+    esac
+  fi
+  if ! printf '%s' "$reply" | jq -e '.type == "pane_read" and (.read.text | type == "string")' >/dev/null 2>&1; then
+    text=""
+    tail=""
+    return 4
+  fi
+  output_file="$workflow_dir/herdr/$ctx.output.txt"
+  printf '%s' "$reply" | jq -r '.read.text' | tr -d '\r' >"$output_file.tmp"
+  mv "$output_file.tmp" "$output_file"
+  text="$(cat "$output_file")"
+  tail="$(printf '%s\n' "$text" | tail -n 20)"
+  pane_read_done=1
+  return 0
+}
+
 # looks_interactive <tail>: true when the screen tail looks like a dialog
 # ([y/n], (y/N), Do you want, Press Enter, Esc to, a `❯ 1.` menu, Allow/Deny).
 # Such a screen is never treated as settled; the orchestrator must ask the user.
@@ -1169,7 +1228,7 @@ cmd_observe() {
 # dialog-showing agent. The only place in the plugin that sends keys.
 cmd_answer() {
   local decision="" expect="" lines=200 settle_ms="${CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS:-2000}"
-  local kind respond_json respond_rc keys_json status_before status_after still_interactive=false text output_file tail refusal
+  local kind respond_json respond_rc keys_json status_before status_after still_interactive=false text output_file tail refusal reread reread_rc
   local keys=() dialog_key
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -1273,12 +1332,30 @@ cmd_answer() {
   fi
   resolve_agent
   status_after="$agent_status"
-  read_pane "$lines" "$(pane_source "$status_after")"
-  if looks_interactive "$tail"; then still_interactive=true; fi
+  # The keys are delivered: a refused or broken re-read never turns that into
+  # a failure. agent_not_idle means the agent works again; any other read
+  # error keeps the resolved status and is reported as reread "failed".
+  # `||` and not `set +e`: herdr_call re-enables errexit inside the helper.
+  reread_rc=0
+  read_pane_after_answer "$lines" "$(answer_reread_source "$status_after")" || reread_rc=$?
+  case "$reread_rc" in
+    0)
+      reread=ok
+      if looks_interactive "$tail"; then still_interactive=true; fi
+      ;;
+    3)
+      reread=agent_not_idle
+      [[ "$status_after" == blocked ]] || status_after=working
+      ;;
+    *)
+      reread=failed
+      echo "herdr-agent.sh: re-read of $recorded_name after the $decision input failed: $(error_code): $(error_message); the keys were delivered; inspect with observe" >&2
+      ;;
+  esac
   update_record '.lastAnswer.statusAfter = $status | .agentStatus = $status' --arg status "$status_after"
   jq -cn --arg decision "$decision" --argjson keys "$keys_json" --arg before "$status_before" --arg after "$status_after" \
-    --argjson still "$still_interactive" --arg file "$output_file" \
-    '{answered: true, decision: $decision, keys: $keys, statusBefore: $before, statusAfter: $after, stillInteractive: $still, outputFile: $file}' | tr -d '\r'
+    --argjson still "$still_interactive" --arg file "$output_file" --arg reread "$reread" \
+    '{answered: true, decision: $decision, keys: $keys, statusBefore: $before, statusAfter: $after, stillInteractive: $still, reread: $reread, outputFile: $file}' | tr -d '\r'
   if [[ "$status_after" == blocked || "$still_interactive" == true ]]; then
     echo "herdr-agent.sh: $recorded_name is still ${status_after} after the $decision input (see $output_file); ask the user again — answer never repeats a decision on its own" >&2
     exit 7
