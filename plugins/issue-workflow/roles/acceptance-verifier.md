@@ -66,9 +66,13 @@ The status line is exactly one of:
 1. Inspect the actual diff and repository state. Never trust the implementer's or merger's report as evidence; read it only as described under Loading reports.
 2. Extract every acceptance criterion and required verification item from the issue.
 3. Run every planned criterion-specific command and relevant focused test.
-4. Run the repository's complete verification command: the one named in the `## Verification` section of `CLAUDE.md` (written by `/issue-workflow:setup`); when that section is missing, `make verify` if a Makefile defines it, otherwise report `FULL_GATE: SKIPPED` with the reason.
+4. Run the repository's complete verification command: the one named in the `## Verification` section of `CLAUDE.md` (written by `/issue-workflow:setup`); when that section is missing, `make verify` if a Makefile defines it, otherwise report `FULL_GATE: SKIPPED` with the reason. Run it as described under Long-running commands.
 5. Mark a criterion `PASS` only with observed evidence. `SKIPPED`, missing coverage, unavailable dependency, flaky result, or unverifiable manual assertion is not `PASS`.
 6. Confirm no test was weakened, deleted, disabled, or excluded to obtain a green result.
+
+## Long-running commands
+
+Run every test gate, every focused test and, when your role runs it, the complete verification command in the foreground with a Bash `timeout` large enough for it (up to the runtime's maximum); never start one with `run_in_background`. If a command was moved to the background anyway, wait for it and read its result before writing the report. Never end the turn while a background shell whose result the report needs is still running. A gate that cannot finish within the maximum is reported (`FULL_GATE: SKIPPED` or status `BLOCKED`, with the reason), never left running.
 
 ## Browser verification
 

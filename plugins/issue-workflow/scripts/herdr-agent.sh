@@ -98,7 +98,20 @@
 # {"outcome": settled|working|blocked|exited|unresolved, "status", "reason"};
 # a Herdr `timeout` is `working` (exit 0), never ambiguous; blocked -> 7,
 # gone -> 10, unknown -> 5. An agent already idle/done/blocked is answered
-# from `agent get` without waiting.
+# from `agent get` without waiting. `settled` requires idle|done AND no `busy`
+# pattern on the screen bottom (see Busy panes below).
+#
+# Busy panes: when the profile of the record declares `busy` — an ERE that
+# Herdr's configuration owns, e.g. the "1 shell still running" line of a runtime
+# — an idle/done agent whose last CLAUDE_ISSUE_HERDR_BUSY_LINES pane lines match
+# it ended its turn while a detached shell/task still runs: its result is
+# still missing. `wait`, `prompt` and `observe` then report the outcome
+# `working` with the real status (exit 0) and record .backgroundBusy {at,
+# where, pattern, outputFile} (removed once not busy). `wait` spends its round
+# polling (`agent get` + one pane read every CLAUDE_ISSUE_HERDR_BUSY_POLL_MS)
+# until the pattern disappears (settled), the status leaves idle/done (working
+# -> `agent wait` for the rest of the round, blocked -> 7) or the round is
+# spent (working). Without a `busy` pattern no pane is read for it.
 #
 # observe: `agent get` plus `agent read --source recent-unwrapped --lines <n>`
 # (default 200; `--source visible` when the agent is blocked, as in answer); the full text goes to .claude/worktrees/workflow/issue-<n>/herdr/<ctx>.output.txt.
@@ -149,7 +162,7 @@
 #   role (the logical workflow role of --role, stored apart from agentName,
 #         agentPaneId, agentKind and the context itself),
 #   profile {profile, kind, model, mode, gates, commit, delegate, args,
-#            exhausted, fallback, fallbackOf} as Herdr resolved it (diagnostic: the
+#            exhausted, busy, fallback, fallbackOf} as Herdr resolved it (diagnostic: the
 #            workflow reports and matches it, it derives no policy from it),
 #   commit (self | orchestrator: the `commit` key of the profile actually
 #           started, the fallback profile's when --fallback was used; default
@@ -171,6 +184,8 @@
 #   lastPrompt {seq, marker, promptFile, sentAt, outcome, herdrResult,
 #               observedAt}
 #   lastAnswer {decision, key, expect, at, statusAfter}
+#   backgroundBusy {at, where, pattern, outputFile} (only while an idle/done
+#                  agent's screen bottom matches the profile's `busy` pattern)
 #
 # Environment:
 #   CLAUDE_ISSUE_HERDR_PERMISSION_MODE    --permission-mode of the claude
@@ -182,6 +197,12 @@
 #                                         --wait-timeout wins)
 #   CLAUDE_ISSUE_HERDR_WAIT_MS            one `wait` round, 1000..300000
 #                                         (default 300000; --timeout wins)
+#   CLAUDE_ISSUE_HERDR_BUSY_POLL_MS       poll interval of `wait` while an
+#                                         idle/done agent is busy, 100..60000
+#                                         (default 5000)
+#   CLAUDE_ISSUE_HERDR_BUSY_LINES         screen-bottom lines matched against
+#                                         the profile's `busy` pattern,
+#                                         positive integer (default 10)
 #   CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS   pause between the key and the
 #                                         re-read of `answer`, 0..60000
 #                                         (default 2000)
@@ -444,7 +465,7 @@ cmd_start() {
     profile_args+=("$profile_arg")
   done < <(printf '%s' "$profile_json" | jq -j '.args[] + "\u0000"')
   profile_record="$(printf '%s' "$profile_json" \
-    | jq -c '{profile, kind, model, mode, gates, commit: (.commit // "self"), delegate: (.delegate // null), args, exhausted, fallback, fallbackOf}' | tr -d '\r')"
+    | jq -c '{profile, kind, model, mode, gates, commit: (.commit // "self"), delegate: (.delegate // null), args, exhausted, busy: (.busy // null), fallback, fallbackOf}' | tr -d '\r')"
   # The gates of the role (scripts/roles.sh) are the mechanical checkers its
   # contract relies on. Something must install them in the runtime, and this
   # script starts a gated role only when it can name that something: kind
@@ -630,17 +651,23 @@ read_pane_soft() {
   mv "$output_file.tmp" "$output_file"
   text="$(cat "$output_file")"
   tail="$(printf '%s\n' "$text" | tail -n 20)"
+  pane_read_done=1
   return 0
 }
 
+# pane_read_done: 1 once read_pane or read_pane_soft holds a fresh read in
+# $text/$tail for the current agent state, so exhaustion and busy checks share
+# one pane read. Every caller that re-resolves the agent resets it to 0.
+pane_read_done=0
+
 # check_exhausted <where> [pane-already-read]: exits 11 when the pane tail
 # matches the profile's exhaustion pattern. The caller passes a second argument
-# when $tail already holds a fresh read.
+# when $tail already holds a fresh read (or pane_read_done says so).
 check_exhausted() {
   local pattern where="$1" reuse="${2:-}"
   pattern="$(exhaustion_pattern)"
   [[ -n "$pattern" ]] || return 0
-  if [[ -z "$reuse" ]]; then
+  if [[ -z "$reuse" && "$pane_read_done" != 1 ]]; then
     read_pane_soft 200 || return 0
   fi
   grep -Eq -- "$pattern" <<<"$tail" || return 0
@@ -651,6 +678,63 @@ check_exhausted() {
     "$(jq -cn --arg file "$output_file" --arg tail "$tail" --arg profile "$(printf '%s' "$record" | jq -r '.profile.profile // ""')" \
       '{outputFile: $file, tail: $tail, profile: $profile}' | tr -d '\r')"
   exit 11
+}
+
+# --- busy panes (profile `busy`) --------------------------------------------
+# An agent can end its turn (idle/done) while a detached shell or task it
+# started still runs; its result is then still missing. The text that shows it
+# is Herdr's, not this script's: it comes from the `busy` key of the profile
+# the role was started with. Without a pattern no pane is read and nothing is
+# ever busy; with one, an idle/done agent whose screen bottom (the last
+# CLAUDE_ISSUE_HERDR_BUSY_LINES lines, never older scrollback) matches it is
+# reported `working`, never `settled`.
+busy_pattern() { printf '%s' "$record" | jq -r '.profile.busy // empty'; }
+
+# busy_reason: the reason of a `working` outcome for a busy idle/done agent.
+busy_reason() {
+  printf 'the agent is %s but its pane shows a still running detached shell/task (profile `busy` pattern); its result is still missing — wait again' "${agent_status:-unknown}"
+}
+
+# clear_busy: removes .backgroundBusy from the record when it is there.
+clear_busy() {
+  if printf '%s' "$record" | jq -e 'has("backgroundBusy")' >/dev/null 2>&1; then
+    update_record 'del(.backgroundBusy)'
+  fi
+}
+
+# check_busy <where> [pane-already-read]: returns 0 (busy) only when the
+# profile has a `busy` pattern, $agent_status is idle|done and the last
+# CLAUDE_ISSUE_HERDR_BUSY_LINES lines of the pane read match it; records
+# .backgroundBusy then and removes it otherwise. The pane is read (soft, a
+# failed read counts as not busy) unless the caller passes a second argument
+# or pane_read_done says $text is already fresh.
+check_busy() {
+  local pattern where="$1" reuse="${2:-}" lines bottom
+  pattern="$(busy_pattern)"
+  [[ -n "$pattern" ]] || return 1
+  case "${agent_status:-}" in
+    idle | done) ;;
+    *)
+      clear_busy
+      return 1
+      ;;
+  esac
+  lines="${CLAUDE_ISSUE_HERDR_BUSY_LINES:-10}"
+  [[ "$lines" =~ ^[1-9][0-9]*$ ]] || fail 64 "CLAUDE_ISSUE_HERDR_BUSY_LINES must be a positive integer, got '$lines'"
+  if [[ -z "$reuse" && "$pane_read_done" != 1 ]]; then
+    if ! read_pane_soft 200; then
+      clear_busy
+      return 1
+    fi
+  fi
+  bottom="$(printf '%s\n' "$text" | tail -n "$lines")"
+  if grep -Eq -- "$pattern" <<<"$bottom"; then
+    update_record '.backgroundBusy = {at: $now, where: $where, pattern: $pattern, outputFile: $file}' \
+      --arg now "$(now)" --arg where "$where" --arg pattern "$pattern" --arg file "$output_file"
+    return 0
+  fi
+  clear_busy
+  return 1
 }
 
 # set_prompt_outcome <outcome> <herdr result>: records how the last prompt ended.
@@ -754,6 +838,12 @@ cmd_prompt() {
     extra="$(printf '%s' "$extra" | jq -c '. + {recorded: "delivered"}')"
     case "$agent_status" in
       idle | done)
+        # The pane read of the exhaustion check predates the prompt: re-read.
+        pane_read_done=0
+        if check_busy prompt; then
+          emit_outcome working "$agent_status" "the prompt was submitted; $(busy_reason)" "$extra"
+          return 0
+        fi
         emit_outcome settled "$agent_status" "the lifecycle wait returned $agent_status — evidence (report, worktree) still required, this proves nothing about the work" "$extra"
         return 0
         ;;
@@ -813,6 +903,10 @@ wait_outcome() {
   check_exhausted wait
   case "$1" in
     idle | done)
+      if check_busy wait; then
+        emit_outcome working "$1" "$(busy_reason)"
+        return 0
+      fi
       emit_outcome settled "$1" "$2 — evidence (report, worktree) still required, this proves nothing about the work"
       return 0
       ;;
@@ -848,21 +942,85 @@ cmd_wait() {
     esac
   done
   validate_ms "wait timeout" "$wait_ms" 1000 300000
+  busy_poll_ms="${CLAUDE_ISSUE_HERDR_BUSY_POLL_MS:-5000}"
+  validate_ms CLAUDE_ISSUE_HERDR_BUSY_POLL_MS "$busy_poll_ms" 100 60000
+  wait_spent=0
   resolve_agent
   case "$agent_status" in
     idle | done | blocked)
-      wait_outcome "$agent_status" "the agent is already $agent_status"
+      wait_settle "$agent_status" "the agent is already $agent_status"
       return 0
       ;;
   esac
-  herdr_call agent wait "$recorded_name" --timeout "$wait_ms"
+  wait_round
+}
+
+# wait_settle <status> <reason>: the outcome of a status that ended (or
+# skipped) the lifecycle wait. An idle/done agent whose pane shows the profile's
+# `busy` pattern is polled every CLAUDE_ISSUE_HERDR_BUSY_POLL_MS (one `agent
+# get` and one pane read per poll, exhaustion checked on every read) until the
+# pattern disappears (settled), the status leaves idle/done (working -> `agent
+# wait` for the rest of the round, blocked -> 7) or the round is spent
+# (working, exit 0). The round budget counts the poll sleeps (wait_spent), so
+# the number of polls per round is fixed.
+wait_settle() {
+  local reason="$2" step
+  case "$1" in
+    idle | done) ;;
+    *)
+      wait_outcome "$1" "$2"
+      return 0
+      ;;
+  esac
+  agent_status="$1"
+  pane_read_done=0
+  check_exhausted wait
+  while check_busy wait; do
+    if ((wait_spent >= wait_ms)); then
+      update_record '.agentStatus = $status' --arg status "$agent_status"
+      emit_outcome working "$agent_status" "$(busy_reason) (polled ${wait_spent} ms)"
+      return 0
+    fi
+    step=$((wait_ms - wait_spent))
+    ((step <= busy_poll_ms)) || step=$busy_poll_ms
+    sleep "$(printf '%d.%03d' $((step / 1000)) $((step % 1000)))"
+    wait_spent=$((wait_spent + step))
+    resolve_agent
+    pane_read_done=0
+    case "$agent_status" in
+      idle | done)
+        check_exhausted wait
+        reason="the agent is $agent_status and its pane no longer shows a running detached shell/task"
+        ;;
+      working)
+        clear_busy
+        if ((wait_spent >= wait_ms)); then
+          wait_outcome working "the agent resumed working after its detached shell/task; the round of ${wait_ms} ms is spent — wait again"
+          return 0
+        fi
+        wait_round
+        return 0
+        ;;
+      *)
+        wait_outcome "$agent_status" "the agent became $agent_status while its detached shell/task ran"
+        return 0
+        ;;
+    esac
+  done
+  wait_outcome "$agent_status" "$reason"
+}
+
+# wait_round: one `agent wait` for the rest of the round (wait_ms - wait_spent).
+wait_round() {
+  local status remaining=$((wait_ms - wait_spent))
+  herdr_call agent wait "$recorded_name" --timeout "$remaining"
   if [[ $rc -eq 0 ]]; then
     # herdr 0.9.1 answers `agent_info` when the agent is already in a settled
     # state at the time of the call, `wait_matched` when a state change ended
     # the wait.
     if printf '%s' "$reply" | jq -e '.type == "agent_info" and (.agent.agent_status | type == "string")' >/dev/null 2>&1; then
       status="$(printf '%s' "$reply" | jq -r '.agent.agent_status')"
-      wait_outcome "$status" "the agent is already $status"
+      wait_settle "$status" "the agent is already $status"
       return 0
     fi
     printf '%s' "$reply" | jq -e '.type == "wait_matched"' >/dev/null 2>&1 || fail 65 "unexpected reply to \`agent wait\`: $reply"
@@ -876,7 +1034,7 @@ cmd_wait() {
       resolve_agent
       status="$agent_status"
     fi
-    wait_outcome "$status" "the agent reached $status"
+    wait_settle "$status" "the agent reached $status"
     return 0
   fi
   case "$(error_code)" in
@@ -922,6 +1080,7 @@ read_pane() {
   mv "$output_file.tmp" "$output_file"
   text="$(cat "$output_file")"
   tail="$(printf '%s\n' "$text" | tail -n 20)"
+  pane_read_done=1
 }
 
 # looks_interactive <tail>: true when the screen tail looks like a dialog
@@ -986,7 +1145,11 @@ cmd_observe() {
     outcome=unresolved
   else
     case "$agent_status" in
-      idle | done) outcome=settled ;;
+      idle | done)
+        # A detached shell/task still running on the screen bottom: the
+        # result is still missing, so never settled (same pane read).
+        if check_busy observe pane-already-read; then outcome=working; else outcome=settled; fi
+        ;;
       working) outcome=working ;;
       *) outcome=unresolved ;;
     esac

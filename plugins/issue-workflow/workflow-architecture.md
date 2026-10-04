@@ -166,6 +166,7 @@ sequenceDiagram
             Note over IMPL: record delegate ≠ null (prompt DELEGATE_AGENT/MODE/ARGS): IMPL starts exactly that Claude Code subagent<br/>(background = real background run, then waits); afterwards IMPL itself checks git status/scope,<br/>runs focused tests via run-quiet.sh, writes REPORT + status; missing/failed subagent → BLOCKED
             O->>H: herdr-agent.sh wait (≤ CLAUDE_ISSUE_HERDR_MAX_WAIT_ROUNDS rounds)
             H-->>O: settled | working | blocked (7) | exited (10)
+            Note over O,H: idle + busy pattern → working: idle/done while the last CLAUDE_ISSUE_HERDR_BUSY_LINES pane lines<br/>match the profile's busy ERE is never settled; wait polls every CLAUDE_ISSUE_HERDR_BUSY_POLL_MS within its round<br/>and records .backgroundBusy (at, where, pattern, outputFile), the real status kept
             O->>H: herdr-result.sh collect --report --base
             H-->>O: READY_FOR_MERGE | READY_FOR_COMMIT | WORKING (8) | MISSING | INCOMPLETE | AMBIGUOUS | BLOCKED (from report + worktree only)
             opt READY_FOR_COMMIT (record commit = orchestrator)
@@ -207,7 +208,7 @@ sequenceDiagram
     O->>U: WORKFLOW_RESULT: PASS (diff --stat, report paths – nothing pushed or closed)
 ```
 
-Single mode (`mode = single` or `CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS=1`) skips the work-package planner, worktrees and merger: one `issue-implementer` runs on a Herdr workspace of the main working tree (`herdr-context.sh open n single`), works uncommitted there and writes `reports/single.md` with `IMPLEMENTATION_STATUS: READY_FOR_VERIFICATION`, which `herdr-result.sh collect` hands to the verifier. Since ISSUE-019 the verifier and the fixer are Herdr roles too (`role-verify`, `role-fix`), each opened, prompted and closed per attempt, so every re-verification runs in a fresh verifier context. In both modes a settled Herdr agent is never a result: `idle`/`done` and the pane text prove nothing; the report line and the worktree do, and the verifier/fixer loop stays the only PASS authority.
+Single mode (`mode = single` or `CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS=1`) skips the work-package planner, worktrees and merger: one `issue-implementer` runs on a Herdr workspace of the main working tree (`herdr-context.sh open n single`), works uncommitted there and writes `reports/single.md` with `IMPLEMENTATION_STATUS: READY_FOR_VERIFICATION`, which `herdr-result.sh collect` hands to the verifier. Since ISSUE-019 the verifier and the fixer are Herdr roles too (`role-verify`, `role-fix`), each opened, prompted and closed per attempt, so every re-verification runs in a fresh verifier context. In both modes a settled Herdr agent is never a result: `idle`/`done` and the pane text prove nothing; `settled` means `idle`/`done` while the last `CLAUDE_ISSUE_HERDR_BUSY_LINES` pane lines do not match the profile's `busy` pattern (an agent whose background shell still runs a long test suite stays `working`); the report line and the worktree do, and the verifier/fixer loop stays the only PASS authority.
 
 ## 3. Git flow of the work packages
 
@@ -356,7 +357,7 @@ flowchart LR
     WPC --> O["herdr-context.sh open<br/>(workspace on the worktree, record herdr/ctx.json)"]
     O --> ST["herdr-agent.sh start --role<br/>(kind · model · mode · args from herdr.sh profile resolve)"]
     ST --> PR["herdr-agent.sh prompt --file<br/>(once per attempt, delivery marker)"]
-    PR --> W["herdr-agent.sh wait<br/>(bounded rounds)"]
+    PR --> W["herdr-agent.sh wait<br/>(bounded rounds;<br/>idle + busy pattern → working)"]
     W -- "blocked / unresolved / ambiguous" --> OB["herdr-agent.sh observe<br/>(pane → ctx.output.txt)"]
     OB -- "user decided" --> AN["herdr-agent.sh answer<br/>(one call, the profile's keys, --expect)"]
     AN --> W
@@ -397,7 +398,7 @@ roles.sh list / gates <role>        the WHAT: eight role ids and the mechanical 
         |
         v
 herdr.sh profile resolve <role>     the HOW: asks the Herdr plugin issue-workflow.profiles
-        |                           -> { kind, model, mode, gates, args, exhausted, fallback }
+        |                           -> { kind, model, mode, gates, args, exhausted, busy, fallback }
         v
 herdr-agent.sh start --role <role>  composes: adapter args (kind claude only) + profile args + caller args
         |                           -> agent start <name> --kind <kind> --pane <pane> -- <argv>
@@ -410,7 +411,7 @@ Herdr                               starts the process of that kind on that mach
 3. **The resolution.** `herdr.sh profile resolve <role>` asks the Herdr plugin `issue-workflow.profiles`. Its owner-maintained `profiles.ini` is the only place in the whole system where a provider, a model or an execution mode is named — one `[profile <role>]` section per role, plus `[dialog <kind>]` sections for the keys of a semantic decision. A missing capability is exit 64 (`profile_capability_missing`), an unknown profile 3, an invalid configuration 4; there is no default kind, no guessed model and no silent fallback to Claude. `roles.sh profiles` runs this for every role in step 0, so a misconfiguration is seen before the first agent.
 4. **The start.** `scripts/herdr-agent.sh start --role <role>` validates the role, refuses the removed kind override loudly instead of ignoring it, resolves the profile before the first Herdr call and before any record write, and then composes the argv: the adapter's own arguments, then the profile's `args` as Herdr resolved them, then the caller's pass-through arguments. Only one runtime has an adapter inside this plugin, and it is built in exactly one function, `claude_adapter_argv`, which is therefore the only place in the plugin that composes a runtime's own flags. Every other kind gets the profile's arguments and nothing else.
 5. **The gates.** A role that declares gates may only start where those gates are installed. Kind `claude` carries its own adapter, `agents/*.md`, whose frontmatter registers the checkers of `scripts/hooks/` as `PreToolUse` hooks → `gatesEnforcedBy: claude-agent`. Every other kind has no adapter here, so the only admissible confirmation is the profile's own `gates = hooks` assertion — the machine owner installed that runtime's hook adapter (the Herdr profile plugin ships one per kind it supports) and trusted it there → `gatesEnforcedBy: "profile:hooks"`. Without it the start is refused with exit 64 `gates_unenforceable`, before any Herdr call and before any record write. The checkers also run standalone (`--command '<cmd>'`, `--path '<file>'`), so a runtime without tool hooks can call them itself.
-6. **The record.** `.claude/worktrees/workflow/issue-<n>/herdr/<ctx>.json` keeps `role`, `agentName`, `agentPaneId`, `agentKind`, `adapter`, `gates`, `gatesEnforcedBy`, `profile` (kind, model, mode, gates, args, exhausted, fallback) and `argv`, so a run can be reported and reproduced. The record is deleted when the context is closed.
+6. **The record.** `.claude/worktrees/workflow/issue-<n>/herdr/<ctx>.json` keeps `role`, `agentName`, `agentPaneId`, `agentKind`, `adapter`, `gates`, `gatesEnforcedBy`, `profile` (kind, model, mode, gates, args, exhausted, busy, fallback), `backgroundBusy` (`{at, where, pattern, outputFile}` of the last `wait` that saw the `busy` pattern) and `argv`, so a run can be reported and reproduced. The record is deleted when the context is closed.
 
 7. **The Codex rescue bridge.** Herdr does not start Codex reliably as a role of its own (`kind = codex`), so the recommended Codex path for `issue-implementer` and `implementation-fixer` is a `kind = claude` profile with `delegate_agent = codex:codex-rescue`, `delegate_mode = background` and `delegate_args` beginning with `--fresh`; Herdr sees only a Claude agent:
 

@@ -23,6 +23,16 @@
 #                                do (commit in its worktree, write its report)
 #                                at the moment of delivery. A failing hook is a
 #                                fixture bug and ends the fake with exit 70.
+#   $HERDR_FAKE_DIR/on-call      optional executable: run with the full argv on
+#                                EVERY invocation, after the call was recorded
+#                                (and after `on-prompt`) and before the
+#                                scenario is consulted. It lets a fixture change
+#                                the answers between two calls of one script
+#                                run, for example rewrite `scenario` after the
+#                                n-th `agent read` (count the lines of
+#                                calls.jsonl). Absent: behaviour unchanged. A
+#                                failing hook is a fixture bug and ends the fake
+#                                with exit 70.
 #
 # The profile capability (ISSUE-014) needs exactly two records, which every
 # test writes through its own `scenario_profiles <config dir> [enabled]` helper:
@@ -60,6 +70,9 @@ case "$joined" in
     fi
     ;;
 esac
+if [[ -x "$HERDR_FAKE_DIR/on-call" ]]; then
+  "$HERDR_FAKE_DIR/on-call" "$@" || { echo "fake herdr: on-call hook failed with $?" >&2; exit 70; }
+fi
 if [[ -f "$scenario" ]]; then
   while IFS= read -r line; do
     [[ -n "$line" && "$line" != \#* ]] || continue

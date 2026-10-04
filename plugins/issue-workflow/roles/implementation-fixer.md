@@ -58,6 +58,10 @@ BLOCKER: <one line, only when BLOCKED>
 6. Return `FIX_STATUS: BLOCKED` if the report reveals a requirements conflict, unavailable external dependency, missing permission, or destructive decision requiring user input.
 7. Under Delegated execution the delegate receives only the proven failures from the verification report and the paths relevant to them. It never writes or sets `VERIFICATION`, and its result is no verdict: after your `FIX_STATUS`, a fresh `acceptance-verifier` alone decides PASS, FAIL or BLOCKED.
 
+## Long-running commands
+
+Run every test gate, every focused test and, when your role runs it, the complete verification command in the foreground with a Bash `timeout` large enough for it (up to the runtime's maximum); never start one with `run_in_background`. If a command was moved to the background anyway, wait for it and read its result before writing the report. Never end the turn while a background shell whose result the report needs is still running. A gate that cannot finish within the maximum is reported (`FULL_GATE: SKIPPED` or status `BLOCKED`, with the reason), never left running.
+
 ## Delegated execution
 
 Only when `DELEGATE_AGENT` is present; without it you implement yourself under the rules above.

@@ -71,6 +71,8 @@ delegate_args  = <task prefix>  # optional, only with delegate_agent; quote-awar
 fallback  = <other profile>     # optional, exactly one level deep, no cycles
 exhausted = <ERE>               # optional, the pane text that means "this provider has no
                                 # usage or tokens left"
+busy      = <ERE>               # optional, the pane text that means "a background shell of this
+                                # agent is still running" (keeps `wait` from settling)
 
 [dialog <kind>]         # <kind> matches ^[a-z][a-z0-9_-]*$
 approve = <key names>           # space separated Herdr key names, e.g. `y enter`
@@ -128,6 +130,39 @@ Nothing in the workflow reads `mode`; it is recorded and reported only.
 saw `exhausted` in the agent's pane, only once per attempt, and it records and reports that it did.
 An exhaustion message this pattern does not match looks like an ordinary exit or block and is
 handled by those paths — the workflow never guesses a fallback.
+
+`busy` keeps `wait` from settling while the bottom of the agent's pane shows a running background
+shell. Herdr reports an agent `idle` as soon as its prompt is back, even when a long test suite still
+runs in a background shell of that agent; when the last `CLAUDE_ISSUE_HERDR_BUSY_LINES` pane lines
+(default 10) match `busy`, the workflow treats the agent as `working` (the real Herdr status is kept
+and recorded as `.backgroundBusy` with the matched pattern), never as `settled`, and polls again every
+`CLAUDE_ISSUE_HERDR_BUSY_POLL_MS` (default 5000) within the same wait round. Recommended for every
+`kind = claude` profile:
+
+```ini
+busy = [0-9]+ shells?( still running)?
+```
+
+Without `busy` an idle agent with a running background shell settles exactly as before.
+
+### Long test suites
+
+A suite that runs longer than the Bash tool's timeout is killed or pushed to the background by Claude
+Code itself. Herdr cannot pass environment variables to an agent (`env` is not a key, see above), so
+raise the timeouts in the `env` block of `~/.claude/settings.json` or of the project's
+`.claude/settings.json`, above the suite's duration (defaults: `BASH_DEFAULT_TIMEOUT_MS` 120000 ms =
+120 s, `BASH_MAX_TIMEOUT_MS` 600000 ms = 600 s):
+
+```json
+{
+  "env": {
+    "BASH_DEFAULT_TIMEOUT_MS": "900000",
+    "BASH_MAX_TIMEOUT_MS": "1800000"
+  }
+}
+```
+
+A suite that still ends up in a background shell is covered by `busy`.
 
 ### Commit delegation (`commit = orchestrator`)
 
@@ -244,19 +279,23 @@ delegate_mode  = background
 delegate_args  = --fresh --model gpt-6-astra --effort high
 commit         = orchestrator
 fallback       = implementer-claude
+busy           = [0-9]+ shells?( still running)?
 
 [profile implementation-fixer]
 kind           = claude
 delegate_agent = codex:codex-rescue
 delegate_mode  = background
 delegate_args  = --fresh --model gpt-6-astra --effort medium
+busy           = [0-9]+ shells?( still running)?
 
 [profile implementer-claude]
 kind   = claude
 commit = self
+busy   = [0-9]+ shells?( still running)?
 
 [profile issue-selector]
 kind = claude
+busy = [0-9]+ shells?( still running)?
 
 [dialog claude]
 approve = enter
@@ -282,6 +321,7 @@ fallback  = implementer-sonnet
 kind  = claude
 model = sonnet
 args  = --model ${model}
+busy  = [0-9]+ shells?( still running)?
 
 [dialog codex]
 approve = y enter
@@ -301,4 +341,5 @@ stops there instead of starting a default agent.
 
 `bash ../../plugins/issue-workflow/tests/test-profiles.sh` runs `bin/profiles.sh` against a temporary
 configuration directory (no Herdr server, no linked plugin): the shape of every command, the
-argument splitting and `${model}` expansion, the fallback and exhaustion keys, the delegate keys, and every error code.
+argument splitting and `${model}` expansion, the fallback and exhaustion keys, the `busy` key, the delegate keys, and every error
+code.
