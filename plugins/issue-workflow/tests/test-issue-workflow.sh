@@ -51,7 +51,16 @@ for skill in "${all_skills[@]}"; do
   file="$skills/$skill/SKILL.md"
   [[ -f "$file" ]] || { echo "missing $file" >&2; exit 1; }
   grep -q "^name: $skill$" "$file" || { echo "wrong skill name: $file" >&2; exit 1; }
-  grep -q '^disable-model-invocation: true$' "$file" || { echo "$file must be user-invoked only" >&2; exit 1; }
+  # close-issue and atomic-commits-and-open-PR may be invoked by the model (#86 user decision); every
+  # other workflow skill stays user-invoked only. Both directions are asserted so a future flip is caught.
+  case "$skill" in
+    close-issue|atomic-commits-and-open-PR)
+      grep -q '^disable-model-invocation: false$' "$file" || { echo "$file must carry disable-model-invocation: false" >&2; exit 1; }
+      ;;
+    *)
+      grep -q '^disable-model-invocation: true$' "$file" || { echo "$file must be user-invoked only" >&2; exit 1; }
+      ;;
+  esac
   if grep -Eq 'scripts/claude|JoePalmeras66|personal-knowledgebase|RAG-0' "$file"; then
     echo "$file must not reference the origin repository" >&2
     exit 1

@@ -161,7 +161,7 @@ Diagnostics: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr.sh" probe` answers "is H
 | Codex authentication missing | `roles.sh codex-required`, `codex-auth.sh ensure` | 3 (`blocked`: `login_failed`, `login_cancelled`, `still_unauthenticated`, with `! codex login --device-auth`), 4 (`status_error`), 64 (`codex_unavailable`) |
 | provider exhausted | `herdr-agent.sh start`, `prompt`, `wait`, `observe` | 11 (`exhausted`; `herdr-result.sh collect` records it as `evidence.exhausted`) |
 | agent startup failure | `herdr-agent.sh start` | 4 (`agent_name_taken`), 5 (`startup_blocked`, `no_pane`, `stale_context`), 6 (`startup_timeout`) |
-| agent blocked / interactive | `herdr-agent.sh prompt`, `wait`, `observe`, `answer` | 7 (`blocked`, visible dialog: `unresolved`), 5 (`answer`: `expectation_mismatch`, `not_interactive`) |
+| agent blocked / interactive | `herdr-agent.sh prompt`, `wait`, `observe`, `answer` | 7 (`blocked`, visible dialog: `unresolved`), 5 (`answer`: `expectation_mismatch`, `not_interactive`), 10 (`answer`: `agent_gone`, before or after the keys); a refused re-read after the keys is not a failure (`answer` exit 0, `reread`: `agent_not_idle` → `statusAfter` `working`, or `failed`) |
 | prompt delivery ambiguity | `herdr-agent.sh prompt` | 8 (ambiguous), 9 (duplicate refused) |
 | agent execution failure / exited | `herdr-agent.sh` (`agent_gone`, `exited`), `herdr-result.sh` (as evidence) | 10 |
 | implementation not ready | `herdr-result.sh collect` | 3 (`MISSING`, `INCOMPLETE`, `AMBIGUOUS`), 7 (`BLOCKED`) |

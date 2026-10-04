@@ -1059,6 +1059,59 @@ scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$busy_text")"
 run_agent observe 9 wp-a
 [[ $rc -eq 0 && "$(calls_joined)" == *"--source recent-unwrapped"* && "$(calls_joined)" != *"--source visible"* ]] \
   || { echo "observe of an idle agent must keep --source recent-unwrapped, got $rc: $(calls_joined)" >&2; exit 1; }
+# ISSUE-086: after `answer` sent its key the agent is working again, and Herdr refuses the scrollback
+# read of a non-idle agent (agent_not_idle). The keys were delivered, so answer must not end with 1:
+# it re-reads --source visible, or maps agent_not_idle to working, and records statusAfter.
+write_profiles '[profile issue-implementer]' 'kind = claude' '' '[dialog claude]' 'approve = enter' 'reject = esc' 'cancel = esc'
+# answer_case <status after the key> <after-scenario lines...>: a blocked agent showing the dialog,
+# one approve, then the fake swaps to the after-scenario on the send-keys call (on-call hook).
+answer_case() {
+  local after_status="$1" line
+  shift
+  reset_fake
+  scenario_profiles
+  scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a blocked)}\n"
+  scenario 'agent read iw9-wp-a --source recent-unwrapped *' 1 '' '{"id":"r","error":{"code":"agent_not_idle","message":"agent is not idle"}}\n'
+  scenario 'agent read iw9-wp-a --source visible *' 0 "$(read_reply "$dialog_text")"
+  {
+    printf 'agent send-keys *\t0\t{"type":"ok"}\\n\t\n'
+    printf 'agent get iw9-wp-a\t0\t%s\t\n' "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a "$after_status")}\n"
+    for line in "$@"; do printf '%s\n' "$line"; done
+    printf 'plugin list --json\t0\t%s\t\n' "$(jq -cn --arg r "$profiles_plugin_root" '{type: "plugin_list", plugins: [{plugin_id: "issue-workflow.profiles", name: "issue-workflow profiles", version: "0.1.0", enabled: true, plugin_root: $r}]}' | tr -d '\r')\n"
+    printf 'plugin config-dir issue-workflow.profiles\t0\t%s\t\n' "$profiles_dir\n"
+  } >"$fake_dir/scenario.after"
+  cat >"$fake_dir/on-call" <<'HOOK'
+#!/usr/bin/env bash
+[[ "$1 $2" == "agent send-keys" && -f "$HERDR_FAKE_DIR/scenario.after" ]] || exit 0
+mv "$HERDR_FAKE_DIR/scenario.after" "$HERDR_FAKE_DIR/scenario"
+HOOK
+  chmod +x "$fake_dir/on-call"
+  put_record wp-a 'del(.lastAnswer) | .agentStatus = "blocked"'
+  CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS=0 run_agent answer 9 wp-a --decision approve --expect 'Do you want to make this edit?'
+  rm -f "$fake_dir/on-call" "$fake_dir/scenario.after"
+}
+not_idle_line="$(printf 'agent read iw9-wp-a --source recent-unwrapped *\t1\t\t{"id":"r","error":{"code":"agent_not_idle","message":"agent is not idle"}}\\n')"
+# (a) working after the key: Herdr refuses recent-unwrapped; the visible re-read succeeds.
+answer_case working "$not_idle_line" "$(printf 'agent read iw9-wp-a --source visible *\t0\t%s\t' "$(read_reply 'Running...')")"
+[[ $rc -eq 0 ]] || { echo "answer whose re-read sees a working agent must exit 0, got $rc: $err $out" >&2; exit 1; }
+printf '%s' "$out" | jq -e '.answered == true and .statusAfter == "working" and .stillInteractive == false' >/dev/null \
+  || { echo "answer of a working agent must report answered/working: $out" >&2; exit 1; }
+jq -e '.lastAnswer.statusAfter == "working" and .agentStatus == "working"' "$records/wp-a.json" >/dev/null \
+  || { echo "answer must record lastAnswer.statusAfter/agentStatus working: $(cat "$records/wp-a.json")" >&2; exit 1; }
+[[ "$(count_calls send-keys)" -eq 1 ]] || { echo "answer must send exactly one key: $(calls_joined)" >&2; exit 1; }
+# (b) the race: `agent get` still says idle, but the read is refused with agent_not_idle.
+answer_case idle "$not_idle_line"
+[[ $rc -eq 0 ]] || { echo "answer whose re-read is refused with agent_not_idle must exit 0, got $rc: $err $out" >&2; exit 1; }
+printf '%s' "$out" | jq -e '.answered == true and .statusAfter == "working" and .reread == "agent_not_idle" and .stillInteractive == false' >/dev/null \
+  || { echo "agent_not_idle after the key must be reported as working: $out" >&2; exit 1; }
+jq -e '.lastAnswer.statusAfter == "working" and .agentStatus == "working"' "$records/wp-a.json" >/dev/null \
+  || { echo "agent_not_idle after the key must record working: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# (c) still blocked after the key: the dialog is read from visible and answer keeps exit 7.
+answer_case blocked "$not_idle_line" "$(printf 'agent read iw9-wp-a --source visible *\t0\t%s\t' "$(read_reply "$dialog_text")")"
+[[ $rc -eq 7 ]] || { echo "answer of a still blocked agent must keep exit 7, got $rc: $err $out" >&2; exit 1; }
+printf '%s' "$out" | jq -e '.answered == true and .statusAfter == "blocked" and .stillInteractive == true' >/dev/null \
+  || { echo "a still blocked agent must be reported blocked and interactive: $out" >&2; exit 1; }
+claude_profiles
 # ISSUE-018: no provider, model or execution-mode literal anywhere in the script, and no bypass of a
 # runtime's permission or hook-trust check — the gates are confirmed, never worked around.
 for pinned in "$agent_sh" "$plugin_root/scripts/herdr.sh"; do
