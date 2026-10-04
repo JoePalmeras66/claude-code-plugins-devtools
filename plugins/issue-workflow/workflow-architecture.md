@@ -220,10 +220,11 @@ flowchart LR
     INT -- "create n issue/n-integration c" --> WC["worktree wp-c (wave 2)<br/>branch issue/n-wp-c"]
     WC -- "merge n issue/n-integration …" --> INT
     INT -- "finalize n issue/n-slug<br/>(squash, staged, no commit;<br/>removes worktrees + temp branches)" --> ST["issue/n-slug<br/>staged changes"]
-    ST -- "APPROVE: user invokes PR skill<br/>AUTO: develop-issue invokes it" --> APR["atomic-commits-and-open-PR"]
+    ST -- "APPROVE: user invokes PR skill" --> APR["atomic-commits-and-open-PR"]
+    ST -- "AUTO: develop-issue runs atomic-pr.sh prepare<br/>directly (auto-completion.md, no skill)" --> PR
     APR --> PR["commit + push + pull request<br/>head issue/n-slug → default branch"]
     PR -- "APPROVE: manual merge<br/>AUTO: atomic-pr.sh gate → merge" --> DEF["default branch"]
-    DEF -- "close-issue: explicit args or context resolution" --> CL["close-issue.sh: close issue,<br/>delete issue/n-* branches,<br/>fast-forward local default branch"]
+    DEF -- "APPROVE: close-issue, explicit args or context resolution<br/>AUTO: role-close lifecycle only after non-empty mergedAt" --> CL["close-issue.sh: close issue,<br/>delete issue/n-* branches,<br/>fast-forward local default branch"]
 ```
 
 Exit codes of `work-packages.sh` that the agents react to: 3 invalid manifest, 5 package not ready (dirty worktree, no commits, unresolved merge), 6 merge conflict (resolved by the merger inside the integration worktree), 7 main working tree has staged or overlapping changes.

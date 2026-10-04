@@ -46,13 +46,13 @@ In `APPROVE` mode:
 
 1. Show the PR number/URL and current gate summary.
 2. Stop before merge. The user merges the PR manually through GitHub.
-3. Do not invoke `close-issue` automatically. The existing manual flow remains unchanged.
+3. Do not run the close step automatically; the user runs `close-issue` after the merge. The existing manual flow remains unchanged.
 
 This is the default and preserves the pre-existing workflow behavior.
 
 ## 3. AUTO mode
 
-In `AUTO` mode, automatically approve only the three workflow interventions defined by the workflow contract: plan approval (handled by `develop-issue`), PR merge here, and close invocation after a confirmed merge. It does not auto-answer unrelated agent/runtime dialogs.
+In `AUTO` mode, automatically approve only the three workflow interventions defined by the workflow contract: plan approval (handled by `develop-issue`), PR merge here, and running the close role after a confirmed merge. It does not auto-answer unrelated agent/runtime dialogs.
 
 Before merge run:
 
@@ -79,13 +79,15 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" merge <issue> <pr>
 
 The script selects an allowed repository merge strategy, preferring squash, then merge commit, then rebase, and requests remote branch deletion. A merge is successful only when the final PR query reports a non-null `mergedAt`.
 
-After successful merge, invoke the close workflow with the resolved values:
+Only after the merge JSON reports a non-empty `mergedAt`, run the `role-close` lifecycle of `${CLAUDE_PLUGIN_ROOT}/auto-completion.md` step A4 directly with the resolved `<issue>` and `<pr>`; never invoke another workflow skill:
 
-```text
-/issue-workflow:close-issue <issue> <pr>
-```
+1. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr.sh" profile resolve issue-close`;
+2. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-context.sh" open <issue> role-close`;
+3. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-agent.sh" start <issue> role-close --role issue-close`, the prompt exactly once, then `wait` in bounded rounds;
+4. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-result.sh" role <issue> role-close --report <close report> --status-key ISSUE_CLOSE --accept 'CLOSED|SKIPPED'`;
+5. in every case `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-context.sh" close <issue> role-close`.
 
-Do this only after merge confirmation. A close result of `BLOCKED` or `SKIPPED` is reported as human intervention required; never close an issue or delete a branch through an alternate path.
+A failed gate, a merge GitHub rejects, a missing or empty `mergedAt`, and a close result of `ISSUE_CLOSE: BLOCKED` or `ISSUE_CLOSE: SKIPPED` are each reported as **human intervention required**; the branch and the PR are kept. Never close an issue or delete a branch through an alternate path.
 
 ## Result
 
