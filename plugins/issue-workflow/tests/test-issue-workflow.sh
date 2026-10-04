@@ -188,18 +188,87 @@ for needle in \
   'scripts/atomic-pr.sh" gate <issue> <pr>' \
   'scripts/atomic-pr.sh" merge <issue> <pr>' \
   'human intervention required' \
-  '/issue-workflow:close-issue <issue> <pr>' \
   ; do
   grep -Fq -- "$needle" "$atomic_skill" || { echo "atomic PR skill must carry '$needle' (S33)" >&2; exit 1; }
 done
 for needle in \
   'mode=APPROVE|mode=AUTO' \
   'planApproval: auto-approved' \
-  '/issue-workflow:atomic-commits-and-open-PR <number> mode=AUTO' \
   'In `APPROVE` mode, preserve the existing behavior' \
   ; do
   grep -Fq -- "$needle" "$skill" || { echo "develop-issue must carry '$needle' (S33)" >&2; exit 1; }
 done
+# The AUTO post-verification path runs the completion itself: no section invokes another workflow
+# skill, and prepare (develop-issue only), gate, merge and role-close appear in this byte order,
+# with `mergedAt` between the merge and role-close (close only after a confirmed merge).
+# s33_first_offset <text> <marker>: byte offset of the first occurrence, empty when absent.
+s33_first_offset() {
+  LC_ALL=C grep -boF -- "$2" <<<"$1" | head -n 1 | cut -d: -f1 || true
+}
+# s33_in_order <text> <marker...>: 0 when every marker occurs and their first occurrences are ordered.
+s33_in_order() {
+  local text="$1" prev=-1 off marker
+  shift
+  for marker in "$@"; do
+    off="$(s33_first_offset "$text" "$marker")"
+    [[ -n "$off" && "$off" -gt "$prev" ]] || { echo "S33: '$marker' missing or out of order" >&2; return 1; }
+    prev="$off"
+  done
+}
+# s33_auto_path_ok <file> <start-regex> <end-regex> [prepare]: checks the AUTO section from the
+# line matching start-regex up to (excluding) the next line matching end-regex.
+s33_auto_path_ok() {
+  local section merge_off role_off off markers=()
+  section="$(S33_START="$2" S33_END="$3" awk 'f && $0 ~ ENVIRON["S33_END"] { exit } $0 ~ ENVIRON["S33_START"] { f = 1 } f' "$1")"
+  [[ -n "$section" ]] || { echo "S33: no AUTO section in $1" >&2; return 1; }
+  if grep -Fq -- '/issue-workflow:' <<<"$section"; then
+    echo "S33: the AUTO section of $1 invokes a workflow skill" >&2; return 1
+  fi
+  [[ "${4:-}" == prepare ]] && markers+=('atomic-pr.sh" prepare')
+  markers+=('atomic-pr.sh" gate' 'atomic-pr.sh" merge' 'role-close')
+  s33_in_order "$section" "${markers[@]}" || return 1
+  merge_off="$(s33_first_offset "$section" 'atomic-pr.sh" merge')"
+  role_off="$(s33_first_offset "$section" 'role-close')"
+  while IFS=: read -r off _; do
+    [[ -n "$off" && "$off" -gt "$merge_off" && "$off" -lt "$role_off" ]] && return 0
+  done < <(LC_ALL=C grep -boF -- 'mergedAt' <<<"$section" || true)
+  echo "S33: the AUTO section of $1 has no 'mergedAt' between merge and role-close" >&2
+  return 1
+}
+s33_atomic_start='^## 3\. AUTO mode'
+s33_atomic_end='^## Result'
+s33_auto_path_ok "$atomic_skill" "$s33_atomic_start" "$s33_atomic_end" \
+  || { echo "atomic PR skill AUTO section must run gate, merge, mergedAt, role-close without a skill call (S33)" >&2; exit 1; }
+s33_auto_path_ok "$skill" '^4\. In `AUTO` mode' '^5\. ' prepare \
+  || { echo "develop-issue AUTO completion must run prepare, gate, merge, mergedAt, role-close without a skill call (S33)" >&2; exit 1; }
+auto_doc=auto-completion.md
+[[ -f "$auto_doc" ]] || { echo "$auto_doc must exist (S33)" >&2; exit 1; }
+s33_in_order "$(cat "$auto_doc")" 'atomic-pr.sh" prepare' 'atomic-pr.sh" gate' 'atomic-pr.sh" merge' \
+  'role-close' '--status-key ISSUE_CLOSE' 'non-empty `mergedAt`' 'human intervention required' \
+  || { echo "$auto_doc must name prepare, gate, merge, role-close, ISSUE_CLOSE, mergedAt, human intervention in order (S33)" >&2; exit 1; }
+if grep -Fq -- '/issue-workflow:' "$auto_doc"; then
+  echo "$auto_doc must not invoke a workflow skill (S33)" >&2; exit 1
+fi
+# Negative cases on scratch copies (S33): the helper must reject a section without `mergedAt`, with
+# role-close before the merge, and with a skill call.
+s33_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-s33-test.XXXXXX")"
+trap 'rm -rf "$s33_dir" || true' EXIT
+grep -v 'mergedAt' "$atomic_skill" >"$s33_dir/no-merged-at.md"
+grep -Fq 'atomic-pr.sh" merge' "$s33_dir/no-merged-at.md" && grep -Fq 'role-close' "$s33_dir/no-merged-at.md" \
+  || { echo "S33 negative case (a) must keep merge and role-close in the mutated copy" >&2; exit 1; }
+if s33_auto_path_ok "$s33_dir/no-merged-at.md" "$s33_atomic_start" "$s33_atomic_end" 2>/dev/null; then
+  echo "an AUTO section without mergedAt must be rejected (S33 negative)" >&2; exit 1
+fi
+awk '{ print } /^## 3\. AUTO mode/ { print "Run the `role-close` lifecycle now." }' "$atomic_skill" >"$s33_dir/close-first.md"
+if s33_auto_path_ok "$s33_dir/close-first.md" "$s33_atomic_start" "$s33_atomic_end" 2>/dev/null; then
+  echo "an AUTO section with role-close before the merge must be rejected (S33 negative)" >&2; exit 1
+fi
+awk '{ print } /^## 3\. AUTO mode/ { print "Then run `/issue-workflow:close-issue <issue> <pr>`." }' "$atomic_skill" >"$s33_dir/skill-call.md"
+if s33_auto_path_ok "$s33_dir/skill-call.md" "$s33_atomic_start" "$s33_atomic_end" 2>/dev/null; then
+  echo "an AUTO section that invokes a workflow skill must be rejected (S33 negative)" >&2; exit 1
+fi
+rm -rf "$s33_dir"
+trap - EXIT
 for needle in 'closing reference in the resolved PR body' 'Explicit arguments always win' 'issue/<issue>-*'; do
   grep -Fq -- "$needle" "$skills/close-issue/SKILL.md" || { echo "close-issue must carry '$needle' (S33)" >&2; exit 1; }
 done
@@ -1127,7 +1196,7 @@ load_stack gradle
 # subagent and none carries the removed kind override as a knob. The productive set is everything the
 # workflow runs on; the Herdr profile plugin under herdr-plugins/ is deliberately NOT part of it,
 # because naming providers and models is exactly its job.
-neutral_paths=(agents roles scripts skills README.md workflow-architecture.md safeguards.md .claude-plugin)
+neutral_paths=(agents roles scripts skills README.md workflow-architecture.md safeguards.md auto-completion.md .claude-plugin)
 model_hits="$(grep -rEn 'haiku|sonnet|opus|gpt-[0-9]|astra' "${neutral_paths[@]}" || true)"
 if [[ -n "$model_hits" ]]; then
   echo "no productive plugin file may name a provider model ([S28], ISSUE-020):" >&2

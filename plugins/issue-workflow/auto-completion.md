@@ -1,0 +1,61 @@
+# AUTO completion after verification
+
+## Purpose
+
+This document is the single description of the AUTO path that follows an independent `VERIFICATION: PASS`: commit and open or reuse the pull request, gate it, merge it, and close the issue. Every workflow skill is `disable-model-invocation: true`, so the orchestrator executes these steps itself, directly through the plugin scripts and Herdr roles; it never invokes a workflow skill from this path. The steps run strictly in the order A1 to A4, and each step starts only after the previous one succeeded.
+
+`<issue>` is the issue number, `<pr>` the pull request number recorded in A1, and `<repo>` the main repository path.
+
+## A1 prepare
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" prepare <issue>
+```
+
+Read only the returned compact JSON and record the PR number and URL. If prepare fails, stop: nothing is merged and nothing is closed.
+
+## A2 gate
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" gate <issue> <pr>
+```
+
+A non-zero exit or a failed gate stops the path in the human intervention state of the Outcomes section, with the PR URL and the gate output. The branch and the PR are preserved; never retry around the gate and never bypass branch protection, rulesets, required checks or reviews.
+
+## A3 merge
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" merge <issue> <pr>
+```
+
+The pull request counts as merged only when the returned JSON carries a `mergedAt` value that is neither null nor empty. A rejected merge, a non-zero exit, or a missing, null or empty `mergedAt` stops the path in the human intervention state of the Outcomes section: the branch and the PR are preserved and A4 is not run.
+
+## A4 close
+
+Run this step only after A3 confirmed the merge. Resolve the role runtime first: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr.sh" profile resolve issue-close`. Exit 64 is the `Herdr profile capability missing` domain (print the script's hint and stop); exit 3 (`unknown_profile`) and exit 4 (`invalid_profile`, `env_unsupported`, `config_missing`) stop naming the role and the resolver's code. Never guess a runtime and never fall back to a default agent kind or model.
+
+Then run the `role-close` lifecycle of section R of the `develop-issue` skill with `<short> = close`:
+
+1. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-context.sh" open <issue> role-close`.
+2. Write `.claude/worktrees/workflow/issue-<issue>/herdr/role-close.prompt.md` with exactly the lines `ROLE: issue-close`, `CONTRACT: <plugin root>/roles/issue-close.md`, `REPO: <repo>`, `ISSUE: <issue>`, `PR: <pr>`, `REPORT: <repo>/.claude/worktrees/workflow/issue-<issue>/close.md`, `CLOSE_JSON: <repo>/.claude/worktrees/workflow/issue-<issue>/close.json`. Paths only — never the text of a contract, an issue or a report.
+3. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-agent.sh" start <issue> role-close --role issue-close`, then `prompt … --file <prompt file>` exactly once, then `wait` in bounded rounds under the rules of section R.
+4. Read the result with `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-result.sh" role <issue> role-close --report <repo>/.claude/worktrees/workflow/issue-<issue>/close.md --status-key ISSUE_CLOSE --accept 'CLOSED|SKIPPED'`.
+5. Close the context in every case: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-context.sh" close <issue> role-close`.
+
+The role changes state only through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/close-issue.sh"`, which writes its JSON to the `CLOSE_JSON` path; name that path and never read its contents into the orchestrator's context.
+
+## Outcomes
+
+The close step is started only after a non-empty `mergedAt`; without it the path ends at A3.
+
+- `ISSUE_CLOSE: CLOSED` (exit 0): the AUTO path is complete. Report the PR, the merge result and the close result.
+- `ISSUE_CLOSE: SKIPPED` (exit 0 with status `SKIPPED`): human intervention required; the issue stays open.
+- `ISSUE_CLOSE: BLOCKED` (exit 7): human intervention required, with the cause from `fields.BLOCKER`.
+- Exit 3 (`MISSING` or `MALFORMED`): a runtime failure, not a close verdict. Stop and name the report path `.claude/worktrees/workflow/issue-<issue>/close.md` and the pane path `.claude/worktrees/workflow/issue-<issue>/logs/role-close/herdr-agent.txt`; never assume the issue was closed or left open.
+- A failed gate (A2), a rejected merge or a missing `mergedAt` (A3): human intervention required, with the PR URL and the script output; the branch and the PR are preserved and the workflow is neither aborted nor restarted.
+
+Never close the issue, delete a branch or comment on the issue through an alternate path. Never report autonomous completion unless the PR is demonstrably merged and the `issue-close` role finished with `ISSUE_CLOSE: CLOSED`.
+
+## APPROVE is unaffected
+
+This document applies only to an explicit `mode=AUTO` run. In `APPROVE` mode, the default, the workflow stops before the merge with the PR for the user to merge manually; neither A3 nor A4 runs and the close workflow is not invoked automatically.
