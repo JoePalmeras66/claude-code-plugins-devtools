@@ -61,12 +61,14 @@ EOF
   gate)
     [[ "$pr" =~ ^[1-9][0-9]*$ ]] || usage
     info="$(gh pr view "$pr" --repo "$repo" --json number,state,isDraft,mergeable,mergeStateStatus,headRefName,baseRefName,statusCheckRollup,reviews,url)"
+    # An empty check list means GitHub has not registered CI yet; it must never pass the gate.
     jq -e --arg branch "$branch" --arg base "$base" '
       .state == "OPEN"
       and (.isDraft == false)
       and (.mergeable == "MERGEABLE")
       and (.headRefName == $branch)
       and (.baseRefName == $base)
+      and ((.statusCheckRollup // []) | length > 0)
       and ([.statusCheckRollup[]?
         | select((.status // "") != "COMPLETED" or ((.conclusion // "") | IN("SUCCESS","NEUTRAL","SKIPPED") | not))
       ] | length == 0)

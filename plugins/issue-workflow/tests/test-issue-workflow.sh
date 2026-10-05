@@ -273,6 +273,18 @@ s33_merge_strategy_ok() {
 }
 s33_merge_strategy_ok "$atomic_skill" \
   || { echo "atomic PR skill must describe the merge strategy of atomic-pr.sh merge (S33)" >&2; exit 1; }
+# s33_empty_checks_ok <file>: the AUTO section requires at least one status/check and names an
+# empty check list (`"checks":[]`) as a human-intervention state (ISSUE-032).
+s33_empty_checks_ok() {
+  local section needle
+  section="$(S33_START="$s33_atomic_start" S33_END="$s33_atomic_end" awk 'f && $0 ~ ENVIRON["S33_END"] { exit } $0 ~ ENVIRON["S33_START"] { f = 1 } f' "$1")"
+  [[ -n "$section" ]] || { echo "S33: no AUTO section in $1" >&2; return 1; }
+  for needle in 'at least one status/check' 'An empty check list' '"checks":[]'; do
+    grep -Fq -- "$needle" <<<"$section" || { echo "S33: the AUTO section of $1 lacks '$needle'" >&2; return 1; }
+  done
+}
+s33_empty_checks_ok "$atomic_skill" \
+  || { echo "atomic PR skill must require at least one check and name the empty check list (S33, ISSUE-032)" >&2; exit 1; }
 auto_doc=auto-completion.md
 [[ -f "$auto_doc" ]] || { echo "$auto_doc must exist (S33)" >&2; exit 1; }
 s33_in_order "$(cat "$auto_doc")" 'atomic-pr.sh" prepare' 'atomic-pr.sh" gate' 'atomic-pr.sh" merge' \
@@ -307,6 +319,11 @@ fi
 grep -vF 'Exit 7 of `merge`' "$atomic_skill" >"$s33_dir/no-exit7.md"
 if s33_merge_strategy_ok "$s33_dir/no-exit7.md" 2>/dev/null; then
   echo "a skill copy without the exit-7 human-intervention sentence must be rejected (S33 negative)" >&2; exit 1
+fi
+# (f) the empty-check-list sentence is missing (ISSUE-032).
+grep -vF 'An empty check list' "$atomic_skill" >"$s33_dir/no-empty-checks.md"
+if s33_empty_checks_ok "$s33_dir/no-empty-checks.md" 2>/dev/null; then
+  echo "a skill copy without the empty-check-list sentence must be rejected (S33, ISSUE-032)" >&2; exit 1
 fi
 rm -rf "$s33_dir"
 trap - EXIT
@@ -1848,9 +1865,91 @@ if run_close invalid >/dev/null 2>&1; then
   exit 1
 fi
 
+# [S33] ISSUE-032: atomic-pr.sh gate/merge behaviour with a gh mock. An empty or missing
+# statusCheckRollup must fail the gate (exit 7) and must never reach `gh pr merge`.
+gate_mock_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-gate-test.XXXXXX")"
+trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" || true' EXIT
+
+# gate_fixture <n> <rollup-json-or-empty>: writes pr-<n>.json; an empty rollup argument omits the key.
+gate_fixture() {
+  local rollup=""
+  [[ -n "$2" ]] && rollup=",\"statusCheckRollup\":$2"
+  printf '{"number":%s,"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefName":"issue/74-gate","baseRefName":"master","url":"https://example/pr/%s","reviews":[]%s}\n' \
+    "$1" "$1" "$rollup" >"$gate_mock_dir/pr-$1.json"
+}
+gate_fixture 1 '[]'
+gate_fixture 2 '[{"name":"ci","status":"IN_PROGRESS","conclusion":""}]'
+gate_fixture 3 '[{"name":"ci","status":"COMPLETED","conclusion":"FAILURE"}]'
+gate_fixture 4 '[{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"lint","status":"COMPLETED","conclusion":"SKIPPED"}]'
+gate_fixture 5 ''
+gate_fixture 6 'null'
+
+cat > "$gate_mock_dir/gh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+marker_dir="$gate_mock_dir"
+case "\$1 \$2" in
+  "pr view")
+    if [[ "\$*" == *--jq* ]]; then
+      printf '{"merged":true,"pr":%s,"url":"https://example/pr/%s"}\n' "\$3" "\$3"
+    else
+      cat "\$marker_dir/pr-\$3.json"
+    fi ;;
+  "repo view")
+    touch "\$marker_dir/repo-view"
+    printf '{"mergeCommitAllowed":true,"squashMergeAllowed":false,"rebaseMergeAllowed":false}\n' ;;
+  "pr merge")
+    touch "\$marker_dir/merged-\$3" ;;
+  *)
+    echo "unexpected gh invocation: \$*" >&2
+    exit 99 ;;
+esac
+EOF
+chmod +x "$gate_mock_dir/gh"
+
+cat > "$gate_mock_dir/git" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+case "\$*" in
+  "rev-parse --show-toplevel") echo "$gate_mock_dir" ;;
+  "branch --show-current") echo issue/74-gate ;;
+  *)
+    echo "unexpected git invocation: \$*" >&2
+    exit 99 ;;
+esac
+EOF
+chmod +x "$gate_mock_dir/git"
+
+run_atomic() {
+  PATH="$gate_mock_dir:$PATH" CLAUDE_ISSUE_REPO=owner/repo CLAUDE_ISSUE_BASE_BRANCH=master \
+    bash "$scripts/atomic-pr.sh" "$@"
+}
+
+for gate_pr in 1 5 6; do
+  gate_out="$(run_atomic gate 74 "$gate_pr" 2>/dev/null)" && gate_rc=0 || gate_rc=$?
+  [[ "$gate_rc" -eq 7 ]] || { echo "gate on PR $gate_pr without checks must exit 7, got $gate_rc (S33, ISSUE-032)" >&2; exit 1; }
+  [[ "$gate_out" == *'"checks":[]'* ]] || { echo "gate on PR $gate_pr must report \"checks\":[] (S33, ISSUE-032)" >&2; exit 1; }
+done
+for gate_pr in 2 3; do
+  gate_out="$(run_atomic gate 74 "$gate_pr" 2>/dev/null)" && gate_rc=0 || gate_rc=$?
+  [[ "$gate_rc" -eq 7 ]] || { echo "gate on PR $gate_pr with a pending/failed check must exit 7, got $gate_rc (S33, ISSUE-032)" >&2; exit 1; }
+done
+gate_out="$(run_atomic gate 74 4)" && gate_rc=0 || gate_rc=$?
+[[ "$gate_rc" -eq 0 && "$gate_out" == *'"ready":true'* ]] \
+  || { echo "gate on PR 4 with passing checks must exit 0 with ready:true, got $gate_rc (S33, ISSUE-032)" >&2; exit 1; }
+
+gate_out="$(run_atomic merge 74 1 2>/dev/null)" && gate_rc=0 || gate_rc=$?
+[[ "$gate_rc" -ne 0 ]] || { echo "merge on PR 1 without checks must fail (S33, ISSUE-032)" >&2; exit 1; }
+[[ ! -f "$gate_mock_dir/merged-1" && ! -f "$gate_mock_dir/repo-view" ]] \
+  || { echo "merge on PR 1 without checks must not reach gh repo view / gh pr merge (S33, ISSUE-032)" >&2; exit 1; }
+# Control: the mock records a merge, so the negative above is not vacuous.
+gate_out="$(run_atomic merge 74 4)" && gate_rc=0 || gate_rc=$?
+[[ "$gate_rc" -eq 0 && -f "$gate_mock_dir/merged-4" && "$gate_out" == *'"merged":true'* ]] \
+  || { echo "merge on PR 4 with passing checks must merge, got $gate_rc (S33, ISSUE-032)" >&2; exit 1; }
+
 # [S4][S8][S14] work-packages.sh against a real temporary repository: create, merge, conflict, finalize, cleanup.
 wp_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-wp-test.XXXXXX")"
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$wp_dir" || true' EXIT
+trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$wp_dir" || true' EXIT
 wp_script="$plugin_root/scripts/work-packages.sh"
 git -c init.defaultBranch=master init -q "$wp_dir/repo"
 wp_repo="$wp_dir/repo"
