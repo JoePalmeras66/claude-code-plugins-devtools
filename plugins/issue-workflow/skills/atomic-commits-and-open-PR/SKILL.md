@@ -77,7 +77,15 @@ When the gate passes run:
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" merge <issue> <pr>
 ```
 
-The script selects an allowed repository merge strategy, preferring squash, then merge commit, then rebase, and requests remote branch deletion. A merge is successful only when the final PR query reports a non-null `mergedAt`.
+`atomic-pr.sh merge` reruns the gate and then takes the merge method from the repository settings; it applies no preference of its own:
+
+- exactly one merge method is allowed in the repository: that method;
+- several methods are allowed, merge commits are among them, and one of the last 20 commits of the base branch starts with `Merge pull request #`: `--merge`, the observed repository convention;
+- otherwise it exits 7 with `multiple merge strategies are enabled and no unambiguous repository convention was detected`.
+
+Exit 7 of `merge` is a **human intervention required** state, not an error to retry or work around: report the PR URL and the script message, keep the branch and the PR, and leave the choice of the merge method to the user. Never pass a merge method yourself.
+
+The script requests remote branch deletion with the merge. A merge is successful only when the final PR query reports a non-null `mergedAt`.
 
 Only after the merge JSON reports a non-empty `mergedAt`, run the `role-close` lifecycle of `${CLAUDE_PLUGIN_ROOT}/auto-completion.md` step A4 directly with the resolved `<issue>` and `<pr>`; never invoke another workflow skill:
 
@@ -87,7 +95,7 @@ Only after the merge JSON reports a non-empty `mergedAt`, run the `role-close` l
 4. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-result.sh" role <issue> role-close --report <close report> --status-key ISSUE_CLOSE --accept 'CLOSED|SKIPPED'`;
 5. in every case `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-context.sh" close <issue> role-close`.
 
-A failed gate, a merge GitHub rejects, a missing or empty `mergedAt`, and a close result of `ISSUE_CLOSE: BLOCKED` or `ISSUE_CLOSE: SKIPPED` are each reported as **human intervention required**; the branch and the PR are kept. Never close an issue or delete a branch through an alternate path.
+A failed gate, an exit 7 of `merge`, a merge GitHub rejects, a missing or empty `mergedAt`, and a close result of `ISSUE_CLOSE: BLOCKED` or `ISSUE_CLOSE: SKIPPED` are each reported as **human intervention required**; the branch and the PR are kept. Never close an issue or delete a branch through an alternate path.
 
 ## Result
 

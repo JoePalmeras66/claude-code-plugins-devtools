@@ -250,6 +250,29 @@ s33_auto_path_ok "$atomic_skill" "$s33_atomic_start" "$s33_atomic_end" \
   || { echo "atomic PR skill AUTO section must run gate, merge, mergedAt, role-close without a skill call (S33)" >&2; exit 1; }
 s33_auto_path_ok "$skill" '^4\. In `AUTO` mode' '^5\. ' prepare \
   || { echo "develop-issue AUTO completion must run prepare, gate, merge, mergedAt, role-close without a skill call (S33)" >&2; exit 1; }
+# s33_merge_strategy_ok <file>: the AUTO section documents the real merge-method selection of
+# `atomic-pr.sh merge` (only allowed method, observed `Merge pull request #` convention, exit 7)
+# and the file carries no invented "preferring squash" order (ISSUE-031).
+s33_merge_strategy_ok() {
+  local section needle
+  if grep -Fq -- 'preferring squash' "$1"; then
+    echo "S33: $1 still claims 'preferring squash'" >&2; return 1
+  fi
+  section="$(S33_START="$s33_atomic_start" S33_END="$s33_atomic_end" awk 'f && $0 ~ ENVIRON["S33_END"] { exit } $0 ~ ENVIRON["S33_START"] { f = 1 } f' "$1")"
+  [[ -n "$section" ]] || { echo "S33: no AUTO section in $1" >&2; return 1; }
+  for needle in \
+    'exactly one merge method is allowed' \
+    '`Merge pull request #`' \
+    'last 20 commits of the base branch' \
+    'no unambiguous repository convention was detected' \
+    'Exit 7 of `merge` is a **human intervention required** state' \
+    'keep the branch and the PR' \
+    ; do
+    grep -Fq -- "$needle" <<<"$section" || { echo "S33: the AUTO section of $1 lacks '$needle'" >&2; return 1; }
+  done
+}
+s33_merge_strategy_ok "$atomic_skill" \
+  || { echo "atomic PR skill must describe the merge strategy of atomic-pr.sh merge (S33)" >&2; exit 1; }
 auto_doc=auto-completion.md
 [[ -f "$auto_doc" ]] || { echo "$auto_doc must exist (S33)" >&2; exit 1; }
 s33_in_order "$(cat "$auto_doc")" 'atomic-pr.sh" prepare' 'atomic-pr.sh" gate' 'atomic-pr.sh" merge' \
@@ -275,6 +298,15 @@ fi
 awk '{ print } /^## 3\. AUTO mode/ { print "Then run `/issue-workflow:close-issue <issue> <pr>`." }' "$atomic_skill" >"$s33_dir/skill-call.md"
 if s33_auto_path_ok "$s33_dir/skill-call.md" "$s33_atomic_start" "$s33_atomic_end" 2>/dev/null; then
   echo "an AUTO section that invokes a workflow skill must be rejected (S33 negative)" >&2; exit 1
+fi
+# (d) "preferring squash" reappears; (e) the exit-7 human-intervention sentence is missing.
+awk '{ print } /^## 3\. AUTO mode/ { print "The script prefers squash, preferring squash over merge commits." }' "$atomic_skill" >"$s33_dir/squash.md"
+if s33_merge_strategy_ok "$s33_dir/squash.md" 2>/dev/null; then
+  echo "a skill copy claiming 'preferring squash' must be rejected (S33 negative)" >&2; exit 1
+fi
+grep -vF 'Exit 7 of `merge`' "$atomic_skill" >"$s33_dir/no-exit7.md"
+if s33_merge_strategy_ok "$s33_dir/no-exit7.md" 2>/dev/null; then
+  echo "a skill copy without the exit-7 human-intervention sentence must be rejected (S33 negative)" >&2; exit 1
 fi
 rm -rf "$s33_dir"
 trap - EXIT
