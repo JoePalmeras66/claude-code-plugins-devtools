@@ -1063,14 +1063,15 @@ run_agent observe 9 wp-a
 # read of a non-idle agent (agent_not_idle). The keys were delivered, so answer must not end with 1:
 # it re-reads --source visible, or maps agent_not_idle to working, and records statusAfter.
 write_profiles '[profile issue-implementer]' 'kind = claude' '' '[dialog claude]' 'approve = enter' 'reject = esc' 'cancel = esc'
-# answer_case <status after the key> <after-scenario lines...>: a blocked agent showing the dialog,
+# answer_case <status after the key> <after-scenario lines...>: a blocked agent (or the status in
+# $answer_status_before) showing the dialog,
 # one approve, then the fake swaps to the after-scenario on the send-keys call (on-call hook).
 answer_case() {
   local after_status="$1" line
   shift
   reset_fake
   scenario_profiles
-  scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a blocked)}\n"
+  scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a "${answer_status_before:-blocked}")}\n"
   scenario 'agent read iw9-wp-a --source recent-unwrapped *' 1 '' '{"id":"r","error":{"code":"agent_not_idle","message":"agent is not idle"}}\n'
   scenario 'agent read iw9-wp-a --source visible *' 0 "$(read_reply "$dialog_text")"
   {
@@ -1111,6 +1112,57 @@ answer_case blocked "$not_idle_line" "$(printf 'agent read iw9-wp-a --source vis
 [[ $rc -eq 7 ]] || { echo "answer of a still blocked agent must keep exit 7, got $rc: $err $out" >&2; exit 1; }
 printf '%s' "$out" | jq -e '.answered == true and .statusAfter == "blocked" and .stillInteractive == true' >/dev/null \
   || { echo "a still blocked agent must be reported blocked and interactive: $out" >&2; exit 1; }
+# ISSUE-088: before the keys, Herdr refuses the scrollback read of a working agent (agent_not_idle).
+# answer must not end with 1: the pre-send read uses --source visible unless the agent is idle/done,
+# and a refused pre-send read is refused as 5 not_interactive — nothing was sent.
+# (d) working, not at a dialog: the visible screen shows no dialog.
+reset_fake
+scenario_profiles
+scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a working)}\n"
+scenario 'agent read iw9-wp-a --source recent-unwrapped *' 1 '' '{"id":"r","error":{"code":"agent_not_idle","message":"agent is not idle"}}\n'
+scenario 'agent read iw9-wp-a --source visible *' 0 "$(read_reply 'Running...')"
+scenario 'agent send-keys *' 0 '{"type":"ok"}\n'
+put_record wp-a 'del(.lastAnswer) | .agentStatus = "blocked"'
+CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS=0 run_agent answer 9 wp-a --decision approve --expect 'Do you want to make this edit?'
+[[ $rc -eq 5 && "$err" == *"nothing was sent"* ]] || { echo "answer of a working agent must exit 5 and say nothing was sent, got $rc: $err $out" >&2; exit 1; }
+printf '%s' "$out" | jq -e '.answered == false and .status == "working"' >/dev/null \
+  || { echo "answer of a working agent must report answered false/working: $out" >&2; exit 1; }
+[[ "$(count_calls send-keys)" -eq 0 ]] || { echo "answer of a working agent must send no key: $(calls_joined)" >&2; exit 1; }
+[[ "$(calls_joined)" != *"--source recent-unwrapped"* ]] || { echo "the pre-send read of a working agent must use --source visible: $(calls_joined)" >&2; exit 1; }
+# (e) working while the dialog is on the visible screen: read from visible, one key, exit 0.
+answer_status_before=working answer_case working "$not_idle_line" "$(printf 'agent read iw9-wp-a --source visible *\t0\t%s\t' "$(read_reply 'Running...')")"
+[[ $rc -eq 0 ]] || { echo "answer of a working agent showing the dialog must exit 0, got $rc: $err $out" >&2; exit 1; }
+printf '%s' "$out" | jq -e '.answered == true and .statusBefore == "working"' >/dev/null \
+  || { echo "answer of a working agent showing the dialog must report answered/statusBefore working: $out" >&2; exit 1; }
+[[ "$(count_calls send-keys)" -eq 1 ]] || { echo "answer of a working agent showing the dialog must send exactly one key: $(calls_joined)" >&2; exit 1; }
+[[ "$(calls_joined)" == *"agent read iw9-wp-a --source visible"* && "$(calls_joined)" != *"--source recent-unwrapped"* ]] \
+  || { echo "answer of a working agent must read --source visible before and after the key: $(calls_joined)" >&2; exit 1; }
+# (f) the race: `agent get` says idle, but every read is refused with agent_not_idle.
+reset_fake
+scenario_profiles
+scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a idle)}\n"
+scenario 'agent read iw9-wp-a *' 1 '' '{"id":"r","error":{"code":"agent_not_idle","message":"agent is not idle"}}\n'
+scenario 'agent send-keys *' 0 '{"type":"ok"}\n'
+put_record wp-a 'del(.lastAnswer) | .agentStatus = "idle"'
+CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS=0 run_agent answer 9 wp-a --decision approve --expect 'Do you want to make this edit?'
+[[ $rc -eq 5 && "$err" == *"not_interactive"* && "$err" == *"nothing was sent"* ]] \
+  || { echo "a pre-send read refused with agent_not_idle must exit 5 not_interactive, got $rc: $err $out" >&2; exit 1; }
+printf '%s' "$out" | jq -e '.answered == false and .reason == "not_interactive" and .status == "working" and .herdrError == "agent_not_idle"' >/dev/null \
+  || { echo "a refused pre-send read must report not_interactive/working: $out" >&2; exit 1; }
+[[ "$(count_calls send-keys)" -eq 0 ]] || { echo "a refused pre-send read must send no key: $(calls_joined)" >&2; exit 1; }
+jq -e '.agentStatus == "working" and (has("lastAnswer") | not)' "$records/wp-a.json" >/dev/null \
+  || { echo "a refused pre-send read must record working and no lastAnswer: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# Pins: cmd_answer reads through answer_read_source, never pane_source; header and skill name the case.
+answer_body="$(awk '/^cmd_answer\(\)/ {inside=1; next} inside && /^}/ {inside=0} inside' "$agent_sh" | grep -v '^[[:space:]]*#')"
+if grep -Fq 'pane_source' <<<"$answer_body"; then
+  echo "cmd_answer must read through answer_read_source, not pane_source (ISSUE-088)" >&2; exit 1
+fi
+grep -Fq 'A pre-send read Herdr refuses with agent_not_idle' "$agent_sh" \
+  || { echo "the header of herdr-agent.sh must name the pre-send agent_not_idle refusal (ISSUE-088)" >&2; exit 1; }
+grep -Fq 'exit 5 `not_interactive` also covers a pre-send read Herdr refused with `agent_not_idle`' skills/develop-issue/SKILL.md \
+  || { echo "step 4c of skills/develop-issue/SKILL.md must name the pre-send agent_not_idle refusal (ISSUE-088)" >&2; exit 1; }
+grep -Fq 'nothing was sent — `observe`, then ask the user again' skills/develop-issue/SKILL.md \
+  || { echo "step 4c must say: nothing was sent — observe, then ask the user again (ISSUE-088)" >&2; exit 1; }
 claude_profiles
 # ISSUE-018: no provider, model or execution-mode literal anywhere in the script, and no bypass of a
 # runtime's permission or hook-trust check — the gates are confirmed, never worked around.

@@ -130,7 +130,13 @@
 # shows the dialog, asks with AskUserQuestion, then calls answer) to the agent.
 # It refuses to send anything when --expect, the text the user saw, is not in
 # the current pane read (5 expectation_mismatch) or when the agent is neither
-# blocked nor showing a dialog (5 not_interactive).
+# blocked nor showing a dialog (5 not_interactive). Both reads of answer, the
+# one before the keys and the re-read after them, use --source visible unless
+# the agent is idle/done. A pre-send read Herdr refuses with agent_not_idle
+# (the agent is working, not waiting at a dialog) is refused as 5
+# not_interactive: stdout {"answered": false, "reason": "not_interactive",
+# "status": "working", "herdrError": "agent_not_idle", "outputFile": null},
+# nothing was sent — observe, then ask the user again.
 #
 # The decision stays semantic all the way: approve|reject|cancel is what the
 # user chose, and the keys that express it come from the Herdr profile of the
@@ -155,10 +161,11 @@
 # reports reread "failed" (0 or 7 by that status); in both cases outputFile is
 # the pre-send screen. lastAnswer.statusAfter and agentStatus are always
 # written. Exit codes of answer: 0 answered; 7 still blocked or a dialog is
-# still visible; 5 expectation_mismatch/not_interactive (nothing sent);
+# still visible; 5 expectation_mismatch/not_interactive, including a pre-send
+# read refused with agent_not_idle (nothing sent);
 # 64 usage/no_dialog_profile (nothing sent); 4 untrusted dialog profile;
-# 10 agent_gone (before or after the key); 1 a failed Herdr call up to and
-# including `agent send-keys` (inspect the pane); 65 unexpected reply shape of the pre-send read or of
+# 10 agent_gone (before or after the key); 1 any other failed Herdr call up to
+# and including `agent send-keys` (inspect the pane); 65 unexpected reply shape of the pre-send read or of
 # `agent send-keys`. lastPrompt is left untouched; the context stays open in
 # every path.
 #
@@ -1096,16 +1103,43 @@ read_pane() {
   pane_read_done=1
 }
 
-# answer_reread_source <status>: the source of the re-read after `answer` sent
-# its keys. Herdr refuses the scrollback read of any non-idle agent
-# (agent_not_idle), and right after a key the agent is usually working, so
-# only an idle/done agent is read from recent-unwrapped; every other status
-# (blocked, working, unknown) is read from visible.
-answer_reread_source() {
+# answer_read_source <status>: the source of both reads of `answer`, the one
+# before the keys and the re-read after them. Herdr refuses the scrollback read
+# of any non-idle agent (agent_not_idle), a dialog is on the visible screen, and
+# right after a key the agent is usually working, so only an idle/done agent is
+# read from recent-unwrapped; every other status (blocked, working, unknown, …)
+# is read from visible.
+answer_read_source() {
   case "$1" in
     idle | done) echo recent-unwrapped ;;
     *) echo visible ;;
   esac
+}
+
+# read_pane_before_answer <lines> <source>: the read of `answer` before any key
+# is sent. Same read and same writes as read_pane, except that a read Herdr
+# refuses with agent_not_idle (the agent is working, not waiting at a dialog)
+# returns 3 and writes nothing, so cmd_answer can refuse with not_interactive.
+# 10 when the agent is gone, 1 on any other Herdr error, 65 on an unexpected
+# reply; nothing was sent in every case.
+read_pane_before_answer() {
+  herdr_call agent read "$recorded_name" --source "$2" --lines "$1"
+  if [[ $rc -ne 0 ]]; then
+    case "$(error_code)" in
+      not_found | agent_not_found) fail 10 "agent_gone: Herdr no longer knows agent $recorded_name ($(error_message)); nothing was sent" ;;
+      agent_not_idle) return 3 ;;
+      *) fail 1 "agent read $recorded_name failed: $(error_code): $(error_message); nothing was sent" ;;
+    esac
+  fi
+  printf '%s' "$reply" | jq -e '.type == "pane_read" and (.read.text | type == "string")' >/dev/null 2>&1 \
+    || fail 65 "unexpected reply to \`agent read\`: $reply; nothing was sent"
+  output_file="$workflow_dir/herdr/$ctx.output.txt"
+  printf '%s' "$reply" | jq -r '.read.text' | tr -d '\r' >"$output_file.tmp"
+  mv "$output_file.tmp" "$output_file"
+  text="$(cat "$output_file")"
+  tail="$(printf '%s\n' "$text" | tail -n 20)"
+  pane_read_done=1
+  return 0
 }
 
 # read_pane_after_answer <lines> <source>: the re-read of `answer` after the
@@ -1228,7 +1262,7 @@ cmd_observe() {
 # dialog-showing agent. The only place in the plugin that sends keys.
 cmd_answer() {
   local decision="" expect="" lines=200 settle_ms="${CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS:-2000}"
-  local kind respond_json respond_rc keys_json status_before status_after still_interactive=false text output_file tail refusal reread reread_rc
+  local kind respond_json respond_rc keys_json status_before status_after still_interactive=false text output_file tail refusal reread reread_rc pre_rc
   local keys=() dialog_key
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -1300,7 +1334,18 @@ cmd_answer() {
   # the agent must actually be waiting for input.
   resolve_agent
   status_before="$agent_status"
-  read_pane "$lines" "$(pane_source "$status_before")"
+  # Herdr refuses to read a working agent (agent_not_idle): it is not waiting
+  # at a dialog, so nothing is sent and the refusal is not_interactive.
+  # `||` and not `set +e`: herdr_call re-enables errexit inside the helper.
+  pre_rc=0
+  read_pane_before_answer "$lines" "$(answer_read_source "$status_before")" || pre_rc=$?
+  if [[ "$pre_rc" -eq 3 ]]; then
+    [[ "$status_before" == blocked ]] || status_before=working
+    update_record '.agentStatus = $status' --arg status "$status_before"
+    jq -cn --arg reason not_interactive --arg status "$status_before" \
+      '{answered: false, reason: $reason, status: $status, herdrError: "agent_not_idle", outputFile: null}' | tr -d '\r'
+    fail 5 "not_interactive: Herdr refused to read $recorded_name (agent_not_idle: it is working, not waiting at a dialog); nothing was sent — observe, then ask the user again"
+  fi
   if ! printf '%s\n' "$text" | grep -Fq -- "$expect"; then
     update_record '.agentStatus = $status' --arg status "$status_before"
     jq -cn --arg reason expectation_mismatch --arg status "$status_before" --arg file "$output_file" --arg expect "$expect" \
@@ -1337,7 +1382,7 @@ cmd_answer() {
   # error keeps the resolved status and is reported as reread "failed".
   # `||` and not `set +e`: herdr_call re-enables errexit inside the helper.
   reread_rc=0
-  read_pane_after_answer "$lines" "$(answer_reread_source "$status_after")" || reread_rc=$?
+  read_pane_after_answer "$lines" "$(answer_read_source "$status_after")" || reread_rc=$?
   case "$reread_rc" in
     0)
       reread=ok
