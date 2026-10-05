@@ -66,8 +66,10 @@ The gate must prove all of the following from the current GitHub state:
 - head is the current `issue/<issue>-*` branch;
 - base is the configured/default branch;
 - GitHub reports the PR mergeable;
-- every reported status/check is completed with an allowed successful conclusion;
+- GitHub reports at least one status/check for the PR, and every reported status/check is completed with an allowed successful conclusion;
 - there is no current `CHANGES_REQUESTED` review.
+
+An empty check list (gate output with `"checks":[]`, e.g. directly after prepare, before CI has registered a run) fails the gate with exit 7. It is a **human intervention required** state: report the PR URL and the gate output, keep the branch and the PR, and do not poll, wait or retry around it.
 
 Repository branch-protection/rulesets remain authoritative. Never bypass them. If the explicit gate fails, if GitHub rejects the merge because a required review/ruleset/check is not satisfied, or if context is ambiguous, stop in **human intervention required** state with the PR URL and gate output. Preserve the branch and PR; do not abort or restart the issue workflow.
 
