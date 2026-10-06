@@ -2402,4 +2402,40 @@ for t in tests/test-*.sh; do
   grep -Fq 'set -euo pipefail' "$t" || { echo "$t must fail fast" >&2; exit 1; }
 done
 
+# CI runs every check in its own parallel job (issue #77): each non-Herdr test exactly once, every
+# Herdr test as one matrix job of its own, and the aggregate job `required` as the single gate.
+for name in test-issue-workflow.sh test-herdr-smoke.sh test-profiles.sh test-codex-auth.sh test-dev-server.sh test-workflow-summary.sh; do
+  n="$(grep -Fc "bash plugins/issue-workflow/tests/$name" "$ci" || true)"
+  [[ "$n" == 1 ]] || { echo "CI must run $name exactly once (found $n)" >&2; exit 1; }
+done
+for t in tests/test-*.sh; do
+  name="${t#tests/}"
+  case "$name" in test-herdr-smoke.sh) ;; test-herdr*.sh) continue ;; esac
+  grep -Fq "bash plugins/issue-workflow/tests/$name" "$ci" || { echo "CI must run $name (neither a job of its own nor matched by the Herdr glob)" >&2; exit 1; }
+done
+for literal in 'fail-fast: false' 'fromJSON(needs.herdr-discover.outputs.tests)' 'bash "plugins/issue-workflow/tests/${{ matrix.test }}"' \
+    '*/test-herdr-smoke.sh) continue' 'claude plugin validate .' '$1 != "100755"' '$1 != "i/lf"' \
+    'if: always()' 'bash .github/scripts/ci-required.sh' 'NEEDS_JSON: ${{ toJSON(needs) }}' \
+    'needs: [contract, herdr-discover, herdr, herdr-smoke, profiles, codex-auth, dev-server, workflow-summary, manifest, hygiene]'; do
+  grep -Fq -- "$literal" "$ci" || { echo "CI must contain: $literal" >&2; exit 1; }
+done
+grep -Eq '^  required:$' "$ci" || { echo "CI must define the aggregate job required" >&2; exit 1; }
+[[ "$(grep -Ec '^ +needs:' "$ci")" == 2 ]] || { echo "only herdr (data edge) and required may carry needs:" >&2; exit 1; }
+ci_required="$plugin_root/../../.github/scripts/ci-required.sh"
+[[ -f "$ci_required" ]] || { echo "missing $ci_required" >&2; exit 1; }
+[[ "$(git -C "$plugin_root" ls-files -s ../../.github/scripts/ci-required.sh | cut -d' ' -f1)" == 100755 ]] || { echo "ci-required.sh must be executable in git" >&2; exit 1; }
+expect_required() { # <expected-rc> <needs-json> <description> [expected output line]
+  local rc=0 out
+  out="$(NEEDS_JSON="$2" bash "$ci_required" 2>&1)" || rc=$?
+  [[ "$rc" == "$1" ]] || { echo "ci-required.sh: $3 (expected $1, got $rc): $out" >&2; exit 1; }
+  [[ -z "${4:-}" ]] || grep -Fxq -- "$4" <<<"$out" || { echo "ci-required.sh: $3 must print '$4': $out" >&2; exit 1; }
+}
+expect_required 0 '{"contract":{"result":"success"},"herdr":{"result":"success"},"required-a":{"result":"success"}}' "all-success must pass" "all 3 required jobs succeeded"
+expect_required 1 '{"contract":{"result":"success"},"herdr":{"result":"failure"},"profiles":{"result":"success"}}' "a failed matrix case among successes must fail" "herdr: failure"
+expect_required 1 '{"contract":{"result":"cancelled"},"herdr":{"result":"success"}}' "a cancelled job must fail" "contract: cancelled"
+expect_required 1 '{"herdr-discover":{"result":"failure"},"herdr":{"result":"skipped"}}' "a skipped job must fail" "herdr: skipped"
+expect_required 1 '{}' "an empty needs object must fail"
+expect_required 1 'not json' "input that is no JSON object must fail"
+unset -f expect_required
+
 echo "issue-workflow plugin checks passed"
