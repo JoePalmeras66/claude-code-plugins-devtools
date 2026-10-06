@@ -5,39 +5,113 @@ on:
     branches: [master]
   pull_request:
 
+# Every check runs in its own job, in parallel. The only `needs` edges are the
+# data edge herdr -> herdr-discover and the aggregate gate `required`, which is
+# the single check branch protection should require.
 jobs:
-  issue-workflow:
+  contract:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Contract test of the issue-workflow plugin
         run: bash plugins/issue-workflow/tests/test-issue-workflow.sh
-      - name: Herdr integration tests against the fake herdr (every tests/test-herdr*.sh except the smoke test; jq required)
+
+  herdr-discover:
+    runs-on: ubuntu-latest
+    outputs:
+      tests: ${{ steps.list.outputs.tests }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: List the Herdr integration tests (every tests/test-herdr*.sh except the smoke test)
+        id: list
+        run: |
+          tests="$(for t in plugins/issue-workflow/tests/test-herdr*.sh; do
+            case "$t" in */test-herdr-smoke.sh) continue ;; esac
+            [ -f "$t" ] && basename "$t"
+          done | jq -R . | jq -cs .)"
+          echo "Herdr tests: $tests"
+          if [ "$(jq length <<<"$tests")" -eq 0 ]; then echo "no Herdr integration tests found"; exit 1; fi
+          echo "tests=$tests" >> "$GITHUB_OUTPUT"
+
+  herdr:
+    name: herdr (${{ matrix.test }})
+    needs: herdr-discover
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        test: ${{ fromJSON(needs.herdr-discover.outputs.tests) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Herdr integration test against the fake herdr (one script per job; jq required)
         run: |
           jq --version
-          for t in plugins/issue-workflow/tests/test-herdr*.sh; do
-            case "$t" in */test-herdr-smoke.sh) continue ;; esac
-            echo "== $t"
-            bash "$t"
-          done
+          bash "plugins/issue-workflow/tests/${{ matrix.test }}"
+
+  herdr-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Herdr smoke test (self-skipping without a real Herdr; opt in with CLAUDE_ISSUE_HERDR_SMOKE=1)
         run: bash plugins/issue-workflow/tests/test-herdr-smoke.sh
+
+  profiles:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Unit test of the issue-workflow.profiles resolver (herdr-plugins/issue-workflow-profiles; no Herdr, jq required)
         run: bash plugins/issue-workflow/tests/test-profiles.sh
+
+  codex-auth:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Codex auth preflight tests (fake codex on the PATH; no Codex CLI, no network)
         run: bash plugins/issue-workflow/tests/test-codex-auth.sh
+
+  dev-server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Dev server tests (python -m http.server on localhost; skips without python or curl)
         run: bash plugins/issue-workflow/tests/test-dev-server.sh
+
+  workflow-summary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Workflow summary and atomic-pr audit output tests (fake gh in a temp dir; no network, jq required)
         run: bash plugins/issue-workflow/tests/test-workflow-summary.sh
+
+  manifest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Manifest validation
         run: |
           npm install -g @anthropic-ai/claude-code
           claude plugin validate ./plugins/issue-workflow --strict
           claude plugin validate .
+
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Executable bits and LF line endings
         run: |
-          missing="$(git ls-files -s plugins/*/scripts plugins/*/tests herdr-plugins/*/bin | awk '$1 != "100755" {print $4}')"
+          missing="$(git ls-files -s plugins/*/scripts plugins/*/tests herdr-plugins/*/bin .github/scripts | awk '$1 != "100755" {print $4}')"
           if [ -n "$missing" ]; then echo "scripts and tests without executable bit:"; echo "$missing"; exit 1; fi
           crlf="$(git ls-files --eol | awk '$1 != "i/lf" && $1 != "i/none" {print $NF}')"
           if [ -n "$crlf" ]; then echo "files not stored with LF:"; echo "$crlf"; exit 1; fi
+
+  required:
+    name: required
+    if: always()
+    needs: [contract, herdr-discover, herdr, herdr-smoke, profiles, codex-auth, dev-server, workflow-summary, manifest, hygiene]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Aggregate gate (fails when any upstream job failed, was cancelled or skipped)
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: bash .github/scripts/ci-required.sh
