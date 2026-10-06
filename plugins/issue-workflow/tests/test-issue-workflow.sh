@@ -335,6 +335,23 @@ for needle in '## Metadata' 'issue_type:' 'risk_level:' 'verification_type:' 'Ex
 done
 bash -n "$scripts/atomic-pr.sh"
 
+# [S34] Audit summary of a run (ISSUE-029): develop-issue, auto-completion.md, the atomic PR skill and
+# close-issue record the run in workflow-summary.json only through scripts/workflow-summary.sh.
+grep -Eq '^\| S34 \|' safeguards.md || { echo "safeguards.md must carry the S34 row ([S34], ISSUE-029)" >&2; exit 1; }
+for s34_file in "$skills/develop-issue/SKILL.md" auto-completion.md "$atomic_skill" "$skills/close-issue/SKILL.md"; do
+  grep -Fq 'scripts/workflow-summary.sh' "$s34_file" || { echo "$s34_file must call scripts/workflow-summary.sh ([S34])" >&2; exit 1; }
+done
+for needle in 'workflow-summary.sh" start' 'stop <number>' 'complete'; do
+  grep -Fq -- "$needle" "$skills/develop-issue/SKILL.md" || { echo "develop-issue must carry '$needle' ([S34])" >&2; exit 1; }
+done
+for needle in 'ensure' 'awaiting_manual_merge'; do
+  grep -Fq -- "$needle" "$atomic_skill" || { echo "atomic PR skill must carry '$needle' ([S34])" >&2; exit 1; }
+done
+grep -Fq 'workflow-summary.json' README.md || { echo "README.md must name workflow-summary.json ([S34])" >&2; exit 1; }
+grep -Fq 'workflow-summary.json' workflow-architecture.md || { echo "workflow-architecture.md must name workflow-summary.json ([S34])" >&2; exit 1; }
+[[ -x "$scripts/workflow-summary.sh" ]] || { echo "scripts/workflow-summary.sh must be executable ([S34])" >&2; exit 1; }
+bash -n "$scripts/workflow-summary.sh"
+
 # [S12] Bounded loops: an interrupted planner or implementer is continued at most
 # CLAUDE_ISSUE_MAX_CONTINUATIONS times (default 2) by a fresh agent, the fix loop runs at most
 # CLAUDE_ISSUE_MAX_FIX_ATTEMPTS times (default 5), and reaching a limit is reported, never called done.
