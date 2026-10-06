@@ -1047,6 +1047,29 @@ grep -Fq 'AskUserQuestion' "$setup" || { echo "setup must ask the user for the t
 grep -Fq 'stack-proposals.sh' "$setup" || { echo "setup must propose values from stack-proposals.sh" >&2; exit 1; }
 grep -Fq '.claude/settings.json' "$setup" && grep -Fq '<!-- issue-workflow:verification -->' "$setup" || { echo "setup must write settings.json and the CLAUDE.md block" >&2; exit 1; }
 grep -Fq '.claude/worktrees/' "$setup" || { echo "setup must add the gitignore entries" >&2; exit 1; }
+# ISSUE-033: develop-issue step 0 applies the same gitignore rule as setup: it appends only
+# `.claude/worktrees/` (which covers `.claude/worktrees/workflow/`) and only when the paths are
+# not yet ignored; it never requires the exact line `.claude/worktrees/workflow/`.
+gi_step0="$(sed -n '/^## 0\. Configuration gate/,/^## 1\. Select/p' "$skills/develop-issue/SKILL.md")"
+[[ -n "$gi_step0" ]] || { echo "develop-issue has no step 0 section (ISSUE-033)" >&2; exit 1; }
+if grep -Eq 'exact lines? `\.claude/worktrees/workflow/`' <<<"$gi_step0" \
+  || grep -Fq -- 'append the line `.claude/worktrees/workflow/`' <<<"$gi_step0" \
+  || grep -Fq -- '`.claude/worktrees/workflow/` and `.claude/worktrees/`' <<<"$gi_step0"; then
+  echo "develop-issue step 0 must not require the exact line .claude/worktrees/workflow/ (ISSUE-033)" >&2; exit 1
+fi
+for needle in \
+  'git check-ignore -q .claude/worktrees/workflow/x' \
+  'git check-ignore -q .claude/worktrees/x' \
+  'grep -Fxq' \
+  'leave `.gitignore` unchanged' \
+  '/issue-workflow:setup' \
+  ; do
+  grep -Fq -- "$needle" <<<"$gi_step0" \
+    || { echo "develop-issue step 0 must state the setup gitignore rule: missing '$needle' (ISSUE-033)" >&2; exit 1; }
+done
+gi_rule='append the line `.claude/worktrees/` when it is missing'
+grep -Fq -- "$gi_rule" <<<"$gi_step0" && grep -Fq -- "$gi_rule" "$setup" \
+  || { echo "step 0 and setup must describe the same gitignore rule (ISSUE-033)" >&2; exit 1; }
 for key in CLAUDE_ISSUE_VERIFY_CMD CLAUDE_ISSUE_BUILD_PATTERN CLAUDE_ISSUE_SIGNAL_PATTERN CLAUDE_ISSUE_SOURCE_EXT CLAUDE_ISSUE_SOURCE_ROOTS CLAUDE_ISSUE_IGNORE_DIRS CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX; do
   grep -Fq "$key" "$setup" || { echo "setup must document $key" >&2; exit 1; }
   grep -Fq "$key" $scripts/config.sh || { echo "config.sh must require $key" >&2; exit 1; }
