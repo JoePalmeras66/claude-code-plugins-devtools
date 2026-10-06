@@ -26,7 +26,7 @@ Install at **user** scope so the skills and agents are available in every projec
 The skill inspects the repository for evidence (Makefile targets, build files, `package.json` scripts, CI commands), asks for the tech stack and the verification facts with `AskUserQuestion`, shows the result and – only after confirmation – writes:
 
 - `.claude/settings.json` → `"env"` with the seven `CLAUDE_ISSUE_*` keys (see below);
-- `.gitignore` → `.claude/worktrees/workflow/` and `.claude/worktrees/`;
+- `.gitignore` → `.claude/worktrees/` (covers `.claude/worktrees/workflow/`);
 - `CLAUDE.md` → a `## Verification` block between `<!-- issue-workflow:verification -->` markers.
 
 Restart the session afterwards so the `env` block is active. Run `/issue-workflow:setup --reconfigure` to change values. Until a project is configured, every workflow skill, hook and script stops with `issue-workflow is not configured for this project … run /issue-workflow:setup` (exit 64) – nothing is guessed.
