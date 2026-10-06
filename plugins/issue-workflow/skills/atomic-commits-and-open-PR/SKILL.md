@@ -26,7 +26,13 @@ Interpret `$ARGUMENTS` as follows:
 3. Require no unresolved merge conflicts and `git diff --check` to pass.
 4. Never force-push, never rewrite published commits and never use a permission/protection bypass.
 
+## Audit summary
+
+Every decision of this skill is recorded in `.claude/worktrees/workflow/issue-<issue>/workflow-summary.json` through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" <subcommand> <issue> …`, the only writer of that file. Pass only the enum, SHA, number, URL and timestamp values the script accepts and a stop reason only as its enum code (`prepare_failed`, `awaiting_manual_merge`, `gate_failed`, `merge_failed`, `merge_unconfirmed`, `close_skipped`, `close_blocked`, `close_no_verdict`); never free text, logs or messages. A summary call is bookkeeping only: when it fails (non-zero exit), name the error in the result and continue — it never changes a gate, a merge, a close or the reported result.
+
 ## 1. Commit, push and open/reuse the PR
+
+First run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" ensure <issue> <APPROVE|AUTO>` with the resolved mode; it creates the summary when `develop-issue` did not, and otherwise sets only the mode and keeps every earlier value.
 
 Run:
 
@@ -38,6 +44,8 @@ The script stages the verified working-tree result, creates one atomic implement
 
 Read only the returned compact JSON. Record the PR number and URL. If prepare fails, stop without trying to merge or close anything.
 
+After a successful prepare record its JSON values: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> commit=<commit> commitCreated=<commitCreated> pr=<pr> prUrl=<url>`. After a failed prepare run `workflow-summary.sh stop <issue> prepare_failed`.
+
 If the branch already contains earlier package commits, do not rewrite or squash them locally; the repository merge strategy decides the final history.
 
 ## 2. APPROVE mode
@@ -47,6 +55,7 @@ In `APPROVE` mode:
 1. Show the PR number/URL and current gate summary.
 2. Stop before merge. The user merges the PR manually through GitHub.
 3. Do not run the close step automatically; the user runs `close-issue` after the merge. The existing manual flow remains unchanged.
+4. Record the shown gate summary with `workflow-summary.sh set <issue> gateResult=PASS` when it reports a passing gate, `gateResult=FAIL` otherwise (leave `gateResult` unset when no gate result was determined), then `workflow-summary.sh stop <issue> awaiting_manual_merge`. A failing gate does not change this stop: the user decides the merge.
 
 This is the default and preserves the pre-existing workflow behavior.
 
@@ -73,6 +82,8 @@ An empty check list (gate output with `"checks":[]`, e.g. directly after prepare
 
 Repository branch-protection/rulesets remain authoritative. Never bypass them. If the explicit gate fails, if GitHub rejects the merge because a required review/ruleset/check is not satisfied, or if context is ambiguous, stop in **human intervention required** state with the PR URL and gate output. Preserve the branch and PR; do not abort or restart the issue workflow.
 
+Record the gate: exit 0 → `workflow-summary.sh set <issue> gateResult=PASS`; a failed gate (exit 7 included) → `workflow-summary.sh set <issue> gateResult=FAIL`, then `workflow-summary.sh stop <issue> gate_failed`.
+
 When the gate passes run:
 
 ```bash
@@ -89,6 +100,8 @@ Exit 7 of `merge` is a **human intervention required** state, not an error to re
 
 The script requests remote branch deletion with the merge. A merge is successful only when the final PR query reports a non-null `mergedAt`.
 
+Record the merge: on a confirmed merge `workflow-summary.sh set <issue> mergeStrategy=<mergeStrategy> mergedAt=<mergedAt>` from the merge JSON; an exit 7 of `merge` or a merge GitHub rejects → `workflow-summary.sh stop <issue> merge_failed`; a missing or empty `mergedAt` → `workflow-summary.sh stop <issue> merge_unconfirmed`.
+
 Only after the merge JSON reports a non-empty `mergedAt`, run the `role-close` lifecycle of `${CLAUDE_PLUGIN_ROOT}/auto-completion.md` step A4 directly with the resolved `<issue>` and `<pr>`; never invoke another workflow skill:
 
 1. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr.sh" profile resolve issue-close`;
@@ -98,6 +111,8 @@ Only after the merge JSON reports a non-empty `mergedAt`, run the `role-close` l
 5. in every case `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-context.sh" close <issue> role-close`.
 
 A failed gate, an exit 7 of `merge`, a merge GitHub rejects, a missing or empty `mergedAt`, and a close result of `ISSUE_CLOSE: BLOCKED` or `ISSUE_CLOSE: SKIPPED` are each reported as **human intervention required**; the branch and the PR are kept. Never close an issue or delete a branch through an alternate path.
+
+Record the close after step 4: `workflow-summary.sh set <issue> closeResult=<CLOSED|SKIPPED|BLOCKED>` from the accepted or blocked status, or `closeResult=<MISSING|MALFORMED>` on exit 3. Then `CLOSED` → `workflow-summary.sh complete <issue>`; `SKIPPED` → `workflow-summary.sh stop <issue> close_skipped`; `BLOCKED` → `workflow-summary.sh stop <issue> close_blocked`; `MISSING` or `MALFORMED` → `workflow-summary.sh stop <issue> close_no_verdict`.
 
 ## Result
 
@@ -109,6 +124,7 @@ Always report:
 - PR number and URL;
 - whether a commit was created or existing commits were reused;
 - merge gate result;
-- in `AUTO`, merge result and close result.
+- in `AUTO`, merge result and close result;
+- the summary path `.claude/worktrees/workflow/issue-<issue>/workflow-summary.json` and its final `status`/`stopReason`, plus any failed summary call.
 
 Never report autonomous completion unless the PR is demonstrably merged and the close workflow has completed its own guarded path.

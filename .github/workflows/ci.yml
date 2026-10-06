@@ -28,6 +28,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-codex-auth.sh
       - name: Dev server tests (python -m http.server on localhost; skips without python or curl)
         run: bash plugins/issue-workflow/tests/test-dev-server.sh
+      - name: Workflow summary and atomic-pr audit output tests (fake gh in a temp dir; no network, jq required)
+        run: bash plugins/issue-workflow/tests/test-workflow-summary.sh
       - name: Manifest validation
         run: |
           npm install -g @anthropic-ai/claude-code

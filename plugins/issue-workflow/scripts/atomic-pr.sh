@@ -29,13 +29,16 @@ branch="$(git branch --show-current)"
 case "$cmd" in
   prepare)
     git diff --check || fail 7 "git diff --check failed"
+    commit_created=false
     if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
       git add -A
       title="$(gh issue view "$issue" --repo "$repo" --json title --jq .title)"
       git commit -m "feat(issue-$issue): implement ${title#* – }"
+      commit_created=true
     fi
 
     git push -u origin "$branch"
+    commit="$(git rev-parse HEAD)"
     existing="$(gh pr list --repo "$repo" --state open --head "$branch" --json number --jq '.[0].number // empty')"
     if [[ -n "$existing" ]]; then
       pr_number="$existing"
@@ -55,7 +58,8 @@ EOF
       pr_url="$(gh pr create --repo "$repo" --base "$base" --head "$branch" --title "$issue_title" --body-file "$body")"
       pr_number="$(gh pr view "$pr_url" --repo "$repo" --json number --jq .number)"
     fi
-    gh pr view "$pr_number" --repo "$repo" --json number,url,headRefName,baseRefName,mergeStateStatus,isDraft,statusCheckRollup       --jq '{pr:.number,url,head:.headRefName,base:.baseRefName,mergeStateStatus,isDraft,checks:[.statusCheckRollup[]? | {name:(.name // .context // ""),status:(.status // ""),conclusion:(.conclusion // "")}]}'
+    gh pr view "$pr_number" --repo "$repo" --json number,url,headRefName,baseRefName,mergeStateStatus,isDraft,statusCheckRollup       --jq '{pr:.number,url,head:.headRefName,base:.baseRefName,mergeStateStatus,isDraft,checks:[.statusCheckRollup[]? | {name:(.name // .context // ""),status:(.status // ""),conclusion:(.conclusion // "")}]}' \
+      | jq -c --arg commit "$commit" --argjson commitCreated "$commit_created" '. + {commit:$commit,commitCreated:$commitCreated}'
     ;;
 
   gate)
@@ -99,7 +103,8 @@ EOF
       fail 7 "multiple merge strategies are enabled and no unambiguous repository convention was detected"
     fi
     gh pr merge "$pr" --repo "$repo" "$method" --delete-branch
-    gh pr view "$pr" --repo "$repo" --json number,mergedAt,url,mergeCommit       --jq '{merged:(.mergedAt != null),pr:.number,url,mergedAt,mergeCommit:(.mergeCommit.oid // null)}'
+    gh pr view "$pr" --repo "$repo" --json number,mergedAt,url,mergeCommit       --jq '{merged:(.mergedAt != null),pr:.number,url,mergedAt,mergeCommit:(.mergeCommit.oid // null)}' \
+      | jq -c --arg mergeStrategy "${method#--}" '. + {mergeStrategy:$mergeStrategy}'
     ;;
 
   *) usage ;;

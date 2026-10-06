@@ -14,6 +14,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" prepare <issue>
 
 Read only the returned compact JSON and record the PR number and URL. If prepare fails, stop: nothing is merged and nothing is closed.
 
+Run summary: after a successful prepare record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> commit=<commit> commitCreated=<commitCreated> pr=<pr> prUrl=<url>` from that JSON.
+
 ## A2 gate
 
 ```bash
@@ -22,6 +24,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" gate <issue> <pr>
 
 A non-zero exit or a failed gate stops the path in the human intervention state of the Outcomes section, with the PR URL and the gate output. The branch and the PR are preserved; never retry around the gate and never bypass branch protection, rulesets, required checks or reviews.
 
+Run summary: record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> gateResult=PASS` or `gateResult=FAIL`.
+
 ## A3 merge
 
 ```bash
@@ -29,6 +33,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" merge <issue> <pr>
 ```
 
 The pull request counts as merged only when the returned JSON carries a `mergedAt` value that is neither null nor empty. A rejected merge, a non-zero exit, or a missing, null or empty `mergedAt` stops the path in the human intervention state of the Outcomes section: the branch and the PR are preserved and A4 is not run.
+
+Run summary: after a confirmed merge record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> mergeStrategy=<mergeStrategy> mergedAt=<mergedAt>` from the returned JSON.
 
 ## A4 close
 
@@ -44,6 +50,8 @@ Then run the `role-close` lifecycle of section R of the `develop-issue` skill wi
 
 The role changes state only through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/close-issue.sh"`, which writes its JSON to the `CLOSE_JSON` path; name that path and never read its contents into the orchestrator's context.
 
+Run summary: record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> closeResult=<status>` with the read status (`CLOSED`, `SKIPPED`, `BLOCKED`, `MISSING` or `MALFORMED`).
+
 ## Outcomes
 
 The close step is started only after a non-empty `mergedAt`; without it the path ends at A3.
@@ -55,6 +63,8 @@ The close step is started only after a non-empty `mergedAt`; without it the path
 - A failed gate (A2), a rejected merge or a missing `mergedAt` (A3): human intervention required, with the PR URL and the script output; the branch and the PR are preserved and the workflow is neither aborted nor restarted.
 
 Never close the issue, delete a branch or comment on the issue through an alternate path. Never report autonomous completion unless the PR is demonstrably merged and the `issue-close` role finished with `ISSUE_CLOSE: CLOSED`.
+
+Run summary of each outcome, written to `.claude/worktrees/workflow/issue-<issue>/workflow-summary.json` through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh"`: after `CLOSED` run `complete <issue>`; every human-intervention outcome runs `stop <issue> <reason>` with exactly one reason code — failed prepare `prepare_failed`, failed gate `gate_failed`, rejected merge `merge_failed`, missing `mergedAt` `merge_unconfirmed`, `SKIPPED` `close_skipped`, `BLOCKED` `close_blocked`, exit 3 of the close report `close_no_verdict`, an unresolved runtime or profile refusal `runtime_failure`. The summary is an audit index only: it is never read for a decision, a failed summary write is reported but never changes a gate, a verdict or the outcome, and no cleanup deletes it.
 
 ## APPROVE is unaffected
 
