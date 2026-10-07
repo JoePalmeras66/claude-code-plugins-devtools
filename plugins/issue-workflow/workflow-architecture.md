@@ -193,7 +193,7 @@ sequenceDiagram
     end
     O->>H: 5. context open n role-verify → agent start --role acceptance-verifier → prompt → wait
     H->>VER: REPO, ISSUE, ISSUE_JSON, PLAN, IMPLEMENTATION_REPORT, REPORT verification-1.md
-    VER->>VER: git diff HEAD · focused tests · complete verification command
+    VER->>VER: phase 1: git diff HEAD · acceptance, focused and browser checks to completion → phase 2: complete verification command exactly once, only when every phase-1 result is PASS, else FULL_GATE: SKIPPED
     VER->>VER: writes verification-1.md with VERIFICATION as its last line
     O->>H: herdr-result.sh role n role-verify --status-key VERIFICATION --accept 'PASS|FAIL'
     H-->>O: exit 0 PASS|FAIL (7 BLOCKED → stop; 3 MISSING|MALFORMED or an exited agent → runtime failure, never FAIL) → context close
@@ -337,7 +337,7 @@ Work-package specs and role reports follow the plan's shape (section 6c): a smal
 
 | Report index | Fields | Status line | Detail files |
 |---|---|---|---|
-| `verification-<n>.md` | `CRITERIA`, `FULL_GATE`, `BLOCKER` | `VERIFICATION:` | `verification-<n>.d/criteria.md` (evidence per criterion), `failures.md`, `commands.md`, `risks.md` |
+| `verification-<n>.md` | `CRITERIA`, `FULL_GATE` (`SKIPPED` on fail-fast: any phase-1 FAIL or BLOCKED skips the complete verification command), `BLOCKER` | `VERIFICATION:` | `verification-<n>.d/criteria.md` (evidence per criterion), `failures.md`, `commands.md`, `risks.md` |
 | `fix-<n>.md` | `CHANGED_PATHS`, `ROOT_CAUSE`, `BLOCKER` | `FIX_STATUS:` | `fix-<n>.d/root-causes.md`, `changed-paths.md`, `commands.md` |
 | `merge-<k>.md` | `MERGED`, `CONFLICTS`, `INTEGRATION_FIXES`, `BLOCKER` | `MERGE_STATUS:` | `merge-<k>.d/conflicts.md`, `commands.md`, `integration-fixes.md`, `leftovers.md` |
 | `reports/wp-<id>.md`, `reports/single.md` | `CHANGED_PATHS`, `COMMITS`, `CROSS_PACKAGE_NEEDS: yes\|no`, `UNOWNED_PATHS: yes\|no`, `BLOCKER`; plus `## Progress` (the `CONTINUE: yes` checkpoint) and the `Focused test command` line the merger needs | `IMPLEMENTATION_STATUS:` | `reports/wp-<id>.d/` (or `reports/single.d/`) `changed-paths.md`, `commands.md`, `cross-package-needs.md`, `unowned-paths.md`, `residual-risks.md` |

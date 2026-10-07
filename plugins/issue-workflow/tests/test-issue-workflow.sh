@@ -685,6 +685,36 @@ done
 verifier_step4="$(awk '/^## Verification procedure$/ { inside = 1; next } inside && /^## / { exit } inside && /^4\. / { print }' "$roles_dir/acceptance-verifier.md")"
 [[ -n "$verifier_step4" ]] || { echo "$roles_dir/acceptance-verifier.md '## Verification procedure' must carry a step 4 (issue #69)" >&2; exit 1; }
 [[ "$verifier_step4" == *'Long-running commands'* ]] || { echo "$roles_dir/acceptance-verifier.md verification step 4 must reference '## Long-running commands' (issue #69)" >&2; exit 1; }
+# Two-phase verification with a fail-fast full gate (issue #78): phase 1 (acceptance and focused checks)
+# runs to completion before phase 2, which runs the complete verification command exactly once and only
+# when phase 1 is fully green; otherwise the gate is SKIPPED and commands.md says why.
+verifier_contract="$roles_dir/acceptance-verifier.md"
+verifier_procedure="$(awk '/^## Verification procedure$/ { inside = 1; next } inside && /^## / { exit } inside { print }' "$verifier_contract")"
+[[ -n "$verifier_procedure" ]] || { echo "$verifier_contract must carry '## Verification procedure' (issue #78)" >&2; exit 1; }
+phase1_line="$(awk '/^## Verification procedure$/ { inside = 1; next } inside && /^## / { exit } inside && /Phase 1/ { print NR; exit }' "$verifier_contract")"
+phase2_line="$(awk '/^## Verification procedure$/ { inside = 1; next } inside && /^## / { exit } inside && /Phase 2/ { print NR; exit }' "$verifier_contract")"
+step4_line="$(awk '/^## Verification procedure$/ { inside = 1; next } inside && /^## / { exit } inside && /^4\. / { print NR; exit }' "$verifier_contract")"
+[[ -n "$phase1_line" && -n "$phase2_line" && -n "$step4_line" ]] || { echo "$verifier_contract '## Verification procedure' must carry 'Phase 1', 'Phase 2' and a step 4 (issue #78)" >&2; exit 1; }
+(( phase1_line < phase2_line && phase1_line < step4_line && phase2_line < step4_line )) || { echo "$verifier_contract '## Verification procedure' must order Phase 1 before Phase 2 before step 4, got $phase1_line/$phase2_line/$step4_line (issue #78)" >&2; exit 1; }
+for phrase in 'exactly once' 'Long-running commands'; do
+  [[ "$verifier_step4" == *"$phrase"* ]] || { echo "$verifier_contract verification step 4 must contain '$phrase' (issue #78)" >&2; exit 1; }
+done
+for phrase in 'FULL_GATE: SKIPPED' 'VERIFICATION: FAIL' 'VERIFICATION: BLOCKED' 'never stops at its first' 'commands.md'; do
+  [[ "$verifier_procedure" == *"$phrase"* ]] || { echo "$verifier_contract '## Verification procedure' must contain '$phrase' (issue #78)" >&2; exit 1; }
+done
+verifier_protocol="$(awk '/^## Report protocol$/ { inside = 1; next } inside && /^## / { exit } inside { print }' "$verifier_contract")"
+[[ "$verifier_protocol" == *'FULL_GATE: PASS | FAIL | SKIPPED'* ]] || { echo "$verifier_contract '## Report protocol' must list 'FULL_GATE: PASS | FAIL | SKIPPED' (issue #78)" >&2; exit 1; }
+grep -Eq '^- `VERIFICATION: PASS` only when .*`FULL_GATE: PASS`' "$verifier_contract" || { echo "$verifier_contract PASS line must require 'FULL_GATE: PASS' (issue #78)" >&2; exit 1; }
+[[ "$verifier_protocol" == *'commands.md'* ]] || { echo "$verifier_contract '## Report protocol' must name commands.md (issue #78)" >&2; exit 1; }
+# The fixer and the fix loop stay unchanged: the fixer gets only proven failures, never claims the gate,
+# and a fresh verifier decides the next verdict.
+for phrase in 'a fresh `acceptance-verifier` alone decides PASS, FAIL or BLOCKED' 'Do not claim the complete gate passes'; do
+  grep -Fq "$phrase" "$roles_dir/implementation-fixer.md" || { echo "$roles_dir/implementation-fixer.md must still contain '$phrase' (issue #78)" >&2; exit 1; }
+done
+grep -Fq 'fresh `acceptance-verifier` context' "$skills/develop-issue/SKILL.md" || { echo "develop-issue must still re-verify in a fresh acceptance-verifier context (issue #78)" >&2; exit 1; }
+# The Claude Code adapter is regenerated from the contract.
+bash "$roles_sh" check-sync >/dev/null || { echo "roles.sh check-sync must exit 0 after the verifier contract change (issue #78)" >&2; exit 1; }
+grep -Fq 'Phase 2' "$agents/acceptance-verifier.md" || { echo "$agents/acceptance-verifier.md must carry 'Phase 2' from the contract (issue #78)" >&2; exit 1; }
 # The contract travels to the implementer as a path, next to the other paths-only prompt lines, and
 # the skill explains contract versus adapter and the refusal of a gated role without an adapter.
 [[ "$(grep -c 'CONTRACT: <plugin root>/roles/issue-implementer.md' "$skill")" -eq 2 ]] || { echo "both implementer prompt files must carry the CONTRACT path (ISSUE-016)" >&2; exit 1; }

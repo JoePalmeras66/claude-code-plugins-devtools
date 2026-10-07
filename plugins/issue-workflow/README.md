@@ -33,7 +33,7 @@ Restart the session afterwards so the `env` block is active. Run `/issue-workflo
 
 | Key | Meaning |
 |---|---|
-| `CLAUDE_ISSUE_VERIFY_CMD` | complete verification command (the gate the verifier runs) |
+| `CLAUDE_ISSUE_VERIFY_CMD` | complete verification command (the gate the verifier runs exactly once, only after all acceptance and focused checks pass; otherwise `FULL_GATE: SKIPPED`) |
 | `CLAUDE_ISSUE_BUILD_PATTERN` | ERE of build/test commands that must go through `run-quiet.sh` (hook-enforced) |
 | `CLAUDE_ISSUE_SIGNAL_PATTERN` | ERE of the log lines `run-quiet.sh` surfaces |
 | `CLAUDE_ISSUE_SOURCE_EXT` | source file extensions, space-separated, no dot |
