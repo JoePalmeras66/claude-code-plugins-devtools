@@ -923,13 +923,15 @@ write_fix_prompt() {
   printf 'ROLE: implementation-fixer\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/issue.json\nPLAN: %s/plan.md\nVERIFICATION_REPORT: %s\nREPORT: %s\n' \
     "$fixer_contract" "$root" "$I" "$issue_dir" "$issue_dir" "$2" "$(fix_report_of "$1")" >"$f"
 }
-# effect_verify <attempt> <PASS|FAIL|BLOCKED>: the simulated verifier writes its report only.
+# effect_verify <attempt> <PASS|FAIL|BLOCKED>: the simulated verifier writes its report only. A
+# BLOCKED verdict never ran the full gate, so its FULL_GATE line is SKIPPED, never BLOCKED.
 effect_verify() {
-  local report; report="$(verify_report_of "$1")"
+  local report gate; report="$(verify_report_of "$1")"
+  gate="$2"; [[ "$2" == BLOCKED ]] && gate=SKIPPED
   {
     echo 'set -euo pipefail'
     echo "mkdir -p '$issue_dir'"
-    echo "printf '# verification report\\nCRITERIA: 2/1/0\\nFULL_GATE: $2\\nVERIFICATION: $2\\n' > '$report'"
+    echo "printf '# verification report\\nCRITERIA: 2/1/0\\nFULL_GATE: $gate\\nVERIFICATION: $2\\n' > '$report'"
   } >"$fake_dir/effects/iw$I-verify.sh"
 }
 effect_verify_silent() { printf 'set -euo pipefail\n:\n' >"$fake_dir/effects/iw$I-verify.sh"; }
@@ -1064,6 +1066,141 @@ for attempt in 5 6 7; do
   fi
 done
 grep -Fq 'defaulting to `5`' "$skill" || { echo "the fix loop must stay bounded by CLAUDE_ISSUE_MAX_FIX_ATTEMPTS" >&2; exit 1; }
+
+# Sentinel full gate (ISSUE-078): the verifier runs phase 1 (the focused tests and every acceptance
+# criterion) completely, and the complete verification gate only when phase 1 is all green. The
+# full gate is a sentinel script that counts its calls; scenario A (focused test fails) and B
+# (criterion FAIL with green focused tests) end FAIL, C (criterion BLOCKED) ends BLOCKED - all
+# three with FULL_GATE: SKIPPED and 0 sentinel calls - and D (all green) calls it exactly once.
+gate_fixture="$root/.claude/worktrees/workflow/issue-$I/full-gate-fixture"
+rm -rf "$gate_fixture"
+mkdir -p "$gate_fixture"
+gate_calls="$gate_fixture/full-gate.calls"
+printf '#!/usr/bin/env bash\necho call >>"%s"\nexit 0\n' "$gate_calls" >"$gate_fixture/full-gate.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$gate_fixture/focused-pass.sh"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$gate_fixture/focused-fail.sh"
+gate_call_count() { if [[ -f "$gate_calls" ]]; then wc -l <"$gate_calls" | tr -d ' \r'; else echo 0; fi; }
+verify_commands_of() { local r; r="$(verify_report_of "$1")"; printf '%s.d/commands.md' "${r%.md}"; }
+# effect_verify_phased <attempt> <focused script> <criterion: PASS|FAIL|BLOCKED>: the simulated
+# verifier runs every phase-1 check without stopping at the first failure, records each command
+# and its exit code in verification-<attempt>.d/commands.md, runs full-gate.sh only when phase 1
+# is all PASS (otherwise records FULL_GATE: SKIPPED with the reason) and writes the report index
+# with CRITERIA, FULL_GATE and VERIFICATION as its last line.
+effect_verify_phased() {
+  local report commands; report="$(verify_report_of "$1")"; commands="$(verify_commands_of "$1")"
+  cat >"$fake_dir/effects/iw$I-verify.sh" <<EOF
+set -uo pipefail
+mkdir -p '$(dirname "$commands")'
+: >'$commands'
+focused_rc=0
+bash '$2' || focused_rc=\$?
+printf 'bash %s | exit %s | phase 1\n' '$2' "\$focused_rc" >>'$commands'
+criterion='$3'
+case "\$criterion" in PASS) criterion_rc=0 ;; BLOCKED) criterion_rc=2 ;; *) criterion_rc=1 ;; esac
+printf 'criterion AC1 | exit %s | %s | phase 1\n' "\$criterion_rc" "\$criterion" >>'$commands'
+if [[ "\$criterion" == BLOCKED ]]; then
+  verdict=BLOCKED; gate=SKIPPED; counts=0/0/1
+  printf 'FULL_GATE: SKIPPED | reason: phase 1 has a BLOCKED criterion\n' >>'$commands'
+elif [[ \$focused_rc -ne 0 || "\$criterion" != PASS ]]; then
+  verdict=FAIL; gate=SKIPPED
+  if [[ "\$criterion" == PASS ]]; then counts=1/0/0; else counts=0/1/0; fi
+  printf 'FULL_GATE: SKIPPED | reason: phase 1 not green (focused exit %s, criterion %s)\n' "\$focused_rc" "\$criterion" >>'$commands'
+else
+  gate_rc=0
+  bash '$gate_fixture/full-gate.sh' || gate_rc=\$?
+  printf 'bash %s | exit %s | full gate\n' '$gate_fixture/full-gate.sh' "\$gate_rc" >>'$commands'
+  counts=1/0/0
+  if [[ \$gate_rc -eq 0 ]]; then gate=PASS; verdict=PASS; else gate=FAIL; verdict=FAIL; fi
+  printf 'FULL_GATE: %s | reason: phase 1 all green\n' "\$gate" >>'$commands'
+fi
+printf '# verification report\nCRITERIA: %s\nFULL_GATE: %s\nVERIFICATION: %s\n' "\$counts" "\$gate" "\$verdict" >'$report'
+EOF
+}
+# run_verify_phased <attempt> <focused script> <criterion>: run_verify with the phased verifier.
+run_verify_phased() {
+  rm -f "$gate_calls" "$(verify_report_of "$1")"
+  rm -rf "$(dirname "$(verify_commands_of "$1")")"
+  role_open "$I" verify; expect_rc 0 "open role-verify attempt $1"
+  write_verify_prompt "$1" "$issue_dir/reports/single.md"
+  effect_verify_phased "$1" "$2" "$3"
+  role_start "$I" verify acceptance-verifier; expect_rc 0 "start iw$I-verify attempt $1"
+  role_prompt "$I" verify acceptance-verifier "$(verify_prompt_of)"; expect_rc 0 "prompt iw$I-verify attempt $1"
+  verify_result "$1"
+}
+# expect_skipped <attempt> <scenario>: FULL_GATE: SKIPPED in the report and with its reason in
+# commands.md, after every phase-1 command; the sentinel was never called.
+expect_skipped() {
+  local report commands; report="$(verify_report_of "$1")"; commands="$(verify_commands_of "$1")"
+  grep -qx 'FULL_GATE: SKIPPED' "$report" || { echo "scenario $2: the report must say FULL_GATE: SKIPPED: $(cat "$report")" >&2; exit 1; }
+  [[ "$(tail -n 1 "$report" | tr -d '\r')" == VERIFICATION:* ]] || { echo "scenario $2: VERIFICATION must be the last line" >&2; exit 1; }
+  [[ "$(gate_call_count)" -eq 0 ]] || { echo "scenario $2: the full gate must not run, got $(gate_call_count) calls" >&2; exit 1; }
+  grep -Eq '^FULL_GATE: SKIPPED \| reason: .+' "$commands" || { echo "scenario $2: commands.md must give the skip reason: $(cat "$commands")" >&2; exit 1; }
+  grep -Fq 'full gate' "$commands" && { echo "scenario $2: commands.md must not list a full-gate run" >&2; exit 1; }
+  [[ "$(grep -c '| phase 1$' "$commands")" -eq 2 ]] || { echo "scenario $2: every phase-1 check must have run: $(cat "$commands")" >&2; exit 1; }
+  return 0
+}
+rm -f "$fake_dir/scenario"
+scenario_profiles
+scenario 'agent list' 0 '{"type":"agent_list","agents":[]}\n'
+role_scenarios verify "issue-$I/role-verify" "iw$I-verify"
+role_scenarios fix "issue-$I/role-fix" "iw$I-fix"
+reset_calls
+
+# Scenario A: the focused test fails. The criterion is still evaluated (no fail-fast inside phase
+# 1), the verdict is FAIL, the full gate is skipped and never called.
+run_verify_phased 8 "$gate_fixture/focused-fail.sh" PASS; expect_rc 0 "scenario A: role role-verify"
+[[ "$(field .status)" == FAIL ]] || { echo "scenario A: a failed focused test must be FAIL: $out" >&2; exit 1; }
+expect_skipped 8 A
+grep -Fq "bash $gate_fixture/focused-fail.sh | exit 1 | phase 1" "$(verify_commands_of 8)" \
+  || { echo "scenario A: commands.md must name the focused command with exit 1: $(cat "$(verify_commands_of 8)")" >&2; exit 1; }
+grep -Fq 'criterion AC1 | exit 0 | PASS | phase 1' "$(verify_commands_of 8)" \
+  || { echo "scenario A: the criterion must still be evaluated after the focused failure" >&2; exit 1; }
+role_close "$I" verify; expect_rc 0 "scenario A: close role-verify"
+# The fixer receives the proven failure, then a FRESH verifier context judges the fix (scenario D).
+role_open "$I" fix; expect_rc 0 "scenario A: open role-fix"
+rm -f "$(fix_report_of 8)"
+write_fix_prompt 8 "$(verify_report_of 8)"
+effect_fix 8 READY_FOR_REVERIFICATION
+role_start "$I" fix implementation-fixer; expect_rc 0 "scenario A: start iw$I-fix"
+role_prompt "$I" fix implementation-fixer "$(fix_prompt_of)"; expect_rc 0 "scenario A: prompt iw$I-fix"
+fix_result 8; expect_rc 0 "scenario A: role role-fix"
+[[ "$(field .status)" == READY_FOR_REVERIFICATION ]] || { echo "scenario A: the fixer result is wrong: $out" >&2; exit 1; }
+role_close "$I" fix; expect_rc 0 "scenario A: close role-fix"
+[[ "$(gate_call_count)" -eq 0 ]] || { echo "scenario A: the fixer must not run the full gate" >&2; exit 1; }
+
+# Scenario D: phase 1 all green -> the sentinel full gate runs exactly once, after phase 1, and
+# only then is the verdict PASS.
+run_verify_phased 9 "$gate_fixture/focused-pass.sh" PASS; expect_rc 0 "scenario D: role role-verify"
+[[ "$(field .status)" == PASS ]] || { echo "scenario D: all green must be PASS: $out" >&2; exit 1; }
+[[ "$(gate_call_count)" -eq 1 ]] || { echo "scenario D: the full gate must run exactly once, got $(gate_call_count)" >&2; exit 1; }
+grep -qx 'FULL_GATE: PASS' "$(verify_report_of 9)" || { echo "scenario D: PASS requires FULL_GATE: PASS: $(cat "$(verify_report_of 9)")" >&2; exit 1; }
+[[ "$(tail -n 1 "$(verify_report_of 9)" | tr -d '\r')" == 'VERIFICATION: PASS' ]] || { echo "scenario D: VERIFICATION must be the last line" >&2; exit 1; }
+[[ "$(sed -n 3p "$(verify_commands_of 9)" | tr -d '\r')" == "bash $gate_fixture/full-gate.sh | exit 0 | full gate" ]] \
+  || { echo "scenario D: the full gate must run after both phase-1 checks: $(cat "$(verify_commands_of 9)")" >&2; exit 1; }
+grep -Eq '^FULL_GATE: PASS \| reason: ' "$(verify_commands_of 9)" || { echo "scenario D: commands.md must say why the full gate ran" >&2; exit 1; }
+role_close "$I" verify; expect_rc 0 "scenario D: close role-verify"
+[[ "$(count_calls "agent start iw$I-verify")" -eq 2 ]] \
+  || { echo "scenario A/D: the re-verification must start a fresh verifier, got $(count_calls "agent start iw$I-verify") starts" >&2; exit 1; }
+[[ "$(role_verbs verify "iw$I-verify" "issue-$I/role-verify")" == "workspace create|agent start|agent prompt|workspace close|workspace create|agent start|agent prompt|workspace close|" ]] \
+  || { echo "scenario A/D: each verification must run in a fresh context: $(role_verbs verify "iw$I-verify" "issue-$I/role-verify")" >&2; exit 1; }
+
+# Scenario B: the focused tests are green but an acceptance criterion fails -> FAIL, gate skipped.
+run_verify_phased 10 "$gate_fixture/focused-pass.sh" FAIL; expect_rc 0 "scenario B: role role-verify"
+[[ "$(field .status)" == FAIL ]] || { echo "scenario B: a failed criterion must be FAIL: $out" >&2; exit 1; }
+expect_skipped 10 B
+grep -Fq "bash $gate_fixture/focused-pass.sh | exit 0 | phase 1" "$(verify_commands_of 10)" \
+  || { echo "scenario B: commands.md must name the green focused command" >&2; exit 1; }
+grep -Fq 'criterion AC1 | exit 1 | FAIL | phase 1' "$(verify_commands_of 10)" \
+  || { echo "scenario B: commands.md must name the failed criterion" >&2; exit 1; }
+role_close "$I" verify; expect_rc 0 "scenario B: close role-verify"
+
+# Scenario C: a BLOCKED criterion -> exit 7 BLOCKED, gate skipped, and no fixer is started.
+reset_calls
+run_verify_phased 11 "$gate_fixture/focused-pass.sh" BLOCKED; expect_rc 7 "scenario C: a BLOCKED verifier must exit 7"
+[[ "$(field .status)" == BLOCKED ]] || { echo "scenario C: a BLOCKED criterion must be BLOCKED: $out" >&2; exit 1; }
+expect_skipped 11 C
+role_close "$I" verify; expect_rc 0 "scenario C: close role-verify"
+[[ "$(count_calls "agent start iw$I-fix")" -eq 0 ]] || { echo "scenario C: a BLOCKED verdict must not start a fixer" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------------------------
 # (k) Mixed-kind end-to-end workflow, issue 20 (ISSUE-020): ONE workflow whose roles resolve to

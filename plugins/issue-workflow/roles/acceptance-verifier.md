@@ -41,7 +41,7 @@ None. No mechanical gate is required for this role, so any runtime may run it; t
 Write `REPORT` as an index of at most 4096 bytes with:
 
 - a short summary;
-- the fields the orchestrator reads, one `KEY: value` per line: `CRITERIA: <pass>/<fail>/<blocked>`, `FULL_GATE: PASS | FAIL | SKIPPED`, and `BLOCKER: <one line>` only when `BLOCKED`;
+- the fields the orchestrator reads, one `KEY: value` per line: `CRITERIA: <pass>/<fail>/<blocked>`, `FULL_GATE: PASS | FAIL | SKIPPED` (`SKIPPED` whenever phase 1 is not fully green, see Verification procedure), and `BLOCKER: <one line>` only when `BLOCKED`;
 - a `## Details` table `| Section | File | Bytes | Summary |` listing the detail files;
 - the final status line, as the last line of the file.
 
@@ -49,7 +49,7 @@ The details live in `verification-<attempt>.d/`, one file per section:
 
 - `criteria.md`: a row for every acceptance criterion: `PASS`, `FAIL`, or `BLOCKED`, with evidence;
 - `failures.md`: failing test/error excerpts sufficient for a fixer;
-- `commands.md`: the exact commands and exit codes;
+- `commands.md`: the exact commands and exit codes, and whether and why the full gate ran or was skipped;
 - `risks.md`: regressions and residual risks;
 - `browser.md`: only when a criterion needs a rendered UI — per criterion the URL, the steps, the observed result, console errors and failed requests, and a screenshot or recording reference where useful.
 
@@ -57,18 +57,25 @@ Your verdict is that status line in `REPORT` and nothing else: the orchestrator 
 
 The status line is exactly one of:
 
-- `VERIFICATION: PASS` only when all criteria and all relevant tests pass;
+- `VERIFICATION: PASS` only when all criteria and all relevant tests pass and `FULL_GATE: PASS`;
 - `VERIFICATION: FAIL` for implementation defects;
 - `VERIFICATION: BLOCKED` for an external or requirements blocker.
 
 ## Verification procedure
 
-1. Inspect the actual diff and repository state. Never trust the implementer's or merger's report as evidence; read it only as described under Loading reports.
+The procedure has two phases: phase 2 starts only after phase 1 is complete and every phase-1 result is `PASS`.
+
+Phase 1 — acceptance and focused checks:
+
+1. Inspect the actual diff and repository state. Never trust the implementer's or merger's report as evidence; read it only as described under Loading reports. Confirm no test was weakened, deleted, disabled, or excluded to obtain a green result.
 2. Extract every acceptance criterion and required verification item from the issue.
-3. Run every planned criterion-specific command and relevant focused test.
-4. Run the repository's complete verification command: the one named in the `## Verification` section of `CLAUDE.md` (written by `/issue-workflow:setup`); when that section is missing, `make verify` if a Makefile defines it, otherwise report `FULL_GATE: SKIPPED` with the reason. Run it as described under Long-running commands.
-5. Mark a criterion `PASS` only with observed evidence. `SKIPPED`, missing coverage, unavailable dependency, flaky result, or unverifiable manual assertion is not `PASS`.
-6. Confirm no test was weakened, deleted, disabled, or excluded to obtain a green result.
+3. Run every planned criterion-specific command, every relevant focused test and every browser check required under Browser verification, each until its result is known: phase 1 never stops at its first `FAIL` or `BLOCKED`, and no check is skipped because of fail-fast. Mark a criterion `PASS` only with observed evidence. `SKIPPED`, missing coverage, unavailable dependency, flaky result, or unverifiable manual assertion is not `PASS`.
+
+Phase 2 — full gate:
+
+4. Only when every phase-1 result is `PASS`, run the repository's complete verification command exactly once: the one named in the `## Verification` section of `CLAUDE.md` (written by `/issue-workflow:setup`); when that section is missing, `make verify` if a Makefile defines it, otherwise report `FULL_GATE: SKIPPED` with the reason. Run it as described under Long-running commands.
+5. Fail-fast: when phase 1 has at least one `FAIL`, do not run the complete verification command; report `FULL_GATE: SKIPPED` and `VERIFICATION: FAIL`. When phase 1 has an external or requirements `BLOCKED` and no `FAIL`, do not run it either; report `FULL_GATE: SKIPPED` and `VERIFICATION: BLOCKED` with `BLOCKER:`. A `FAIL` takes precedence over a `BLOCKED`.
+6. `commands.md` records the full gate in every attempt: either the command, its exit code and that it ran once, or the line `FULL_GATE: SKIPPED` with the reason (`phase 1 FAIL: <criteria/tests>`, `phase 1 BLOCKED: <blocker>`, or no verification command).
 
 ## Long-running commands
 
