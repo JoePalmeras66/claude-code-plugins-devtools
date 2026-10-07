@@ -6,6 +6,8 @@ This document is the single description of the AUTO path that follows an indepen
 
 `<issue>` is the issue number, `<pr>` the pull request number recorded in A1, and `<repo>` the main repository path.
 
+Phase timings: A2 is the `ciWait` phase, A3 the `merge` phase and A4 the `close` phase. Each step records `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start <phase>` directly before its first command and `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> finish <phase>` only after the step succeeded; a step that ends in a stop leaves its phase running, and the `stop` of the Outcomes section marks it aborted. The APPROVE path of the `atomic-commits-and-open-PR` skill issues the same `ciWait` calls, so the timing schema is identical in both modes. Timing calls are bookkeeping only: they never add polling, waiting or a retry around the gate, and a failed timing call is reported but never changes a step.
+
 ## A1 prepare
 
 ```bash
@@ -19,26 +21,28 @@ Run summary: after a successful prepare record `bash "${CLAUDE_PLUGIN_ROOT}/scri
 ## A2 gate
 
 ```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start ciWait
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" gate <issue> <pr>
 ```
 
 A non-zero exit or a failed gate stops the path in the human intervention state of the Outcomes section, with the PR URL and the gate output. The branch and the PR are preserved; never retry around the gate and never bypass branch protection, rulesets, required checks or reviews.
 
-Run summary: record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> gateResult=PASS` or `gateResult=FAIL`.
+Run summary: record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> gateResult=PASS` or `gateResult=FAIL`. After a passing gate record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> finish ciWait`; after a failed gate `ciWait` stays running until the `stop <issue> gate_failed` aborts it.
 
 ## A3 merge
 
 ```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start merge
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" merge <issue> <pr>
 ```
 
 The pull request counts as merged only when the returned JSON carries a `mergedAt` value that is neither null nor empty. A rejected merge, a non-zero exit, or a missing, null or empty `mergedAt` stops the path in the human intervention state of the Outcomes section: the branch and the PR are preserved and A4 is not run.
 
-Run summary: after a confirmed merge record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> mergeStrategy=<mergeStrategy> mergedAt=<mergedAt>` from the returned JSON.
+Run summary: after a confirmed merge record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> mergeStrategy=<mergeStrategy> mergedAt=<mergedAt>` from the returned JSON, then `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> finish merge`; a rejected or unconfirmed merge leaves `merge` running until the `stop` aborts it.
 
 ## A4 close
 
-Run this step only after A3 confirmed the merge. Resolve the role runtime first: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr.sh" profile resolve issue-close`. Exit 64 is the `Herdr profile capability missing` domain (print the script's hint and stop); exit 3 (`unknown_profile`) and exit 4 (`invalid_profile`, `env_unsupported`, `config_missing`) stop naming the role and the resolver's code. Never guess a runtime and never fall back to a default agent kind or model.
+Run this step only after A3 confirmed the merge. First record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start close`. Resolve the role runtime first: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr.sh" profile resolve issue-close`. Exit 64 is the `Herdr profile capability missing` domain (print the script's hint and stop); exit 3 (`unknown_profile`) and exit 4 (`invalid_profile`, `env_unsupported`, `config_missing`) stop naming the role and the resolver's code. Never guess a runtime and never fall back to a default agent kind or model.
 
 Then run the `role-close` lifecycle of section R of the `develop-issue` skill with `<short> = close`:
 
@@ -50,7 +54,7 @@ Then run the `role-close` lifecycle of section R of the `develop-issue` skill wi
 
 The role changes state only through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/close-issue.sh"`, which writes its JSON to the `CLOSE_JSON` path; name that path and never read its contents into the orchestrator's context.
 
-Run summary: record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> closeResult=<status>` with the read status (`CLOSED`, `SKIPPED`, `BLOCKED`, `MISSING` or `MALFORMED`).
+Run summary: record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> closeResult=<status>` with the read status (`CLOSED`, `SKIPPED`, `BLOCKED`, `MISSING` or `MALFORMED`). For a close verdict (`CLOSED`, `SKIPPED` or `BLOCKED`) then record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> finish close`, before `complete` or `stop`; on `MISSING` or `MALFORMED`, and on a runtime or profile refusal, `close` stays running until the `stop` aborts it.
 
 ## Outcomes
 

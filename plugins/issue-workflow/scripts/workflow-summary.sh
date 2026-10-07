@@ -10,13 +10,34 @@
 #   workflow-summary.sh stop     <issue> <reason>         status stopped with a reason
 #   workflow-summary.sh complete <issue>                  status completed
 #   workflow-summary.sh show     <issue>                  print the summary
+#   workflow-summary.sh timing   <issue> <start|finish|skip> <phase> [<attempt>] [at=<YYYY-MM-DDTHH:MM:SSZ>]
+#                                                         record the timing of one phase
 #
 # File: .claude/worktrees/workflow/issue-<n>/workflow-summary.json ("schema": 1),
 # pretty-printed with a fixed key order, written atomically (temp file in the
-# same directory + mv), without timestamps of its own: the same transitions
-# always produce the same bytes. Free text is never accepted; every value is
-# an enum, a pattern, an int or a bool, so no secret, log, diff or message
-# can reach the file. Every command prints one compact JSON line.
+# same directory + mv). Timestamps exist only inside the optional "timings"
+# key; outside it the same transitions always produce the same bytes, and
+# repeated timing transitions are no-ops. Free text is never accepted; every
+# value is an enum, a pattern, an int or a bool, so no secret, log, diff or
+# message can reach the file. Every command prints one compact JSON line.
+#
+# Timings: absent until the first timing call, then appended after
+# closeResult as {"schema":1,"abortedPhase":null|<phase>,<phase>:{...},...}
+# with the phases preflight selection planning packagePlanning implementation
+# integration acceptanceVerification fix ciWait merge close total (total is
+# managed by the script). Each phase is {"state","startedAt","finishedAt",
+# "durationMs"}; state is not_run|skipped|running|finished|aborted, the times
+# are ISO UTC or null and durationMs is an int >= 0 only when finished or
+# aborted (not_run and skipped keep null, unlike a 0 ms run).
+# acceptanceVerification and fix also list "attempts" (attempt, state,
+# startedAt, finishedAt, durationMs); their own durationMs is the sum of the
+# closed attempts. <attempt> (1..99) is required for these two phases with
+# start|finish and forbidden otherwise. at= defaults to now.
+# Transitions: start not_run->running (also starts total), finish
+# running->finished, skip not_run->skipped; a repeat is a no-op, anything
+# else is {"error":"invalid_transition"} (exit 3, nothing written).
+# With timings, stop aborts every running phase (abortedPhase = the first)
+# and total, and complete finishes total.
 #
 # Settable keys (set): planApproval manual|auto-approved;
 #   verification PASS|FAIL|BLOCKED; commit 40-hex SHA; commitCreated true|false;
@@ -28,13 +49,15 @@
 #   0   success, the summary on stdout
 #   3   {"error":"invalid_value"} (nothing written) or {"error":"no_summary"}
 #       or {"error":"invalid_summary"} (the existing file is not schema 1)
-#   7   complete: {"error":"not_complete"} — verification is not PASS or
-#       closeResult is not CLOSED; nothing written
+#       or {"error":"invalid_transition"} (timing; nothing written)
+#   7   complete: {"error":"not_complete"} — verification is not PASS,
+#       closeResult is not CLOSED or a timed phase is still running;
+#       nothing written
 #   64  usage error, not inside a git repository, jq missing
 set -euo pipefail
 
 usage() {
-  echo "usage: workflow-summary.sh start|ensure <issue> <APPROVE|AUTO> | set <issue> <key>=<value>... | stop <issue> <reason> | complete|show <issue>" >&2
+  echo "usage: workflow-summary.sh start|ensure <issue> <APPROVE|AUTO> | set <issue> <key>=<value>... | stop <issue> <reason> | complete|show <issue> | timing <issue> <start|finish|skip> <phase> [<attempt>] [at=<YYYY-MM-DDTHH:MM:SSZ>]" >&2
   exit 64
 }
 
@@ -47,6 +70,7 @@ case "$command_name" in
   start|ensure|stop) [[ $# -eq 3 ]] || usage ;;
   set) [[ $# -ge 3 ]] || usage ;;
   complete|show) [[ $# -eq 2 ]] || usage ;;
+  timing) [[ $# -ge 4 && $# -le 6 ]] || usage ;;
   *) usage ;;
 esac
 
@@ -57,8 +81,55 @@ summary="$workflow_dir/workflow-summary.json"
 
 stop_reasons=" awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted work_packages_blocked implementation_blocked merger_blocked dev_server_failed verification_blocked verifier_no_verdict fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict "
 
-# The schema in its fixed key order; missing keys become null.
-order='{schema:1,issue,mode,status,stopReason,planApproval,verification,commit,commitCreated,pr,prUrl,gateResult,mergeStrategy,mergedAt,closeResult}'
+# jq helpers for the optional timings block.
+defs='
+def phases: ["preflight","selection","planning","packagePlanning","implementation","integration","acceptanceVerification","fix","ciWait","merge","close","total"];
+def multi($p): $p == "acceptanceVerification" or $p == "fix";
+def dur($a; $b): if $a != null and $b != null then ([0, ((($b | fromdateiso8601) - ($a | fromdateiso8601)) * 1000)] | max | floor) else null end;
+def pblank: {state:"not_run",startedAt:null,finishedAt:null,durationMs:null};
+def tblank: reduce phases[] as $p ({schema:1,abortedPhase:null}; .[$p] = (pblank + (if multi($p) then {attempts:[]} else {} end)));
+def pord: {state,startedAt,finishedAt,durationMs};
+def tord: . as $t | reduce phases[] as $p ({schema:1,abortedPhase:$t.abortedPhase};
+  .[$p] = ($t[$p] | if has("attempts") then pord + {attempts:[.attempts[] | {attempt} + pord]} else pord end));
+def close($s; $t): .state = $s | .finishedAt = $t | .durationMs = dur(.startedAt; $t);
+def aderive: if (.attempts | length) == 0 then . else
+  .startedAt = .attempts[0].startedAt
+  | if any(.attempts[]; .state == "running") then .state = "running" | .finishedAt = null | .durationMs = null
+    else (.attempts | map(select(.state != "running"))) as $closed
+      | .state = .attempts[-1].state | .finishedAt = $closed[-1].finishedAt
+      | .durationMs = ($closed | map(.durationMs) | add) end end;
+def bad: error("invalid_transition");
+def tstart($p; $n; $t):
+  .[$p] |= (if $n == null then
+      if .state == "running" then . elif .state == "not_run" then .state = "running" | .startedAt = $t else bad end
+    elif .state == "skipped" then bad
+    elif $n <= (.attempts | length) then (if .attempts[$n - 1].state == "running" then . else bad end)
+    elif $n == (.attempts | length) + 1 and all(.attempts[]; .state != "running") then
+      .attempts += [{attempt:$n,state:"running",startedAt:$t,finishedAt:null,durationMs:null}] | aderive
+    else bad end)
+  | .total |= (.startedAt = ([.startedAt, $t] | map(select(. != null)) | min)
+    | if .state == "running" then . else .state = "running" | .finishedAt = null | .durationMs = null end);
+def tfinish($p; $n; $t):
+  def one: if .state == "finished" then . elif .state == "running" then close("finished"; $t) else bad end;
+  .[$p] |= (if $n == null then one
+    elif $n <= (.attempts | length) then .attempts[$n - 1] |= one | aderive
+    else bad end);
+def tskip($p): .[$p] |= (if .state == "skipped" then . elif .state == "not_run" then .state = "skipped" else bad end);
+def running_phases: . as $t | [phases[] | select(. != "total" and $t[.].state == "running")];
+def tstop($t): running_phases as $run
+  | reduce $run[] as $p (.; .[$p] |= (if has("attempts")
+      then .attempts |= map(if .state == "running" then close("aborted"; $t) else . end) | aderive
+      else close("aborted"; $t) end))
+  | (if ($run | length) > 0 then .abortedPhase = $run[0] else . end)
+  | .total |= (if .state == "running" then close("aborted"; $t) else . end);
+def tcomplete($t): .abortedPhase = null
+  | .total |= (if .state == "finished" then . else .startedAt = (.startedAt // $t) | close("finished"; $t) end);
+def nowiso: now | floor | todate;
+'
+
+# The schema in its fixed key order; missing keys become null. timings is
+# appended after closeResult only when present.
+order='. as $s | {schema:1,issue,mode,status,stopReason,planApproval,verification,commit,commitCreated,pr,prUrl,gateResult,mergeStrategy,mergedAt,closeResult} + (if $s.timings then {timings: ($s.timings | tord)} else {} end)'
 
 error() { printf '{"error":"%s"}\n' "$2"; exit "$1"; }
 
@@ -89,7 +160,7 @@ write() {
   mkdir -p "$workflow_dir"
   [[ -f "$summary" ]] && current="$(cat "$summary")"
   tmp="$(mktemp "$workflow_dir/.workflow-summary.json.XXXXXX")"
-  if ! jq "$@" "$filter | $order" <<<"$current" | tr -d '\r' >"$tmp"; then
+  if ! jq "$@" "$defs $filter | $order" <<<"$current" | tr -d '\r' >"$tmp"; then
     rm -f "$tmp"
     echo "workflow-summary.sh: could not write $summary" >&2
     exit 64
@@ -137,12 +208,43 @@ case "$command_name" in
     reason="$3"
     [[ "$reason" =~ ^[a-z_]+$ && "$stop_reasons" == *" $reason "* ]] || error 3 invalid_value
     require_summary
-    write '.status = "stopped" | .stopReason = $reason' --arg reason "$reason"
+    write '.status = "stopped" | .stopReason = $reason | if .timings then .timings |= tstop(nowiso) else . end' --arg reason "$reason"
     ;;
   complete)
     require_summary
     jq -e '.verification == "PASS" and .closeResult == "CLOSED"' "$summary" >/dev/null || error 7 not_complete
-    write '.status = "completed" | .stopReason = null'
+    jq -e "$defs"' .timings == null or (.timings | running_phases | length) == 0' "$summary" >/dev/null || error 7 not_complete
+    write '.status = "completed" | .stopReason = null | if .timings then .timings |= tcomplete(nowiso) else . end'
+    ;;
+  timing)
+    action="$3" phase="$4" attempt="" at=""
+    shift 4
+    for arg in "$@"; do
+      if [[ "$arg" == at=* && -z "$at" ]]; then
+        at="${arg#at=}"
+        [[ "$at" =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$ ]] || error 3 invalid_value
+      elif [[ "$arg" =~ ^[1-9][0-9]?$ && -z "$attempt" && -z "$at" ]]; then
+        attempt="$arg"
+      else
+        error 3 invalid_value
+      fi
+    done
+    [[ "$action" =~ ^(start|finish|skip)$ ]] || error 3 invalid_value
+    [[ "$phase" =~ ^(preflight|selection|planning|packagePlanning|implementation|integration|acceptanceVerification|fix|ciWait|merge|close)$ ]] || error 3 invalid_value
+    if [[ "$action" != skip && ( "$phase" == acceptanceVerification || "$phase" == fix ) ]]; then
+      [[ -n "$attempt" ]] || error 3 invalid_value
+    else
+      [[ -z "$attempt" ]] || error 3 invalid_value
+    fi
+    require_summary
+    case "$action" in
+      start) transition='tstart($p; $n; $t)' ;;
+      finish) transition='tfinish($p; $n; $t)' ;;
+      skip) transition='tskip($p)' ;;
+    esac
+    filter='(if $at == "" then nowiso else $at end) as $t | ($attempt | if . == "" then null else tonumber end) as $n | .timings = ((.timings // tblank) | '"$transition"')'
+    jq "$defs $filter" --arg p "$phase" --arg attempt "$attempt" --arg at "$at" "$summary" >/dev/null 2>&1 || error 3 invalid_transition
+    write "$filter" --arg p "$phase" --arg attempt "$attempt" --arg at "$at"
     ;;
   show)
     require_summary

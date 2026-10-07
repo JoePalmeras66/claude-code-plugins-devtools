@@ -351,6 +351,28 @@ grep -Fq 'workflow-summary.json' README.md || { echo "README.md must name workfl
 grep -Fq 'workflow-summary.json' workflow-architecture.md || { echo "workflow-architecture.md must name workflow-summary.json ([S34])" >&2; exit 1; }
 [[ -x "$scripts/workflow-summary.sh" ]] || { echo "scripts/workflow-summary.sh must be executable ([S34])" >&2; exit 1; }
 bash -n "$scripts/workflow-summary.sh"
+# [S34] Phase timings (ISSUE-083): the call sites record each phase with `workflow-summary.sh timing`
+# and the docs name the `timings` block.
+grep -Fq 'workflow-summary.sh" timing' "$skills/develop-issue/SKILL.md" || { echo "develop-issue must call workflow-summary.sh timing ([S34], ISSUE-083)" >&2; exit 1; }
+for phase in preflight selection planning packagePlanning implementation integration acceptanceVerification fix; do
+  grep -Fq -- "timing <number> start $phase" "$skills/develop-issue/SKILL.md" || { echo "develop-issue must start the $phase timing ([S34], ISSUE-083)" >&2; exit 1; }
+  grep -Fq -- "timing <number> finish $phase" "$skills/develop-issue/SKILL.md" || { echo "develop-issue must finish the $phase timing ([S34], ISSUE-083)" >&2; exit 1; }
+done
+for s34_file in auto-completion.md "$atomic_skill"; do
+  for phase in ciWait merge close; do
+    for transition in start finish; do
+      grep -Fq -- "timing <issue> $transition $phase" "$s34_file" || { echo "$s34_file must carry 'timing <issue> $transition $phase' ([S34], ISSUE-083)" >&2; exit 1; }
+    done
+  done
+done
+for transition in start finish; do
+  grep -Fq -- "timing <number> $transition close" "$skills/close-issue/SKILL.md" || { echo "close-issue must carry 'timing <number> $transition close' ([S34], ISSUE-083)" >&2; exit 1; }
+done
+for s34_doc in safeguards.md README.md workflow-architecture.md; do
+  grep -Fq '`timings`' "$s34_doc" || { echo "$s34_doc must name the timings block ([S34], ISSUE-083)" >&2; exit 1; }
+  grep -Fq 'abortedPhase' "$s34_doc" || { echo "$s34_doc must name abortedPhase ([S34], ISSUE-083)" >&2; exit 1; }
+done
+grep -E '^\| S34 \|' safeguards.md | grep -Fq 'not_run' || { echo "S34 must distinguish skipped from not_run ([S34], ISSUE-083)" >&2; exit 1; }
 
 # [S12] Bounded loops: an interrupted planner or implementer is continued at most
 # CLAUDE_ISSUE_MAX_CONTINUATIONS times (default 2) by a fresh agent, the fix loop runs at most
