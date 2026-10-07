@@ -171,6 +171,159 @@ expect 0 start 8 AUTO
 [[ "$(digest "$(file_of 8)")" == "$h1" ]] || fail "start must write a fresh summary"
 ls -A "$repo/.claude/worktrees/workflow/issue-8" | grep -q '^\.workflow-summary' && fail "no temp file may remain"
 
+# --------------------------------------------------------- timing contract
+
+# tj <issue> <jq filter>: one compact value of the summary.
+tj() { jq -c "$2" "$(file_of "$1")" | tr -d '\r'; }
+
+timed_keys='["schema","issue","mode","status","stopReason","planApproval","verification","commit","commitCreated","pr","prUrl","gateResult","mergeStrategy","mergedAt","closeResult","timings"]'
+timing_keys='["schema","abortedPhase","preflight","selection","planning","packagePlanning","implementation","integration","acceptanceVerification","fix","ciWait","merge","close","total"]'
+phase_keys='["state","startedAt","finishedAt","durationMs"]'
+multi_keys='["state","startedAt","finishedAt","durationMs","attempts"]'
+attempt_keys='["attempt","state","startedAt","finishedAt","durationMs"]'
+
+# assert_timings <issue>: the ISSUE-029 keys in order with timings last, the
+# timing schema (keys, states, null/int durations) and no secret/diff text.
+assert_timings() {
+  local f got
+  f="$(file_of "$1")"
+  if grep -Eiq 'ghp_|gho_|github_pat_|token|password|diff --git|^@@' "$f"; then fail "issue $1: summary contains secret-like or diff text"; fi
+  got="$(tj "$1" 'keys_unsorted')"
+  [[ "$got" == "$timed_keys" ]] || fail "issue $1: keys must be $timed_keys, got $got"
+  got="$(tj "$1" '.timings | keys_unsorted')"
+  [[ "$got" == "$timing_keys" ]] || fail "issue $1: timings keys must be $timing_keys, got $got"
+  jq -e --argjson pk "$phase_keys" --argjson mk "$multi_keys" --argjson ak "$attempt_keys" '
+    def iso: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$");
+    def timed: if .state == "finished" or .state == "aborted"
+      then (.startedAt | iso) and (.finishedAt | iso) and .startedAt <= .finishedAt
+        and (.durationMs | type) == "number" and .durationMs >= 0 and .durationMs == (.durationMs | floor)
+      elif .state == "running" then (.startedAt | iso) and .finishedAt == null and .durationMs == null
+      else .startedAt == null and .finishedAt == null and .durationMs == null end;
+    .timings as $t
+    | $t.schema == 1
+    and ($t.abortedPhase == null or ($t.abortedPhase | IN("preflight","selection","planning","packagePlanning","implementation","integration","acceptanceVerification","fix","ciWait","merge","close")))
+    and all($t | to_entries[] | select(.value | type == "object"); .value as $p
+      | ($p.state | IN("not_run","skipped","running","finished","aborted"))
+      and ($p | timed)
+      and (($p | keys_unsorted) == (if .key == "acceptanceVerification" or .key == "fix" then $mk else $pk end))
+      and all(($p.attempts // [])[]; (keys_unsorted == $ak) and (.state | IN("running","finished","aborted")) and timed))
+  ' "$f" >/dev/null || fail "issue $1: timing schema violated: $(tj "$1" .timings)"
+}
+
+# Usage: wrong arity exits 64.
+for bad in "timing 30" "timing 30 start" "timing 30 start planning 1 at=2020-01-01T00:00:00Z extra" "timing x start planning"; do
+  run $bad
+  [[ $rc -eq 64 ]] || fail "'$bad' must exit 64, got $rc"
+done
+expect 3 timing 30 start planning
+[[ "$out" == '{"error":"no_summary"}' ]] || fail "timing without summary: $out"
+[[ ! -e "$(file_of 30)" ]] || fail "timing without summary must not create one"
+
+expect 0 start 30 AUTO
+fresh30="$(tj 30 .)"
+cp "$(file_of 30)" "$tmp/before"
+# Only enum phases, int attempts 1..99 and ISO at= are accepted; free text is
+# rejected with exit 3 and the bytes stay identical (no timings key yet).
+for bad in "bogus planning" "START planning" "start total" "start Planning" "start notes" "start planning 1" \
+  "start acceptanceVerification" "finish fix" "start fix 0" "start fix 100" "start fix 01" "start fix x" "start fix -1" \
+  "skip fix 1" "skip acceptanceVerification 2" "start planning at=2020-13-01T00:00:00Z" "start planning at=yesterday" \
+  "start planning at=2020-01-01T00:00:00+01:00" "start planning at=2020-01-01 00:00:00Z" "start planning at=" \
+  "start planning at=2020-01-01T00:00:00Z at=2020-01-01T00:00:01Z" "start fix at=2020-01-01T00:00:00Z 1" \
+  "start fix 1 2" "start planning ghp_secret" "start planning token=abc" "start planning diff --git"; do
+  run timing 30 $bad
+  [[ $rc -eq 3 && "$out" == '{"error":"invalid_value"}' ]] || fail "timing '$bad' must exit 3 invalid_value, got $rc: $out"
+  same_bytes "$(file_of 30)" "$tmp/before" || fail "rejected timing '$bad' changed the file"
+done
+expect 3 timing 30 start planning "rm -rf /"
+same_bytes "$(file_of 30)" "$tmp/before" || fail "rejected free-text timing changed the file"
+# An illegal first transition writes nothing either.
+expect 3 timing 30 finish planning
+[[ "$out" == '{"error":"invalid_transition"}' ]] || fail "finish of a not_run phase: $out"
+same_bytes "$(file_of 30)" "$tmp/before" || fail "invalid_transition changed the file"
+assert_keys 30
+
+# The first timing call appends timings after the 15 ISSUE-029 keys, all 12
+# phases not_run except the touched one; the ISSUE-029 fields stay identical.
+expect 0 timing 30 skip packagePlanning
+assert_timings 30
+[[ "$out" == "$(tj 30 .)" ]] || fail "timing must print the summary as one compact line"
+[[ "$(tj 30 'del(.timings)')" == "$fresh30" ]] || fail "timing must not change ISSUE-029 fields: $(tj 30 .)"
+[[ "$(tj 30 '[.timings | to_entries[] | select(.value | type == "object") | select(.key != "packagePlanning") | .value.state] | unique')" == '["not_run"]' ]] \
+  || fail "untouched phases must be not_run: $(tj 30 .timings)"
+[[ "$(tj 30 '[.timings.schema, .timings.abortedPhase, .timings.acceptanceVerification.attempts, .timings.fix.attempts]')" == '[1,null,[],[]]' ]] \
+  || fail "fresh timings header wrong: $(tj 30 .timings)"
+# skipped (null duration) is distinguishable from a 0 ms run and from not_run.
+[[ "$(tj 30 .timings.packagePlanning)" == '{"state":"skipped","startedAt":null,"finishedAt":null,"durationMs":null}' ]] \
+  || fail "skip must leave null times: $(tj 30 .timings.packagePlanning)"
+expect 0 timing 30 start planning at=2020-01-01T10:00:00Z
+[[ "$(tj 30 .timings.planning)" == '{"state":"running","startedAt":"2020-01-01T10:00:00Z","finishedAt":null,"durationMs":null}' ]] \
+  || fail "start must set running: $(tj 30 .timings.planning)"
+[[ "$(tj 30 '.timings.total | [.state,.startedAt]')" == '["running","2020-01-01T10:00:00Z"]' ]] || fail "start must start total: $(tj 30 .timings.total)"
+h="$(digest "$(file_of 30)")"
+expect 0 timing 30 start planning at=2020-01-01T10:00:00Z
+[[ "$(digest "$(file_of 30)")" == "$h" ]] || fail "repeated start must be byte-identical"
+expect 0 timing 30 start planning
+[[ "$(digest "$(file_of 30)")" == "$h" ]] || fail "repeated start without at= must be byte-identical"
+expect 0 timing 30 finish planning at=2020-01-01T10:00:00Z
+[[ "$(tj 30 .timings.planning)" == '{"state":"finished","startedAt":"2020-01-01T10:00:00Z","finishedAt":"2020-01-01T10:00:00Z","durationMs":0}' ]] \
+  || fail "start and finish at the same second must be a 0 ms run: $(tj 30 .timings.planning)"
+[[ "$(tj 30 .timings.selection.state)" == '"not_run"' ]] || fail "untouched phase must stay not_run"
+h="$(digest "$(file_of 30)")"
+expect 0 timing 30 finish planning at=2020-01-01T11:00:00Z
+[[ "$(digest "$(file_of 30)")" == "$h" ]] || fail "repeated finish must be byte-identical"
+expect 0 timing 30 skip packagePlanning
+[[ "$(digest "$(file_of 30)")" == "$h" ]] || fail "repeated skip must be byte-identical"
+assert_timings 30
+
+# invalid_transition: exit 3, nothing written.
+cp "$(file_of 30)" "$tmp/before"
+for bad in "start planning" "skip planning" "finish selection" "start packagePlanning at=2020-01-01T10:00:00Z" \
+  "finish packagePlanning" "finish acceptanceVerification 1" "start acceptanceVerification 2" "finish fix 1"; do
+  run timing 30 $bad
+  [[ $rc -eq 3 && "$out" == '{"error":"invalid_transition"}' ]] || fail "timing '$bad' must exit 3 invalid_transition, got $rc: $out"
+  same_bytes "$(file_of 30)" "$tmp/before" || fail "invalid timing '$bad' changed the file"
+done
+expect 0 timing 30 start acceptanceVerification 1 at=2020-01-01T10:01:00Z
+cp "$(file_of 30)" "$tmp/before"
+for bad in "start acceptanceVerification 2" "finish acceptanceVerification 2" "skip acceptanceVerification" "start acceptanceVerification 3"; do
+  run timing 30 $bad
+  [[ $rc -eq 3 && "$out" == '{"error":"invalid_transition"}' ]] || fail "timing '$bad' must exit 3 invalid_transition, got $rc: $out"
+  same_bytes "$(file_of 30)" "$tmp/before" || fail "invalid timing '$bad' changed the file"
+done
+expect 0 timing 30 start acceptanceVerification 1
+same_bytes "$(file_of 30)" "$tmp/before" || fail "repeated attempt start must be byte-identical"
+expect 0 timing 30 finish acceptanceVerification 1 at=2020-01-01T10:02:00Z
+h="$(digest "$(file_of 30)")"
+expect 0 timing 30 finish acceptanceVerification 1
+[[ "$(digest "$(file_of 30)")" == "$h" ]] || fail "repeated attempt finish must be byte-identical"
+expect 3 timing 30 start acceptanceVerification 1
+[[ "$out" == '{"error":"invalid_transition"}' ]] || fail "restart of a finished attempt: $out"
+assert_timings 30
+
+# Default at= is now: only ordering and >= 0 are asserted.
+expect 0 timing 30 start ciWait
+expect 0 timing 30 finish ciWait
+jq -e '.timings.ciWait | .state == "finished" and .startedAt <= .finishedAt and .durationMs >= 0' "$(file_of 30)" >/dev/null \
+  || fail "default-now timing wrong: $(tj 30 .timings.ciWait)"
+
+# complete refuses while a phase still runs and writes nothing.
+expect 0 set 30 verification=PASS closeResult=CLOSED
+expect 0 timing 30 start close at=2020-01-01T10:05:00Z
+cp "$(file_of 30)" "$tmp/before"
+expect 7 complete 30
+[[ "$out" == '{"error":"not_complete"}' ]] || fail "complete with a running phase: $out"
+same_bytes "$(file_of 30)" "$tmp/before" || fail "refused complete changed the file"
+expect 0 timing 30 finish close at=2020-01-01T10:06:00Z
+expect 0 complete 30
+jq -e '.status == "completed" and .timings.total.state == "finished" and .timings.abortedPhase == null
+  and .timings.total.startedAt == "2020-01-01T10:00:00Z" and .timings.total.finishedAt >= .timings.close.finishedAt
+  and .timings.total.durationMs >= 0' "$(file_of 30)" >/dev/null || fail "complete must finish total: $(tj 30 .timings.total)"
+h="$(digest "$(file_of 30)")"
+expect 0 complete 30
+[[ "$(digest "$(file_of 30)")" == "$h" ]] || fail "repeated complete must be byte-identical"
+assert_timings 30
+ls -A "$repo/.claude/worktrees/workflow/issue-30" | grep -q '^\.workflow-summary' && fail "no temp file may remain"
+
 # --------------------------------------------------------------- scenarios
 
 # (a) APPROVE run up to the manual merge stop.
@@ -295,5 +448,157 @@ done
 merged="$out"
 expect 0 set 66 mergeStrategy="$(jq -r .mergeStrategy <<<"$merged" | tr -d '\r')" mergedAt="$(jq -r .mergedAt <<<"$merged" | tr -d '\r')"
 assert_clean 66
+
+# ------------------------------------------------------- timing scenarios
+
+# assert_durations <issue>: every finished/aborted phase and attempt has
+# start <= finish, durationMs >= 0 equal to the ISO difference, and lies
+# within total (only ordering and >= 0, never absolute speed).
+assert_durations() {
+  jq -e '
+    def exact: .durationMs == ([0, ((.finishedAt | fromdateiso8601) - (.startedAt | fromdateiso8601)) * 1000] | max);
+    .timings as $t
+    | all($t | to_entries[] | select(.value | type == "object") | .value | select(.state == "finished" or .state == "aborted");
+        .startedAt <= .finishedAt and .durationMs >= 0 and (if (.attempts // []) | length > 0 then true else exact end)
+        and .startedAt >= $t.total.startedAt
+        and (if $t.total.finishedAt then .finishedAt <= $t.total.finishedAt else true end))
+    and all($t.acceptanceVerification.attempts[], $t.fix.attempts[] | select(.state != "running"); .startedAt <= .finishedAt and exact)
+  ' "$(file_of "$1")" >/dev/null || fail "issue $1: durations inconsistent: $(tj "$1" .timings)"
+}
+
+# (d) Successful single-mode AUTO run: packagePlanning and integration
+# skipped, every executed phase timed, total finished on complete.
+expect 0 start 41 AUTO
+expect 0 timing 41 start preflight at=2020-02-01T08:00:00Z
+expect 0 timing 41 finish preflight at=2020-02-01T08:00:05Z
+expect 0 timing 41 start selection at=2020-02-01T08:00:05Z
+expect 0 timing 41 finish selection at=2020-02-01T08:00:20Z
+expect 0 timing 41 start planning at=2020-02-01T08:00:20Z
+expect 0 timing 41 finish planning at=2020-02-01T08:05:00Z
+expect 0 set 41 planApproval=auto-approved
+expect 0 timing 41 skip packagePlanning
+expect 0 timing 41 start implementation at=2020-02-01T08:05:00Z
+expect 0 timing 41 finish implementation at=2020-02-01T08:30:00Z
+expect 0 timing 41 skip integration
+expect 0 timing 41 start acceptanceVerification 1 at=2020-02-01T08:30:00Z
+expect 0 timing 41 finish acceptanceVerification 1 at=2020-02-01T08:40:00Z
+expect 0 set 41 verification=PASS
+expect 0 timing 41 skip fix
+expect 0 timing 41 start ciWait at=2020-02-01T08:40:00Z
+expect 0 timing 41 finish ciWait at=2020-02-01T08:50:00Z
+expect 0 set 41 commit=$sha_a commitCreated=true pr=12 prUrl=$url_a gateResult=PASS
+expect 0 timing 41 start merge at=2020-02-01T08:50:00Z
+expect 0 timing 41 finish merge at=2020-02-01T08:50:30Z
+expect 0 set 41 mergeStrategy=merge mergedAt=2020-02-01T08:50:30Z
+expect 0 timing 41 start close at=2020-02-01T08:50:30Z
+expect 0 timing 41 finish close at=2020-02-01T08:51:00Z
+expect 0 set 41 closeResult=CLOSED
+expect 0 complete 41
+assert_timings 41
+assert_durations 41
+jq -e '.timings.total | .state == "finished" and .startedAt == "2020-02-01T08:00:00Z" and .finishedAt >= "2020-02-01T08:51:00Z" and .durationMs >= 0' \
+  "$(file_of 41)" >/dev/null || fail "(d) total wrong: $(tj 41 .timings.total)"
+[[ "$(tj 41 '[.timings | to_entries[] | select(.value | type == "object") | "\(.key)=\(.value.state)"]')" \
+  == '["preflight=finished","selection=finished","planning=finished","packagePlanning=skipped","implementation=finished","integration=skipped","acceptanceVerification=finished","fix=skipped","ciWait=finished","merge=finished","close=finished","total=finished"]' ]] \
+  || fail "(d) phase states wrong: $(tj 41 .timings)"
+[[ "$(tj 41 '[.timings.preflight.durationMs, .timings.planning.durationMs, .timings.implementation.durationMs, .timings.packagePlanning.durationMs]')" == '[5000,280000,1500000,null]' ]] \
+  || fail "(d) durations wrong: $(tj 41 .timings)"
+[[ "$(tj 41 '[.status,.stopReason,.verification,.gateResult,.closeResult,.timings.abortedPhase]')" == '["completed",null,"PASS","PASS","CLOSED",null]' ]] \
+  || fail "(d) ISSUE-029 projection wrong: $(tj 41 .)"
+
+# (e) Fix loop: verifier attempt 1 FAIL, fix attempt 1, verifier attempt 2 PASS.
+expect 0 start 42 AUTO
+expect 0 timing 42 start implementation at=2020-03-01T09:00:00Z
+expect 0 timing 42 finish implementation at=2020-03-01T09:10:00Z
+expect 0 timing 42 start acceptanceVerification 1 at=2020-03-01T09:10:00Z
+expect 0 timing 42 finish acceptanceVerification 1 at=2020-03-01T09:11:00Z
+expect 0 set 42 verification=FAIL
+expect 0 timing 42 start fix 1 at=2020-03-01T09:11:00Z
+expect 0 timing 42 finish fix 1 at=2020-03-01T09:15:00Z
+expect 0 timing 42 start acceptanceVerification 2 at=2020-03-01T09:15:00Z
+expect 0 timing 42 finish acceptanceVerification 2 at=2020-03-01T09:15:30Z
+expect 0 set 42 verification=PASS
+assert_timings 42
+assert_durations 42
+[[ "$(tj 42 '.timings.acceptanceVerification | [(.attempts | map([.attempt,.state,.durationMs])), .durationMs, .startedAt, .finishedAt, .state]')" \
+  == '[[[1,"finished",60000],[2,"finished",30000]],90000,"2020-03-01T09:10:00Z","2020-03-01T09:15:30Z","finished"]' ]] \
+  || fail "(e) verifier attempts wrong: $(tj 42 .timings.acceptanceVerification)"
+[[ "$(tj 42 '.timings.fix | [(.attempts | map([.attempt,.state,.durationMs])), .durationMs]')" == '[[[1,"finished",240000]],240000]' ]] \
+  || fail "(e) fix attempts wrong: $(tj 42 .timings.fix)"
+jq -e '.timings | all(.acceptanceVerification, .fix; .durationMs == (.attempts | map(.durationMs) | add))' "$(file_of 42)" >/dev/null \
+  || fail "(e) aggregate must be the sum of the attempts"
+
+# (f) BLOCKED stop during implementation: finished phases unchanged,
+# implementation aborted, later phases not_run, repeated stop identical.
+expect 0 start 43 AUTO
+expect 0 timing 43 start preflight at=2020-04-01T07:00:00Z
+expect 0 timing 43 finish preflight at=2020-04-01T07:00:10Z
+expect 0 timing 43 start selection at=2020-04-01T07:00:10Z
+expect 0 timing 43 finish selection at=2020-04-01T07:00:30Z
+expect 0 timing 43 start planning at=2020-04-01T07:00:30Z
+expect 0 timing 43 finish planning at=2020-04-01T07:03:00Z
+expect 0 timing 43 skip packagePlanning
+expect 0 timing 43 start implementation at=2020-04-01T07:03:00Z
+before43="$(tj 43 '.timings | [.preflight,.selection,.planning,.packagePlanning]')"
+expect 0 stop 43 implementation_blocked
+[[ "$(tj 43 '.timings | [.preflight,.selection,.planning,.packagePlanning]')" == "$before43" ]] || fail "(f) stop must keep finished timings"
+jq -e '.status == "stopped" and .stopReason == "implementation_blocked"
+  and .timings.abortedPhase == "implementation"
+  and (.timings.implementation | .state == "aborted" and .startedAt == "2020-04-01T07:03:00Z" and .finishedAt >= .startedAt and .durationMs >= 0)
+  and (.timings.total | .state == "aborted" and .startedAt == "2020-04-01T07:00:00Z" and .durationMs >= 0)
+  and ([.timings.integration, .timings.acceptanceVerification, .timings.fix, .timings.ciWait, .timings.merge, .timings.close] | all(.state == "not_run"))' \
+  "$(file_of 43)" >/dev/null || fail "(f) stop timings wrong: $(tj 43 .timings)"
+assert_timings 43
+assert_durations 43
+h="$(digest "$(file_of 43)")"
+expect 0 stop 43 implementation_blocked
+[[ "$(digest "$(file_of 43)")" == "$h" ]] || fail "(f) repeated stop must be byte-identical"
+expect 3 timing 43 start implementation
+[[ "$(digest "$(file_of 43)")" == "$h" ]] || fail "(f) restarting an aborted phase must be rejected"
+# AUTO gate_failed during ciWait marks ciWait.
+expect 0 start 44 AUTO
+expect 0 timing 44 start acceptanceVerification 1 at=2020-04-02T07:00:00Z
+expect 0 timing 44 finish acceptanceVerification 1 at=2020-04-02T07:05:00Z
+expect 0 timing 44 start ciWait at=2020-04-02T07:05:00Z
+expect 0 set 44 gateResult=FAIL
+expect 0 stop 44 gate_failed
+jq -e '.stopReason == "gate_failed" and .timings.abortedPhase == "ciWait" and .timings.ciWait.state == "aborted"
+  and .timings.acceptanceVerification.state == "finished" and .timings.total.state == "aborted"' "$(file_of 44)" >/dev/null \
+  || fail "(f) gate_failed timings wrong: $(tj 44 .timings)"
+assert_timings 44
+
+# (g) The same timing calls give the same timings under APPROVE and AUTO;
+# the ISSUE-029 fields equal a run without timing calls.
+for n in 45 46 47; do
+  mode=AUTO; [[ $n == 45 || $n == 47 ]] && mode=APPROVE
+  expect 0 start $n $mode
+  expect 0 set $n planApproval=manual verification=PASS
+  [[ $n == 47 ]] && continue
+  expect 0 timing $n start planning at=2020-05-01T10:00:00Z
+  expect 0 timing $n finish planning at=2020-05-01T10:02:00Z
+  expect 0 timing $n skip packagePlanning
+  expect 0 timing $n start implementation at=2020-05-01T10:02:00Z
+  expect 0 timing $n finish implementation at=2020-05-01T10:20:00Z
+  expect 0 timing $n start acceptanceVerification 1 at=2020-05-01T10:20:00Z
+  expect 0 timing $n finish acceptanceVerification 1 at=2020-05-01T10:25:00Z
+done
+[[ "$(tj 45 '[.timings | paths]')" == "$(tj 46 '[.timings | paths]')" ]] || fail "(g) timing schema differs between APPROVE and AUTO"
+[[ "$(tj 45 .timings)" == "$(tj 46 .timings)" ]] || fail "(g) timing values differ between APPROVE and AUTO"
+[[ "$(tj 45 'del(.timings, .issue)')" == "$(tj 47 'del(.issue)')" ]] || fail "(g) timing calls must not change ISSUE-029 fields: $(tj 45 .)"
+assert_timings 45
+assert_timings 46
+# APPROVE stops for the manual PR and resumes: total keeps its start.
+expect 0 stop 45 awaiting_manual_pr
+expect 0 stop 47 awaiting_manual_pr
+[[ "$(tj 45 'del(.timings, .issue)')" == "$(tj 47 'del(.issue)')" ]] || fail "(g) stop must keep ISSUE-029 fields: $(tj 45 .)"
+jq -e '.timings.abortedPhase == null and .timings.total.state == "aborted" and .timings.total.startedAt == "2020-05-01T10:00:00Z"' "$(file_of 45)" >/dev/null \
+  || fail "(g) manual-PR stop timings wrong: $(tj 45 .timings)"
+expect 0 ensure 45 APPROVE
+expect 0 timing 45 start ciWait at=2020-05-02T09:00:00Z
+jq -e '.timings.total | .state == "running" and .startedAt == "2020-05-01T10:00:00Z" and .finishedAt == null and .durationMs == null' "$(file_of 45)" >/dev/null \
+  || fail "(g) resume must keep total.startedAt: $(tj 45 .timings.total)"
+[[ "$(tj 45 '[.timings | paths]')" == "$(tj 46 '[.timings | paths]')" ]] || fail "(g) timing schema must not change on resume"
+assert_timings 45
+assert_durations 45
 
 echo "test-workflow-summary.sh: all tests passed"
