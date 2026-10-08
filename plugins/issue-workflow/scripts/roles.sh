@@ -89,11 +89,14 @@ require_role() {
 
 # The mechanical gates a role needs enforced, space-separated and in the order
 # they are registered. A role that is not listed here needs none. The ids name
-# scripts/hooks/require-run-quiet.sh, require-bounded-inspection.sh and
-# restrict-plan-write.sh; every one of them is a standalone checker
+# scripts/hooks/require-run-quiet.sh, require-bounded-inspection.sh,
+# restrict-plan-write.sh and deny-full-gate.sh (no-full-gate: only the
+# acceptance-verifier runs the complete verification gate, so it carries no
+# entry here); every one of them is a standalone checker
 # (`--command '<cmd>'`, `--path '<file>'`) as well as a Claude PreToolUse hook.
 ISSUE_WORKFLOW_ROLE_GATES_issue_planner="run-quiet bounded-inspection plan-write"
-ISSUE_WORKFLOW_ROLE_GATES_issue_implementer="run-quiet"
+ISSUE_WORKFLOW_ROLE_GATES_issue_implementer="run-quiet no-full-gate"
+ISSUE_WORKFLOW_ROLE_GATES_implementation_fixer="no-full-gate"
 
 # role_gates <role> : prints the gate ids of the role, space-separated (empty
 # when the role needs none). The caller has validated the role.

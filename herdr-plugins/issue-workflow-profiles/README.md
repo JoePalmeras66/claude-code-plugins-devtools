@@ -87,9 +87,12 @@ is rejected with exit 4 `env_unsupported` instead of starting an agent that sile
 
 ## Gate adapters (`gates = hooks`)
 
-Two roles need mechanical gates: `issue-implementer` needs `run-quiet`, `issue-planner` needs
-`run-quiet`, `bounded-inspection` and `plan-write` (`bash ../../plugins/issue-workflow/scripts/roles.sh
-gates <role>` is authoritative). On `kind = claude` the workflow plugin installs them itself through
+Three roles need mechanical gates: `issue-implementer` needs `run-quiet` and `no-full-gate`,
+`implementation-fixer` needs `no-full-gate`, and `issue-planner` needs `run-quiet`,
+`bounded-inspection` and `plan-write` (`bash ../../plugins/issue-workflow/scripts/roles.sh gates
+<role>` is authoritative). `no-full-gate` (`scripts/hooks/deny-full-gate.sh`) blocks the complete
+verification command, which only `acceptance-verifier` runs; it also applies to a delegated
+subagent, whose hook input carries `agent_id`/`agent_type`. On `kind = claude` the workflow plugin installs them itself through
 its agent definitions. On every other kind it cannot, so `herdr-agent.sh start` refuses a gated role
 with exit 64 `gates_unenforceable` unless the profile says `gates = hooks` — the machine owner's
 assertion that this runtime installs the checkers of `plugins/issue-workflow/scripts/hooks/` itself.
@@ -107,17 +110,25 @@ kin) to any runtime, so trusting the hooks once is the owner's job, not the work
    `plugins/issue-workflow` of the repository you run the workflow from.
 2. Start `codex` once and trust the hooks when it asks (Codex persists a trust hash per hook file
    and refuses untrusted hooks silently otherwise). Re-trust after every edit of the file.
-3. Only then add `gates = hooks` to `[profile issue-implementer]` (and to any other gated role you
-   run on Codex).
+3. Only then add `gates = hooks` to `[profile issue-implementer]` and `[profile
+   implementation-fixer]` when they run on Codex (and to any other gated role you run on Codex).
 
-The hook is a `PreToolUse` matcher group for the shell tool (`shell_command`) with a 10 s timeout
-that calls `bash <plugin root>/scripts/hooks/require-run-quiet.sh`. Codex passes the same hook input
+**Migration:** `implementation-fixer` is a gated role now (`no-full-gate`). A fixer profile whose
+`kind` is not `claude` and that lacks `gates = hooks` is refused by `herdr-agent.sh start` with exit
+64 `gates_unenforceable`; install or re-install this adapter (it gained the `deny-full-gate.sh` hook,
+so re-trust it) and add `gates = hooks`. A `kind = claude` fixer with `delegate_agent` (for example
+`codex:codex-rescue`) stays valid unchanged: it is gated by the Claude adapter of the workflow
+plugin, and the checker also blocks the delegated subagent's calls.
+
+The hooks are one `PreToolUse` matcher group for the shell tool (`shell_command`) with two commands,
+each with a 10 s timeout: `bash <plugin root>/scripts/hooks/require-run-quiet.sh` (`run-quiet`) and
+`bash <plugin root>/scripts/hooks/deny-full-gate.sh` (`no-full-gate`). Codex passes the same hook input
 as Claude Code (`tool_name`, `tool_input`, `cwd`, …) and treats exit 2 as "blocked, show stderr to
-the agent", which is what the checker returns; the checker itself is jq-free and reads the project's
+the agent", which is what the checkers return; the checkers themselves are jq-free and read the project's
 `CLAUDE_ISSUE_*` values from `<repo>/.claude/settings.json` when the process has no Claude session.
 **Assumption** (verified against the strings of `codex-cli 0.147.0`, not against a live hook run):
 the shell tool's `tool_name` is `shell_command`. If your Codex build names it differently, change the
-`matcher` — the checker matches the whole hook input, so it blocks correctly either way, but a
+`matcher` — the checkers match the whole hook input, so it blocks correctly either way, but a
 matcher that never fires means no gate at all. `codex --help` documents no hook listing command, so
 verify with a throw-away build call in a scratch repository before trusting the setup.
 

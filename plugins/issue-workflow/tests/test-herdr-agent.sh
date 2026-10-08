@@ -254,7 +254,7 @@ done < <(bash "$plugin_root/scripts/roles.sh" list)
 # The verifier runs unattended: its allowlist adds the complete verification command and every
 # `;`-separated prefix of CLAUDE_ISSUE_VERIFIER_BASH_ALLOW (trimmed, empty entries dropped), and no
 # other role gets any of it.
-for known_role in acceptance-verifier issue-implementer; do
+for known_role in acceptance-verifier issue-implementer implementation-fixer; do
   live_context
   scenario 'agent list' 0 "$empty_list
 "
@@ -265,10 +265,33 @@ for known_role in acceptance-verifier issue-implementer; do
   start_call | jq -e --arg role "$known_role" '.[10:] == ["--agent",("issue-workflow:" + $role),"--permission-mode","acceptEdits"]
     + (if $role == "acceptance-verifier" then ["--chrome","--allowedTools","mcp__claude-in-chrome__*","Bash(make verify)","Bash(npx vitest run *)","Bash(git diff *)"] else [] end)' >/dev/null     || { echo "the allowlist of $known_role is wrong: $(start_call)" >&2; exit 1; }
 done
+# Package + fixer + verifier (ISSUE-062): the three test-running roles of one issue start on kind
+# claude with the complete gate configured. Implementer and fixer carry no-full-gate, enforced by the
+# claude adapter; the verifier carries no gate and is the only one whose argv allows the complete
+# gate — exactly one full-gate authority.
+fg_authorities=()
+for known_role in issue-implementer implementation-fixer acceptance-verifier; do
+  live_context
+  scenario 'agent list' 0 "$empty_list\n"
+  scenario 'agent start *' 0 "$started_a\n"
+  CLAUDE_ISSUE_VERIFY_CMD='make verify' run_agent start 9 wp-a --role "$known_role"
+  [[ $rc -eq 0 ]] || { echo "role $known_role must start in the package+fixer+verifier scenario: $err" >&2; exit 1; }
+  if [[ "$known_role" == acceptance-verifier ]]; then
+    jq -e '.role == "acceptance-verifier" and .gates == [] and .adapter == "claude-agent"' "$records/wp-a.json" >/dev/null \
+      || { echo "the verifier must carry no gate: $(cat "$records/wp-a.json")" >&2; exit 1; }
+  else
+    jq -e --arg role "$known_role" '.role == $role and (.gates | index("no-full-gate")) != null
+      and .gatesEnforcedBy == "claude-agent" and .adapter == "claude-agent"' "$records/wp-a.json" >/dev/null \
+      || { echo "$known_role must carry no-full-gate enforced by the claude adapter: $(cat "$records/wp-a.json")" >&2; exit 1; }
+  fi
+  if start_call | jq -e 'index("Bash(make verify)") != null' >/dev/null; then fg_authorities+=("$known_role"); fi
+done
+[[ "${fg_authorities[*]}" == "acceptance-verifier" ]] \
+  || { echo "only acceptance-verifier may be allowed the complete gate, got '${fg_authorities[*]}'" >&2; exit 1; }
 # A kind without an adapter passes a gate-free role through unchanged (ISSUE-016): the kind now comes
 # from the role's profile, so the configuration decides it, not an environment variable (ISSUE-014).
 write_profiles '[profile acceptance-verifier]' 'kind = codex' '[profile issue-implementer]' 'kind = codex' \
-  '[profile issue-planner]' 'kind = codex'
+  '[profile issue-planner]' 'kind = codex' '[profile implementation-fixer]' 'kind = codex'
 live_context
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "${started_a//claude/codex}\n"
@@ -280,14 +303,21 @@ jq -e '.role == "acceptance-verifier" and .agentKind == "codex" and .adapter == 
   and .gatesEnforcedBy == null and .profile.kind == "codex"' "$records/wp-a.json" >/dev/null \
   || { echo "role, kind, adapter and gates must be separate record fields: $(cat "$records/wp-a.json")" >&2; exit 1; }
 # A gated role on a kind without an adapter is refused after the profile was resolved, before any
-# agent call and before any record write.
-for gated_role in issue-implementer issue-planner; do
+# agent call and before any record write; the refusal names the role's own gate ids (ISSUE-062:
+# the fixer is gated by no-full-gate alone).
+for gated_role in issue-implementer issue-planner implementation-fixer; do
   reset_fake
   scenario 'workspace get ws-a' 0 "$info_a\n"
   scenario_profiles
   run_agent start 9 wp-a --role "$gated_role"
-  [[ $rc -eq 64 && "$err" == *"gates_unenforceable"* && "$err" == *"run-quiet"* && -z "$out" && "$(ncalls)" -eq 0 ]] \
+  [[ $rc -eq 64 && "$err" == *"gates_unenforceable"* && -z "$out" && "$(ncalls)" -eq 0 ]] \
     || { echo "gated role $gated_role on a kind without an adapter must exit 64 gates_unenforceable before any agent call, got $rc: $err" >&2; exit 1; }
+  while IFS= read -r own_gate; do
+    [[ "$err" == *"$own_gate"* ]] || { echo "the refusal of $gated_role must name its gate $own_gate: $err" >&2; exit 1; }
+  done < <(bash "$plugin_root/scripts/roles.sh" gates "$gated_role")
+  if [[ "$gated_role" == implementation-fixer && "$err" == *"(run-quiet"* ]]; then
+    echo "the refusal of the fixer must name only its own gate no-full-gate: $err" >&2; exit 1
+  fi
   [[ "$(record_field wp-a .role)" != "$gated_role" ]] || { echo "gates_unenforceable must not record the role" >&2; exit 1; }
 done
 claude_profiles
@@ -412,7 +442,7 @@ run_agent start 9 wp-a --role issue-implementer
 start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","codex","--pane","pane-a","--timeout","60000","--","-m","gpt-6-astra","--profile","background"]' >/dev/null \
   || { echo "the gated implementer must start with the resolver's args only: $(start_call)" >&2; exit 1; }
 jq -e '.role == "issue-implementer" and .agentKind == "codex" and .adapter == "none"
-  and .gatesEnforcedBy == "profile:hooks" and .gates == ["run-quiet"]
+  and .gatesEnforcedBy == "profile:hooks" and .gates == ["run-quiet","no-full-gate"]
   and .profile.kind == "codex" and .profile.model == "gpt-6-astra" and .profile.mode == "background"
   and .profile.gates == "hooks"
   and (.argv | index("--agent")) == null and (.argv | index("--permission-mode")) == null' "$records/wp-a.json" >/dev/null \
@@ -430,11 +460,12 @@ run_agent start 9 wp-a --role issue-implementer
 [[ -z "$(start_call)" && "$(ncalls)" -eq 0 ]] || { echo "gates_unenforceable must refuse before any agent call: $(calls_joined)" >&2; exit 1; }
 [[ "$(record_field wp-a .role)" != "issue-implementer" ]] || { echo "gates_unenforceable must not record the role" >&2; exit 1; }
 claude_profiles
-# The fixer and the verifier are Herdr roles too (ISSUE-019), and both are gate-free: the profile is
-# the only source of kind, model and execution mode, and the argv tail is the resolver's own words.
-# The fixer's target configuration of issue #30 — another provider, a provider model, background
-# mode — is resolved, never composed here and never stored in this plugin.
-write_profiles '[profile implementation-fixer]' 'kind  = codex' 'model = gpt-6-astra' 'mode  = background'   'args  = -m ${model} --profile background'
+# The fixer and the verifier are Herdr roles too (ISSUE-019): the fixer is gated by no-full-gate
+# (ISSUE-062), the verifier is gate-free. The profile is the only source of kind, model and execution
+# mode, and the argv tail is the resolver's own words. The fixer's target configuration of issue #30
+# — another provider, a provider model, background mode — is resolved, never composed here and never
+# stored in this plugin; on a kind without an in-plugin adapter it needs `gates = hooks`.
+write_profiles '[profile implementation-fixer]' 'kind  = codex' 'model = gpt-6-astra' 'mode  = background'   'args  = -m ${model} --profile background' 'gates = hooks'
 live_context
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "${started_a//claude/codex}\n"
@@ -443,10 +474,20 @@ run_agent start 9 wp-a --role implementation-fixer
 start_call | jq -e '. == ["agent","start","iw9-wp-a","--kind","codex","--pane","pane-a","--timeout","60000","--","-m","gpt-6-astra","--profile","background"]' >/dev/null   || { echo "the fixer must start with the resolver's args only: $(start_call)" >&2; exit 1; }
 fixer_args="$(resolved_args implementation-fixer)"
 jq -e --argjson args "$fixer_args" '.role == "implementation-fixer" and .agentKind == "codex"
-  and .adapter == "none" and .gates == [] and .gatesEnforcedBy == null
+  and .adapter == "none" and .gates == ["no-full-gate"] and .gatesEnforcedBy == "profile:hooks"
   and .profile.kind == "codex" and .profile.model == "gpt-6-astra" and .profile.mode == "background"
   and .argv == $args
   and (.argv | index("--agent")) == null and (.argv | index("--permission-mode")) == null' "$records/wp-a.json" >/dev/null   || { echo "the fixer record must carry the resolved kind, model and mode and no adapter argument: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# The same fixer profile without the assertion: refused like the implementer (ISSUE-062), before any
+# agent call and before any record write, naming its gate no-full-gate.
+write_profiles '[profile implementation-fixer]' 'kind  = codex' 'model = gpt-6-astra' 'mode  = background'   'args  = -m ${model} --profile background'
+live_context
+scenario 'agent start *' 0 "${started_a//claude/codex}\n"
+run_agent start 9 wp-a --role implementation-fixer
+[[ $rc -eq 64 && -z "$out" && "$err" == *"gates_unenforceable"* && "$err" == *"no-full-gate"* ]] \
+  || { echo "the fixer without gates = hooks must exit 64 gates_unenforceable naming no-full-gate, got $rc: $err" >&2; exit 1; }
+[[ -z "$(start_call)" && "$(ncalls)" -eq 0 ]] || { echo "gates_unenforceable must refuse the fixer before any agent call: $(calls_joined)" >&2; exit 1; }
+[[ "$(record_field wp-a .role)" != "implementation-fixer" ]] || { echo "gates_unenforceable must not record the fixer" >&2; exit 1; }
 # A gate-free role needs no `gates = hooks`: the verifier starts on yet another kind with nothing but
 # its profile's arguments, and this plugin never adds a model, a mode or an adapter flag of its own.
 write_profiles '[profile acceptance-verifier]' 'kind  = gemini' 'model = provider-model-x'   'args  = --model ${model}'
