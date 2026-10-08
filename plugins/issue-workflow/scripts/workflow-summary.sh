@@ -79,7 +79,7 @@ cd "$root"
 workflow_dir=".claude/worktrees/workflow/issue-$issue"
 summary="$workflow_dir/workflow-summary.json"
 
-stop_reasons=" awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted work_packages_blocked implementation_blocked merger_blocked dev_server_failed verification_blocked verifier_no_verdict fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict "
+stop_reasons=" awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted work_packages_blocked implementation_blocked merger_blocked dev_server_failed verification_blocked verifier_no_verdict fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict "
 
 # jq helpers for the optional timings block.
 defs='
