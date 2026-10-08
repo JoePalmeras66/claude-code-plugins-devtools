@@ -19,10 +19,16 @@
 # dev-server.log (its output). Every command prints one JSON line.
 #
 # Exit codes:
-#   0   start: the URL answers {"state":"running","url","pid","log"};
+#   0   start: the URL answers {"state":"running","url","pid","log",
+#       "classification":"yes|missing|malformed"};
 #       status: {"state":"running"|"stopped"}; stop: {"state":"stopped"}
 #   3   start: no CLAUDE_ISSUE_DEV_SERVER_CMD configured ({"state":"unconfigured"})
-#       — the project has no dev server, nothing was started
+#       — the project has no dev server, nothing was started; checked first
+#   4   start: the issue's plan.md says `BROWSER_REQUIRED: no`
+#       ({"state":"not_required","classification":"no"}) — no criterion needs
+#       a browser, nothing was started and no pid file written. A missing
+#       plan or line (`missing`) or any value other than exactly yes/no
+#       (`malformed`) takes the normal start path.
 #   6   start: the URL did not answer in time or the process exited
 #       ({"state":"failed","reason":"timeout|exited","log"}); it was stopped
 #   64  usage error, a command without URL, an invalid timeout, curl missing
@@ -99,8 +105,27 @@ cmd_status() {
   fi
 }
 
+# browser_classification: yes | no | missing | malformed, from the value of the
+# last `BROWSER_REQUIRED:` line of the issue's plan.md (CR stripped, trimmed).
+# A missing plan or line is `missing`, any value other than exactly yes/no is
+# `malformed`; both take the start path (never skip optimistically).
+browser_classification() {
+  local plan="$workflow_dir/plan.md" line="" value
+  [[ -r "$plan" ]] || { echo missing; return 0; }
+  line="$(grep -E '^BROWSER_REQUIRED:' "$plan" 2>/dev/null | tail -n 1 || true)"
+  [[ -n "$line" ]] || { echo missing; return 0; }
+  value="${line#BROWSER_REQUIRED:}"
+  value="${value//$'\r'/}"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  case "$value" in
+    yes|no) echo "$value" ;;
+    *) echo malformed ;;
+  esac
+}
+
 cmd_start() {
-  local cmd url timeout_ms deadline pid now
+  local cmd url timeout_ms deadline pid now classification
   load_settings_env CLAUDE_ISSUE_DEV_SERVER_CMD CLAUDE_ISSUE_DEV_SERVER_URL CLAUDE_ISSUE_DEV_SERVER_TIMEOUT_MS
   cmd="${CLAUDE_ISSUE_DEV_SERVER_CMD:-}"
   url="${CLAUDE_ISSUE_DEV_SERVER_URL:-}"
@@ -108,6 +133,11 @@ cmd_start() {
   if [[ -z "$cmd" ]]; then
     json state unconfigured
     exit 3
+  fi
+  classification="$(browser_classification)"
+  if [[ "$classification" == no ]]; then
+    json state not_required classification no
+    exit 4
   fi
   [[ -n "$url" ]] || { echo "dev-server.sh: CLAUDE_ISSUE_DEV_SERVER_CMD is set but CLAUDE_ISSUE_DEV_SERVER_URL is not; run /issue-workflow:setup" >&2; exit 64; }
   [[ "$timeout_ms" =~ ^[0-9]+$ && "$timeout_ms" -ge 1000 && "$timeout_ms" -le 600000 ]] \
@@ -127,7 +157,7 @@ cmd_start() {
   deadline=$(( $(date +%s) * 1000 + timeout_ms ))
   while :; do
     if curl -s -o /dev/null --max-time 2 "$url"; then
-      json state running url "$url" pid "$pid" log "$log_file"
+      json state running url "$url" pid "$pid" log "$log_file" classification "$classification"
       return 0
     fi
     if ! alive "$pid"; then

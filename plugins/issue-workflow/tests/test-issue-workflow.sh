@@ -738,6 +738,42 @@ grep -Fq 'fresh `acceptance-verifier` context' "$skills/develop-issue/SKILL.md" 
 # The Claude Code adapter is regenerated from the contract.
 bash "$roles_sh" check-sync >/dev/null || { echo "roles.sh check-sync must exit 0 after the verifier contract change (issue #78)" >&2; exit 1; }
 grep -Fq 'Phase 2' "$agents/acceptance-verifier.md" || { echo "$agents/acceptance-verifier.md must carry 'Phase 2' from the contract (issue #78)" >&2; exit 1; }
+# Browser classification (issue #84): the planner classifies the acceptance matrix with the verifier's
+# own rendered-UI definition, the verifier cross-checks it and blocks (never PASS) on a wrong `no`, and
+# the skill maps `dev-server.sh start` exit 4 `not_required` and presents BROWSER_REQUIRED.
+planner_contract="$roles_dir/issue-planner.md"
+# (a) the definition sentence is identical in both contracts.
+ui_definition="$(grep -o 'A criterion needs a rendered UI when it is about [^.]*\.' "$verifier_contract" | head -n 1)"
+[[ -n "$ui_definition" ]] || { echo "$verifier_contract must define when a criterion needs a rendered UI (issue #84)" >&2; exit 1; }
+grep -Fq -- "$ui_definition" "$planner_contract" || { echo "$planner_contract must quote the verifier definition verbatim: $ui_definition (issue #84)" >&2; exit 1; }
+# (b) the planner return block carries BROWSER_REQUIRED before PLAN_STATUS and stays at most ten lines.
+planner_block="$(awk '/^## Report protocol$/ { inside = 1; next } inside && /^## / { exit } inside && /^```$/ { fence++; next } inside && fence == 1 { print }' "$planner_contract")"
+[[ "$planner_block" == *'BROWSER_REQUIRED: yes | no'* ]] || { echo "$planner_contract return block must carry 'BROWSER_REQUIRED: yes | no' (issue #84)" >&2; exit 1; }
+[[ "$(tail -n 1 <<<"$planner_block")" == 'PLAN_STATUS: READY | BLOCKED' ]] || { echo "$planner_contract return block must end with PLAN_STATUS (issue #84)" >&2; exit 1; }
+browser_line="$(grep -n '^BROWSER_REQUIRED:' <<<"$planner_block" | cut -d: -f1)"
+decisions_line="$(grep -n '^DECISIONS:' <<<"$planner_block" | cut -d: -f1)"
+status_line="$(grep -n '^PLAN_STATUS:' <<<"$planner_block" | cut -d: -f1)"
+(( decisions_line < browser_line && browser_line < status_line )) || { echo "$planner_contract return block must order DECISIONS < BROWSER_REQUIRED < PLAN_STATUS (issue #84)" >&2; exit 1; }
+decision_lines="$(grep -o 'at most [a-z]* lines' <<<"$planner_block" | head -n 1)"
+case "$decision_lines" in
+  'at most one lines'|'at most two lines') ;;
+  *) echo "$planner_contract return block must keep the decision lines short enough for ten lines in total, got '$decision_lines' (issue #84)" >&2; exit 1 ;;
+esac
+(( $(wc -l <<<"$planner_block") - 1 + 2 <= 10 )) || { echo "$planner_contract return block must stay at most ten lines (issue #84)" >&2; exit 1; }
+grep -Fq 'when in doubt, `yes`' "$planner_contract" || { echo "$planner_contract must classify BROWSER_REQUIRED as yes when in doubt (issue #84)" >&2; exit 1; }
+grep -Fq '`browser` marker' "$planner_contract" || { echo "$planner_contract ACCEPTANCE MATRIX must mark rows needing a rendered UI (issue #84)" >&2; exit 1; }
+# (c) the verifier cross-checks the classification and blocks a wrong `no`, never PASS.
+verifier_browser="$(awk '/^## Browser verification$/ { inside = 1; next } inside && /^## / { exit } inside { print }' "$verifier_contract")"
+for phrase in 'BLOCKER: planner classified BROWSER_REQUIRED: no but criterion <id> needs a rendered UI' 'is `BLOCKED`, never `PASS`' 'takes precedence over `BLOCKER: no dev server for browser verification`'; do
+  [[ "$verifier_browser" == *"$phrase"* ]] || { echo "$verifier_contract '## Browser verification' must contain '$phrase' (issue #84)" >&2; exit 1; }
+done
+grep -Fq 'BROWSER_REQUIRED: yes | no' "$verifier_contract" || { echo "$verifier_contract inputs must name the plan's BROWSER_REQUIRED line (issue #84)" >&2; exit 1; }
+grep -Fq 'BLOCKER: planner classified BROWSER_REQUIRED: no' "$agents/acceptance-verifier.md" || { echo "$agents/acceptance-verifier.md must carry the mismatch blocker from the contract (issue #84)" >&2; exit 1; }
+grep -Fq 'BROWSER_REQUIRED: yes | no' "$agents/issue-planner.md" || { echo "$agents/issue-planner.md must carry BROWSER_REQUIRED from the contract (issue #84)" >&2; exit 1; }
+# (d) the skill maps exit 4 not_required and presents BROWSER_REQUIRED.
+for phrase in 'not_required' 'exit 4 (`not_required`' 'BROWSER_REQUIRED' 'fields.BROWSER_REQUIRED'; do
+  grep -Fq -- "$phrase" "$skills/develop-issue/SKILL.md" || { echo "develop-issue SKILL.md must contain '$phrase' (issue #84)" >&2; exit 1; }
+done
 # The contract travels to the implementer as a path, next to the other paths-only prompt lines, and
 # the skill explains contract versus adapter and the refusal of a gated role without an adapter.
 [[ "$(grep -c 'CONTRACT: <plugin root>/roles/issue-implementer.md' "$skill")" -eq 2 ]] || { echo "both implementer prompt files must carry the CONTRACT path (ISSUE-016)" >&2; exit 1; }

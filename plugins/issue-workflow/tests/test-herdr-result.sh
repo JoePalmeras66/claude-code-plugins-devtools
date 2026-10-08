@@ -624,6 +624,31 @@ out_check '.status == "READY" and .fields.STEPS == "7" and .fields.FILES == "12"
 out_check '(.fields | keys) == ["DECISIONS","FILES","PLAN","PLAN_STATUS","ROWS","STEPS"]' "the index table and the acceptance list must not leak into the fields (ISSUE-021)"
 [[ "$(tail -n 1 "$plan_file")" == 'PLAN_STATUS: READY' ]] || { echo "the index fixture must end with PLAN_STATUS: READY" >&2; exit 1; }
 
+# ISSUE-084: the planner classifies the browser need in a BROWSER_REQUIRED summary line; the skill
+# presents fields.BROWSER_REQUIRED with the plan, and PLAN_STATUS stays the accepted status.
+reset_fake
+cat >"$plan_file" <<EOF
+# Plan for issue #9
+
+## Sections
+
+| Section | File | Bytes | Summary |
+|---|---|---|---|
+| ISSUE | plan/issue.md | 812 | BROWSER_REQUIRED: yes inside a table row |
+
+PLAN: $plan_file
+STEPS: 3
+FILES: 2
+ROWS: 2
+DECISIONS: 0
+BROWSER_REQUIRED: no
+PLAN_STATUS: READY
+EOF
+run_collect role 9 role-plan --report "$plan_file" --status-key PLAN_STATUS --accept 'READY'
+[[ $rc -eq 0 ]] || { echo "a plan with BROWSER_REQUIRED: no must exit 0, got $rc: $out" >&2; exit 1; }
+out_check '.status == "READY" and .fields.PLAN_STATUS == "READY"' "BROWSER_REQUIRED must not displace PLAN_STATUS as the status"
+out_check '.fields.BROWSER_REQUIRED == "no"' "the plan result must surface fields.BROWSER_REQUIRED (ISSUE-084)"
+
 # ISSUE-022: report indexes with a .d/ detail directory. Status and fields come from the index
 # passed with --report alone; the <report>.d/<section>.md files are never consulted.
 verify_report="$role_reports/verification-1.md"

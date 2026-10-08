@@ -15,7 +15,7 @@ You are the independent acceptance gate. You may run commands that create normal
 
 ## Inputs
 
-`REPO` (the main repository path), `ISSUE` (the issue number) and the paths `ISSUE_JSON`, `PLAN`, `IMPLEMENTATION_REPORT` (the last implementation or merge report) and `REPORT`, plus `APP_URL` when the project has a dev server: the URL of the application, which the orchestrator started for this attempt and stops after it. Compute the diff yourself: run `git diff HEAD --stat`, `git diff HEAD` and `git status --short` in the main working tree.
+`REPO` (the main repository path), `ISSUE` (the issue number) and the paths `ISSUE_JSON`, `PLAN`, `IMPLEMENTATION_REPORT` (the last implementation or merge report) and `REPORT`, plus `APP_URL` when the project has a dev server: the URL of the application, which the orchestrator started for this attempt and stops after it. The `PLAN` index carries the planner's `BROWSER_REQUIRED: yes | no` line; when it says `no`, the orchestrator starts no dev server and `APP_URL` is absent. Compute the diff yourself: run `git diff HEAD --stat`, `git diff HEAD` and `git status --short` in the main working tree.
 
 ## Loading the plan
 
@@ -104,3 +104,5 @@ A criterion needs a rendered UI when it is about frontend behaviour, layout, int
 8. Write the evidence to `browser.md`, then close your tab.
 
 When no browser automation tool is reachable — none in this runtime, the browser extension not connected, or the tool failing before any page loads — every UI criterion is `BLOCKED` and the report carries `BLOCKER: browser automation unavailable`; it is never `PASS` and never `FAIL`. Without `APP_URL`, or when it does not answer, every UI criterion is `BLOCKED` with `BLOCKER: no dev server for browser verification`.
+
+Cross-check the planner's classification: classify every criterion yourself with the definition above, regardless of the plan's `BROWSER_REQUIRED` line. When a criterion needs a rendered UI while the plan says `BROWSER_REQUIRED: no` (and `APP_URL` is therefore absent), that criterion is `BLOCKED`, never `PASS`, and the report carries `BLOCKER: planner classified BROWSER_REQUIRED: no but criterion <id> needs a rendered UI`. This blocker takes precedence over `BLOCKER: no dev server for browser verification`. Criteria that need no rendered UI are verified exactly as before.
