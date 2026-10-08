@@ -113,7 +113,7 @@ for v in true false; do expect 0 set 5 commitCreated=$v; done
 for v in PASS FAIL; do expect 0 set 5 gateResult=$v; done
 for v in CI_PENDING FAIL; do expect 0 set 5 fullGate=$v; done
 expect 0 set 5 fullGate=PASS fullGateHead=$sha_a
-[[ "$(jq -c '[.fullGate,.fullGateHead]' "$(file_of 5)" | tr -d '')" == "[\"PASS\",\"$sha_a\"]" ]] || fail "fullGate PASS must be stored with its head"
+[[ "$(jq -c '[.fullGate,.fullGateHead]' "$(file_of 5)" | tr -d '\r')" == "[\"PASS\",\"$sha_a\"]" ]] || fail "fullGate PASS must be stored with its head"
 expect 0 set 5 fullGateHead=$sha_a
 for v in merge squash rebase; do expect 0 set 5 mergeStrategy=$v; done
 for v in CLOSED SKIPPED BLOCKED MISSING MALFORMED; do expect 0 set 5 closeResult=$v; done
