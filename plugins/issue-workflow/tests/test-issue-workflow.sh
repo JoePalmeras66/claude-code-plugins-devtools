@@ -234,7 +234,8 @@ s33_auto_path_ok() {
     echo "S33: the AUTO section of $1 invokes a workflow skill" >&2; return 1
   fi
   [[ "${4:-}" == prepare ]] && markers+=('atomic-pr.sh" prepare')
-  markers+=('atomic-pr.sh" gate' 'atomic-pr.sh" merge' 'role-close')
+  # ISSUE-036: the read-only CI wait runs before the gate.
+  markers+=('atomic-pr.sh" wait-ci' 'atomic-pr.sh" gate' 'atomic-pr.sh" merge' 'role-close')
   s33_in_order "$section" "${markers[@]}" || return 1
   merge_off="$(s33_first_offset "$section" 'atomic-pr.sh" merge')"
   role_off="$(s33_first_offset "$section" 'role-close')"
@@ -287,12 +288,28 @@ s33_empty_checks_ok "$atomic_skill" \
   || { echo "atomic PR skill must require at least one check and name the empty check list (S33, ISSUE-032)" >&2; exit 1; }
 auto_doc=auto-completion.md
 [[ -f "$auto_doc" ]] || { echo "$auto_doc must exist (S33)" >&2; exit 1; }
-s33_in_order "$(cat "$auto_doc")" 'atomic-pr.sh" prepare' 'atomic-pr.sh" gate' 'atomic-pr.sh" merge' \
+s33_in_order "$(cat "$auto_doc")" 'atomic-pr.sh" prepare' 'atomic-pr.sh" wait-ci' 'atomic-pr.sh" gate' 'atomic-pr.sh" merge' \
   'role-close' '--status-key ISSUE_CLOSE' 'non-empty `mergedAt`' 'human intervention required' \
-  || { echo "$auto_doc must name prepare, gate, merge, role-close, ISSUE_CLOSE, mergedAt, human intervention in order (S33)" >&2; exit 1; }
+  || { echo "$auto_doc must name prepare, wait-ci, gate, merge, role-close, ISSUE_CLOSE, mergedAt, human intervention in order (S33, ISSUE-036)" >&2; exit 1; }
 if grep -Fq -- '/issue-workflow:' "$auto_doc"; then
   echo "$auto_doc must not invoke a workflow skill (S33)" >&2; exit 1
 fi
+# [S33] ISSUE-036: a failed CI wait stops AUTO with the reason ci_wait_failed in every AUTO path.
+for doc in "$auto_doc" "$skill" "$atomic_skill"; do
+  grep -Fq -- 'ci_wait_failed' "$doc" || { echo "$doc must name the stop reason ci_wait_failed (S33, ISSUE-036)" >&2; exit 1; }
+done
+# [S33] ISSUE-036: the three optional CI keys are documented in config.sh, the README and setup,
+# stay optional (not part of ISSUE_WORKFLOW_CONFIG_KEYS), and setup never guesses the check name.
+for ci_key in CLAUDE_ISSUE_CI_CHECK CLAUDE_ISSUE_CI_TIMEOUT_SECONDS CLAUDE_ISSUE_CI_POLL_SECONDS; do
+  for doc in "$scripts/config.sh" README.md "$skills/setup/SKILL.md"; do
+    grep -Fq -- "$ci_key" "$doc" || { echo "$doc must name $ci_key (S33, ISSUE-036)" >&2; exit 1; }
+  done
+  if bash -c "source '$scripts/config.sh' && printf '%s\n' \"\${ISSUE_WORKFLOW_CONFIG_KEYS[@]}\"" | grep -Fxq -- "$ci_key"; then
+    echo "$ci_key must stay optional (not part of ISSUE_WORKFLOW_CONFIG_KEYS) (S33, ISSUE-036)" >&2; exit 1
+  fi
+done
+grep -Fq -- 'never guesses a check name' "$skills/setup/SKILL.md" \
+  || { echo "setup must state that the plugin never guesses a check name (S33, ISSUE-036)" >&2; exit 1; }
 # Negative cases on scratch copies (S33): the helper must reject a section without `mergedAt`, with
 # role-close before the merge, and with a skill call.
 s33_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-s33-test.XXXXXX")"
@@ -324,6 +341,20 @@ fi
 grep -vF 'An empty check list' "$atomic_skill" >"$s33_dir/no-empty-checks.md"
 if s33_empty_checks_ok "$s33_dir/no-empty-checks.md" 2>/dev/null; then
   echo "a skill copy without the empty-check-list sentence must be rejected (S33, ISSUE-032)" >&2; exit 1
+fi
+# (g) ISSUE-036: the wait-ci line is missing; (h) the wait-ci line follows the gate.
+grep -vF 'atomic-pr.sh" wait-ci' "$atomic_skill" >"$s33_dir/no-wait-ci.md"
+grep -Fq 'atomic-pr.sh" gate' "$s33_dir/no-wait-ci.md" \
+  || { echo "S33 negative case (g) must keep the gate in the mutated copy (ISSUE-036)" >&2; exit 1; }
+if s33_auto_path_ok "$s33_dir/no-wait-ci.md" "$s33_atomic_start" "$s33_atomic_end" 2>/dev/null; then
+  echo "an AUTO section without the wait-ci line must be rejected (S33, ISSUE-036)" >&2; exit 1
+fi
+awk 'index($0, "atomic-pr.sh\" wait-ci") { next } { print } index($0, "atomic-pr.sh\" gate") && !done { print "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh\" wait-ci <issue> <pr> <commit>"; done = 1 }' \
+  "$atomic_skill" >"$s33_dir/wait-after-gate.md"
+grep -Fq 'atomic-pr.sh" wait-ci' "$s33_dir/wait-after-gate.md" \
+  || { echo "S33 negative case (h) must keep a wait-ci line in the mutated copy (ISSUE-036)" >&2; exit 1; }
+if s33_auto_path_ok "$s33_dir/wait-after-gate.md" "$s33_atomic_start" "$s33_atomic_end" 2>/dev/null; then
+  echo "an AUTO section with wait-ci after the gate must be rejected (S33, ISSUE-036)" >&2; exit 1
 fi
 rm -rf "$s33_dir"
 trap - EXIT
@@ -2071,12 +2102,14 @@ fi
 gate_mock_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-gate-test.XXXXXX")"
 trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" || true' EXIT
 
+# Fixed local HEAD of the mock git; every fixture's PR head equals it.
+gate_sha=1111111111111111111111111111111111111111
 # gate_fixture <n> <rollup-json-or-empty>: writes pr-<n>.json; an empty rollup argument omits the key.
 gate_fixture() {
   local rollup=""
   [[ -n "$2" ]] && rollup=",\"statusCheckRollup\":$2"
-  printf '{"number":%s,"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefName":"issue/74-gate","baseRefName":"master","url":"https://example/pr/%s","reviews":[]%s}\n' \
-    "$1" "$1" "$rollup" >"$gate_mock_dir/pr-$1.json"
+  printf '{"number":%s,"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefName":"issue/74-gate","baseRefName":"master","headRefOid":"%s","url":"https://example/pr/%s","reviews":[]%s}\n' \
+    "$1" "$gate_sha" "$1" "$rollup" >"$gate_mock_dir/pr-$1.json"
 }
 gate_fixture 1 '[]'
 gate_fixture 2 '[{"name":"ci","status":"IN_PROGRESS","conclusion":""}]'
@@ -2100,7 +2133,7 @@ case "\$1 \$2" in
     touch "\$marker_dir/repo-view"
     printf '{"mergeCommitAllowed":true,"squashMergeAllowed":false,"rebaseMergeAllowed":false}\n' ;;
   "pr merge")
-    touch "\$marker_dir/merged-\$3" ;;
+    printf '%s\n' "\$*" >"\$marker_dir/merged-\$3" ;;
   *)
     echo "unexpected gh invocation: \$*" >&2
     exit 99 ;;
@@ -2113,6 +2146,7 @@ cat > "$gate_mock_dir/git" <<EOF
 set -euo pipefail
 case "\$*" in
   "rev-parse --show-toplevel") echo "$gate_mock_dir" ;;
+  "rev-parse HEAD") echo "$gate_sha" ;;
   "branch --show-current") echo issue/74-gate ;;
   *)
     echo "unexpected git invocation: \$*" >&2
@@ -2121,8 +2155,12 @@ esac
 EOF
 chmod +x "$gate_mock_dir/git"
 
+# The ISSUE-032 cases run without a configured CI check: the three CI keys are unset (a session
+# exporting .claude/settings.json must not leak them in) and the mock root has no settings file.
+[[ ! -e "$gate_mock_dir/.claude/settings.json" ]] || { echo "the gate mock root must not carry .claude/settings.json" >&2; exit 1; }
 run_atomic() {
-  PATH="$gate_mock_dir:$PATH" CLAUDE_ISSUE_REPO=owner/repo CLAUDE_ISSUE_BASE_BRANCH=master \
+  env -u CLAUDE_ISSUE_CI_CHECK -u CLAUDE_ISSUE_CI_TIMEOUT_SECONDS -u CLAUDE_ISSUE_CI_POLL_SECONDS \
+    PATH="$gate_mock_dir:$PATH" CLAUDE_ISSUE_REPO=owner/repo CLAUDE_ISSUE_BASE_BRANCH=master \
     bash "$scripts/atomic-pr.sh" "$@"
 }
 
@@ -2147,6 +2185,183 @@ gate_out="$(run_atomic merge 74 1 2>/dev/null)" && gate_rc=0 || gate_rc=$?
 gate_out="$(run_atomic merge 74 4)" && gate_rc=0 || gate_rc=$?
 [[ "$gate_rc" -eq 0 && -f "$gate_mock_dir/merged-4" && "$gate_out" == *'"merged":true'* ]] \
   || { echo "merge on PR 4 with passing checks must merge, got $gate_rc (S33, ISSUE-032)" >&2; exit 1; }
+# ISSUE-036: the merge is pinned to the gated head.
+grep -Fq -- "--match-head-commit $gate_sha" "$gate_mock_dir/merged-4" \
+  || { echo "merge on PR 4 must pass --match-head-commit $gate_sha (S33, ISSUE-036)" >&2; exit 1; }
+
+# [S33] ISSUE-036: atomic-pr.sh wait-ci / gate / merge with a configured CI check against a gh mock.
+# wait-ci snapshots come from sequenced fixtures ci-<pr>-<n>.json (n = poll number, the last fixture
+# repeats), counted in count-<pr>; every gh call is logged in gh-calls, `pr merge` stores its
+# arguments in merged-<pr>, `repo view` leaves repo-view. Polls are 1 s, deadlines 2-5 s.
+ci_mock_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-ci-test.XXXXXX")"
+trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$ci_mock_dir" || true' EXIT
+ci_sha=2222222222222222222222222222222222222222
+ci_other_sha=3333333333333333333333333333333333333333
+ci_ok='{"name":"required","status":"COMPLETED","conclusion":"SUCCESS"}'
+ci_pending='{"name":"required","status":"IN_PROGRESS","conclusion":""}'
+ci_green_other='{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}'
+# ci_snap <pr> <poll> <head> <rollup-json>: the wait-ci snapshot of that poll.
+ci_snap() {
+  printf '{"headRefOid":"%s","statusCheckRollup":%s}\n' "$3" "$4" >"$ci_mock_dir/ci-$1-$2.json"
+}
+# ci_gate_fixture <pr> <head> <rollup-json>: the full gate snapshot.
+ci_gate_fixture() {
+  printf '{"number":%s,"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefName":"issue/79-ci","baseRefName":"master","headRefOid":"%s","url":"https://example/pr/%s","reviews":[],"statusCheckRollup":%s}\n' \
+    "$1" "$2" "$1" "$3" >"$ci_mock_dir/pr-$1.json"
+}
+
+cat > "$ci_mock_dir/gh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+d="$ci_mock_dir"
+printf '%s\n' "\$*" >>"\$d/gh-calls"
+case "\$1 \$2" in
+  "pr view")
+    if [[ "\$*" == *"--json headRefOid,statusCheckRollup" ]]; then
+      n=\$(( \$(cat "\$d/count-\$3" 2>/dev/null || echo 0) + 1 ))
+      echo "\$n" >"\$d/count-\$3"
+      k=\$n
+      while [[ \$k -gt 1 && ! -f "\$d/ci-\$3-\$k.json" ]]; do k=\$((k - 1)); done
+      cat "\$d/ci-\$3-\$k.json"
+    elif [[ "\$*" == *--jq* ]]; then
+      printf '{"merged":true,"pr":%s,"url":"https://example/pr/%s"}\n' "\$3" "\$3"
+    else
+      cat "\$d/pr-\$3.json"
+    fi ;;
+  "repo view")
+    touch "\$d/repo-view"
+    printf '{"mergeCommitAllowed":true,"squashMergeAllowed":false,"rebaseMergeAllowed":false}\n' ;;
+  "pr merge")
+    printf '%s\n' "\$*" >"\$d/merged-\$3" ;;
+  *)
+    echo "unexpected gh invocation: \$*" >&2
+    exit 99 ;;
+esac
+EOF
+chmod +x "$ci_mock_dir/gh"
+
+cat > "$ci_mock_dir/git" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+case "\$*" in
+  "rev-parse --show-toplevel") echo "$ci_mock_dir" ;;
+  "rev-parse HEAD") echo "$ci_sha" ;;
+  "branch --show-current") echo issue/79-ci ;;
+  *)
+    echo "unexpected git invocation: \$*" >&2
+    exit 99 ;;
+esac
+EOF
+chmod +x "$ci_mock_dir/git"
+[[ ! -e "$ci_mock_dir/.claude/settings.json" ]] || { echo "the CI mock root must not carry .claude/settings.json" >&2; exit 1; }
+
+# ci_env <VAR=value...> <command...>: runs with all three CI keys unset unless set explicitly.
+ci_env() {
+  env -u CLAUDE_ISSUE_CI_CHECK -u CLAUDE_ISSUE_CI_TIMEOUT_SECONDS -u CLAUDE_ISSUE_CI_POLL_SECONDS \
+    PATH="$ci_mock_dir:$PATH" CLAUDE_ISSUE_REPO=owner/repo CLAUDE_ISSUE_BASE_BRANCH=master "$@"
+}
+# ci_wait <pr> <expected-head> [timeout-seconds]: wait-ci with check `required`, 1 s polls.
+ci_wait() {
+  ci_env CLAUDE_ISSUE_CI_CHECK=required CLAUDE_ISSUE_CI_POLL_SECONDS=1 CLAUDE_ISSUE_CI_TIMEOUT_SECONDS="${3:-5}" \
+    bash "$scripts/atomic-pr.sh" wait-ci 79 "$1" "$2"
+}
+ci_keyed() { ci_env CLAUDE_ISSUE_CI_CHECK=required bash "$scripts/atomic-pr.sh" "$@"; }
+ci_polls() { cat "$ci_mock_dir/count-$1" 2>/dev/null || echo 0; }
+# ci_only_pr_view: wait-ci is read-only, so every logged gh call is a `pr view`.
+ci_only_pr_view() {
+  ! grep -v '^pr view ' "$ci_mock_dir/gh-calls" 2>/dev/null | grep -q . \
+    && [[ ! -e "$ci_mock_dir/repo-view" ]] && ! compgen -G "$ci_mock_dir/merged-*" >/dev/null
+}
+
+# (a) missing -> missing -> success: exit 0 after at least 3 polls.
+ci_snap 10 1 "$ci_sha" "[$ci_green_other]"
+ci_snap 10 2 "$ci_sha" "[$ci_green_other]"
+ci_snap 10 3 "$ci_sha" "[$ci_green_other,$ci_ok]"
+ci_out="$(ci_wait 10 "$ci_sha")" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 0 && "$ci_out" == *'"result":"success"'* && "$(ci_polls 10)" -ge 3 ]] \
+  || { echo "wait-ci missing->success must exit 0 after >=3 polls, got $ci_rc after $(ci_polls 10) (S33, ISSUE-036)" >&2; exit 1; }
+# (b) pending -> success.
+ci_snap 11 1 "$ci_sha" "[$ci_pending]"
+ci_snap 11 2 "$ci_sha" "[$ci_ok]"
+ci_out="$(ci_wait 11 "$ci_sha")" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 0 && "$ci_out" == *'"result":"success"'* && "$(ci_polls 11)" -ge 2 ]] \
+  || { echo "wait-ci pending->success must exit 0, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+# (c) a failed, cancelled, timed-out or action-required check stops with a diagnosis.
+ci_pr=12
+for ci_conclusion in FAILURE CANCELLED TIMED_OUT ACTION_REQUIRED; do
+  ci_snap "$ci_pr" 1 "$ci_sha" "[$ci_green_other,{\"name\":\"required\",\"status\":\"COMPLETED\",\"conclusion\":\"$ci_conclusion\"}]"
+  ci_out="$(ci_wait "$ci_pr" "$ci_sha" 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+  [[ "$ci_rc" -eq 7 && "$ci_out" == *'"result":"failure"'* && "$ci_out" == *"\"conclusion\":\"$ci_conclusion\""* ]] \
+    || { echo "wait-ci with conclusion $ci_conclusion must exit 7 with result failure and the check entry, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+  ci_pr=$((ci_pr + 1))
+done
+# (d) the PR head changes during the wait; (d2) the head differs already at the start (no sleep).
+ci_snap 20 1 "$ci_sha" "[$ci_pending]"
+ci_snap 20 2 "$ci_other_sha" "[$ci_pending]"
+ci_out="$(ci_wait 20 "$ci_sha" 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 && "$ci_out" == *'"result":"head_changed"'* ]] \
+  || { echo "wait-ci with a head change must exit 7 head_changed, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+ci_snap 21 1 "$ci_other_sha" "[$ci_ok]"
+ci_out="$(ci_wait 21 "$ci_sha" 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 && "$ci_out" == *'"result":"head_mismatch"'* && "$(ci_polls 21)" -eq 1 && "$ci_out" == *'"polls":1'* ]] \
+  || { echo "wait-ci with a head mismatch at the start must exit 7 head_mismatch after one poll, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+# (e) always pending: deterministic timeout, bounded polls (no busy loop), read-only.
+rm -f "$ci_mock_dir/gh-calls"
+ci_snap 22 1 "$ci_sha" "[$ci_pending]"
+ci_out="$(ci_wait 22 "$ci_sha" 2 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 && "$ci_out" == *'"result":"timeout"'* && "$(ci_polls 22)" -ge 2 && "$(ci_polls 22)" -le 4 ]] \
+  || { echo "wait-ci always pending must exit 7 timeout within 2-4 polls, got $ci_rc after $(ci_polls 22) (S33, ISSUE-036)" >&2; exit 1; }
+ci_only_pr_view || { echo "wait-ci must only call gh pr view (no merge, no repo view) (S33, ISSUE-036)" >&2; exit 1; }
+# (f) another check is green but `required` is missing: no PASS from wait-ci or the gate.
+ci_snap 23 1 "$ci_sha" "[$ci_green_other]"
+ci_out="$(ci_wait 23 "$ci_sha" 2 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 && "$ci_out" == *'"result":"timeout"'* && "$ci_out" == *'"state":"missing"'* ]] \
+  || { echo "wait-ci with only another green check must exit 7 timeout, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+ci_gate_fixture 23 "$ci_sha" "[$ci_green_other]"
+ci_out="$(ci_keyed gate 79 23 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 && "$ci_out" == *'"ciState":"missing"'* ]] \
+  || { echo "gate with only another green check must exit 7 ciState missing, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+# (g) key unset: not_configured, exit 3, zero gh calls.
+rm -f "$ci_mock_dir/gh-calls"
+ci_out="$(ci_env bash "$scripts/atomic-pr.sh" wait-ci 79 10 "$ci_sha")" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 3 && "$ci_out" == '{"result":"not_configured","ciCheck":null}' && ! -s "$ci_mock_dir/gh-calls" ]] \
+  || { echo "wait-ci without CLAUDE_ISSUE_CI_CHECK must exit 3 not_configured without gh calls, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+# (h) invalid timeout or poll interval: usage exit 64.
+for ci_bad in 0 abc; do
+  ci_env CLAUDE_ISSUE_CI_CHECK=required CLAUDE_ISSUE_CI_TIMEOUT_SECONDS="$ci_bad" \
+    bash "$scripts/atomic-pr.sh" wait-ci 79 10 "$ci_sha" >/dev/null 2>&1 && ci_rc=0 || ci_rc=$?
+  [[ "$ci_rc" -eq 64 ]] || { echo "wait-ci with timeout '$ci_bad' must exit 64, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+  ci_env CLAUDE_ISSUE_CI_CHECK=required CLAUDE_ISSUE_CI_POLL_SECONDS="$ci_bad" \
+    bash "$scripts/atomic-pr.sh" wait-ci 79 10 "$ci_sha" >/dev/null 2>&1 && ci_rc=0 || ci_rc=$?
+  [[ "$ci_rc" -eq 64 ]] || { echo "wait-ci with poll '$ci_bad' must exit 64, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+done
+# (i) gate with the key: named success on the local HEAD passes; another head or SKIPPED fails.
+ci_gate_fixture 30 "$ci_sha" "[$ci_ok,$ci_green_other]"
+ci_out="$(ci_keyed gate 79 30)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 0 && "$ci_out" == *'"ready":true'* && "$ci_out" == *"\"head\":\"$ci_sha\""* ]] \
+  || { echo "gate with the named check green on the local HEAD must exit 0, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+ci_gate_fixture 31 "$ci_other_sha" "[$ci_ok]"
+ci_out="$(ci_keyed gate 79 31 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 && "$ci_out" == *"\"expectedHead\":\"$ci_sha\""* ]] \
+  || { echo "gate with a PR head other than the local HEAD must exit 7, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+ci_gate_fixture 32 "$ci_sha" '[{"name":"required","status":"COMPLETED","conclusion":"SKIPPED"}]'
+ci_out="$(ci_keyed gate 79 32 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 && "$ci_out" == *'"ciState":"failure"'* ]] \
+  || { echo "gate with the named check SKIPPED must exit 7, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+# (j) merge with the key cannot bypass the wait: pending or head drift never reaches repo view / pr merge.
+ci_gate_fixture 33 "$ci_sha" "[$ci_pending]"
+rm -f "$ci_mock_dir/repo-view"
+for ci_pr in 33 31; do
+  ci_keyed merge 79 "$ci_pr" >/dev/null 2>&1 && ci_rc=0 || ci_rc=$?
+  [[ "$ci_rc" -ne 0 && ! -e "$ci_mock_dir/merged-$ci_pr" && ! -e "$ci_mock_dir/repo-view" ]] \
+    || { echo "merge on PR $ci_pr (pending or head drift) must fail before repo view / pr merge, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+done
+ci_out="$(ci_keyed merge 79 30)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 0 && "$ci_out" == *'"merged":true'* ]] \
+  && grep -Fq -- "--match-head-commit $ci_sha" "$ci_mock_dir/merged-30" \
+  || { echo "merge on PR 30 must pass --match-head-commit $ci_sha, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+rm -rf "$ci_mock_dir"
+trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" || true' EXIT
 
 # [S4][S8][S14] work-packages.sh against a real temporary repository: create, merge, conflict, finalize, cleanup.
 wp_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-wp-test.XXXXXX")"

@@ -28,9 +28,9 @@ Interpret `$ARGUMENTS` as follows:
 
 ## Audit summary
 
-Every decision of this skill is recorded in `.claude/worktrees/workflow/issue-<issue>/workflow-summary.json` through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" <subcommand> <issue> …`, the only writer of that file. Pass only the enum, SHA, number, URL and timestamp values the script accepts and a stop reason only as its enum code (`prepare_failed`, `awaiting_manual_merge`, `gate_failed`, `merge_failed`, `merge_unconfirmed`, `close_skipped`, `close_blocked`, `close_no_verdict`); never free text, logs or messages. A summary call is bookkeeping only: when it fails (non-zero exit), name the error in the result and continue — it never changes a gate, a merge, a close or the reported result.
+Every decision of this skill is recorded in `.claude/worktrees/workflow/issue-<issue>/workflow-summary.json` through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" <subcommand> <issue> …`, the only writer of that file. Pass only the enum, SHA, number, URL and timestamp values the script accepts and a stop reason only as its enum code (`prepare_failed`, `awaiting_manual_merge`, `ci_wait_failed`, `gate_failed`, `merge_failed`, `merge_unconfirmed`, `close_skipped`, `close_blocked`, `close_no_verdict`); never free text, logs or messages. A summary call is bookkeeping only: when it fails (non-zero exit), name the error in the result and continue — it never changes a gate, a merge, a close or the reported result.
 
-Phase timings use the same script: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start|finish <phase>` with the phases `ciWait` (the gate, in APPROVE and AUTO alike, so the timing schema is identical in both modes), `merge` and `close` (AUTO only). A phase is started directly before its first command and finished only after its step succeeded; a step that ends in a `stop` leaves its phase running and the `stop` marks it aborted. Timing calls are bookkeeping like every summary call: they add no polling, waiting or retry around the gate.
+Phase timings use the same script: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start|finish <phase>` with the phases `ciWait` (the gate, in APPROVE and AUTO alike, so the timing schema is identical in both modes), `merge` and `close` (AUTO only). A phase is started directly before its first command and finished only after its step succeeded; a step that ends in a `stop` leaves its phase running and the `stop` marks it aborted. Timing calls are bookkeeping like every summary call: they add no polling, waiting or retry around the gate; in AUTO the only polling is `atomic-pr.sh wait-ci` inside `ciWait`.
 
 ## 1. Commit, push and open/reuse the PR
 
@@ -69,6 +69,18 @@ Before merge run:
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start ciWait
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" wait-ci <issue> <pr> <commit>
+```
+
+`<commit>` is the `commit` value of the prepare JSON, the expected PR head. `wait-ci` is the only step that waits: read-only, it polls the check named by `CLAUDE_ISSUE_CI_CHECK` on that head until it completes or `CLAUDE_ISSUE_CI_TIMEOUT_SECONDS` (default 1800 s, poll interval 30 s) runs out. Run it with `run_in_background` or with a Bash timeout of at least `CLAUDE_ISSUE_CI_TIMEOUT_SECONDS` (the Bash tool limit is 600000 ms). Read only its compact JSON:
+
+- exit 0: the named check succeeded on the expected head; continue with the gate;
+- exit 3 `not_configured`: no `CLAUDE_ISSUE_CI_CHECK` is set, remote CI is not authoritative; continue with the gate, whose rules below apply unchanged;
+- exit 7 (`head_mismatch`, `head_changed`, `failure`, `timeout`) or exit 64 (usage): a **human intervention required** state — report the PR URL and the wait JSON (it lists the failed, cancelled or timed-out checks), keep the branch and the PR, never retry the wait and run neither the gate nor the merge. Record `workflow-summary.sh set <issue> gateResult=FAIL`, then `workflow-summary.sh stop <issue> ci_wait_failed`, which aborts the running `ciWait`.
+
+Then run:
+
+```bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" gate <issue> <pr>
 ```
 
@@ -79,9 +91,10 @@ The gate must prove all of the following from the current GitHub state:
 - base is the configured/default branch;
 - GitHub reports the PR mergeable;
 - GitHub reports at least one status/check for the PR, and every reported status/check is completed with an allowed successful conclusion;
+- when `CLAUDE_ISSUE_CI_CHECK` is set: the named check completed with `SUCCESS` on the PR head equal to the local issue-branch HEAD; other green checks never replace it;
 - there is no current `CHANGES_REQUESTED` review.
 
-An empty check list (gate output with `"checks":[]`, e.g. directly after prepare, before CI has registered a run) fails the gate with exit 7. It is a **human intervention required** state: report the PR URL and the gate output, keep the branch and the PR, and do not poll, wait or retry around it.
+An empty check list (gate output with `"checks":[]`, e.g. directly after prepare, before CI has registered a run) fails the gate with exit 7. It is a **human intervention required** state: report the PR URL and the gate output, keep the branch and the PR, and never retry the gate; waiting happens only in `wait-ci`, never around the gate.
 
 Repository branch-protection/rulesets remain authoritative. Never bypass them. If the explicit gate fails, if GitHub rejects the merge because a required review/ruleset/check is not satisfied, or if context is ambiguous, stop in **human intervention required** state with the PR URL and gate output. Preserve the branch and PR; do not abort or restart the issue workflow.
 
@@ -102,7 +115,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" merge <issue> <pr>
 
 Exit 7 of `merge` is a **human intervention required** state, not an error to retry or work around: report the PR URL and the script message, keep the branch and the PR, and leave the choice of the merge method to the user. Never pass a merge method yourself.
 
-The script requests remote branch deletion with the merge. A merge is successful only when the final PR query reports a non-null `mergedAt`.
+The script merges with `--match-head-commit <head>`, so GitHub rejects the merge when the PR head moved after the gate. It requests remote branch deletion with the merge. A merge is successful only when the final PR query reports a non-null `mergedAt`.
 
 Record the merge: on a confirmed merge `workflow-summary.sh set <issue> mergeStrategy=<mergeStrategy> mergedAt=<mergedAt>` from the merge JSON, then `workflow-summary.sh timing <issue> finish merge`; an exit 7 of `merge` or a merge GitHub rejects → `workflow-summary.sh stop <issue> merge_failed`; a missing or empty `mergedAt` → `workflow-summary.sh stop <issue> merge_unconfirmed`.
 

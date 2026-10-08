@@ -118,7 +118,7 @@ expect 0 set 5 commit=$sha_a pr=12 prUrl=$url_a mergedAt=2026-10-06T12:34:56Z
 [[ "$(field 5 commit)" == "\"$sha_a\"" ]] || fail "commit not stored"
 for v in AUTO APPROVE; do expect 0 ensure 5 $v; done
 [[ "$(field 5 commit)" == "\"$sha_a\"" ]] || fail "ensure must keep every other value"
-for r in awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted work_packages_blocked implementation_blocked merger_blocked dev_server_failed verification_blocked verifier_no_verdict fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict; do
+for r in awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted work_packages_blocked implementation_blocked merger_blocked dev_server_failed verification_blocked verifier_no_verdict fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict; do
   expect 0 stop 5 $r
   [[ "$(field 5 stopReason)" == "\"$r\"" && "$(field 5 status)" == '"stopped"' ]] || fail "stop $r not recorded"
 done
@@ -389,9 +389,18 @@ case "$1 $2" in
   "issue view") json='{"title":"Audit summary – record the run"}' ;;
   "pr list") json='[]' ;;
   "pr create") echo "https://github.com/acme/widgets/pull/12"; exit 0 ;;
-  "pr merge") exit 0 ;;
+  "pr merge")
+    # An optional --match-head-commit <sha> (newer atomic-pr.sh) must name the
+    # head reported by pr view; the older call shape without it is accepted too.
+    for ((i = 0; i < ${#args[@]}; i++)); do
+      if [[ "${args[$i]}" == --match-head-commit ]]; then
+        [[ "${args[$((i + 1))]:-}" == 0123456789abcdef0123456789abcdef01234567 ]] \
+          || { echo "fake gh: unexpected --match-head-commit ${args[$((i + 1))]:-}" >&2; exit 1; }
+      fi
+    done
+    exit 0 ;;
   "pr view")
-    json="$(jq -n --arg head "$FAKE_GH_HEAD" '{number:12,url:"https://github.com/acme/widgets/pull/12",state:"OPEN",isDraft:false,mergeable:"MERGEABLE",mergeStateStatus:"CLEAN",headRefName:$head,baseRefName:"master",statusCheckRollup:[{name:"ci",status:"COMPLETED",conclusion:"SUCCESS"}],reviews:[],mergedAt:"2026-10-06T12:34:56Z",mergeCommit:{oid:"fedcba9876543210fedcba9876543210fedcba98"}}')" ;;
+    json="$(jq -n --arg head "$FAKE_GH_HEAD" '{number:12,url:"https://github.com/acme/widgets/pull/12",state:"OPEN",isDraft:false,mergeable:"MERGEABLE",mergeStateStatus:"CLEAN",headRefName:$head,headRefOid:"0123456789abcdef0123456789abcdef01234567",baseRefName:"master",statusCheckRollup:[{name:"ci",status:"COMPLETED",conclusion:"SUCCESS"}],reviews:[],mergedAt:"2026-10-06T12:34:56Z",mergeCommit:{oid:"fedcba9876543210fedcba9876543210fedcba98"}}')" ;;
   "repo view") json="$FAKE_GH_METHODS" ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 1 ;;
 esac
@@ -415,7 +424,9 @@ printf 'change\n' >"$work/feature.txt"
 
 atomic() {
   set +e
-  out="$(cd "$work" && PATH="$bin:$PATH" CLAUDE_ISSUE_REPO=acme/widgets CLAUDE_ISSUE_BASE_BRANCH=master \
+  # Session-exported CI-wait keys must not change the expectations below.
+  out="$(cd "$work" && env -u CLAUDE_ISSUE_CI_CHECK -u CLAUDE_ISSUE_CI_TIMEOUT_SECONDS -u CLAUDE_ISSUE_CI_POLL_SECONDS \
+    PATH="$bin:$PATH" CLAUDE_ISSUE_REPO=acme/widgets CLAUDE_ISSUE_BASE_BRANCH=master \
     FAKE_GH_HEAD=issue/66-audit-summary FAKE_GH_METHODS="$methods" bash "$atomic_sh" "$@" 2>"$tmp/err" | tail -n 1)"
   rc=$?
   set -e
@@ -423,6 +434,8 @@ atomic() {
   [[ $rc -eq 0 ]] || fail "atomic-pr.sh $* exited $rc: $(cat "$tmp/err")"
 }
 
+# Simulate a session that exported the CI-wait keys: atomic() strips them.
+export CLAUDE_ISSUE_CI_CHECK=bogus CLAUDE_ISSUE_CI_TIMEOUT_SECONDS=1 CLAUDE_ISSUE_CI_POLL_SECONDS=1
 methods='{"mergeCommitAllowed":true,"squashMergeAllowed":false,"rebaseMergeAllowed":false}'
 atomic prepare 66
 head_sha="$(git -C "$work" rev-parse HEAD | tr -d '\r')"
@@ -448,6 +461,7 @@ done
 merged="$out"
 expect 0 set 66 mergeStrategy="$(jq -r .mergeStrategy <<<"$merged" | tr -d '\r')" mergedAt="$(jq -r .mergedAt <<<"$merged" | tr -d '\r')"
 assert_clean 66
+unset CLAUDE_ISSUE_CI_CHECK CLAUDE_ISSUE_CI_TIMEOUT_SECONDS CLAUDE_ISSUE_CI_POLL_SECONDS
 
 # ------------------------------------------------------- timing scenarios
 

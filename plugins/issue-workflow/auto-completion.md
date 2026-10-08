@@ -6,7 +6,7 @@ This document is the single description of the AUTO path that follows an indepen
 
 `<issue>` is the issue number, `<pr>` the pull request number recorded in A1, and `<repo>` the main repository path.
 
-Phase timings: A2 is the `ciWait` phase, A3 the `merge` phase and A4 the `close` phase. Each step records `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start <phase>` directly before its first command and `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> finish <phase>` only after the step succeeded; a step that ends in a stop leaves its phase running, and the `stop` of the Outcomes section marks it aborted. The APPROVE path of the `atomic-commits-and-open-PR` skill issues the same `ciWait` calls, so the timing schema is identical in both modes. Timing calls are bookkeeping only: they never add polling, waiting or a retry around the gate, and a failed timing call is reported but never changes a step.
+Phase timings: A2 is the `ciWait` phase, A3 the `merge` phase and A4 the `close` phase. Each step records `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start <phase>` directly before its first command and `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> finish <phase>` only after the step succeeded; a step that ends in a stop leaves its phase running, and the `stop` of the Outcomes section marks it aborted. The APPROVE path of the `atomic-commits-and-open-PR` skill issues the same `ciWait` calls, so the timing schema is identical in both modes. Timing calls are bookkeeping only: they never add polling, waiting or a retry around the gate (the only polling is inside `atomic-pr.sh wait-ci` of A2), and a failed timing call is reported but never changes a step.
 
 ## A1 prepare
 
@@ -18,16 +18,25 @@ Read only the returned compact JSON and record the PR number and URL. If prepare
 
 Run summary: after a successful prepare record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> commit=<commit> commitCreated=<commitCreated> pr=<pr> prUrl=<url>` from that JSON.
 
-## A2 gate
+## A2 wait for CI and gate
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start ciWait
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" wait-ci <issue> <pr> <commit>
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" gate <issue> <pr>
 ```
 
+`<commit>` is the `commit` value of the A1 prepare JSON, the expected PR head. `wait-ci` is the only place that waits: it polls the check named by `CLAUDE_ISSUE_CI_CHECK` on that head until it completes or `CLAUDE_ISSUE_CI_TIMEOUT_SECONDS` (default 1800 s, poll interval 30 s) runs out, and it is read-only. Run it with `run_in_background` or with a Bash timeout of at least `CLAUDE_ISSUE_CI_TIMEOUT_SECONDS` (the Bash tool limit is 600000 ms, so a longer CI timeout needs `run_in_background`); never cut it short and never start a second wait. Read only its compact JSON:
+
+- Exit 0: the named check succeeded on the expected head; continue with the gate.
+- Exit 3 `not_configured`: no `CLAUDE_ISSUE_CI_CHECK` is set, so remote CI is not authoritative; continue with the gate, whose ISSUE-032 rules (at least one status/check, an empty check list fails) apply unchanged.
+- Exit 7 (`head_mismatch`, `head_changed`, `failure`, `timeout`) or exit 64 (usage): stop with reason `ci_wait_failed`, with the PR URL and the wait JSON (it lists the failed, cancelled or timed-out check entries). The branch and the PR are preserved; never retry the wait, never run the gate or the merge after it.
+
+The gate re-validates the same named check and the PR head against the local issue-branch HEAD; a green result of another check never replaces the named one. The gate itself is never retried and never polls.
+
 A non-zero exit or a failed gate stops the path in the human intervention state of the Outcomes section, with the PR URL and the gate output. The branch and the PR are preserved; never retry around the gate and never bypass branch protection, rulesets, required checks or reviews.
 
-Run summary: record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> gateResult=PASS` or `gateResult=FAIL`. After a passing gate record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> finish ciWait`; after a failed gate `ciWait` stays running until the `stop <issue> gate_failed` aborts it.
+Run summary: record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> gateResult=PASS` or `gateResult=FAIL`. After a passing gate record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> finish ciWait`; after a failed gate `ciWait` stays running until the `stop <issue> gate_failed` aborts it. A failed `wait-ci` (exit 7 or 64) also records `gateResult=FAIL` and leaves `ciWait` running until the `stop <issue> ci_wait_failed` aborts it.
 
 ## A3 merge
 
@@ -36,7 +45,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start me
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" merge <issue> <pr>
 ```
 
-The pull request counts as merged only when the returned JSON carries a `mergedAt` value that is neither null nor empty. A rejected merge, a non-zero exit, or a missing, null or empty `mergedAt` stops the path in the human intervention state of the Outcomes section: the branch and the PR are preserved and A4 is not run.
+The merge passes `--match-head-commit <head>`, so GitHub rejects it when the PR head moved after the gate. The pull request counts as merged only when the returned JSON carries a `mergedAt` value that is neither null nor empty. A rejected merge, a non-zero exit, or a missing, null or empty `mergedAt` stops the path in the human intervention state of the Outcomes section: the branch and the PR are preserved and A4 is not run.
 
 Run summary: after a confirmed merge record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> mergeStrategy=<mergeStrategy> mergedAt=<mergedAt>` from the returned JSON, then `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> finish merge`; a rejected or unconfirmed merge leaves `merge` running until the `stop` aborts it.
 
@@ -64,11 +73,11 @@ The close step is started only after a non-empty `mergedAt`; without it the path
 - `ISSUE_CLOSE: SKIPPED` (exit 0 with status `SKIPPED`): human intervention required; the issue stays open.
 - `ISSUE_CLOSE: BLOCKED` (exit 7): human intervention required, with the cause from `fields.BLOCKER`.
 - Exit 3 (`MISSING` or `MALFORMED`): a runtime failure, not a close verdict. Stop and name the report path `.claude/worktrees/workflow/issue-<issue>/close.md` and the pane path `.claude/worktrees/workflow/issue-<issue>/logs/role-close/herdr-agent.txt`; never assume the issue was closed or left open.
-- A failed gate (A2), a rejected merge or a missing `mergedAt` (A3): human intervention required, with the PR URL and the script output; the branch and the PR are preserved and the workflow is neither aborted nor restarted.
+- A failed CI wait (`wait-ci` exit 7 or 64) or a failed gate (A2), a rejected merge or a missing `mergedAt` (A3): human intervention required, with the PR URL and the script output; the branch and the PR are preserved and the workflow is neither aborted nor restarted.
 
 Never close the issue, delete a branch or comment on the issue through an alternate path. Never report autonomous completion unless the PR is demonstrably merged and the `issue-close` role finished with `ISSUE_CLOSE: CLOSED`.
 
-Run summary of each outcome, written to `.claude/worktrees/workflow/issue-<issue>/workflow-summary.json` through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh"`: after `CLOSED` run `complete <issue>`; every human-intervention outcome runs `stop <issue> <reason>` with exactly one reason code — failed prepare `prepare_failed`, failed gate `gate_failed`, rejected merge `merge_failed`, missing `mergedAt` `merge_unconfirmed`, `SKIPPED` `close_skipped`, `BLOCKED` `close_blocked`, exit 3 of the close report `close_no_verdict`, an unresolved runtime or profile refusal `runtime_failure`. The summary is an audit index only: it is never read for a decision, a failed summary write is reported but never changes a gate, a verdict or the outcome, and no cleanup deletes it.
+Run summary of each outcome, written to `.claude/worktrees/workflow/issue-<issue>/workflow-summary.json` through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh"`: after `CLOSED` run `complete <issue>`; every human-intervention outcome runs `stop <issue> <reason>` with exactly one reason code — failed prepare `prepare_failed`, failed CI wait `ci_wait_failed`, failed gate `gate_failed`, rejected merge `merge_failed`, missing `mergedAt` `merge_unconfirmed`, `SKIPPED` `close_skipped`, `BLOCKED` `close_blocked`, exit 3 of the close report `close_no_verdict`, an unresolved runtime or profile refusal `runtime_failure`. The summary is an audit index only: it is never read for a decision, a failed summary write is reported but never changes a gate, a verdict or the outcome, and no cleanup deletes it.
 
 ## APPROVE is unaffected
 

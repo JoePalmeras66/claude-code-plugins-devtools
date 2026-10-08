@@ -26,6 +26,11 @@
 #   CLAUDE_ISSUE_DEV_SERVER_CMD      dev server for browser checks (scripts/dev-server.sh)
 #   CLAUDE_ISSUE_DEV_SERVER_URL      URL that answers once that server is up
 #   CLAUDE_ISSUE_VERIFIER_BASH_ALLOW `;`-separated command prefixes the verifier runs unasked
+#   CLAUDE_ISSUE_CI_CHECK            exact name of the required CI check AUTO waits for
+#                                    (atomic-pr.sh wait-ci); no default, never guessed;
+#                                    unset = remote CI is no authoritative gate, wait-ci does not wait
+#   CLAUDE_ISSUE_CI_TIMEOUT_SECONDS  positive integer, max seconds wait-ci waits, default 1800
+#   CLAUDE_ISSUE_CI_POLL_SECONDS     positive integer, seconds between wait-ci polls, default 30
 
 ISSUE_WORKFLOW_CONFIG_KEYS=(
   CLAUDE_ISSUE_VERIFY_CMD

@@ -5,13 +5,48 @@ usage() {
   cat >&2 <<'EOF'
 usage:
   atomic-pr.sh prepare <issue-number>
+  atomic-pr.sh wait-ci <issue-number> <pr-number> <expected-head-sha>
   atomic-pr.sh gate <issue-number> <pr-number>
   atomic-pr.sh merge <issue-number> <pr-number>
+
+CI keys (environment, else .claude/settings.json "env"):
+  CLAUDE_ISSUE_CI_CHECK            exact name of the authoritative CI check; empty = not configured
+  CLAUDE_ISSUE_CI_TIMEOUT_SECONDS  wait-ci deadline, default 1800
+  CLAUDE_ISSUE_CI_POLL_SECONDS     wait-ci poll interval, default 30
 EOF
   exit 64
 }
 
 fail() { local code="$1"; shift; echo "atomic-pr.sh: $*" >&2; exit "$code"; }
+
+# Shared classifier of the named CI check over one `gh pr view --json
+# headRefOid,statusCheckRollup` snapshot, used by wait-ci and gate. Entries
+# match exactly on (.name // .context). CheckRun: status != COMPLETED is
+# pending, conclusion SUCCESS is success, any other conclusion (NEUTRAL and
+# SKIPPED included) is failure. StatusContext: SUCCESS / PENDING|EXPECTED /
+# anything else failure. Aggregate: none -> missing, failure wins over pending.
+ci_jq_defs='
+def ci_entry_state:
+  if (.__typename == "StatusContext") or ((.status == null) and (.state != null)) then
+    (.state // "") as $s
+    | if $s == "SUCCESS" then "success"
+      elif ($s | IN("PENDING", "EXPECTED")) then "pending"
+      else "failure" end
+  elif (.status // "") != "COMPLETED" then "pending"
+  elif (.conclusion // "") == "SUCCESS" then "success"
+  else "failure" end;
+def ci_matching($check):
+  [(.statusCheckRollup // [])[]? | select((.name // .context // "") == $check)];
+def ci_state($check):
+  ci_matching($check) | map(ci_entry_state)
+  | if length == 0 then "missing"
+    elif any(.[]; . == "failure") then "failure"
+    elif any(.[]; . == "pending") then "pending"
+    else "success" end;
+def ci_entries($check):
+  ci_matching($check)
+  | map({name:(.name // .context // ""), status:(.status // .state // ""), conclusion:(.conclusion // ""), state:ci_entry_state});
+'
 
 cmd="${1:-}"
 issue="${2:-}"
@@ -20,6 +55,23 @@ pr="${3:-}"
 
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail 2 "not inside a git repository"
 cd "$root"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=config.sh
+source "$script_dir/config.sh"
+load_settings_env CLAUDE_ISSUE_CI_CHECK CLAUDE_ISSUE_CI_TIMEOUT_SECONDS CLAUDE_ISSUE_CI_POLL_SECONDS
+ci_check="${CLAUDE_ISSUE_CI_CHECK:-}"
+
+if [[ "$cmd" == wait-ci ]]; then
+  expected="${4:-}"
+  [[ "$pr" =~ ^[1-9][0-9]*$ && "$expected" =~ ^[0-9a-f]{40}$ ]] || usage
+  # Without a configured check remote CI is never authoritative: no gh call, never success.
+  [[ -n "$ci_check" ]] || { echo '{"result":"not_configured","ciCheck":null}'; exit 3; }
+  ci_timeout="${CLAUDE_ISSUE_CI_TIMEOUT_SECONDS:-1800}"
+  ci_poll="${CLAUDE_ISSUE_CI_POLL_SECONDS:-30}"
+  [[ "$ci_timeout" =~ ^[1-9][0-9]*$ ]] || { echo "atomic-pr.sh: CLAUDE_ISSUE_CI_TIMEOUT_SECONDS must be a positive integer, got '$ci_timeout'" >&2; exit 64; }
+  [[ "$ci_poll" =~ ^[1-9][0-9]*$ ]] || { echo "atomic-pr.sh: CLAUDE_ISSUE_CI_POLL_SECONDS must be a positive integer, got '$ci_poll'" >&2; exit 64; }
+fi
+
 repo="${CLAUDE_ISSUE_REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}"
 base="${CLAUDE_ISSUE_BASE_BRANCH:-$(gh repo view "$repo" --json defaultBranchRef --jq .defaultBranchRef.name)}"
 branch="$(git branch --show-current)"
@@ -62,12 +114,50 @@ EOF
       | jq -c --arg commit "$commit" --argjson commitCreated "$commit_created" '. + {commit:$commit,commitCreated:$commitCreated}'
     ;;
 
+  wait-ci)
+    # Read-only: only `gh pr view` snapshots, a sleep between polls, bounded by the deadline.
+    start="$SECONDS"
+    deadline=$((start + ci_timeout))
+    polls=0
+    while :; do
+      snap="$(gh pr view "$pr" --repo "$repo" --json headRefOid,statusCheckRollup)" \
+        || fail 7 "gh pr view $pr failed; CI state unknown"
+      polls=$((polls + 1))
+      state="$(jq -r --arg check "$ci_check" "$ci_jq_defs"' ci_state($check)' <<<"$snap")"
+      head="$(jq -r '.headRefOid // ""' <<<"$snap")"
+      if [[ "$head" != "$expected" ]]; then
+        if [[ "$polls" -eq 1 ]]; then result=head_mismatch; else result=head_changed; fi
+      elif [[ "$state" == success ]]; then result=success
+      elif [[ "$state" == failure ]]; then result=failure
+      elif (( SECONDS + ci_poll > deadline )); then result=timeout
+      else
+        sleep "$ci_poll"
+        continue
+      fi
+      jq -c --argjson pr "$pr" --arg check "$ci_check" --arg expected "$expected" --arg result "$result" \
+        --arg state "$state" --argjson polls "$polls" --argjson elapsed "$((SECONDS - start))" "$ci_jq_defs"'
+        {pr:$pr,ciCheck:$check,expectedHead:$expected,head:(.headRefOid // null),result:$result,state:$state,
+         polls:$polls,elapsedSeconds:$elapsed,checks:ci_entries($check)}' <<<"$snap"
+      [[ "$result" == success ]] && exit 0
+      [[ "$result" == timeout ]] && echo "atomic-pr.sh: CI check '$ci_check' not finished after ${ci_timeout}s" >&2
+      exit 7
+    done
+    ;;
+
   gate)
     [[ "$pr" =~ ^[1-9][0-9]*$ ]] || usage
-    info="$(gh pr view "$pr" --repo "$repo" --json number,state,isDraft,mergeable,mergeStateStatus,headRefName,baseRefName,statusCheckRollup,reviews,url)"
+    info="$(gh pr view "$pr" --repo "$repo" --json number,state,isDraft,mergeable,mergeStateStatus,headRefName,baseRefName,headRefOid,statusCheckRollup,reviews,url)"
+    # With a configured CI check the PR head must be the local HEAD and the named check must
+    # have succeeded on it; other green checks never substitute. Without it: unchanged.
+    expected_head=""
+    if [[ -n "$ci_check" ]]; then
+      expected_head="$(git rev-parse HEAD)" || fail 2 "cannot resolve local HEAD"
+      expected_head="${expected_head//$'\r'/}"
+    fi
     # An empty check list means GitHub has not registered CI yet; it must never pass the gate.
-    jq -e --arg branch "$branch" --arg base "$base" '
-      .state == "OPEN"
+    jq -e --arg branch "$branch" --arg base "$base" --arg check "$ci_check" --arg expected "$expected_head" "$ci_jq_defs"'
+      (($check == "") or ((.headRefOid // "") == $expected and ci_state($check) == "success"))
+      and .state == "OPEN"
       and (.isDraft == false)
       and (.mergeable == "MERGEABLE")
       and (.headRefName == $branch)
@@ -78,15 +168,20 @@ EOF
       ] | length == 0)
       and ([.reviews[]? | select(.state == "CHANGES_REQUESTED")] | length == 0)
     ' <<<"$info" >/dev/null || {
-      jq -c '{pr:.number,url,state,isDraft,mergeable,mergeStateStatus,head:.headRefName,base:.baseRefName,checks:[.statusCheckRollup[]? | {name:(.name // .context // ""),status:(.status // ""),conclusion:(.conclusion // "")}],blockingReviews:[.reviews[]? | select(.state == "CHANGES_REQUESTED") | {author:(.author.login // ""),state}]}' <<<"$info"
+      jq -c --arg check "$ci_check" --arg expected "$expected_head" "$ci_jq_defs"'{pr:.number,url,state,isDraft,mergeable,mergeStateStatus,head:(.headRefOid // null),headRef:.headRefName,base:.baseRefName,expectedHead:(if $expected == "" then null else $expected end),ciCheck:(if $check == "" then null else $check end),ciState:(if $check == "" then null else ci_state($check) end),checks:[.statusCheckRollup[]? | {name:(.name // .context // ""),status:(.status // ""),conclusion:(.conclusion // "")}],blockingReviews:[.reviews[]? | select(.state == "CHANGES_REQUESTED") | {author:(.author.login // ""),state}]}' <<<"$info"
       exit 7
     }
-    jq -c '{ready:true,pr:.number,url,mergeStateStatus}' <<<"$info"
+    jq -c '{ready:true,pr:.number,url,mergeStateStatus,head:(.headRefOid // null)}' <<<"$info"
     ;;
 
   merge)
     [[ "$pr" =~ ^[1-9][0-9]*$ ]] || usage
-    "$0" gate "$issue" "$pr" >/dev/null
+    gate_out="$("$0" gate "$issue" "$pr")"
+    merge_head="$(jq -r '.head // ""' <<<"$gate_out")"
+    merge_head="${merge_head//$'\r'/}"
+    # Pin the merge to the gated head: GitHub rejects it if the PR head moved since the gate.
+    match_head=()
+    [[ -n "$merge_head" ]] && match_head=(--match-head-commit "$merge_head")
     methods="$(gh repo view "$repo" --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed)"
     allowed_count="$(jq '[.mergeCommitAllowed,.squashMergeAllowed,.rebaseMergeAllowed] | map(select(. == true)) | length' <<<"$methods")"
     if [[ "$allowed_count" -eq 1 ]]; then
@@ -102,7 +197,7 @@ EOF
     else
       fail 7 "multiple merge strategies are enabled and no unambiguous repository convention was detected"
     fi
-    gh pr merge "$pr" --repo "$repo" "$method" --delete-branch
+    gh pr merge "$pr" --repo "$repo" "$method" ${match_head[@]+"${match_head[@]}"} --delete-branch
     gh pr view "$pr" --repo "$repo" --json number,mergedAt,url,mergeCommit       --jq '{merged:(.mergedAt != null),pr:.number,url,mergedAt,mergeCommit:(.mergeCommit.oid // null)}' \
       | jq -c --arg mergeStrategy "${method#--}" '. + {mergeStrategy:$mergeStrategy}'
     ;;
