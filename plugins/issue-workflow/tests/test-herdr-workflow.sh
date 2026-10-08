@@ -909,12 +909,13 @@ verify_report_of() { printf '%s/verification-%s.md' "$issue_dir" "$1"; }
 fix_report_of() { printf '%s/fix-%s.md' "$issue_dir" "$1"; }
 verify_prompt_of() { printf '%s/herdr/role-verify.prompt.md' "$issue_dir"; }
 fix_prompt_of() { printf '%s/herdr/role-fix.prompt.md' "$issue_dir"; }
-# write_verify_prompt <attempt> <implementation report>: exactly the lines of step 5.
+# write_verify_prompt <attempt> <implementation report> [ci|local]: exactly the lines of step 5,
+# FULL_GATE_MODE included in every attempt (default local, the fail-closed mode; issue #80).
 write_verify_prompt() {
   local f; f="$(verify_prompt_of)"
   mkdir -p "$(dirname "$f")"
-  printf 'ROLE: acceptance-verifier\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/issue.json\nPLAN: %s/plan.md\nIMPLEMENTATION_REPORT: %s\nREPORT: %s\n' \
-    "$verifier_contract" "$root" "$I" "$issue_dir" "$issue_dir" "$2" "$(verify_report_of "$1")" >"$f"
+  printf 'ROLE: acceptance-verifier\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/issue.json\nPLAN: %s/plan.md\nIMPLEMENTATION_REPORT: %s\nREPORT: %s\nFULL_GATE_MODE: %s\n' \
+    "$verifier_contract" "$root" "$I" "$issue_dir" "$issue_dir" "$2" "$(verify_report_of "$1")" "${3:-local}" >"$f"
 }
 # write_fix_prompt <attempt> <verification report>: exactly the lines of step 6.1.
 write_fix_prompt() {
@@ -944,9 +945,16 @@ effect_fix() {
     echo "printf '# fix report\\nCHANGED_PATHS: 1\\nROOT_CAUSE: off by one\\nFIX_STATUS: $2\\n' > '$report'"
   } >"$fake_dir/effects/iw$I-fix.sh"
 }
+# verify_result <attempt> [ci|local]: the reader of step 5; ci mode accepts READY_FOR_CI instead of
+# PASS, so a verdict of the other mode is MALFORMED (issue #80).
 verify_result() {
-  run "$result_sh" role "$I" role-verify --report "$(verify_report_of "$1")" \
-    --status-key VERIFICATION --accept 'PASS|FAIL'
+  if [[ "${2:-local}" == ci ]]; then
+    run "$result_sh" role "$I" role-verify --report "$(verify_report_of "$1")" \
+      --status-key VERIFICATION --accept 'READY_FOR_CI|FAIL'
+  else
+    run "$result_sh" role "$I" role-verify --report "$(verify_report_of "$1")" \
+      --status-key VERIFICATION --accept 'PASS|FAIL'
+  fi
 }
 fix_result() {
   run "$result_sh" role "$I" role-fix --report "$(fix_report_of "$1")" \
@@ -1085,11 +1093,15 @@ verify_commands_of() { local r; r="$(verify_report_of "$1")"; printf '%s.d/comma
 # verifier runs every phase-1 check without stopping at the first failure, records each command
 # and its exit code in verification-<attempt>.d/commands.md, runs full-gate.sh only when phase 1
 # is all PASS (otherwise records FULL_GATE: SKIPPED with the reason) and writes the report index
-# with CRITERIA, FULL_GATE and VERIFICATION as its last line.
+# with CRITERIA, FULL_GATE and VERIFICATION as its last line. The mode comes from the
+# FULL_GATE_MODE line of its prompt file (issue #80): `ci` never calls full-gate.sh and ends a
+# green phase 1 with FULL_GATE: CI_PENDING and READY_FOR_CI; absent or any other value is local.
 effect_verify_phased() {
   local report commands; report="$(verify_report_of "$1")"; commands="$(verify_commands_of "$1")"
   cat >"$fake_dir/effects/iw$I-verify.sh" <<EOF
 set -uo pipefail
+mode=\$(tr -d '\r' <'$(verify_prompt_of)' | sed -nE 's/^FULL_GATE_MODE: (ci|local)$/\1/p' | head -n 1)
+[[ "\$mode" == ci ]] || mode=local
 mkdir -p '$(dirname "$commands")'
 : >'$commands'
 focused_rc=0
@@ -1105,6 +1117,9 @@ elif [[ \$focused_rc -ne 0 || "\$criterion" != PASS ]]; then
   verdict=FAIL; gate=SKIPPED
   if [[ "\$criterion" == PASS ]]; then counts=1/0/0; else counts=0/1/0; fi
   printf 'FULL_GATE: SKIPPED | reason: phase 1 not green (focused exit %s, criterion %s)\n' "\$focused_rc" "\$criterion" >>'$commands'
+elif [[ "\$mode" == ci ]]; then
+  counts=1/0/0; gate=CI_PENDING; verdict=READY_FOR_CI
+  printf 'FULL_GATE: CI_PENDING | reason: FULL_GATE_MODE ci, deferred to the required PR-CI check\n' >>'$commands'
 else
   gate_rc=0
   bash '$gate_fixture/full-gate.sh' || gate_rc=\$?
@@ -1116,16 +1131,17 @@ fi
 printf '# verification report\nCRITERIA: %s\nFULL_GATE: %s\nVERIFICATION: %s\n' "\$counts" "\$gate" "\$verdict" >'$report'
 EOF
 }
-# run_verify_phased <attempt> <focused script> <criterion>: run_verify with the phased verifier.
+# run_verify_phased <attempt> <focused script> <criterion> [ci|local]: run_verify with the phased
+# verifier; the mode goes into the prompt's FULL_GATE_MODE line and selects the --accept string.
 run_verify_phased() {
   rm -f "$gate_calls" "$(verify_report_of "$1")"
   rm -rf "$(dirname "$(verify_commands_of "$1")")"
   role_open "$I" verify; expect_rc 0 "open role-verify attempt $1"
-  write_verify_prompt "$1" "$issue_dir/reports/single.md"
+  write_verify_prompt "$1" "$issue_dir/reports/single.md" "${4:-local}"
   effect_verify_phased "$1" "$2" "$3"
   role_start "$I" verify acceptance-verifier; expect_rc 0 "start iw$I-verify attempt $1"
   role_prompt "$I" verify acceptance-verifier "$(verify_prompt_of)"; expect_rc 0 "prompt iw$I-verify attempt $1"
-  verify_result "$1"
+  verify_result "$1" "${4:-local}"
 }
 # expect_skipped <attempt> <scenario>: FULL_GATE: SKIPPED in the report and with its reason in
 # commands.md, after every phase-1 command; the sentinel was never called.
@@ -1172,6 +1188,7 @@ role_close "$I" fix; expect_rc 0 "scenario A: close role-fix"
 # only then is the verdict PASS.
 run_verify_phased 9 "$gate_fixture/focused-pass.sh" PASS; expect_rc 0 "scenario D: role role-verify"
 [[ "$(field .status)" == PASS ]] || { echo "scenario D: all green must be PASS: $out" >&2; exit 1; }
+grep -qx 'FULL_GATE_MODE: local' "$(verify_prompt_of)" || { echo "scenario D: the local fallback prompt must carry FULL_GATE_MODE: local (issue #80)" >&2; exit 1; }
 [[ "$(gate_call_count)" -eq 1 ]] || { echo "scenario D: the full gate must run exactly once, got $(gate_call_count)" >&2; exit 1; }
 grep -qx 'FULL_GATE: PASS' "$(verify_report_of 9)" || { echo "scenario D: PASS requires FULL_GATE: PASS: $(cat "$(verify_report_of 9)")" >&2; exit 1; }
 [[ "$(tail -n 1 "$(verify_report_of 9)" | tr -d '\r')" == 'VERIFICATION: PASS' ]] || { echo "scenario D: VERIFICATION must be the last line" >&2; exit 1; }
@@ -1201,6 +1218,46 @@ run_verify_phased 11 "$gate_fixture/focused-pass.sh" BLOCKED; expect_rc 7 "scena
 expect_skipped 11 C
 role_close "$I" verify; expect_rc 0 "scenario C: close role-verify"
 [[ "$(count_calls "agent start iw$I-fix")" -eq 0 ]] || { echo "scenario C: a BLOCKED verdict must not start a fixer" >&2; exit 1; }
+
+# Scenario E (issue #80): the fix loop in ci mode (FULL_GATE_MODE: ci, a required PR-CI check is
+# configured). The first attempt fails, the fixer runs, a FRESH verifier context re-verifies and
+# ends READY_FOR_CI with FULL_GATE: CI_PENDING; the sentinel full gate is never called in the whole
+# loop - the complete gate is owed by the PR-CI check on the pushed head, not run before the PR.
+reset_calls
+run_verify_phased 12 "$gate_fixture/focused-fail.sh" PASS ci; expect_rc 0 "scenario E: role role-verify attempt 12"
+[[ "$(field .status)" == FAIL ]] || { echo "scenario E: a failed focused test must be FAIL in ci mode: $out" >&2; exit 1; }
+grep -qx 'FULL_GATE_MODE: ci' "$(verify_prompt_of)" || { echo "scenario E: the verifier prompt must carry FULL_GATE_MODE: ci" >&2; exit 1; }
+expect_skipped 12 E
+role_close "$I" verify; expect_rc 0 "scenario E: close role-verify attempt 12"
+role_open "$I" fix; expect_rc 0 "scenario E: open role-fix"
+rm -f "$(fix_report_of 12)"
+write_fix_prompt 12 "$(verify_report_of 12)"
+effect_fix 12 READY_FOR_REVERIFICATION
+role_start "$I" fix implementation-fixer; expect_rc 0 "scenario E: start iw$I-fix"
+role_prompt "$I" fix implementation-fixer "$(fix_prompt_of)"; expect_rc 0 "scenario E: prompt iw$I-fix"
+fix_result 12; expect_rc 0 "scenario E: role role-fix"
+[[ "$(field .status)" == READY_FOR_REVERIFICATION ]] || { echo "scenario E: the fixer result is wrong: $out" >&2; exit 1; }
+role_close "$I" fix; expect_rc 0 "scenario E: close role-fix"
+[[ "$(gate_call_count)" -eq 0 ]] || { echo "scenario E: the fixer must not run the full gate" >&2; exit 1; }
+run_verify_phased 13 "$gate_fixture/focused-pass.sh" PASS ci; expect_rc 0 "scenario E: role role-verify attempt 13"
+[[ "$(field .status)" == READY_FOR_CI ]] || { echo "scenario E: all green in ci mode must be READY_FOR_CI: $out" >&2; exit 1; }
+[[ "$(gate_call_count)" -eq 0 ]] || { echo "scenario E: ci mode must never call the full gate, got $(gate_call_count)" >&2; exit 1; }
+grep -qx 'FULL_GATE: CI_PENDING' "$(verify_report_of 13)" || { echo "scenario E: READY_FOR_CI requires FULL_GATE: CI_PENDING: $(cat "$(verify_report_of 13)")" >&2; exit 1; }
+grep -qx 'FULL_GATE: PASS' "$(verify_report_of 13)" && { echo "scenario E: ci mode must never report FULL_GATE: PASS" >&2; exit 1; }
+[[ "$(tail -n 1 "$(verify_report_of 13)" | tr -d '\r')" == 'VERIFICATION: READY_FOR_CI' ]] || { echo "scenario E: VERIFICATION must be the last line" >&2; exit 1; }
+grep -Eq '^FULL_GATE: CI_PENDING \| reason: FULL_GATE_MODE ci' "$(verify_commands_of 13)" || { echo "scenario E: commands.md must say why the full gate was deferred" >&2; exit 1; }
+grep -Fq 'full gate' "$(verify_commands_of 13)" && { echo "scenario E: commands.md must not list a full-gate run" >&2; exit 1; }
+[[ "$(grep -c '| phase 1$' "$(verify_commands_of 13)")" -eq 2 ]] || { echo "scenario E: phase 1 must run completely in ci mode" >&2; exit 1; }
+# A verdict of the other mode is no verdict: READY_FOR_CI read with the local accept string is
+# MALFORMED (exit 3), never a PASS.
+verify_result 13 local; expect_rc 3 "scenario E: READY_FOR_CI read in local mode must be MALFORMED"
+[[ "$(field .status)" == MALFORMED ]] || { echo "scenario E: a cross-mode verdict must be MALFORMED: $out" >&2; exit 1; }
+role_close "$I" verify; expect_rc 0 "scenario E: close role-verify attempt 13"
+[[ "$(count_calls "agent start iw$I-verify")" -eq 2 ]] \
+  || { echo "scenario E: the re-verification must start a fresh verifier, got $(count_calls "agent start iw$I-verify") starts" >&2; exit 1; }
+[[ "$(role_verbs verify "iw$I-verify" "issue-$I/role-verify")" == "workspace create|agent start|agent prompt|workspace close|workspace create|agent start|agent prompt|workspace close|" ]] \
+  || { echo "scenario E: each verification must run in a fresh context: $(role_verbs verify "iw$I-verify" "issue-$I/role-verify")" >&2; exit 1; }
+grep -Fq "FULL_GATE_MODE: <full-gate-mode>" "$skill" || { echo "the skill must pass FULL_GATE_MODE to every verifier attempt" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------------------------
 # (k) Mixed-kind end-to-end workflow, issue 20 (ISSUE-020): ONE workflow whose roles resolve to
@@ -1899,6 +1956,11 @@ grep -Fq 'Never read a missing or malformed report as `FAIL`' <<<"$skill_text_01
   || { echo "the skill must forbid reading a missing report as FAIL" >&2; exit 1; }
 grep -Fq -- "--status-key VERIFICATION --accept 'PASS|FAIL'" <<<"$skill_text_019" \
   || { echo "the skill must read the verdict with --status-key VERIFICATION" >&2; exit 1; }
+grep -Fq -- "--status-key VERIFICATION --accept 'READY_FOR_CI|FAIL'" <<<"$skill_text_019" \
+  || { echo "the skill must read the ci-mode verdict with --accept 'READY_FOR_CI|FAIL' (issue #80)" >&2; exit 1; }
+if grep -Fq -- "--accept 'PASS|READY_FOR_CI" <<<"$skill_text_019"; then
+  echo "the skill must never accept PASS and READY_FOR_CI in one reader (issue #80)" >&2; exit 1
+fi
 grep -Fq -- '--status-key FIX_STATUS --accept READY_FOR_REVERIFICATION' <<<"$skill_text_019" \
   || { echo "the skill must read the fixer with --status-key FIX_STATUS" >&2; exit 1; }
 grep -Fq -- "--status-key ISSUE_CLOSE --accept 'CLOSED|SKIPPED'" <<<"$close_text_019" \

@@ -192,12 +192,12 @@ sequenceDiagram
         H-->>O: exit 0 (7 BLOCKED, 3 MISSING|MALFORMED → stop, no continuation) → context close
     end
     O->>H: 5. context open n role-verify → agent start --role acceptance-verifier → prompt → wait
-    H->>VER: REPO, ISSUE, ISSUE_JSON, PLAN, IMPLEMENTATION_REPORT, REPORT verification-1.md
-    VER->>VER: phase 1: git diff HEAD · acceptance, focused and browser checks to completion → phase 2: complete verification command exactly once, only when every phase-1 result is PASS, else FULL_GATE: SKIPPED
+    H->>VER: REPO, ISSUE, ISSUE_JSON, PLAN, IMPLEMENTATION_REPORT, REPORT verification-1.md, FULL_GATE_MODE ci|local (config.sh full_gate_mode)
+    VER->>VER: phase 1: git diff HEAD · acceptance, focused and browser checks to completion → phase 2 (FULL_GATE_MODE local only): complete verification command exactly once, only when every phase-1 result is PASS, else FULL_GATE: SKIPPED; FULL_GATE_MODE ci: no local full gate, FULL_GATE: CI_PENDING
     VER->>VER: writes verification-1.md with VERIFICATION as its last line
-    O->>H: herdr-result.sh role n role-verify --status-key VERIFICATION --accept 'PASS|FAIL'
-    H-->>O: exit 0 PASS|FAIL (7 BLOCKED → stop; 3 MISSING|MALFORMED or an exited agent → runtime failure, never FAIL) → context close
-    loop until PASS, ≤ CLAUDE_ISSUE_MAX_FIX_ATTEMPTS
+    O->>H: herdr-result.sh role n role-verify --status-key VERIFICATION --accept 'PASS|READY_FOR_CI|FAIL'
+    H-->>O: exit 0 PASS|READY_FOR_CI|FAIL (7 BLOCKED → stop; 3 MISSING|MALFORMED or an exited agent → runtime failure, never FAIL) → context close
+    loop until PASS or READY_FOR_CI, ≤ CLAUDE_ISSUE_MAX_FIX_ATTEMPTS
         O->>H: 6. context open n role-fix → agent start --role implementation-fixer → prompt → wait
         H->>FIX: REPO, ISSUE, ISSUE_JSON, PLAN, VERIFICATION_REPORT, REPORT fix-k.md
         O->>H: herdr-result.sh role n role-fix --status-key FIX_STATUS --accept READY_FOR_REVERIFICATION
@@ -205,8 +205,11 @@ sequenceDiagram
         O->>H: context open n role-verify again → fresh verifier, verification-(k+1).md
         H-->>O: VERIFICATION: … → context close
     end
-    O->>U: WORKFLOW_RESULT: PASS (diff --stat, report paths – nothing pushed or closed)
+    O->>U: WORKFLOW_RESULT: PASS (local) or WORKFLOW_RESULT: READY_FOR_CI (ci) (diff --stat, report paths – nothing pushed or closed)
+    Note over O,U: ci only: READY_FOR_CI → PR → atomic-pr.sh wait-ci on the pushed PR head (the required check CLAUDE_ISSUE_CI_CHECK runs the full gate once) → FULL_GATE: PASS → WORKFLOW_RESULT: PASS
 ```
+
+Progressive verification (ISSUE-080): the orchestrator decides once per run with `config.sh` `full_gate_mode` where the full gate runs and passes `FULL_GATE_MODE: ci|local` to every verifier attempt. `local` (`CLAUDE_ISSUE_CI_CHECK` unset, the fail-closed default and today's behaviour) keeps phase 2 inside the verifier: `FULL_GATE: PASS` and `VERIFICATION: PASS`. `ci` (`CLAUDE_ISSUE_CI_CHECK` configured) runs phase 1 only and ends with `FULL_GATE: CI_PENDING` and `VERIFICATION: READY_FOR_CI`, which is no PASS: the run reports `WORKFLOW_RESULT: READY_FOR_CI`, the full gate runs exactly once as the named required PR-CI check, and only `atomic-pr.sh wait-ci` observing that check green on the exact pushed PR head turns it into `FULL_GATE: PASS` and `WORKFLOW_RESULT: PASS`. `atomic-pr.sh verified` accepts `PASS` with `FULL_GATE: PASS`, or `READY_FOR_CI` with `FULL_GATE: CI_PENDING` and a configured check; everything else is exit 7 (`not_verified`, `full_gate_missing`). `workflow-summary.json` records `fullGate` (`CI_PENDING|PASS|FAIL`) and `fullGateHead`; under `READY_FOR_CI`, `complete` refuses unless `fullGate` is `PASS` and `fullGateHead` equals the recorded `commit`.
 
 Single mode (`mode = single` or `CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS=1`) skips the work-package planner, worktrees and merger: one `issue-implementer` runs on a Herdr workspace of the main working tree (`herdr-context.sh open n single`), works uncommitted there and writes `reports/single.md` with `IMPLEMENTATION_STATUS: READY_FOR_VERIFICATION`, which `herdr-result.sh collect` hands to the verifier. Since ISSUE-019 the verifier and the fixer are Herdr roles too (`role-verify`, `role-fix`), each opened, prompted and closed per attempt, so every re-verification runs in a fresh verifier context. In both modes a settled Herdr agent is never a result: `idle`/`done` and the pane text prove nothing; `settled` means `idle`/`done` while the last `CLAUDE_ISSUE_HERDR_BUSY_LINES` pane lines do not match the profile's `busy` pattern (an agent whose background shell still runs a long test suite stays `working`); the report line and the worktree do, and the verifier/fixer loop stays the only PASS authority.
 
@@ -337,7 +340,7 @@ Work-package specs and role reports follow the plan's shape (section 6c): a smal
 
 | Report index | Fields | Status line | Detail files |
 |---|---|---|---|
-| `verification-<n>.md` | `CRITERIA`, `FULL_GATE` (`SKIPPED` on fail-fast: any phase-1 FAIL or BLOCKED skips the complete verification command), `BLOCKER` | `VERIFICATION:` | `verification-<n>.d/criteria.md` (evidence per criterion), `failures.md`, `commands.md`, `risks.md` |
+| `verification-<n>.md` | `CRITERIA`, `FULL_GATE` (`SKIPPED` on fail-fast: any phase-1 FAIL or BLOCKED skips the complete verification command; `CI_PENDING` in `FULL_GATE_MODE: ci` when phase 1 is fully green, the full gate is owed by the required PR-CI check), `BLOCKER` | `VERIFICATION:` | `verification-<n>.d/criteria.md` (evidence per criterion), `failures.md`, `commands.md`, `risks.md` |
 | `fix-<n>.md` | `CHANGED_PATHS`, `ROOT_CAUSE`, `BLOCKER` | `FIX_STATUS:` | `fix-<n>.d/root-causes.md`, `changed-paths.md`, `commands.md` |
 | `merge-<k>.md` | `MERGED`, `CONFLICTS`, `INTEGRATION_FIXES`, `BLOCKER` | `MERGE_STATUS:` | `merge-<k>.d/conflicts.md`, `commands.md`, `integration-fixes.md`, `leftovers.md` |
 | `reports/wp-<id>.md`, `reports/single.md` | `CHANGED_PATHS`, `COMMITS`, `CROSS_PACKAGE_NEEDS: yes\|no`, `UNOWNED_PATHS: yes\|no`, `BLOCKER`; plus `## Progress` (the `CONTINUE: yes` checkpoint) and the `Focused test command` line the merger needs | `IMPLEMENTATION_STATUS:` | `reports/wp-<id>.d/` (or `reports/single.d/`) `changed-paths.md`, `commands.md`, `cross-package-needs.md`, `unowned-paths.md`, `residual-risks.md` |
@@ -387,7 +390,7 @@ Every failure has one domain, so that a Herdr outage, a dialog, an undelivered p
 | implementation not ready | `herdr-result.sh collect` | 3 (`MISSING`, `INCOMPLETE`, `AMBIGUOUS`), 7 (`BLOCKED`) | continuation within `CLAUDE_ISSUE_MAX_CONTINUATIONS`, `observe` for `AMBIGUOUS`, stop on `BLOCKED` |
 | role result not ready | `herdr-result.sh role` (selector, planner, work-package planner) | 3 (`MISSING`: no report file, `MALFORMED`: no `<KEY>:` line or an unexpected value), 7 (the blocked value of the role's status key) | the planner is continued with a fresh agent within `CLAUDE_ISSUE_MAX_CONTINUATIONS`; the selector and the work-package planner stop with the report path; `BLOCKED` always stops |
 | package / merge / finalize safety | `work-packages.sh create`, `merge`, `finalize` | 4 (branch or path exists), 5 (not ready: dirty worktree, no commits, unresolved integration), 6 (merge conflict, left inside the integration worktree), 7 (main working tree has staged or overlapping changes) | the merger resolves conflicts in the integration worktree; everything else stops with the message |
-| verifier failure | `acceptance-verifier` (role context `role-verify`) | none — `VERIFICATION: PASS`, `FAIL` or `BLOCKED` as the last line of `verification-<attempt>.md`, read by `herdr-result.sh role` (0 / 0 / 7) | `FAIL` enters the fix loop (≤ `CLAUDE_ISSUE_MAX_FIX_ATTEMPTS`), `BLOCKED` stops; a missing or malformed report and an exited agent are exit 3 and belong to the Herdr/runtime domain above ("verifier produced no verdict — Herdr/provider failure, not FAIL"), never to this one |
+| verifier failure | `acceptance-verifier` (role context `role-verify`) | none — `VERIFICATION: PASS`, `READY_FOR_CI` (ci mode only), `FAIL` or `BLOCKED` as the last line of `verification-<attempt>.md`, read by `herdr-result.sh role` (0 / 0 / 0 / 7) | `READY_FOR_CI` ends the loop with `WORKFLOW_RESULT: READY_FOR_CI` (the full gate is still owed by the required PR-CI check; a red check is `FULL_GATE: FAIL` and `ci_wait_failed`, never PASS); `FAIL` enters the fix loop (≤ `CLAUDE_ISSUE_MAX_FIX_ATTEMPTS`), `BLOCKED` stops; a missing or malformed report and an exited agent are exit 3 and belong to the Herdr/runtime domain above ("verifier produced no verdict — Herdr/provider failure, not FAIL"), never to this one |
 
 What Herdr owns after the migration: terminal, pane and agent lifecycle (workspace on a worktree, process start and readiness detection, prompt submission, lifecycle wait, blocked detection, screen reads). What stays in the plugin: eligibility and configuration gates, package ownership, dependency and dirty-tree checks, merge/finalize safety, non-destructive cleanup, bounded continuations and fix attempts, the refusal to auto-answer dialogs or to resend an ambiguous prompt, result collection from evidence, and the verifier as the only PASS authority. Nothing of the former subagent-implementer orchestration remains as a fallback: without Herdr, `develop-issue` stops at step 0 with the probe's diagnostic.
 

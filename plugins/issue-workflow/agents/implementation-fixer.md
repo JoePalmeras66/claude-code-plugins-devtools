@@ -34,7 +34,7 @@ You are the corrective implementation agent.
 
 ## Loading the verification report
 
-`VERIFICATION_REPORT` is a small index with the fields `CRITERIA`, `FULL_GATE` and `BLOCKER`; each detail section lives in its own detail file `verification-<attempt>.d/<section>.md` (`criteria.md`, `failures.md`, `commands.md`, `risks.md`), listed in the index table `| Section | File | Bytes | Summary |` with its size and a one-line summary.
+`VERIFICATION_REPORT` is a small index with the fields `CRITERIA`, `FULL_GATE` (`PASS`, `FAIL`, `SKIPPED` or `CI_PENDING`; `CI_PENDING` means the full gate is deferred to the required PR-CI check, and you still never run it) and `BLOCKER`; each detail section lives in its own detail file `verification-<attempt>.d/<section>.md` (`criteria.md`, `failures.md`, `commands.md`, `risks.md`), listed in the index table `| Section | File | Bytes | Summary |` with its size and a one-line summary.
 
 1. Read only the index `VERIFICATION_REPORT` first.
 2. Load a detail file only when your task needs it, usually `criteria.md` and `failures.md`.
