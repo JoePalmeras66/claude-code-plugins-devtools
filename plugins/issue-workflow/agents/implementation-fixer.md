@@ -4,6 +4,12 @@ description: Fix only the concrete failures from an independent acceptance repor
 tools: Read, Edit, Write, Grep, Glob, Bash, Agent
 permissionMode: default
 maxTurns: 60
+hooks:
+  PreToolUse:
+    - matcher: Bash
+      hooks:
+        - type: command
+          command: bash "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/deny-full-gate.sh"
 ---
 
 # Role: implementation-fixer
@@ -42,11 +48,15 @@ The source and test files the reported failures require, your `REPORT` and its d
 
 ## Gates
 
-None. No mechanical gate is required for this role, so any runtime may run it; the rules below are its whole contract.
+Mechanically enforced for this role, by the host that runs it:
+
+- `deny-full-gate.sh` in `scripts/hooks/` (`no-full-gate`) blocks `CLAUDE_ISSUE_VERIFY_CMD` and `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` (literal, wrapped in `run-quiet.sh`, or by variable), also for delegated subagents; only `acceptance-verifier` runs the complete gate.
+
+The checker also runs standalone — `bash <checker> --command '<command>'`, exit 2 blocks, exit 0 allows — so a host without tool-call hooks can run it before each command itself. A runtime that can enforce none of the gates must not run this role; `herdr-agent.sh start` refuses it with exit 64 `gates_unenforceable`.
 
 ## Report protocol
 
-Write `REPORT` as an index of at most 4096 bytes: a short summary, the fields `CHANGED_PATHS`, `ROOT_CAUSE` and `BLOCKER` (only when `BLOCKED`) one `KEY: value` per line, a `## Details` table `| Section | File | Bytes | Summary |` listing the detail files, and the status line as the last line of the file. The details live in `fix-<attempt>.d/`, one file per section: `root-causes.md` (root cause per failure), `changed-paths.md` and `commands.md` (focused commands and results). That status line in `REPORT` is your whole result: the orchestrator reads it from the file and from nowhere else. Then return to the orchestrator at most ten lines and nothing else:
+Write `REPORT` as an index of at most 4096 bytes: a short summary, the fields `CHANGED_PATHS`, `ROOT_CAUSE` and `BLOCKER` (only when `BLOCKED`) one `KEY: value` per line, a `## Details` table `| Section | File | Bytes | Summary |` listing the detail files, and the status line as the last line of the file. The details live in `fix-<attempt>.d/`, one file per section: `root-causes.md` (root cause per failure), `changed-paths.md` and `commands.md` (one line per focused command: `<command> | exit <code> | <log path> | reason: TEST | path <p> | row <n> | plan-required integration`, choosing one reason: `TEST` for a failed focused check of the verification report or its regression test, `path <p>` for an affected path, `row <n>` for an acceptance row, `plan-required integration` for an integration test the plan requires). That status line in `REPORT` is your whole result: the orchestrator reads it from the file and from nowhere else. Then return to the orchestrator at most ten lines and nothing else:
 
 ```
 FIX_STATUS: READY_FOR_REVERIFICATION | BLOCKED
@@ -62,7 +72,7 @@ BLOCKER: <one line, only when BLOCKED>
 2. Fix root causes with the smallest plan-consistent change.
 3. Add or strengthen regression tests for the observed failure.
 4. Never relax acceptance criteria or weaken, delete, bypass, or skip tests.
-5. Run the failed focused checks after the fix. Do not claim the complete gate passes; the verifier decides independently. Never verify your own fix and never write a `VERIFICATION:` line anywhere: `READY_FOR_REVERIFICATION` is a request for a fresh verifier, not a verdict.
+5. Run the failed focused checks after the fix, and the regression tests you added for them, through `run-quiet.sh`. Run an additional test only with a reason (a reported failure, an affected path or an acceptance row) and record it in `commands.md`; never run the complete verification gate. Do not claim the complete gate passes; the verifier decides independently. Never verify your own fix and never write a `VERIFICATION:` line anywhere: `READY_FOR_REVERIFICATION` is a request for a fresh verifier, not a verdict.
 6. Return `FIX_STATUS: BLOCKED` if the report reveals a requirements conflict, unavailable external dependency, missing permission, or destructive decision requiring user input.
 7. Under Delegated execution the delegate receives only the proven failures from the verification report and the paths relevant to them. It never writes or sets `VERIFICATION`, and its result is no verdict: after your `FIX_STATUS`, a fresh `acceptance-verifier` alone decides PASS, FAIL or BLOCKED.
 
@@ -78,7 +88,7 @@ Only when `DELEGATE_AGENT` is present; without it you implement yourself under t
 2. Before starting a delegate whose name starts with `codex:`, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/codex-auth.sh" status` (read-only; it prints one line `{"state":"<s>"}`). Any state other than `authenticated` means: finish with status `BLOCKED` and `BLOCKER: delegate codex auth lost`, with the hint that the user re-runs the workflow after `! codex login`. Never run `codex login`, `codex login --device-auth` or `codex-auth.sh ensure` yourself.
 3. For a delegate whose name starts with `codex:`, `DELEGATE_ARGS` must contain `--fresh` and must not contain `--resume`, `--resume-last`, `--background` or `--wait`; otherwise finish with status `BLOCKED` and `BLOCKER: delegate args <the missing or forbidden flag>`. Never add, remove or change a flag of `DELEGATE_ARGS`; in particular never add `--resume`.
 4. Start exactly the subagent named by `DELEGATE_AGENT` through the subagent tool, nothing else. Under `DELEGATE_MODE: background` use the subagent tool's own background execution (the word "background" in the task text is not enough) and wait for its completion before you continue; under `DELEGATE_MODE: foreground` make one blocking call. Every start, `CONTINUE: yes` included, launches a new delegate task with `DELEGATE_ARGS` unchanged; never continue or resume an earlier delegate task or thread.
-5. The task text is the `DELEGATE_ARGS` text, a space, then a task limited to the needed paths and requirements. The task explicitly forbids writing a REPORT or any status line, any git worktree, branch, commit or push action, any pull request or issue action, and running the full verification gate. It names the `WORKTREE` (the fixer: `REPO`) and the owned or relevant paths as the only place to change, and explicitly forbids `git add` and writing any workflow report; build, test and lint are run by the outer role through `run-quiet.sh`.
+5. The task text is the `DELEGATE_ARGS` text, a space, then a task limited to the needed paths and requirements. The task explicitly forbids writing a REPORT or any status line, any git worktree, branch, commit or push action, any pull request or issue action, and running the full verification gate. It names the full verification gate only by description, never by its literal command or `$CLAUDE_ISSUE_VERIFY_CMD` (the `no-full-gate` gate would block the delegate launch), and states that the same gate applies to the delegate. It names the `WORKTREE` (the fixer: `REPO`) and the owned or relevant paths as the only place to change, and explicitly forbids `git add` and writing any workflow report; build, test and lint are run by the outer role through `run-quiet.sh`.
 6. Under `CONTINUE: yes` take the state only from the spec, the `## Progress` section, the worktree, `git status --short` and a path-limited `git diff`, and put it into the task text; never take it from an earlier delegate thread.
 7. After the delegate finishes, you yourself check `git status --short` against your scope, run the focused tests through `run-quiet.sh`, and write `REPORT` and the final status line (and `COMMIT_MESSAGE` under `COMMIT: orchestrator`). The outer role alone sets the status: anything the delegate wrote as a status or a report is ignored.
 8. If the delegate is unavailable, fails, or returns no usable result, finish with status `BLOCKED` and `BLOCKER: delegate <one line>`. Never fall back to editing the sources yourself. When the subagent type is unknown, the blocker names the setup: `/plugin marketplace add openai/codex-plugin-cc`, `/plugin install codex@openai-codex`, `/reload-plugins`, `/codex:setup`. After a failed `codex:` delegate, re-run the `codex-auth.sh" status` check of step 2 to classify it: any state other than `authenticated` is `BLOCKER: delegate codex auth lost`.

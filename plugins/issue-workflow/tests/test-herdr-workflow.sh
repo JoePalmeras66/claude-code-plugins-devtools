@@ -359,7 +359,7 @@ for c in a b; do
   [[ "$(field .agent.name)" == "$(name_of "$c")" && "$(field .alreadyStarted)" == false ]] || { echo "start must print the agent name: $out" >&2; exit 1; }
   # The runtime is the profile's, and the gates of the implementer are confirmed by it (ISSUE-018).
   jq -e '.agentKind == "codex" and .profile.model == "gpt-6-astra" and .profile.mode == "background"
-    and .gates == ["run-quiet"] and .gatesEnforcedBy == "profile:hooks" and .adapter == "none"
+    and .gates == ["run-quiet","no-full-gate"] and .gatesEnforcedBy == "profile:hooks" and .adapter == "none"
     and .argv == ["-m","gpt-6-astra","--profile","background"]' \
     "$root/.claude/worktrees/workflow/issue-9/herdr/wp-$c.json" >/dev/null \
     || { echo "wp-$c must run on the profile's runtime with confirmed gates: $(cat "$root/.claude/worktrees/workflow/issue-9/herdr/wp-$c.json")" >&2; exit 1; }
@@ -962,12 +962,12 @@ run_verify() {
   verify_result "$1"
 }
 
-# The verifier and the fixer get their runtime from their profiles like every other role; neither
-# declares a gate, so no `gates = hooks` assertion is involved.
+# The verifier and the fixer get their runtime from their profiles like every other role. The
+# verifier declares no gate; the fixer declares `no-full-gate`, so its codex profile asserts `gates = hooks`.
 write_profiles '[profile acceptance-verifier]' 'kind  = gemini' 'model = provider-model-x' \
   'args  = --model ${model}' \
   '[profile implementation-fixer]' 'kind  = codex' 'model = gpt-6-astra' 'mode  = background' \
-  'args  = -m ${model} --profile background'
+  'args  = -m ${model} --profile background' 'gates = hooks'
 rm -rf "$issue_dir/herdr"
 rm -f "$(verify_report_of 1)" "$(verify_report_of 2)" "$(verify_report_of 3)" "$(fix_report_of 1)"
 mkdir -p "$issue_dir/reports"
@@ -991,7 +991,7 @@ role_open "$I" fix; expect_rc 0 "open role-fix"
 write_fix_prompt 1 "$(verify_report_of 1)"
 effect_fix 1 READY_FOR_REVERIFICATION
 role_start "$I" fix implementation-fixer; expect_rc 0 "start iw$I-fix"
-jq -e '.role == "implementation-fixer" and .profile.mode == "background" and .gates == []
+jq -e '.role == "implementation-fixer" and .profile.mode == "background" and .gates == ["no-full-gate"] and .gatesEnforcedBy == "profile:hooks"
   and (.argv | index("--agent")) == null' "$issue_dir/herdr/role-fix.json" >/dev/null \
   || { echo "the fixer record must name the role and the profile runtime: $(cat "$issue_dir/herdr/role-fix.json")" >&2; exit 1; }
 role_prompt "$I" fix implementation-fixer "$(fix_prompt_of)"; expect_rc 0 "prompt iw$I-fix"
@@ -1205,7 +1205,7 @@ role_close "$I" verify; expect_rc 0 "scenario C: close role-verify"
 # ---------------------------------------------------------------------------------------------
 # (k) Mixed-kind end-to-end workflow, issue 20 (ISSUE-020): ONE workflow whose roles resolve to
 # THREE different agent kinds — selector, planner, work-package planner and merger on `claude`,
-# implementer and fixer on `codex` (the implementer with `gates = hooks`, because it declares one),
+# implementer and fixer on `codex` (both with `gates = hooks`, because both declare gates),
 # verifier on a third, gate-free kind. Per agent the test asserts the `--kind` Herdr was asked for
 # and that the argv tail is exactly what the resolver returned, and in the same run it re-proves
 # that nothing else changed: reports and worktree evidence decide (a READY report without a commit
@@ -1228,7 +1228,7 @@ mixed_profiles=(
   '[profile issue-implementer]' 'kind  = codex' 'model = gpt-6-astra' 'mode  = background'
   'args  = -m ${model} --profile background' 'gates = hooks'
   '[profile implementation-fixer]' 'kind  = codex' 'model = gpt-6-astra' 'mode  = background'
-  'args  = -m ${model} --profile background'
+  'args  = -m ${model} --profile background' 'gates = hooks'
   '[profile acceptance-verifier]' 'kind  = gemini' 'model = provider-model-x'
   'args  = --model ${model}'
   '' '[dialog codex]' 'approve = y enter' 'reject = esc' 'cancel = esc'
@@ -1370,7 +1370,7 @@ for c in a b; do
   agent_prompt "$c"; expect_rc 0 "k: prompt wp-$c"
 done
 jq -e '.role == "issue-implementer" and .agentKind == "codex" and .adapter == "none"
-  and .gates == ["run-quiet"] and .gatesEnforcedBy == "profile:hooks"
+  and .gates == ["run-quiet","no-full-gate"] and .gatesEnforcedBy == "profile:hooks"
   and (.argv | index("--agent")) == null and (.argv | index("--permission-mode")) == null' \
   "$issue_dir/herdr/wp-a.json" >/dev/null \
   || { echo "k: the implementer must run on the profile's kind with the profile's gate assertion: $(cat "$issue_dir/herdr/wp-a.json")" >&2; exit 1; }

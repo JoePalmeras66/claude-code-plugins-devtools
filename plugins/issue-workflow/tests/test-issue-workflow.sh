@@ -449,8 +449,9 @@ declare -A baseline_tools=(
   [implementation-fixer]='Read, Edit, Write, Grep, Glob, Bash, Agent'
   [issue-close]='Bash'
 )
-# Hook registrations (PreToolUse `type: command` entries) exist only in the planner and the implementer.
-declare -A baseline_hooks=([issue-planner]=3 [issue-implementer]=1)
+# Hook registrations (PreToolUse `type: command` entries) exist only in the planner, the implementer
+# and the fixer (no-full-gate, ISSUE-062).
+declare -A baseline_hooks=([issue-planner]=3 [issue-implementer]=2 [implementation-fixer]=1)
 for agent in "${all_agents[@]}"; do
   f="$agents/$agent.md"
   frontmatter="$(awk 'NR==1 {next} /^---$/ {exit} {print}' "$f")"
@@ -666,8 +667,8 @@ done
 [[ "$(bash "$roles_sh" contract issue-implementer)" == *"/roles/issue-implementer.md" ]] || { echo "roles.sh contract must print the contract path (ISSUE-016)" >&2; exit 1; }
 declare -A role_gates_expected=(
   [issue-selector]='' [issue-planner]=$'run-quiet\nbounded-inspection\nplan-write' [work-package-planner]=''
-  [issue-implementer]='run-quiet' [implementation-merger]='' [acceptance-verifier]=''
-  [implementation-fixer]='' [issue-close]=''
+  [issue-implementer]=$'run-quiet\nno-full-gate' [implementation-merger]='' [acceptance-verifier]=''
+  [implementation-fixer]='no-full-gate' [issue-close]=''
 )
 for role in "${all_agents[@]}"; do
   gates_out="$(bash "$roles_sh" gates "$role")"
@@ -1265,7 +1266,8 @@ rq_hook=$scripts/hooks/require-run-quiet.sh
 ol=$scripts/outline.sh
 bi_hook=$scripts/hooks/require-bounded-inspection.sh
 pw_hook=$scripts/hooks/restrict-plan-write.sh
-bash -n "$rq" "$rq_hook" "$ol" "$bi_hook" "$pw_hook"
+fg_hook=$scripts/hooks/deny-full-gate.sh
+bash -n "$rq" "$rq_hook" "$ol" "$bi_hook" "$pw_hook" "$fg_hook"
 expect_unconfigured() { # <description> <command...>
   local rc out
   set +e
@@ -1280,6 +1282,7 @@ expect_unconfigured "run-quiet" bash "$rq" /dev/null true
 expect_unconfigured "outline" bash "$ol" "$plugin_root"
 expect_unconfigured "require-run-quiet" bash "$rq_hook"
 expect_unconfigured "require-bounded-inspection" bash "$bi_hook"
+expect_unconfigured "deny-full-gate" bash "$fg_hook"
 expect_unconfigured "require_all_config" bash -c "source '$scripts/config.sh' && require_all_config"
 CLAUDE_ISSUE_VERIFY_CMD=x CLAUDE_ISSUE_BUILD_PATTERN=x CLAUDE_ISSUE_SIGNAL_PATTERN=x CLAUDE_ISSUE_SOURCE_EXT=x \
   CLAUDE_ISSUE_SOURCE_ROOTS=x CLAUDE_ISSUE_IGNORE_DIRS=x CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX=x \
@@ -1627,13 +1630,83 @@ done
 # A command that quotes a double quote or a backslash is escaped, never misparsed into an allow.
 expect_checker_rc "$rq_hook" 2 --command 'make verify -Dmsg="a \ b"'
 # The checkers refuse an unknown flag with the usage exit code instead of reading stdin.
-for checker in "$rq_hook" "$bi_hook" "$pw_hook"; do
+for checker in "$rq_hook" "$bi_hook" "$pw_hook" "$fg_hook"; do
   set +e
   bash "$checker" --frobnicate x >/dev/null 2>&1 </dev/null
   hook_rc=$?
   set -e
   [[ "$hook_rc" -eq 64 ]] || { echo "$(basename "$checker") must exit 64 for an unknown flag (got $hook_rc)" >&2; exit 1; }
 done
+
+# [S35] Full gate authority (ISSUE-062): deny-full-gate.sh (gate id no-full-gate) blocks the
+# complete verification gate for issue-implementer and implementation-fixer, delegates included.
+# Every case runs with GIT_DIR=/nonexistent so the repository's .claude/settings.json is hidden and
+# only the values given here count. Boundary rule: the gate blocks only as a whole command — the
+# gate followed by more words of the same command (`make verify-docs`, `npm test -- foo`) is a
+# different, focused command and passes.
+expect_full_gate_rc() { # <expected-rc> <verify-cmd> <parallel-cmd or ''> <command>
+  local rc
+  set +e
+  if [[ -n "$3" ]]; then
+    env -u CLAUDE_ISSUE_VERIFY_PARALLEL_CMD GIT_DIR=/nonexistent CLAUDE_ISSUE_VERIFY_CMD="$2" CLAUDE_ISSUE_VERIFY_PARALLEL_CMD="$3" \
+      bash "$fg_hook" --command "$4" >/dev/null 2>&1 </dev/null
+  else
+    env -u CLAUDE_ISSUE_VERIFY_PARALLEL_CMD GIT_DIR=/nonexistent CLAUDE_ISSUE_VERIFY_CMD="$2" \
+      bash "$fg_hook" --command "$4" >/dev/null 2>&1 </dev/null
+  fi
+  rc=$?
+  set -e
+  [[ "$rc" -eq "$1" ]] || { echo "deny-full-gate.sh must exit $1 for '$4' (verify '$2', parallel '$3'; got $rc) (ISSUE-062)" >&2; exit 1; }
+}
+for fg_cmd in 'make verify' 'cd /wt && make  verify' 'bash /p/scripts/run-quiet.sh /l/01.log make verify' \
+  'bash -c "$CLAUDE_ISSUE_VERIFY_CMD"' 'bash -c "${CLAUDE_ISSUE_VERIFY_PARALLEL_CMD}"' 'make verify-parallel' 'make verify | tail -5'; do
+  expect_full_gate_rc 2 'make verify' 'make verify-parallel' "$fg_cmd"
+done
+for fg_cmd in 'bash /p/scripts/run-quiet.sh /l/01.log make test-unit' 'git status --short' 'make verify-docs'; do
+  expect_full_gate_rc 0 'make verify' 'make verify-parallel' "$fg_cmd"
+done
+expect_full_gate_rc 2 'npm test' '' 'npm test'
+expect_full_gate_rc 0 'npm test' '' 'npm test -- src/foo.test.ts'
+repo_gate='for t in plugins/issue-workflow/tests/test-*.sh; do bash "$t" || exit 1; done'
+expect_full_gate_rc 2 "$repo_gate" '' "$repo_gate"
+expect_full_gate_rc 0 "$repo_gate" '' 'bash plugins/issue-workflow/tests/test-herdr-agent.sh'
+# Parallel variant not configured: no error, and its former command is an ordinary command.
+expect_full_gate_rc 0 'make verify' '' 'make verify-parallel'
+# The hook form, as a delegated subagent's PreToolUse call carries it (agent_id/agent_type).
+set +e
+fg_out="$(printf '%s' '{"session_id":"s1","agent_id":"a1","agent_type":"codex:codex-rescue","tool_name":"Bash","tool_input":{"command":"make verify"}}' \
+  | env -u CLAUDE_ISSUE_VERIFY_PARALLEL_CMD GIT_DIR=/nonexistent CLAUDE_ISSUE_VERIFY_CMD='make verify' bash "$fg_hook" 2>&1)"
+fg_rc=$?
+set -e
+[[ "$fg_rc" -eq 2 && "$fg_out" == "blocked:"* ]] || { echo "deny-full-gate.sh must block the gate for a delegated subagent with one blocked: line (got $fg_rc: $fg_out) (ISSUE-062)" >&2; exit 1; }
+# The checker stays jq-free and names no provider or model (S28).
+if grep -v '^[[:space:]]*#' "$fg_hook" | grep -qw jq; then
+  echo "deny-full-gate.sh must not use jq (ISSUE-062)" >&2; exit 1
+fi
+if grep -Eiq '(^|[^a-z])(haiku|sonnet|opus|gpt-[0-9]|gemini|codex|claude-[0-9])([^a-z]|$)' "$fg_hook"; then
+  echo "deny-full-gate.sh must name no provider or model (ISSUE-062)" >&2; exit 1
+fi
+# The adapters register it for implementer and fixer only; the verifier keeps the complete gate.
+for fg_role in issue-implementer implementation-fixer; do
+  grep -Fq 'command: bash "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/deny-full-gate.sh"' "$agents/$fg_role.md" \
+    || { echo "$agents/$fg_role.md must register the no-full-gate hook via CLAUDE_PLUGIN_ROOT (ISSUE-062)" >&2; exit 1; }
+  for needle in 'no-full-gate' 'reason: TEST | path <p> | row <n> | plan-required integration' \
+    'the same gate applies to the delegate' 'never by its literal command or `$CLAUDE_ISSUE_VERIFY_CMD`'; do
+    grep -Fq -- "$needle" "$roles_dir/$fg_role.md" || { echo "roles/$fg_role.md must carry '$needle' (ISSUE-062)" >&2; exit 1; }
+  done
+done
+if grep -Fq 'deny-full-gate.sh' "$agents/acceptance-verifier.md"; then
+  echo "acceptance-verifier must not register the no-full-gate hook: it is the full-gate authority (ISSUE-062)" >&2; exit 1
+fi
+grep -Fq 'scripts/hooks/deny-full-gate.sh' "$codex_hooks" \
+  || { echo "the codex gate hook adapter must install deny-full-gate.sh (ISSUE-062)" >&2; exit 1; }
+# One authority: among the three test-running roles exactly one lacks no-full-gate, the verifier.
+fg_free=()
+for fg_role in issue-implementer implementation-fixer acceptance-verifier; do
+  bash "$roles_sh" gates "$fg_role" | tr -d '\r' | grep -Fxq 'no-full-gate' || fg_free+=("$fg_role")
+done
+[[ "${fg_free[*]}" == "acceptance-verifier" ]] \
+  || { echo "exactly one role may run the complete gate, acceptance-verifier; without no-full-gate: '${fg_free[*]}' (ISSUE-062)" >&2; exit 1; }
 
 # outline.sh prints declaration-level lines of Java files (signatures with continuation lines,
 # fields, nested types) and never bodies, imports, comments or marker annotations.
