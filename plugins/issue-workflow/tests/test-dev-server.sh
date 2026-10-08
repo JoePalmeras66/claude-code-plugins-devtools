@@ -102,4 +102,52 @@ CLAUDE_ISSUE_DEV_SERVER_CMD="sleep 30" CLAUDE_ISSUE_DEV_SERVER_URL="$url" CLAUDE
 CLAUDE_ISSUE_DEV_SERVER_TIMEOUT_MS=5 run start 7
 [[ $rc -eq 64 ]] || { echo "an invalid timeout must exit 64, got $rc" >&2; exit 1; }
 
+# BROWSER_REQUIRED classification from the issue's plan.md. The mock command
+# leaves a marker file, so a start that must not happen is detectable.
+plan="$repo/.claude/worktrees/workflow/issue-7/plan.md"
+pid_path="$repo/.claude/worktrees/workflow/issue-7/dev-server.pid"
+marker="$tmp/started.marker"
+mock_cmd="sh -c 'touch \"$marker\"; exec \"$python_bin\" -m http.server $port --bind 127.0.0.1'"
+mkdir -p "$(dirname "$plan")"
+run stop 7
+
+# (a) `no`: exit 4 not_required, the mock is never called, no pid file.
+rm -f "$marker"
+printf '# Plan\n\nBROWSER_REQUIRED: no\r\n' >"$plan"
+CLAUDE_ISSUE_DEV_SERVER_CMD="$mock_cmd" CLAUDE_ISSUE_DEV_SERVER_URL="$url" run start 7
+[[ $rc -eq 4 && "$out" == '{"state":"not_required","classification":"no"}' ]] || { echo "BROWSER_REQUIRED: no must be exit 4 not_required, got $rc: $out $err" >&2; exit 1; }
+[[ ! -e "$marker" ]] || { echo "BROWSER_REQUIRED: no must not start the dev server" >&2; exit 1; }
+[[ ! -e "$pid_path" ]] || { echo "BROWSER_REQUIRED: no must not record a pid" >&2; exit 1; }
+
+# (b) `yes`: the unchanged start, the mock runs, stop ends it.
+rm -f "$marker"
+printf '# Plan\n\nBROWSER_REQUIRED: yes\n' >"$plan"
+CLAUDE_ISSUE_DEV_SERVER_CMD="$mock_cmd" CLAUDE_ISSUE_DEV_SERVER_URL="$url" run start 7
+[[ $rc -eq 0 && "$out" == '{"state":"running","url":"'"$url"'",'*'"classification":"yes"}' ]] || { echo "BROWSER_REQUIRED: yes must start with classification yes, got $rc: $out $err" >&2; exit 1; }
+[[ -e "$marker" ]] || { echo "BROWSER_REQUIRED: yes must call the dev server command" >&2; exit 1; }
+[[ -s "$pid_path" ]] || { echo "BROWSER_REQUIRED: yes must record the pid" >&2; exit 1; }
+run stop 7
+[[ $rc -eq 0 && "$out" == '{"state":"stopped"}' && ! -e "$pid_path" ]] || { echo "stop after a yes start must report stopped: $rc $out" >&2; exit 1; }
+
+# (c) plan without the line and (d) a malformed value: never skip, start
+# with classification missing / malformed.
+for case in "missing:# Plan without classification" "malformed:BROWSER_REQUIRED: maybe"; do
+  expected="${case%%:*}"
+  printf '%s\n' "${case#*:}" >"$plan"
+  rm -f "$marker"
+  CLAUDE_ISSUE_DEV_SERVER_CMD="$mock_cmd" CLAUDE_ISSUE_DEV_SERVER_URL="$url" run start 7
+  [[ $rc -eq 0 && "$out" == '{"state":"running","url":"'"$url"'",'*'"classification":"'"$expected"'"}' ]] || { echo "a $expected classification must take the start path, got $rc: $out $err" >&2; exit 1; }
+  [[ -e "$marker" ]] || { echo "a $expected classification must call the dev server command" >&2; exit 1; }
+  run stop 7
+  [[ $rc -eq 0 && "$out" == '{"state":"stopped"}' ]] || { echo "stop after a $expected start must report stopped: $rc $out" >&2; exit 1; }
+done
+
+# (e) `no` without a configured command: exit 3 unconfigured stays first.
+printf 'BROWSER_REQUIRED: no\n' >"$plan"
+mv "$repo/.claude/settings.json" "$tmp/settings.json"
+run start 7
+[[ $rc -eq 3 && "$out" == '{"state":"unconfigured"}' ]] || { echo "an unconfigured dev server must stay exit 3 even with BROWSER_REQUIRED: no, got $rc: $out $err" >&2; exit 1; }
+mv "$tmp/settings.json" "$repo/.claude/settings.json"
+rm -f "$plan"
+
 echo "dev server checks passed"

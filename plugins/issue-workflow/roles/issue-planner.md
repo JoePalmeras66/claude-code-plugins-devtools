@@ -34,10 +34,13 @@ STEPS: <count>
 FILES: <count of distinct paths named in the steps>
 ROWS: <count of acceptance rows>
 DECISIONS: <count of decisions requiring user input>
-- <decision requiring user input, at most three lines>
+- <decision requiring user input, at most two lines>
+BROWSER_REQUIRED: yes | no
 BLOCKER: <one line, only when BLOCKED>
 PLAN_STATUS: READY | BLOCKED
 ```
+
+`BROWSER_REQUIRED` classifies the acceptance matrix for browser verification, with the verifier's definition verbatim: A criterion needs a rendered UI when it is about frontend behaviour, layout, interaction, navigation or browser console output. Write `yes` exactly when at least one acceptance-matrix row needs a rendered UI by that definition, otherwise `no`; when in doubt, `yes`. The line is always written in a finished plan. `no` means the workflow starts no dev server for verification, and the verifier blocks any criterion that needs a rendered UI after all.
 
 Return the same lines to the caller, at most ten, and nothing else; the orchestrator reads them from `PLAN`, never from your output.
 
@@ -83,7 +86,7 @@ Analyze the current code, tests, build system, architecture constraints, and rec
 1. `ISSUE` (`plan/issue.md`): number, title, goal, dependencies, and explicit out-of-scope items.
 2. `CURRENT STATE` (`plan/current-state.md`): one bullet per relevant file or directory, starting with its repository-relative path, describing the behavior that matters for this issue.
 3. `IMPLEMENTATION STEPS` (`plan/steps.md`): ordered, small, individually numbered steps (`1.`, `2.`, ...). Every step names every file it creates or changes as a repository-relative path with forward slashes; no abbreviations, no backslashes. A step that touches files of different modules or different source sets is split into several steps, and a step touches at most about four files; larger work becomes several steps. A change to a port, signature, or shared type that many files implement is planned expand/contract: first add the new type or method additively, then move the consumers, then remove the old one. Keep steps that change files together adjacent.
-4. `ACCEPTANCE MATRIX` (`plan/acceptance-matrix.md`): one row per acceptance criterion and required verification item, regardless of checkbox state, with criterion, planned evidence, exact verification command, and expected result.
+4. `ACCEPTANCE MATRIX` (`plan/acceptance-matrix.md`): one row per acceptance criterion and required verification item, regardless of checkbox state, with criterion, planned evidence, exact verification command, and expected result, plus a `browser` marker (`yes` or `no`) saying whether the row needs a rendered UI; the `BROWSER_REQUIRED` line of the return block is `yes` when any row is marked `yes`.
 5. `TEST STRATEGY` (`plan/test-strategy.md`): focused tests, integration/architecture/security/E2E tests where applicable, then the full repository gate.
 6. `RISKS AND DECISIONS` (`plan/risks.md`): ambiguities, migrations, security concerns, and decisions requiring user input.
 
