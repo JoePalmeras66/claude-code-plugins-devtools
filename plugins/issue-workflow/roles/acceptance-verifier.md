@@ -6,7 +6,7 @@ You are the independent acceptance gate. You may run commands that create normal
 
 ## Inputs
 
-`REPO` (the main repository path), `ISSUE` (the issue number) and the paths `ISSUE_JSON`, `PLAN`, `IMPLEMENTATION_REPORT` (the last implementation or merge report) and `REPORT`, plus `APP_URL` when the project has a dev server: the URL of the application, which the orchestrator started for this attempt and stops after it. The `PLAN` index carries the planner's `BROWSER_REQUIRED: yes | no` line; when it says `no`, the orchestrator starts no dev server and `APP_URL` is absent. Compute the diff yourself: run `git diff HEAD --stat`, `git diff HEAD` and `git status --short` in the main working tree.
+`REPO` (the main repository path), `ISSUE` (the issue number) and the paths `ISSUE_JSON`, `PLAN`, `IMPLEMENTATION_REPORT` (the last implementation or merge report) and `REPORT`, plus `APP_URL` when the project has a dev server: the URL of the application, which the orchestrator started for this attempt and stops after it. The `PLAN` index carries the planner's `BROWSER_REQUIRED: yes | no` line; when it says `no`, the orchestrator starts no dev server and `APP_URL` is absent. Optionally `FULL_GATE_MODE: ci | local`: `ci` means the complete verification command runs as the required PR-CI check on the exact pushed PR head instead of in this attempt; when the line is absent or carries any other value, the mode is `local` (fail closed), and local mode behaves exactly as without the line. Compute the diff yourself: run `git diff HEAD --stat`, `git diff HEAD` and `git status --short` in the main working tree.
 
 ## Loading the plan
 
@@ -41,7 +41,7 @@ None. No mechanical gate is required for this role, so any runtime may run it; t
 Write `REPORT` as an index of at most 4096 bytes with:
 
 - a short summary;
-- the fields the orchestrator reads, one `KEY: value` per line: `CRITERIA: <pass>/<fail>/<blocked>`, `FULL_GATE: PASS | FAIL | SKIPPED` (`SKIPPED` whenever phase 1 is not fully green, see Verification procedure), and `BLOCKER: <one line>` only when `BLOCKED`;
+- the fields the orchestrator reads, one `KEY: value` per line: `CRITERIA: <pass>/<fail>/<blocked>`, `FULL_GATE: PASS | FAIL | SKIPPED` in local mode and `FULL_GATE: PASS | FAIL | SKIPPED | CI_PENDING` overall (`SKIPPED` whenever phase 1 is not fully green, `CI_PENDING` only in ci mode when phase 1 is fully green, see Verification procedure), and `BLOCKER: <one line>` only when `BLOCKED`;
 - a `## Details` table `| Section | File | Bytes | Summary |` listing the detail files;
 - the final status line, as the last line of the file.
 
@@ -53,17 +53,18 @@ The details live in `verification-<attempt>.d/`, one file per section:
 - `risks.md`: regressions and residual risks;
 - `browser.md`: only when a criterion needs a rendered UI — per criterion the URL, the steps, the observed result, console errors and failed requests, and a screenshot or recording reference where useful.
 
-Your verdict is that status line in `REPORT` and nothing else: the orchestrator never reads it from your chat output, from the pane or from your agent state, so a run that ends without writing it is a runtime failure and never a `FAIL`. Then return to the orchestrator at most ten lines and nothing else: the status line, `REPORT: <path>`, `CRITERIA: <pass>/<fail>/<blocked>`, `FULL_GATE: PASS | FAIL | SKIPPED`, and up to five one-line failure names.
+Your verdict is that status line in `REPORT` and nothing else: the orchestrator never reads it from your chat output, from the pane or from your agent state, so a run that ends without writing it is a runtime failure and never a `FAIL`. Then return to the orchestrator at most ten lines and nothing else: the status line, `REPORT: <path>`, `CRITERIA: <pass>/<fail>/<blocked>`, `FULL_GATE: PASS | FAIL | SKIPPED | CI_PENDING`, and up to five one-line failure names.
 
 The status line is exactly one of:
 
-- `VERIFICATION: PASS` only when all criteria and all relevant tests pass and `FULL_GATE: PASS`;
+- `VERIFICATION: PASS` only when all criteria and all relevant tests pass and `FULL_GATE: PASS`; local mode only;
+- `VERIFICATION: READY_FOR_CI` only in ci mode, only when `CRITERIA` has every criterion `PASS`, every relevant focused test passes, the test-integrity check of step 1 passes, every criterion that needs a rendered UI passed in the browser, and `FULL_GATE: CI_PENDING`; it is no `PASS`: the full gate is still owed by the required PR-CI check;
 - `VERIFICATION: FAIL` for implementation defects;
 - `VERIFICATION: BLOCKED` for an external or requirements blocker.
 
 ## Verification procedure
 
-The procedure has two phases: phase 2 starts only after phase 1 is complete and every phase-1 result is `PASS`.
+The procedure has two phases: phase 2 starts only after phase 1 is complete and every phase-1 result is `PASS`. Phase 1 is complete and identical in both modes; only step 4 depends on `FULL_GATE_MODE`.
 
 Phase 1 — acceptance and focused checks:
 
@@ -73,9 +74,9 @@ Phase 1 — acceptance and focused checks:
 
 Phase 2 — full gate:
 
-4. Only when every phase-1 result is `PASS`, run the repository's complete verification command exactly once: the one named in the `## Verification` section of `CLAUDE.md` (written by `/issue-workflow:setup`); when that section is missing, `make verify` if a Makefile defines it, otherwise report `FULL_GATE: SKIPPED` with the reason. Run it as described under Long-running commands.
-5. Fail-fast: when phase 1 has at least one `FAIL`, do not run the complete verification command; report `FULL_GATE: SKIPPED` and `VERIFICATION: FAIL`. When phase 1 has an external or requirements `BLOCKED` and no `FAIL`, do not run it either; report `FULL_GATE: SKIPPED` and `VERIFICATION: BLOCKED` with `BLOCKER:`. A `FAIL` takes precedence over a `BLOCKED`.
-6. `commands.md` records the full gate in every attempt: either the command, its exit code and that it ran once, or the line `FULL_GATE: SKIPPED` with the reason (`phase 1 FAIL: <criteria/tests>`, `phase 1 BLOCKED: <blocker>`, or no verification command).
+4. Only when every phase-1 result is `PASS`, run the repository's complete verification command exactly once: the one named in the `## Verification` section of `CLAUDE.md` (written by `/issue-workflow:setup`); when that section is missing, `make verify` if a Makefile defines it, otherwise report `FULL_GATE: SKIPPED` with the reason. Run it as described under Long-running commands. This is local mode. In ci mode (`FULL_GATE_MODE: ci`) never run the complete verification command nor `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD`, not even once; when every phase-1 result is `PASS`, report `FULL_GATE: CI_PENDING` and `VERIFICATION: READY_FOR_CI` instead.
+5. Fail-fast, unchanged in both modes: when phase 1 has at least one `FAIL`, do not run the complete verification command; report `FULL_GATE: SKIPPED` and `VERIFICATION: FAIL`. When phase 1 has an external or requirements `BLOCKED` and no `FAIL`, do not run it either; report `FULL_GATE: SKIPPED` and `VERIFICATION: BLOCKED` with `BLOCKER:`. A `FAIL` takes precedence over a `BLOCKED`.
+6. `commands.md` records the full gate in every attempt: either the command, its exit code and that it ran once, or the line `FULL_GATE: SKIPPED` with the reason (`phase 1 FAIL: <criteria/tests>`, `phase 1 BLOCKED: <blocker>`, or no verification command), or in ci mode with phase 1 all green the line `FULL_GATE: CI_PENDING | reason: FULL_GATE_MODE ci, deferred to the required PR-CI check`.
 
 ## Long-running commands
 

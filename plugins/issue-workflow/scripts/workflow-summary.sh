@@ -40,18 +40,29 @@
 # and total, and complete finishes total.
 #
 # Settable keys (set): planApproval manual|auto-approved;
-#   verification PASS|FAIL|BLOCKED; commit 40-hex SHA; commitCreated true|false;
-#   pr positive int; prUrl https://github.com/<owner>/<repo>/pull/<n>;
-#   gateResult PASS|FAIL; mergeStrategy merge|squash|rebase;
-#   mergedAt YYYY-MM-DDTHH:MM:SSZ; closeResult CLOSED|SKIPPED|BLOCKED|MISSING|MALFORMED.
+#   verification PASS|READY_FOR_CI|FAIL|BLOCKED; commit 40-hex SHA;
+#   commitCreated true|false; pr positive int;
+#   prUrl https://github.com/<owner>/<repo>/pull/<n>; gateResult PASS|FAIL;
+#   fullGate CI_PENDING|PASS|FAIL; fullGateHead 40-hex SHA;
+#   mergeStrategy merge|squash|rebase; mergedAt YYYY-MM-DDTHH:MM:SSZ;
+#   closeResult CLOSED|SKIPPED|BLOCKED|MISSING|MALFORMED.
+#
+# Full gate: verification PASS means the local full gate passed;
+# READY_FOR_CI means only the acceptance phase passed and the full gate is the
+# named PR-CI check. fullGate=PASS is accepted only together with
+# fullGateHead=<sha> in the same set (the PR head the CI check passed on).
+# HEAD drift: a set carrying commit different from the stored fullGateHead and
+# no fullGate resets fullGate PASS to CI_PENDING and fullGateHead to null, so
+# an old CI result is never reused for another head.
 #
 # Exit codes:
 #   0   success, the summary on stdout
 #   3   {"error":"invalid_value"} (nothing written) or {"error":"no_summary"}
 #       or {"error":"invalid_summary"} (the existing file is not schema 1)
 #       or {"error":"invalid_transition"} (timing; nothing written)
-#   7   complete: {"error":"not_complete"} — verification is not PASS,
-#       closeResult is not CLOSED or a timed phase is still running;
+#   7   complete: {"error":"not_complete"} — neither verification PASS nor
+#       verification READY_FOR_CI with fullGate PASS and fullGateHead equal to
+#       commit, closeResult is not CLOSED or a timed phase is still running;
 #       nothing written
 #   64  usage error, not inside a git repository, jq missing
 set -euo pipefail
@@ -79,7 +90,7 @@ cd "$root"
 workflow_dir=".claude/worktrees/workflow/issue-$issue"
 summary="$workflow_dir/workflow-summary.json"
 
-stop_reasons=" awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted work_packages_blocked implementation_blocked merger_blocked dev_server_failed verification_blocked verifier_no_verdict fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict "
+stop_reasons=" awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted work_packages_blocked implementation_blocked merger_blocked dev_server_failed verification_blocked verifier_no_verdict fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict full_gate_missing "
 
 # jq helpers for the optional timings block.
 defs='
@@ -129,7 +140,7 @@ def nowiso: now | floor | todate;
 
 # The schema in its fixed key order; missing keys become null. timings is
 # appended after closeResult only when present.
-order='. as $s | {schema:1,issue,mode,status,stopReason,planApproval,verification,commit,commitCreated,pr,prUrl,gateResult,mergeStrategy,mergedAt,closeResult} + (if $s.timings then {timings: ($s.timings | tord)} else {} end)'
+order='. as $s | {schema:1,issue,mode,status,stopReason,planApproval,verification,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,mergeStrategy,mergedAt,closeResult} + (if $s.timings then {timings: ($s.timings | tord)} else {} end)'
 
 error() { printf '{"error":"%s"}\n' "$2"; exit "$1"; }
 
@@ -138,12 +149,14 @@ value_json() {
   local key="$1" value="$2"
   case "$key" in
     planApproval) [[ "$value" == manual || "$value" == auto-approved ]] ;;
-    verification) [[ "$value" =~ ^(PASS|FAIL|BLOCKED)$ ]] ;;
+    verification) [[ "$value" =~ ^(PASS|READY_FOR_CI|FAIL|BLOCKED)$ ]] ;;
     commit) [[ "$value" =~ ^[0-9a-f]{40}$ ]] ;;
     commitCreated) [[ "$value" == true || "$value" == false ]] && { printf '%s' "$value"; return 0; } ;;
     pr) [[ "$value" =~ ^[1-9][0-9]{0,8}$ ]] && { printf '%s' "$value"; return 0; } ;;
     prUrl) [[ "$value" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]{0,8}$ ]] ;;
     gateResult) [[ "$value" =~ ^(PASS|FAIL)$ ]] ;;
+    fullGate) [[ "$value" =~ ^(CI_PENDING|PASS|FAIL)$ ]] ;;
+    fullGateHead) [[ "$value" =~ ^[0-9a-f]{40}$ ]] ;;
     mergeStrategy) [[ "$value" =~ ^(merge|squash|rebase)$ ]] ;;
     mergedAt) [[ "$value" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ;;
     closeResult) [[ "$value" =~ ^(CLOSED|SKIPPED|BLOCKED|MISSING|MALFORMED)$ ]] ;;
@@ -201,8 +214,14 @@ case "$command_name" in
       patch+="\"$key\":$literal"
     done
     patch+="}"
+    # fullGate=PASS is bound to the head it passed on, in the same call.
+    jq -e 'if .fullGate == "PASS" then has("fullGateHead") else true end' <<<"$patch" >/dev/null || error 3 invalid_value
     require_summary
-    write '. + $patch' --argjson patch "$patch"
+    # HEAD drift: a new commit without a fresh fullGate invalidates the old one.
+    write '. as $old | . + $patch
+      | if ($patch | has("commit")) and ($patch | has("fullGate") | not) and $patch.commit != $old.fullGateHead
+        then (if .fullGate == "PASS" then .fullGate = "CI_PENDING" else . end) | .fullGateHead = null
+        else . end' --argjson patch "$patch"
     ;;
   stop)
     reason="$3"
@@ -212,7 +231,7 @@ case "$command_name" in
     ;;
   complete)
     require_summary
-    jq -e '.verification == "PASS" and .closeResult == "CLOSED"' "$summary" >/dev/null || error 7 not_complete
+    jq -e '(.verification == "PASS" or (.verification == "READY_FOR_CI" and .fullGate == "PASS" and .fullGateHead != null and .fullGateHead == .commit)) and .closeResult == "CLOSED"' "$summary" >/dev/null || error 7 not_complete
     jq -e "$defs"' .timings == null or (.timings | running_phases | length) == 0' "$summary" >/dev/null || error 7 not_complete
     write '.status = "completed" | .stopReason = null | if .timings then .timings |= tcomplete(nowiso) else . end'
     ;;

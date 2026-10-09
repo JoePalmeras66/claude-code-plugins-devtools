@@ -21,14 +21,14 @@ Interpret `$ARGUMENTS` as follows:
 
 ## Preconditions
 
-1. Run only after the issue workflow's independent verifier returned `VERIFICATION: PASS`. The caller must have the final verification report path. If invoked manually, require that `.claude/worktrees/workflow/issue-<issue>/verification-*.md` has a latest report whose last line is exactly `VERIFICATION: PASS`; otherwise stop.
+1. Run only after the issue workflow's independent verifier returned `VERIFICATION: PASS` (local full gate) or `VERIFICATION: READY_FOR_CI` (acceptance passed, full gate owed by the required PR-CI check). Before anything else run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" verified <issue>`; it classifies the latest `.claude/worktrees/workflow/issue-<issue>/verification-*.md` without any GitHub call and prints one JSON line. Exit 0 continues and its `verification` value (`PASS` or `READY_FOR_CI`) selects the path below. Exit 7 stops before the prepare: `"result":"full_gate_missing"` (a `READY_FOR_CI` report while no `CLAUDE_ISSUE_CI_CHECK` is configured, so no full gate would ever run) → run `workflow-summary.sh ensure` (section Audit summary), then `workflow-summary.sh stop <issue> full_gate_missing`; `"result":"not_verified"` (no report, a `FAIL` or `BLOCKED` verdict, or an inconsistent `FULL_GATE` line) → stop without a commit, a push or a PR.
 2. Require the current branch to match `issue/<issue>-*`, and require it not to be the configured/default branch.
 3. Require no unresolved merge conflicts and `git diff --check` to pass.
 4. Never force-push, never rewrite published commits and never use a permission/protection bypass.
 
 ## Audit summary
 
-Every decision of this skill is recorded in `.claude/worktrees/workflow/issue-<issue>/workflow-summary.json` through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" <subcommand> <issue> …`, the only writer of that file. Pass only the enum, SHA, number, URL and timestamp values the script accepts and a stop reason only as its enum code (`prepare_failed`, `awaiting_manual_merge`, `ci_wait_failed`, `gate_failed`, `merge_failed`, `merge_unconfirmed`, `close_skipped`, `close_blocked`, `close_no_verdict`); never free text, logs or messages. A summary call is bookkeeping only: when it fails (non-zero exit), name the error in the result and continue — it never changes a gate, a merge, a close or the reported result.
+Every decision of this skill is recorded in `.claude/worktrees/workflow/issue-<issue>/workflow-summary.json` through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" <subcommand> <issue> …`, the only writer of that file. Pass only the enum, SHA, number, URL and timestamp values the script accepts and a stop reason only as its enum code (`prepare_failed`, `awaiting_manual_merge`, `full_gate_missing`, `ci_wait_failed`, `gate_failed`, `merge_failed`, `merge_unconfirmed`, `close_skipped`, `close_blocked`, `close_no_verdict`); never free text, logs or messages. A summary call is bookkeeping only: when it fails (non-zero exit), name the error in the result and continue — it never changes a gate, a merge, a close or the reported result.
 
 Phase timings use the same script: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start|finish <phase>` with the phases `ciWait` (the gate, in APPROVE and AUTO alike, so the timing schema is identical in both modes), `merge` and `close` (AUTO only). A phase is started directly before its first command and finished only after its step succeeded; a step that ends in a `stop` leaves its phase running and the `stop` marks it aborted. Timing calls are bookkeeping like every summary call: they add no polling, waiting or retry around the gate; in AUTO the only polling is `atomic-pr.sh wait-ci` inside `ciWait`.
 
@@ -46,7 +46,7 @@ The script stages the verified working-tree result, creates one atomic implement
 
 Read only the returned compact JSON. Record the PR number and URL. If prepare fails, stop without trying to merge or close anything.
 
-After a successful prepare record its JSON values: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> commit=<commit> commitCreated=<commitCreated> pr=<pr> prUrl=<url>`. After a failed prepare run `workflow-summary.sh stop <issue> prepare_failed`.
+After a successful prepare record its JSON values: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> commit=<commit> commitCreated=<commitCreated> pr=<pr> prUrl=<url>`; after `READY_FOR_CI` append `fullGate=CI_PENDING` to that call, so the full gate is pending for exactly this head. After a failed prepare run `workflow-summary.sh stop <issue> prepare_failed`.
 
 If the branch already contains earlier package commits, do not rewrite or squash them locally; the repository merge strategy decides the final history.
 
@@ -54,10 +54,11 @@ If the branch already contains earlier package commits, do not rewrite or squash
 
 In `APPROVE` mode:
 
-1. Record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start ciWait`, determine the current gate summary once (no polling or waiting), then record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> finish ciWait` — the same `ciWait` calls as in AUTO, whatever the gate result. Show the PR number/URL and the gate summary.
-2. Stop before merge. The user merges the PR manually through GitHub.
+1. After `VERIFICATION: PASS` (local full gate): record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start ciWait`, determine the current gate summary once (no polling or waiting), then record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> finish ciWait` — the same `ciWait` calls as in AUTO, whatever the gate result. Show the PR number/URL and the gate summary.
+1a. After `VERIFICATION: READY_FOR_CI` the full gate is still owed by the required PR-CI check: record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start ciWait`, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" wait-ci <issue> <pr> <commit>` with `<commit>` from the prepare JSON (read-only; run it as in section 3), then the gate once: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" gate <issue> <pr>`. Only `wait-ci` exit 0 followed by a passing gate records `workflow-summary.sh set <issue> fullGate=PASS fullGateHead=<commit>`, `workflow-summary.sh timing <issue> finish ciWait`, and shows `FULL_GATE: PASS` and `PR_READY_TO_MERGE: <url>`. `wait-ci` exit 7 or 64 records `workflow-summary.sh set <issue> fullGate=FAIL gateResult=FAIL`, then `workflow-summary.sh stop <issue> ci_wait_failed`, runs no gate and never shows `PR_READY_TO_MERGE`; exit 3 `not_configured` records `workflow-summary.sh stop <issue> full_gate_missing` and never shows it either. A failing gate after a green `wait-ci` shows the gate summary without `PR_READY_TO_MERGE`. The CI result belongs to `<commit>` only: a later PR head needs a new `wait-ci`.
+2. Stop before merge. The user merges the PR manually through GitHub; this mode never runs `atomic-pr.sh merge`.
 3. Do not run the close step automatically; the user runs `close-issue` after the merge. The existing manual flow remains unchanged.
-4. Record the shown gate summary with `workflow-summary.sh set <issue> gateResult=PASS` when it reports a passing gate, `gateResult=FAIL` otherwise (leave `gateResult` unset when no gate result was determined), then `workflow-summary.sh stop <issue> awaiting_manual_merge`. A failing gate does not change this stop: the user decides the merge.
+4. Unless a stop of step 1a was already recorded, record the shown gate summary with `workflow-summary.sh set <issue> gateResult=PASS` when it reports a passing gate, `gateResult=FAIL` otherwise (leave `gateResult` unset when no gate result was determined), then `workflow-summary.sh stop <issue> awaiting_manual_merge`. A failing gate does not change this stop: the user decides the merge.
 
 This is the default and preserves the pre-existing workflow behavior.
 
@@ -74,9 +75,11 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" wait-ci <issue> <pr> <commit>
 
 `<commit>` is the `commit` value of the prepare JSON, the expected PR head. `wait-ci` is the only step that waits: read-only, it polls the check named by `CLAUDE_ISSUE_CI_CHECK` on that head until it completes or `CLAUDE_ISSUE_CI_TIMEOUT_SECONDS` (default 1800 s, poll interval 30 s) runs out. Run it with `run_in_background` or with a Bash timeout of at least `CLAUDE_ISSUE_CI_TIMEOUT_SECONDS` (the Bash tool limit is 600000 ms). Read only its compact JSON:
 
-- exit 0: the named check succeeded on the expected head; continue with the gate;
-- exit 3 `not_configured`: no `CLAUDE_ISSUE_CI_CHECK` is set, remote CI is not authoritative; continue with the gate, whose rules below apply unchanged;
-- exit 7 (`head_mismatch`, `head_changed`, `failure`, `timeout`) or exit 64 (usage): a **human intervention required** state — report the PR URL and the wait JSON (it lists the failed, cancelled or timed-out checks), keep the branch and the PR, never retry the wait and run neither the gate nor the merge. Record `workflow-summary.sh set <issue> gateResult=FAIL`, then `workflow-summary.sh stop <issue> ci_wait_failed`, which aborts the running `ciWait`.
+- exit 0: the named check succeeded on the expected head; continue with the gate. After `READY_FOR_CI` this is the full gate: record `workflow-summary.sh set <issue> fullGate=PASS fullGateHead=<commit>` and show `FULL_GATE: PASS` for that head;
+- exit 3 `not_configured`: no `CLAUDE_ISSUE_CI_CHECK` is set, remote CI is not authoritative. Only after `VERIFICATION: PASS` (local full gate) continue with the gate, whose rules below apply unchanged; after `READY_FOR_CI` the full gate never ran: a **human intervention required** state — record `workflow-summary.sh stop <issue> full_gate_missing` and run neither the gate nor the merge;
+- exit 7 (`head_mismatch`, `head_changed`, `failure`, `timeout`) or exit 64 (usage): a **human intervention required** state — report the PR URL and the wait JSON (it lists the failed, cancelled or timed-out checks), keep the branch and the PR, never retry the wait and run neither the gate nor the merge. Record `workflow-summary.sh set <issue> gateResult=FAIL` (after `READY_FOR_CI` together with `fullGate=FAIL`), then `workflow-summary.sh stop <issue> ci_wait_failed`, which aborts the running `ciWait`.
+
+A CI result is never reused for another head: when the PR head differs from `<commit>`, only a new `wait-ci` on the new head can make the full gate green.
 
 Then run:
 
@@ -141,6 +144,7 @@ Always report:
 - PR number and URL;
 - whether a commit was created or existing commits were reused;
 - merge gate result;
+- after `READY_FOR_CI`, the full gate state (`FULL_GATE: PASS` on `<commit>`, or the stop reason);
 - in `AUTO`, merge result and close result;
 - the summary path `.claude/worktrees/workflow/issue-<issue>/workflow-summary.json` and its final `status`/`stopReason`, plus any failed summary call.
 

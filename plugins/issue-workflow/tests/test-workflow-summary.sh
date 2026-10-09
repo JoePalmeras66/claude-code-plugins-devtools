@@ -57,7 +57,7 @@ same_bytes() {
 
 field() { jq -c ".$2" "$(file_of "$1")" | tr -d '\r'; }
 
-keys='["schema","issue","mode","status","stopReason","planApproval","verification","commit","commitCreated","pr","prUrl","gateResult","mergeStrategy","mergedAt","closeResult"]'
+keys='["schema","issue","mode","status","stopReason","planApproval","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","mergeStrategy","mergedAt","closeResult"]'
 
 assert_keys() {
   local got
@@ -99,7 +99,7 @@ expect 3 start 5 approve
 # start writes exactly the schema keys in order, all null but the header.
 expect 0 start 5 APPROVE
 assert_keys 5
-[[ "$(jq -c . "$(file_of 5)" | tr -d '\r')" == '{"schema":1,"issue":5,"mode":"APPROVE","status":"running","stopReason":null,"planApproval":null,"verification":null,"commit":null,"commitCreated":null,"pr":null,"prUrl":null,"gateResult":null,"mergeStrategy":null,"mergedAt":null,"closeResult":null}' ]] \
+[[ "$(jq -c . "$(file_of 5)" | tr -d '\r')" == '{"schema":1,"issue":5,"mode":"APPROVE","status":"running","stopReason":null,"planApproval":null,"verification":null,"commit":null,"commitCreated":null,"pr":null,"prUrl":null,"gateResult":null,"fullGate":null,"fullGateHead":null,"mergeStrategy":null,"mergedAt":null,"closeResult":null}' ]] \
   || fail "fresh summary wrong: $(cat "$(file_of 5)")"
 [[ "$out" == "$(jq -c . "$(file_of 5)" | tr -d '\r')" ]] || fail "start must print the summary as one compact line"
 [[ "$(tail -c 1 "$(file_of 5)" | od -An -c | tr -d ' ')" == '\n' ]] || fail "summary must end with a newline"
@@ -107,10 +107,14 @@ grep -q $'\r' "$(file_of 5)" && fail "summary must use LF line endings"
 
 # Every enum value and pattern is accepted.
 for v in manual auto-approved; do expect 0 set 5 planApproval=$v; done
-for v in PASS FAIL BLOCKED; do expect 0 set 5 verification=$v; done
+for v in PASS READY_FOR_CI FAIL BLOCKED; do expect 0 set 5 verification=$v; done
 for v in true false; do expect 0 set 5 commitCreated=$v; done
 [[ "$(field 5 commitCreated)" == false ]] || fail "commitCreated must be a JSON bool"
 for v in PASS FAIL; do expect 0 set 5 gateResult=$v; done
+for v in CI_PENDING FAIL; do expect 0 set 5 fullGate=$v; done
+expect 0 set 5 fullGate=PASS fullGateHead=$sha_a
+[[ "$(jq -c '[.fullGate,.fullGateHead]' "$(file_of 5)" | tr -d '\r')" == "[\"PASS\",\"$sha_a\"]" ]] || fail "fullGate PASS must be stored with its head"
+expect 0 set 5 fullGateHead=$sha_a
 for v in merge squash rebase; do expect 0 set 5 mergeStrategy=$v; done
 for v in CLOSED SKIPPED BLOCKED MISSING MALFORMED; do expect 0 set 5 closeResult=$v; done
 expect 0 set 5 commit=$sha_a pr=12 prUrl=$url_a mergedAt=2026-10-06T12:34:56Z
@@ -118,7 +122,7 @@ expect 0 set 5 commit=$sha_a pr=12 prUrl=$url_a mergedAt=2026-10-06T12:34:56Z
 [[ "$(field 5 commit)" == "\"$sha_a\"" ]] || fail "commit not stored"
 for v in AUTO APPROVE; do expect 0 ensure 5 $v; done
 [[ "$(field 5 commit)" == "\"$sha_a\"" ]] || fail "ensure must keep every other value"
-for r in awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted work_packages_blocked implementation_blocked merger_blocked dev_server_failed verification_blocked verifier_no_verdict fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict; do
+for r in awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted work_packages_blocked implementation_blocked merger_blocked dev_server_failed verification_blocked verifier_no_verdict fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict full_gate_missing; do
   expect 0 stop 5 $r
   [[ "$(field 5 stopReason)" == "\"$r\"" && "$(field 5 status)" == '"stopped"' ]] || fail "stop $r not recorded"
 done
@@ -131,7 +135,7 @@ for bad in \
   commitCreated=yes commitCreated=1 pr=0 pr=-1 pr=1.5 pr=x prUrl=https://example.com/a/b/pull/1 \
   prUrl=http://github.com/a/b/pull/1 gateResult=SKIP mergeStrategy=fast mergedAt=2026-10-06 \
   mergedAt=2026-10-06T12:34:56+02:00 closeResult=OPEN status=completed stopReason=gate_failed \
-  schema=2 issue=6 mode=AUTO foo=bar noequals \
+  schema=2 issue=6 mode=AUTO foo=bar noequals   verification=ready_for_ci fullGate=pass fullGate=SKIPPED fullGate=null fullGate=PASS   fullGateHead=abc fullGateHead=${sha_a^^} fullGateHead=null "fullGateHead=$sha_a token=x" \
   "verification=PASS please" "planApproval=manual token=abc" "closeResult=ghp_abcdefghijklmnop" \
   "commit=$sha_a"$'\n'"diff --git a/x b/x" "verification=PASS"$'\n' "prUrl=$url_a?token=x"; do
   expect 3 set 5 "$bad"
@@ -141,6 +145,13 @@ done
 # One bad pair rejects the whole set.
 expect 3 set 5 verification=PASS "gateResult=PASS password=x"
 same_bytes "$(file_of 5)" "$tmp/before" || fail "a partly invalid set must not write anything"
+# fullGate=PASS is only accepted together with its head in the same call.
+for bad in "fullGate=PASS commit=$sha_a" "fullGate=PASS verification=READY_FOR_CI" "fullGate=PASS fullGateHead=abc"; do
+  # shellcheck disable=SC2086
+  expect 3 set 5 $bad
+  [[ "$out" == '{"error":"invalid_value"}' ]] || fail "'$bad' must print invalid_value, got $out"
+  same_bytes "$(file_of 5)" "$tmp/before" || fail "rejected set '$bad' changed the file"
+done
 for bad in unknown_reason "gate failed" "" GATE_FAILED "gate_failed token=x"; do
   expect 3 stop 5 "$bad"
   same_bytes "$(file_of 5)" "$tmp/before" || fail "rejected stop '$bad' changed the file"
@@ -176,7 +187,7 @@ ls -A "$repo/.claude/worktrees/workflow/issue-8" | grep -q '^\.workflow-summary'
 # tj <issue> <jq filter>: one compact value of the summary.
 tj() { jq -c "$2" "$(file_of "$1")" | tr -d '\r'; }
 
-timed_keys='["schema","issue","mode","status","stopReason","planApproval","verification","commit","commitCreated","pr","prUrl","gateResult","mergeStrategy","mergedAt","closeResult","timings"]'
+timed_keys='["schema","issue","mode","status","stopReason","planApproval","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","mergeStrategy","mergedAt","closeResult","timings"]'
 timing_keys='["schema","abortedPhase","preflight","selection","planning","packagePlanning","implementation","integration","acceptanceVerification","fix","ciWait","merge","close","total"]'
 phase_keys='["state","startedAt","finishedAt","durationMs"]'
 multi_keys='["state","startedAt","finishedAt","durationMs","attempts"]'
@@ -242,7 +253,7 @@ expect 3 timing 30 finish planning
 same_bytes "$(file_of 30)" "$tmp/before" || fail "invalid_transition changed the file"
 assert_keys 30
 
-# The first timing call appends timings after the 15 ISSUE-029 keys, all 12
+# The first timing call appends timings after the 17 ISSUE-029 keys, all 12
 # phases not_run except the touched one; the ISSUE-029 fields stay identical.
 expect 0 timing 30 skip packagePlanning
 assert_timings 30
@@ -379,7 +390,12 @@ mkdir -p "$bin"
 cat >"$bin/gh" <<'EOF'
 #!/usr/bin/env bash
 # Fake gh for atomic-pr.sh: canned JSON, --jq applied with the real jq.
+# FAKE_GH_PR_HEAD (PR headRefOid) and FAKE_GH_CI_CONCLUSION (conclusion of the
+# "ci" check) shape the headRefOid,statusCheckRollup snapshot for wait-ci and
+# gate; FAKE_GH_CALLS, when set, records every call.
 set -euo pipefail
+pr_head="${FAKE_GH_PR_HEAD:-0123456789abcdef0123456789abcdef01234567}"
+if [[ -n "${FAKE_GH_CALLS:-}" ]]; then printf '%s\n' "$*" >>"$FAKE_GH_CALLS"; fi
 filter=""
 args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do
@@ -394,13 +410,13 @@ case "$1 $2" in
     # head reported by pr view; the older call shape without it is accepted too.
     for ((i = 0; i < ${#args[@]}; i++)); do
       if [[ "${args[$i]}" == --match-head-commit ]]; then
-        [[ "${args[$((i + 1))]:-}" == 0123456789abcdef0123456789abcdef01234567 ]] \
+        [[ "${args[$((i + 1))]:-}" == "$pr_head" ]] \
           || { echo "fake gh: unexpected --match-head-commit ${args[$((i + 1))]:-}" >&2; exit 1; }
       fi
     done
     exit 0 ;;
   "pr view")
-    json="$(jq -n --arg head "$FAKE_GH_HEAD" '{number:12,url:"https://github.com/acme/widgets/pull/12",state:"OPEN",isDraft:false,mergeable:"MERGEABLE",mergeStateStatus:"CLEAN",headRefName:$head,headRefOid:"0123456789abcdef0123456789abcdef01234567",baseRefName:"master",statusCheckRollup:[{name:"ci",status:"COMPLETED",conclusion:"SUCCESS"}],reviews:[],mergedAt:"2026-10-06T12:34:56Z",mergeCommit:{oid:"fedcba9876543210fedcba9876543210fedcba98"}}')" ;;
+    json="$(jq -n --arg head "$FAKE_GH_HEAD" --arg oid "$pr_head" --arg conclusion "${FAKE_GH_CI_CONCLUSION:-SUCCESS}" '{number:12,url:"https://github.com/acme/widgets/pull/12",state:"OPEN",isDraft:false,mergeable:"MERGEABLE",mergeStateStatus:"CLEAN",headRefName:$head,headRefOid:$oid,baseRefName:"master",statusCheckRollup:[{name:"ci",status:"COMPLETED",conclusion:$conclusion}],reviews:[],mergedAt:"2026-10-06T12:34:56Z",mergeCommit:{oid:"fedcba9876543210fedcba9876543210fedcba98"}}')" ;;
   "repo view") json="$FAKE_GH_METHODS" ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 1 ;;
 esac
@@ -462,6 +478,153 @@ merged="$out"
 expect 0 set 66 mergeStrategy="$(jq -r .mergeStrategy <<<"$merged" | tr -d '\r')" mergedAt="$(jq -r .mergedAt <<<"$merged" | tr -d '\r')"
 assert_clean 66
 unset CLAUDE_ISSUE_CI_CHECK CLAUDE_ISSUE_CI_TIMEOUT_SECONDS CLAUDE_ISSUE_CI_POLL_SECONDS
+
+# ------------------------------------------ full gate on the exact PR head
+
+# atomic_ci <rc> <args...>: atomic-pr.sh with the named CI check "$ci_check"
+# (empty = not configured), the fake PR head "$pr_head" and the "ci" check
+# conclusion "$ci_conclusion"; every gh call is appended to $tmp/gh-calls.
+atomic_ci() {
+  local want="$1"
+  shift
+  set +e
+  out="$(cd "$work" && env CLAUDE_ISSUE_CI_CHECK="$ci_check" CLAUDE_ISSUE_CI_TIMEOUT_SECONDS=5 CLAUDE_ISSUE_CI_POLL_SECONDS=1 \
+    PATH="$bin:$PATH" CLAUDE_ISSUE_REPO=acme/widgets CLAUDE_ISSUE_BASE_BRANCH=master \
+    FAKE_GH_HEAD=issue/66-audit-summary FAKE_GH_METHODS="$methods" FAKE_GH_PR_HEAD="$pr_head" \
+    FAKE_GH_CI_CONCLUSION="$ci_conclusion" FAKE_GH_CALLS="$tmp/gh-calls" bash "$atomic_sh" "$@" 2>"$tmp/err" | tail -n 1)"
+  rc=$?
+  set -e
+  out="${out//$'\r'/}"
+  [[ $rc -eq $want ]] || fail "atomic-pr.sh $* must exit $want, got $rc (out: $out; err: $(cat "$tmp/err"))"
+}
+# new_head <name>: a dirty tree, so the next prepare creates and pushes a commit.
+new_head() { printf '%s\n' "$1" >"$work/$1.txt"; }
+local_head() { git -C "$work" rev-parse HEAD | tr -d '\r'; }
+merge_calls() { grep -c '^pr merge' "$tmp/gh-calls" || true; }
+methods='{"mergeCommitAllowed":true,"squashMergeAllowed":false,"rebaseMergeAllowed":false}'
+ci_check=ci ci_conclusion=SUCCESS
+
+# (h) READY_FOR_CI -> prepare (new commit) -> wait-ci green on that commit ->
+# gate -> merge pinned to it -> close -> complete. The full gate result only
+# exists for the pushed head, so the commit made after acceptance does not
+# invalidate an earlier result: there is none before wait-ci.
+expect 0 start 71 AUTO
+expect 0 set 71 planApproval=auto-approved verification=READY_FOR_CI
+new_head h
+pr_head=0000000000000000000000000000000000000000
+atomic_ci 0 prepare 66
+commit_h="$(local_head)"
+[[ "$(jq -c '[.commit,.commitCreated]' <<<"$out" | tr -d '\r')" == "[\"$commit_h\",true]" ]] || fail "(h) prepare must commit the dirty tree: $out"
+expect 0 set 71 commit=$commit_h commitCreated=true pr=12 prUrl=$url_a fullGate=CI_PENDING
+expect 3 set 71 fullGate=PASS
+expect 0 set 71 closeResult=CLOSED
+cp "$(file_of 71)" "$tmp/before"
+expect 7 complete 71
+[[ "$out" == '{"error":"not_complete"}' ]] || fail "(h) READY_FOR_CI without full gate PASS must not complete"
+same_bytes "$(file_of 71)" "$tmp/before" || fail "(h) refused complete changed the file"
+expect 0 set 71 closeResult=MISSING
+pr_head="$commit_h"
+: >"$tmp/gh-calls"
+atomic_ci 0 wait-ci 66 12 "$commit_h"
+[[ "$(jq -c '[.result,.expectedHead,.head]' <<<"$out" | tr -d '\r')" == "[\"success\",\"$commit_h\",\"$commit_h\"]" ]] || fail "(h) wait-ci must succeed on the pushed head: $out"
+[[ "$(merge_calls)" == 0 ]] || fail "(h) wait-ci must not merge"
+expect 0 set 71 fullGate=PASS fullGateHead="$(jq -r .head <<<"$out" | tr -d '\r')"
+atomic_ci 0 gate 66 12
+[[ "$(jq -c '[.ready,.head]' <<<"$out" | tr -d '\r')" == "[true,\"$commit_h\"]" ]] || fail "(h) gate must pass on the CI-green head: $out"
+expect 0 set 71 gateResult=PASS
+atomic_ci 0 merge 66 12
+grep -q "^pr merge 12 .*--match-head-commit $commit_h" "$tmp/gh-calls" || fail "(h) merge must be pinned to $commit_h: $(cat "$tmp/gh-calls")"
+[[ "$(merge_calls)" == 1 ]] || fail "(h) exactly one pr merge call expected"
+expect 0 set 71 mergeStrategy="$(jq -r .mergeStrategy <<<"$out" | tr -d '\r')" mergedAt="$(jq -r .mergedAt <<<"$out" | tr -d '\r')"
+expect 0 set 71 closeResult=CLOSED
+expect 0 complete 71
+[[ "$(jq -c '[.status,.stopReason,.verification,.commit,.fullGate,.fullGateHead,.gateResult,.mergeStrategy,.closeResult]' "$(file_of 71)" | tr -d '\r')" \
+  == "[\"completed\",null,\"READY_FOR_CI\",\"$commit_h\",\"PASS\",\"$commit_h\",\"PASS\",\"merge\",\"CLOSED\"]" ]] \
+  || fail "(h) final summary wrong: $(cat "$(file_of 71)")"
+assert_clean 71
+
+# (i) READY_FOR_CI -> prepare -> wait-ci failure: no merge, no complete.
+expect 0 start 72 AUTO
+expect 0 set 72 planApproval=auto-approved verification=READY_FOR_CI
+new_head i
+atomic_ci 0 prepare 66
+commit_i="$(local_head)"
+expect 0 set 72 commit=$commit_i commitCreated=true pr=12 prUrl=$url_a fullGate=CI_PENDING
+pr_head="$commit_i" ci_conclusion=FAILURE
+: >"$tmp/gh-calls"
+atomic_ci 7 wait-ci 66 12 "$commit_i"
+[[ "$(jq -r .result <<<"$out" | tr -d '\r')" == failure ]] || fail "(i) wait-ci must report failure: $out"
+expect 0 set 72 fullGate=FAIL
+expect 0 stop 72 ci_wait_failed
+atomic_ci 7 merge 66 12
+[[ "$(merge_calls)" == 0 ]] || fail "(i) a red CI check must never reach pr merge: $(cat "$tmp/gh-calls")"
+expect 7 complete 72
+[[ "$(jq -c '[.status,.stopReason,.verification,.fullGate,.fullGateHead,.gateResult,.closeResult]' "$(file_of 72)" | tr -d '\r')" \
+  == '["stopped","ci_wait_failed","READY_FOR_CI","FAIL",null,null,null]' ]] \
+  || fail "(i) final summary wrong: $(cat "$(file_of 72)")"
+assert_clean 72
+ci_conclusion=SUCCESS
+
+# (j) CI green on head A, then the PR head moves to B: the old result is reset
+# and not reused; wait-ci for B against the stale A snapshot is head_mismatch.
+expect 0 start 73 AUTO
+expect 0 set 73 planApproval=auto-approved verification=READY_FOR_CI
+new_head j1
+atomic_ci 0 prepare 66
+commit_a="$(local_head)"
+pr_head="$commit_a"
+atomic_ci 0 wait-ci 66 12 "$commit_a"
+expect 0 set 73 commit=$commit_a commitCreated=true pr=12 prUrl=$url_a fullGate=PASS fullGateHead=$commit_a
+expect 0 set 73 commit=$commit_a commitCreated=false
+[[ "$(jq -c '[.fullGate,.fullGateHead]' "$(file_of 73)" | tr -d '\r')" == "[\"PASS\",\"$commit_a\"]" ]] || fail "(j) the same head must keep the full gate"
+new_head j2
+atomic_ci 0 prepare 66
+commit_b="$(local_head)"
+[[ "$commit_b" != "$commit_a" ]] || fail "(j) prepare must create a new head"
+expect 0 set 73 commit=$commit_b commitCreated=true
+[[ "$(jq -c '[.commit,.fullGate,.fullGateHead]' "$(file_of 73)" | tr -d '\r')" == "[\"$commit_b\",\"CI_PENDING\",null]" ]] \
+  || fail "(j) a new head must reset the full gate: $(cat "$(file_of 73)")"
+: >"$tmp/gh-calls"
+atomic_ci 7 wait-ci 66 12 "$commit_b"
+[[ "$(jq -c '[.result,.expectedHead,.head]' <<<"$out" | tr -d '\r')" == "[\"head_mismatch\",\"$commit_b\",\"$commit_a\"]" ]] \
+  || fail "(j) wait-ci on a stale snapshot must be head_mismatch: $out"
+atomic_ci 7 gate 66 12
+atomic_ci 7 merge 66 12
+[[ "$(merge_calls)" == 0 ]] || fail "(j) a stale CI result must never reach pr merge"
+expect 0 set 73 closeResult=CLOSED
+expect 7 complete 73
+# A full gate bound to another head than the recorded commit never completes.
+expect 0 set 73 fullGate=PASS fullGateHead=$commit_a
+expect 7 complete 73
+expect 0 set 73 fullGate=PASS fullGateHead=$commit_b
+expect 0 complete 73
+assert_clean 73
+
+# (k) Local fallback without a named CI check: wait-ci is not_configured and
+# the local full gate (verification PASS) completes without fullGate.
+ci_check=""
+expect 0 start 74 AUTO
+expect 0 set 74 planApproval=auto-approved verification=PASS
+new_head k
+atomic_ci 0 prepare 66
+commit_k="$(local_head)"
+pr_head="$commit_k"
+: >"$tmp/gh-calls"
+atomic_ci 3 wait-ci 66 12 "$commit_k"
+[[ "$out" == '{"result":"not_configured","ciCheck":null}' ]] || fail "(k) wait-ci without a check must be not_configured: $out"
+[[ ! -s "$tmp/gh-calls" ]] || fail "(k) not_configured wait-ci must not call gh"
+expect 0 set 74 commit=$commit_k commitCreated=true pr=12 prUrl=$url_a
+atomic_ci 0 gate 66 12
+expect 0 set 74 gateResult=PASS
+atomic_ci 0 merge 66 12
+expect 0 set 74 mergeStrategy=merge mergedAt=2026-10-06T12:34:56Z closeResult=CLOSED
+expect 0 complete 74
+[[ "$(jq -c '[.status,.verification,.fullGate,.fullGateHead,.closeResult]' "$(file_of 74)" | tr -d '\r')" == '["completed","PASS",null,null,"CLOSED"]' ]] \
+  || fail "(k) final summary wrong: $(cat "$(file_of 74)")"
+# READY_FOR_CI never completes on a local result alone.
+expect 0 set 74 verification=READY_FOR_CI
+expect 7 complete 74
+assert_clean 74
 
 # ------------------------------------------------------- timing scenarios
 

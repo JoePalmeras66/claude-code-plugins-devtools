@@ -415,6 +415,8 @@ grep -Fq 'Never resume that agent' "$skill" || { echo "workflow must start a fre
 grep -Fq 'Never call the work complete' "$skill" || { echo "workflow must not claim completion at the fix limit" >&2; exit 1; }
 grep -Fq 'fresh `acceptance-verifier` context' "$skill" || { echo "workflow must re-verify with a fresh verifier" >&2; exit 1; }
 grep -Fq 'Exit only on `VERIFICATION: PASS`' "$skill" || { echo "the fix loop must exit only on PASS" >&2; exit 1; }
+grep -Fq 'Exit only on `VERIFICATION: PASS` (`local` mode) or `VERIFICATION: READY_FOR_CI` (`ci` mode)' "$skill" \
+  || { echo "the fix loop must exit only on PASS (local) or READY_FOR_CI (ci) (issue #80)" >&2; exit 1; }
 # [S13] The verifier is the only authority for PASS: implementer, merger and fixer never claim it, the
 # orchestrator completes only after VERIFICATION: PASS and never on a status line of another agent.
 verifier=$agents/acceptance-verifier.md
@@ -423,6 +425,8 @@ grep -Fq 'only with observed evidence' "$verifier" || { echo "verifier must requ
 grep -Fq 'no test was weakened' "$verifier" || { echo "verifier must check for weakened tests" >&2; exit 1; }
 grep -Fq '`VERIFICATION: PASS` only when all criteria' "$verifier" || { echo "verifier PASS must require all criteria" >&2; exit 1; }
 grep -Fq 'Only after `VERIFICATION: PASS`' "$skill" || { echo "workflow completion must be gated on VERIFICATION: PASS" >&2; exit 1; }
+grep -Fq 'Only after `VERIFICATION: PASS` (`local` mode) or `VERIFICATION: READY_FOR_CI` (`ci` mode)' "$skill" \
+  || { echo "workflow completion must be gated on PASS (local) or READY_FOR_CI (ci) (issue #80)" >&2; exit 1; }
 grep -Fq 'WORKFLOW_RESULT: PASS' "$skill" || { echo "workflow must state its final result" >&2; exit 1; }
 [[ "$(grep -c 'WORKFLOW_RESULT: PASS' "$skill")" -eq 1 ]] || { echo "WORKFLOW_RESULT: PASS must have exactly one trigger in the skill" >&2; exit 1; }
 grep -Fq 'claim all acceptance criteria pass' "$implementer" || { echo "implementer must not claim acceptance" >&2; exit 1; }
@@ -768,6 +772,66 @@ done
 grep -Fq 'fresh `acceptance-verifier` context' "$skills/develop-issue/SKILL.md" || { echo "develop-issue must still re-verify in a fresh acceptance-verifier context (issue #78)" >&2; exit 1; }
 # The Claude Code adapter is regenerated from the contract.
 bash "$roles_sh" check-sync >/dev/null || { echo "roles.sh check-sync must exit 0 after the verifier contract change (issue #78)" >&2; exit 1; }
+# Full gate in PR-CI (issue #80): with a configured required CI check (`full_gate_mode` = ci) the
+# verifier runs phase 1 only and ends READY_FOR_CI with FULL_GATE: CI_PENDING; the full gate passes
+# only through atomic-pr.sh wait-ci on the exact pushed PR head. Without the key (local) nothing changes.
+for f in "$verifier_contract" "$verifier"; do
+  for phrase in 'FULL_GATE_MODE: ci | local' '`VERIFICATION: READY_FOR_CI` only in ci mode' 'CI_PENDING' \
+    'never run the complete verification command' '(fail closed)'; do
+    grep -Fq -- "$phrase" "$f" || { echo "$f must contain '$phrase' (issue #80)" >&2; exit 1; }
+  done
+done
+fg_skill="$skills/develop-issue/SKILL.md"
+for phrase in \
+  'source "${CLAUDE_PLUGIN_ROOT}/scripts/config.sh" && full_gate_mode' \
+  '`FULL_GATE_MODE: <full-gate-mode>` in every attempt' \
+  "--status-key VERIFICATION --accept 'PASS|FAIL'" \
+  "--status-key VERIFICATION --accept 'READY_FOR_CI|FAIL'" \
+  'set <number> verification=READY_FOR_CI fullGate=CI_PENDING' \
+  'set <number> fullGate=PASS fullGateHead=<commit>' \
+  'WORKFLOW_RESULT: READY_FOR_CI' \
+  '| `full_gate_missing` |' \
+  ; do
+  grep -Fq -- "$phrase" "$fg_skill" || { echo "$fg_skill must contain '$phrase' (issue #80)" >&2; exit 1; }
+done
+# Exactly one WORKFLOW_RESULT: PASS trigger, and it binds PASS to a green full gate on the exact head.
+fg_pass_line="$(grep -F 'WORKFLOW_RESULT: PASS' "$fg_skill")"
+[[ "$(grep -c 'WORKFLOW_RESULT: PASS' "$fg_skill")" -eq 1 ]] || { echo "$fg_skill must keep exactly one WORKFLOW_RESULT: PASS trigger (issue #80)" >&2; exit 1; }
+for phrase in '`VERIFICATION: PASS` (`local` mode)' '`FULL_GATE: PASS` from `wait-ci` on the exact merged PR head' '`WORKFLOW_RESULT: READY_FOR_CI` instead'; do
+  [[ "$fg_pass_line" == *"$phrase"* ]] || { echo "the WORKFLOW_RESULT: PASS trigger must contain '$phrase' (issue #80)" >&2; exit 1; }
+done
+# The develop-issue AUTO path stops full_gate_missing on wait-ci exit 3 after READY_FOR_CI.
+fg_auto="$(awk '/^4\. In `AUTO` mode/ { f = 1 } f && /^5\. / { exit } f' "$fg_skill")"
+[[ "$fg_auto" == *'after `VERIFICATION: READY_FOR_CI` it stops with `full_gate_missing`'* ]] \
+  || { echo "develop-issue AUTO must stop full_gate_missing on wait-ci exit 3 under READY_FOR_CI (issue #80)" >&2; exit 1; }
+[[ "$fg_auto" == *'never reused'* ]] || { echo "develop-issue AUTO must never reuse a CI result for another head (issue #80)" >&2; exit 1; }
+# The atomic PR skill and auto-completion.md: `atomic-pr.sh verified` precedes the prepare, wait-ci
+# exit 3 continues only after local PASS and stops full_gate_missing after READY_FOR_CI.
+for doc in "$atomic_skill" "$auto_doc"; do
+  s33_in_order "$(cat "$doc")" 'atomic-pr.sh" verified' 'atomic-pr.sh" prepare' \
+    || { echo "$doc must run atomic-pr.sh verified before the prepare (issue #80)" >&2; exit 1; }
+  for phrase in 'full_gate_missing' 'fullGate=PASS fullGateHead=<commit>' 'fullGate=CI_PENDING' 'fullGate=FAIL' \
+    'Only after `VERIFICATION: PASS` (local full gate) continue with the gate' 'never reused for another head' 'READY_FOR_CI'; do
+    grep -Fq -- "$phrase" "$doc" || { echo "$doc must contain '$phrase' (issue #80)" >&2; exit 1; }
+  done
+done
+if grep -Fq 'last line is exactly `VERIFICATION: PASS`' "$atomic_skill"; then
+  echo "$atomic_skill must check its precondition with atomic-pr.sh verified, not a PASS-only last line (issue #80)" >&2; exit 1
+fi
+# APPROVE never merges; PR_READY_TO_MERGE is shown only after wait-ci (and the gate) in that section.
+fg_approve="$(awk '/^## 2\. APPROVE mode/ { f = 1; print; next } f && /^## / { exit } f' "$atomic_skill")"
+[[ -n "$fg_approve" ]] || { echo "$atomic_skill must carry '## 2. APPROVE mode' (issue #80)" >&2; exit 1; }
+if grep -Fq 'atomic-pr.sh" merge' <<<"$fg_approve"; then
+  echo "$atomic_skill APPROVE section must never run atomic-pr.sh merge (issue #80)" >&2; exit 1
+fi
+s33_in_order "$fg_approve" 'atomic-pr.sh" wait-ci' 'atomic-pr.sh" gate' 'PR_READY_TO_MERGE' 'awaiting_manual_merge' \
+  || { echo "$atomic_skill APPROVE must show PR_READY_TO_MERGE only after wait-ci and the gate (issue #80)" >&2; exit 1; }
+[[ "$fg_approve" == *'never shows `PR_READY_TO_MERGE`'* ]] || { echo "$atomic_skill APPROVE must withhold PR_READY_TO_MERGE after a failed wait (issue #80)" >&2; exit 1; }
+# Negative: an APPROVE copy that merges, or that shows PR_READY_TO_MERGE before wait-ci, is rejected.
+fg_neg="$(awk '{ print } /^## 2\. APPROVE mode/ { print "Show `PR_READY_TO_MERGE: <url>` now." }' "$atomic_skill" | awk '/^## 2\. APPROVE mode/ { f = 1; print; next } f && /^## / { exit } f')"
+if s33_in_order "$fg_neg" 'atomic-pr.sh" wait-ci' 'atomic-pr.sh" gate' 'PR_READY_TO_MERGE' 2>/dev/null; then
+  echo "an APPROVE section showing PR_READY_TO_MERGE before wait-ci must be rejected (issue #80)" >&2; exit 1
+fi
 grep -Fq 'Phase 2' "$agents/acceptance-verifier.md" || { echo "$agents/acceptance-verifier.md must carry 'Phase 2' from the contract (issue #78)" >&2; exit 1; }
 # Browser classification (issue #84): the planner classifies the acceptance matrix with the verifier's
 # own rendered-UI definition, the verifier cross-checks it and blocks (never PASS) on a wrong `no`, and
@@ -2360,6 +2424,52 @@ ci_out="$(ci_keyed merge 79 30)" && ci_rc=0 || ci_rc=$?
 [[ "$ci_rc" -eq 0 && "$ci_out" == *'"merged":true'* ]] \
   && grep -Fq -- "--match-head-commit $ci_sha" "$ci_mock_dir/merged-30" \
   || { echo "merge on PR 30 must pass --match-head-commit $ci_sha, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+# Issue #80: full_gate_mode selects the full-gate mode from CLAUDE_ISSUE_CI_CHECK only: `local`
+# without the key (environment unset, no settings file), `ci` with it (environment or settings).
+fg_mode() { (cd "$ci_mock_dir" && ci_env "$@" bash -c "source '$scripts/config.sh' && full_gate_mode"); }
+[[ "$(fg_mode)" == local ]] || { echo "full_gate_mode without CLAUDE_ISSUE_CI_CHECK must print local (issue #80)" >&2; exit 1; }
+[[ "$(fg_mode CLAUDE_ISSUE_CI_CHECK=)" == local ]] || { echo "full_gate_mode with an empty CLAUDE_ISSUE_CI_CHECK must print local (issue #80)" >&2; exit 1; }
+[[ "$(fg_mode CLAUDE_ISSUE_CI_CHECK=required)" == ci ]] || { echo "full_gate_mode with CLAUDE_ISSUE_CI_CHECK must print ci (issue #80)" >&2; exit 1; }
+mkdir -p "$ci_mock_dir/.claude"
+printf '{"env":{"CLAUDE_ISSUE_CI_CHECK":"required"}}\n' >"$ci_mock_dir/.claude/settings.json"
+[[ "$(fg_mode)" == ci ]] || { echo "full_gate_mode must read CLAUDE_ISSUE_CI_CHECK from the settings file (issue #80)" >&2; exit 1; }
+rm -f "$ci_mock_dir/.claude/settings.json"
+# Issue #80: atomic-pr.sh verified classifies the highest-numbered verification report without any
+# gh call: PASS + FULL_GATE: PASS, or READY_FOR_CI + FULL_GATE: CI_PENDING with a configured check,
+# exit 0; READY_FOR_CI without the check exit 7 full_gate_missing; anything else exit 7 not_verified.
+fg_dir="$ci_mock_dir/.claude/worktrees/workflow/issue-79"
+# fg_report <n> <full-gate> <verdict>: verification-<n>.md with FULL_GATE and VERIFICATION last.
+fg_report() { mkdir -p "$fg_dir"; printf '# verification report\nCRITERIA: 1/0/0\nFULL_GATE: %s\nVERIFICATION: %s\n' "$2" "$3" >"$fg_dir/verification-$1.md"; }
+# fg_verified <expected-rc> <expected-json-fragment> <label> [VAR=value...]
+fg_verified() {
+  local want_rc="$1" want="$2" label="$3" got rc; shift 3
+  rm -f "$ci_mock_dir/gh-calls"
+  got="$(cd "$ci_mock_dir" && ci_env "$@" bash "$scripts/atomic-pr.sh" verified 79 2>/dev/null)" && rc=0 || rc=$?
+  [[ "$rc" -eq "$want_rc" && "$got" == *"$want"* ]] || { echo "atomic-pr.sh verified $label: want exit $want_rc with '$want', got $rc '$got' (issue #80)" >&2; exit 1; }
+  [[ ! -s "$ci_mock_dir/gh-calls" ]] || { echo "atomic-pr.sh verified $label must not call gh (issue #80)" >&2; exit 1; }
+}
+rm -rf "$fg_dir"
+fg_verified 7 '"result":"not_verified"' 'without a report'
+fg_report 1 PASS PASS
+fg_verified 0 '"verification":"PASS"' 'local PASS'
+fg_verified 0 '"fullGate":"PASS"' 'local PASS with the key' CLAUDE_ISSUE_CI_CHECK=required
+fg_report 1 SKIPPED PASS
+fg_verified 7 '"result":"not_verified"' 'PASS without FULL_GATE: PASS'
+fg_report 1 CI_PENDING READY_FOR_CI
+fg_verified 0 '"verification":"READY_FOR_CI"' 'READY_FOR_CI with the key' CLAUDE_ISSUE_CI_CHECK=required
+fg_verified 7 '"result":"full_gate_missing"' 'READY_FOR_CI without the key'
+fg_report 1 SKIPPED FAIL
+fg_verified 7 '"result":"not_verified"' 'FAIL' CLAUDE_ISSUE_CI_CHECK=required
+fg_report 1 SKIPPED BLOCKED
+fg_verified 7 '"result":"not_verified"' 'BLOCKED' CLAUDE_ISSUE_CI_CHECK=required
+# The highest attempt wins by number (10 > 2), never by name order.
+fg_report 2 SKIPPED FAIL
+fg_report 10 PASS PASS
+fg_verified 0 '"verification":"PASS"' 'highest attempt PASS'
+fg_report 10 SKIPPED FAIL
+fg_report 2 PASS PASS
+fg_verified 7 '"result":"not_verified"' 'highest attempt FAIL after an earlier PASS'
+rm -rf "$ci_mock_dir/.claude"
 rm -rf "$ci_mock_dir"
 trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" || true' EXIT
 

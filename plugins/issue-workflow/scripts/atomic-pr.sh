@@ -4,6 +4,7 @@ set -euo pipefail
 usage() {
   cat >&2 <<'EOF'
 usage:
+  atomic-pr.sh verified <issue-number>
   atomic-pr.sh prepare <issue-number>
   atomic-pr.sh wait-ci <issue-number> <pr-number> <expected-head-sha>
   atomic-pr.sh gate <issue-number> <pr-number>
@@ -60,6 +61,50 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$script_dir/config.sh"
 load_settings_env CLAUDE_ISSUE_CI_CHECK CLAUDE_ISSUE_CI_TIMEOUT_SECONDS CLAUDE_ISSUE_CI_POLL_SECONDS
 ci_check="${CLAUDE_ISSUE_CI_CHECK:-}"
+
+# verified <issue>: gh-free classification of the highest-numbered verification
+# report (numeric sort of verification-<n>.md). PASS needs a FULL_GATE: PASS
+# line; READY_FOR_CI needs FULL_GATE: CI_PENDING and a configured CI check.
+# Anything else, a missing report or an inconsistent FULL_GATE fails closed.
+if [[ "$cmd" == verified ]]; then
+  [[ -z "$pr" ]] || usage
+  dir=".claude/worktrees/workflow/issue-$issue"
+  latest_n=""
+  if [[ -d "$dir" ]]; then
+    latest_n="$(find "$dir" -maxdepth 1 -type f -name 'verification-*.md' 2>/dev/null \
+      | sed -nE 's#^.*/verification-([0-9]+)\.md$#\1#p' | sort -n | tail -n 1 || true)"
+  fi
+  report=""
+  verification=""
+  full_gate=""
+  if [[ -n "$latest_n" ]]; then
+    report="$dir/verification-$latest_n.md"
+    verification="$(tr -d '\r' <"$report" | sed -e 's/[[:space:]]*$//' | grep -v '^$' | tail -n 1 || true)"
+    if [[ "$verification" =~ ^VERIFICATION:\ (PASS|READY_FOR_CI|FAIL|BLOCKED)$ ]]; then
+      verification="${BASH_REMATCH[1]}"
+    else
+      verification=""
+    fi
+    gates="$(tr -d '\r' <"$report" | sed -nE 's/^FULL_GATE:[[:space:]]*([A-Z_]+)[[:space:]]*$/\1/p' | sort -u || true)"
+    # Exactly one distinct FULL_GATE value; none or conflicting values are inconsistent.
+    [[ -n "$gates" && "$gates" != *$'\n'* ]] && full_gate="$gates"
+  fi
+  result=not_verified
+  if [[ "$verification" == PASS && "$full_gate" == PASS ]]; then
+    result=verified
+  elif [[ "$verification" == READY_FOR_CI && "$full_gate" == CI_PENDING ]]; then
+    if [[ -n "$ci_check" ]]; then result=verified; else result=full_gate_missing; fi
+  fi
+  jq -cn --arg result "$result" --arg verification "$verification" --arg fullGate "$full_gate" \
+    --arg ciCheck "$ci_check" --arg report "$report" '
+    {verification:(if $verification == "" then null else $verification end),
+     fullGate:(if $fullGate == "" then null else $fullGate end),
+     ciCheck:(if $ciCheck == "" then null else $ciCheck end),
+     report:(if $report == "" then null else $report end)}
+    + (if $result == "verified" then {} else {result:$result} end)'
+  [[ "$result" == verified ]] && exit 0
+  exit 7
+fi
 
 if [[ "$cmd" == wait-ci ]]; then
   expected="${4:-}"
