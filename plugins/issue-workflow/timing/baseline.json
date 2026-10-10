@@ -1,0 +1,15 @@
+[
+  {"file": "test-herdr-workflow.sh", "path": "/c/Temp/iw119b.vPm8/plugins/issue-workflow/tests/test-herdr-workflow.sh", "runs": 3, "median": 1121359, "p95": 1125467, "min": 1119007, "max": 1125467, "failedRuns": 0},
+  {"file": "test-herdr-agent.sh", "path": "/c/Temp/iw119b.vPm8/plugins/issue-workflow/tests/test-herdr-agent.sh", "runs": 3, "median": 709875, "p95": 753992, "min": 634973, "max": 753992, "failedRuns": 0},
+  {"file": "test-herdr-answer.sh", "path": "/c/Temp/iw119b.vPm8/plugins/issue-workflow/tests/test-herdr-answer.sh", "runs": 3, "median": 402562, "p95": 403360, "min": 401303, "max": 403360, "failedRuns": 0},
+  {"file": "test-issue-workflow.sh", "path": "/c/Temp/iw119b.vPm8/plugins/issue-workflow/tests/test-issue-workflow.sh", "runs": 3, "median": 236302, "p95": 236311, "min": 234269, "max": 236311, "failedRuns": 0},
+  {"file": "test-herdr-result.sh", "path": "/c/Temp/iw119b.vPm8/plugins/issue-workflow/tests/test-herdr-result.sh", "runs": 3, "median": 202269, "p95": 215488, "min": 201916, "max": 215488, "failedRuns": 0},
+  {"file": "test-herdr-prompt.sh", "path": "/c/Temp/iw119b.vPm8/plugins/issue-workflow/tests/test-herdr-prompt.sh", "runs": 3, "median": 179560, "p95": 179746, "min": 179389, "max": 179746, "failedRuns": 0},
+  {"file": "test-workflow-summary.sh", "path": "/c/Temp/iw119b.vPm8/plugins/issue-workflow/tests/test-workflow-summary.sh", "runs": 3, "median": 155714, "p95": 157014, "min": 155298, "max": 157014, "failedRuns": 0},
+  {"file": "test-profiles.sh", "path": "/c/Temp/iw119b.vPm8/plugins/issue-workflow/tests/test-profiles.sh", "runs": 3, "median": 68882, "p95": 68991, "min": 68355, "max": 68991, "failedRuns": 0},
+  {"file": "test-herdr.sh", "path": "/c/Temp/iw119b.vPm8/plugins/issue-workflow/tests/test-herdr.sh", "runs": 3, "median": 55461, "p95": 55644, "min": 54953, "max": 55644, "failedRuns": 0},
+  {"file": "test-herdr-context.sh", "path": "/c/Temp/iw119b.vPm8/plugins/issue-workflow/tests/test-herdr-context.sh", "runs": 3, "median": 45782, "p95": 46154, "min": 45529, "max": 46154, "failedRuns": 0},
+  {"file": "test-dev-server.sh", "path": "/c/Temp/iw119b.vPm8/plugins/issue-workflow/tests/test-dev-server.sh", "runs": 3, "median": 19253, "p95": 19547, "min": 18964, "max": 19547, "failedRuns": 0},
+  {"file": "test-codex-auth.sh", "path": "/c/Temp/iw119b.vPm8/plugins/issue-workflow/tests/test-codex-auth.sh", "runs": 3, "median": 9199, "p95": 9787, "min": 7836, "max": 9787, "failedRuns": 0},
+  {"file": "test-herdr-smoke.sh", "path": "/c/Temp/iw119b.vPm8/plugins/issue-workflow/tests/test-herdr-smoke.sh", "runs": 3, "median": 124, "p95": 127, "min": 101, "max": 127, "failedRuns": 0}
+]

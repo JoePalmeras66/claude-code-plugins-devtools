@@ -160,27 +160,33 @@ EOF
     ;;
 
   wait-ci)
-    # Read-only: only `gh pr view` snapshots, a sleep between polls, bounded by the deadline.
+    # Read-only: only `gh pr view` snapshots, a sleep between polls, bounded by the timeout.
+    # Injectable clock: elapsed = max(wall clock, sum of requested sleeps). With a real
+    # `sleep` the wall clock always dominates (unchanged behaviour); with a test `sleep`
+    # on PATH that returns at once, the loop is bounded by the virtual (slept) time.
     start="$SECONDS"
-    deadline=$((start + ci_timeout))
+    slept=0
     polls=0
     while :; do
       snap="$(gh pr view "$pr" --repo "$repo" --json headRefOid,statusCheckRollup)" \
         || fail 7 "gh pr view $pr failed; CI state unknown"
       polls=$((polls + 1))
+      elapsed=$((SECONDS - start))
+      (( slept > elapsed )) && elapsed="$slept"
       state="$(jq -r --arg check "$ci_check" "$ci_jq_defs"' ci_state($check)' <<<"$snap")"
       head="$(jq -r '.headRefOid // ""' <<<"$snap")"
       if [[ "$head" != "$expected" ]]; then
         if [[ "$polls" -eq 1 ]]; then result=head_mismatch; else result=head_changed; fi
       elif [[ "$state" == success ]]; then result=success
       elif [[ "$state" == failure ]]; then result=failure
-      elif (( SECONDS + ci_poll > deadline )); then result=timeout
+      elif (( elapsed + ci_poll > ci_timeout )); then result=timeout
       else
         sleep "$ci_poll"
+        slept=$((slept + ci_poll))
         continue
       fi
       jq -c --argjson pr "$pr" --arg check "$ci_check" --arg expected "$expected" --arg result "$result" \
-        --arg state "$state" --argjson polls "$polls" --argjson elapsed "$((SECONDS - start))" "$ci_jq_defs"'
+        --arg state "$state" --argjson polls "$polls" --argjson elapsed "$elapsed" "$ci_jq_defs"'
         {pr:$pr,ciCheck:$check,expectedHead:$expected,head:(.headRefOid // null),result:$result,state:$state,
          polls:$polls,elapsedSeconds:$elapsed,checks:ci_entries($check)}' <<<"$snap"
       [[ "$result" == success ]] && exit 0

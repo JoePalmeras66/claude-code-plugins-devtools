@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Test-only stand-in for `sleep`: returns immediately instead of waiting.
+#
+# Only tests prepend plugins/issue-workflow/tests/fakes/clock to PATH (for
+# example `PATH="$plugin_root/tests/fakes/clock:$PATH"`) so that polling loops
+# in the scripts under test do not burn wall-clock time; the scripts themselves
+# never reference this directory.
+#
+#   sleep <number>   <number> must match ^[0-9]+(\.[0-9]+)?$, otherwise the
+#                    shim exits 64 (usage error). When FAKE_SLEEP_LOG is set,
+#                    the argument is appended verbatim as one line to that file,
+#                    so a test can assert the requested intervals.
+set -euo pipefail
+
+if [[ $# -ne 1 || ! $1 =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+  printf 'usage: sleep <seconds>   (fake clock: one non-negative number)\n' >&2
+  exit 64
+fi
+
+if [[ -n ${FAKE_SLEEP_LOG:-} ]]; then
+  printf '%s\n' "$1" >>"$FAKE_SLEEP_LOG"
+fi
+
+exit 0
