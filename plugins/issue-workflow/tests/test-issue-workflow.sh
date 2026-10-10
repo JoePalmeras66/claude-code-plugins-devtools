@@ -156,6 +156,20 @@ grep -Fq '${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh' "$skill" || { echo "wo
 grep -q 'MERGE_STATUS: READY_FOR_VERIFICATION' "$skill"
 grep -Fq 'packages.ini' "$skill" || { echo "workflow must use the package manifest" >&2; exit 1; }
 grep -Fq 'work-packages.sh" waves' "$skill" || { echo "workflow must compute waves with the script" >&2; exit 1; }
+# Issue #82: small plans (valid FILES up to CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES, default 5) skip the
+# work-package planner and run the unchanged single mode; the routing is the script's, not prose.
+grep -Fq 'work-packages.sh" route <number>' "$skill" || { echo "workflow must route small plans with work-packages.sh route (issue #82)" >&2; exit 1; }
+grep -Fq 'CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES`, default `5`' "$skill" || { echo "workflow must name CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES with default 5 (issue #82)" >&2; exit 1; }
+awk 'index($0, "\"route\":\"single\"") && index($0, "do not open `role-wpp`") && index($0, "work-package-planner") && index($0, "skip packagePlanning") && index($0, "step 4a") && index($0, "step 5") { found = 1 } END { exit !found }' "$skill" \
+  || { echo "workflow route single must skip role-wpp, record skip packagePlanning and use step 4a and step 5 (issue #82)" >&2; exit 1; }
+awk 'index($0, "\"route\":\"packages\"") && index($0, "work-package planner") && index($0, "never takes the fast path by estimate") { found = 1 } END { exit !found }' "$skill" \
+  || { echo "workflow route packages must keep the work-package planner and never fast-path a malformed FILES (issue #82)" >&2; exit 1; }
+grep -Fq 'Exit 2: the plan is missing or `CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES` is not a positive integer; stop' "$skill" \
+  || { echo "workflow must stop on an invalid CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES (issue #82)" >&2; exit 1; }
+grep -Fq 'CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES:-5' "$plugin_root/scripts/work-packages.sh" || { echo "work-packages.sh must default CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES to 5 (issue #82)" >&2; exit 1; }
+grep -Fq '`CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES` (5;' "$plugin_root/README.md" || { echo "README must document CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES with default 5 (issue #82)" >&2; exit 1; }
+grep -Fq 'work-packages.sh route' "$plugin_root/README.md" || { echo "README must name work-packages.sh route (issue #82)" >&2; exit 1; }
+grep -Fq 'work-packages.sh route n' "$plugin_root/workflow-architecture.md" || { echo "workflow-architecture must show the route step (issue #82)" >&2; exit 1; }
 grep -Fq 'issue.json' "$skill" || { echo "workflow must pass the issue JSON by path" >&2; exit 1; }
 grep -Fq 'reports/wp-<id>.md' "$skill" || { echo "workflow must collect implementer reports as files" >&2; exit 1; }
 grep -q 'IMPLEMENTATION_STATUS: READY_FOR_MERGE' $agents/issue-implementer.md
@@ -2797,6 +2811,75 @@ CLAUDE_ISSUE_MAX_PACKAGE_STEPS=0 expect_waves_rc 2 "$wp_dir/valid.ini" "waves mu
 mkdir -p "$wp_repo/.claude/worktrees/workflow/issue-9"
 printf 'mode = single\n' > "$wp_repo/.claude/worktrees/workflow/issue-9/packages.ini"
 [[ "$(run_wp waves 9)" == '{"issue":9,"mode":"single"}' ]] || { echo "waves must default to .claude/worktrees/workflow/issue-<n>/packages.ini" >&2; exit 1; }
+
+# Issue #82: `route` sends a plan whose FILES value is a positive integer up to
+# CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES (default 5) straight to single mode, everything else
+# (above the threshold, missing or malformed FILES) to the work-package planner, and refuses an
+# invalid threshold with exit 2. It is read-only: no file, worktree or branch appears.
+route_plan() { # <file> <FILES line or empty for none>
+  { printf '# Plan\n\nSTEPS: 2\n'; [[ -z "$2" ]] || printf '%s\n' "$2"; printf 'PLAN_STATUS: READY\n'; } > "$1"
+}
+expect_route() { # <expected JSON> <plan> <message>
+  local got
+  got="$(run_wp route 9 "$2")" || { echo "$3 (route exited non-zero)" >&2; exit 1; }
+  [[ "$got" == "$1" ]] || { echo "$3: expected $1, got $got" >&2; exit 1; }
+}
+route_worktrees_before="$(git -C "$wp_repo" worktree list | wc -l)"
+route_branches_before="$(git -C "$wp_repo" branch --list 'issue/9-*' | sort)"
+route_status_before="$(git -C "$wp_repo" status --porcelain --untracked-files=all | sort)"
+route_plan "$wp_dir/route-1.md" 'FILES: 1'
+expect_route '{"issue":9,"route":"single","files":1,"maxFiles":5}' "$wp_dir/route-1.md" "route must send FILES: 1 to single mode"
+route_plan "$wp_dir/route-5.md" 'FILES: 5'
+expect_route '{"issue":9,"route":"single","files":5,"maxFiles":5}' "$wp_dir/route-5.md" "route must send FILES at the default threshold 5 to single mode"
+route_plan "$wp_dir/route-6.md" 'FILES: 6'
+expect_route '{"issue":9,"route":"packages","files":6,"maxFiles":5,"reason":"above_threshold"}' "$wp_dir/route-6.md" "route must send FILES: 6 to the work-package planner"
+CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES=6 expect_route '{"issue":9,"route":"single","files":6,"maxFiles":6}' "$wp_dir/route-6.md" "route must honour a raised CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES"
+CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES=1 expect_route '{"issue":9,"route":"packages","files":5,"maxFiles":1,"reason":"above_threshold"}' "$wp_dir/route-5.md" "route must honour a lowered CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES"
+route_plan "$wp_dir/route-big.md" 'FILES: 123456789012345678901234567890'
+CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES=999999999 expect_route '{"issue":9,"route":"packages","files":123456789012345678901234567890,"maxFiles":999999999,"reason":"above_threshold"}' "$wp_dir/route-big.md" "route must treat a 30-digit FILES value as above the threshold without overflow"
+route_invalid_n=0
+for route_value in '0' '-3' 'three' '05' '' '2 files' '1.5' '+2'; do
+  route_invalid_n=$((route_invalid_n + 1))
+  route_plan "$wp_dir/route-invalid-$route_invalid_n.md" "FILES: $route_value"
+  expect_route '{"issue":9,"route":"packages","files":null,"maxFiles":5,"reason":"files_invalid"}' "$wp_dir/route-invalid-$route_invalid_n.md" "route must never fast-path the malformed FILES value '$route_value'"
+done
+route_plan "$wp_dir/route-missing.md" ''
+expect_route '{"issue":9,"route":"packages","files":null,"maxFiles":5,"reason":"files_invalid"}' "$wp_dir/route-missing.md" "route must never fast-path a plan without a FILES line"
+printf '# Plan\r\nFILES: 3 \r\nPLAN_STATUS: READY\r\n' > "$wp_dir/route-crlf.md"
+expect_route '{"issue":9,"route":"single","files":3,"maxFiles":5}' "$wp_dir/route-crlf.md" "route must strip CR and blanks from the FILES value"
+printf '# Plan\nFILES: 2\nnotes\nFILES: 7\n' > "$wp_dir/route-last.md"
+expect_route '{"issue":9,"route":"packages","files":7,"maxFiles":5,"reason":"above_threshold"}' "$wp_dir/route-last.md" "route must use the last FILES line"
+printf '# Plan\n  FILES: 2\nFILESX: 1\n' > "$wp_dir/route-indented.md"
+expect_route '{"issue":9,"route":"packages","files":null,"maxFiles":5,"reason":"files_invalid"}' "$wp_dir/route-indented.md" "route must read only a FILES line at the start of a line"
+for route_threshold in 0 -1 abc 05 1234567890; do
+  route_rc=0
+  route_err="$(CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES="$route_threshold" run_wp route 9 "$wp_dir/route-1.md" 2>&1 >/dev/null)" || route_rc=$?
+  [[ "$route_rc" -eq 2 ]] || { echo "route must stop with exit 2 on CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES=$route_threshold (got $route_rc)" >&2; exit 1; }
+  [[ "$route_err" == *"CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES must be a positive integer, got '$route_threshold'"* ]] \
+    || { echo "route must name CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES in its diagnosis for '$route_threshold', got: $route_err" >&2; exit 1; }
+done
+route_rc=0
+route_err="$(run_wp route 9 "$wp_dir/route-absent.md" 2>&1 >/dev/null)" || route_rc=$?
+[[ "$route_rc" -eq 2 && "$route_err" == *"not found"* ]] || { echo "route must stop with exit 2 on a missing plan (got $route_rc: $route_err)" >&2; exit 1; }
+route_rc=0
+run_wp route 9 "$wp_dir/route-1.md" extra >/dev/null 2>&1 || route_rc=$?
+[[ "$route_rc" -eq 64 ]] || { echo "route must refuse extra arguments with exit 64 (got $route_rc)" >&2; exit 1; }
+route_plan "$wp_repo/.claude/worktrees/workflow/issue-9/plan.md" 'FILES: 4'
+[[ "$(run_wp route 9)" == '{"issue":9,"route":"single","files":4,"maxFiles":5}' ]] \
+  || { echo "route must default to .claude/worktrees/workflow/issue-<n>/plan.md" >&2; exit 1; }
+[[ "$(cat "$wp_repo/.claude/worktrees/workflow/issue-9/packages.ini")" == 'mode = single' ]] \
+  || { echo "route must not touch packages.ini" >&2; exit 1; }
+mkdir -p "$wp_repo/.claude/worktrees/workflow/issue-12"
+route_plan "$wp_repo/.claude/worktrees/workflow/issue-12/plan.md" 'FILES: 2'
+[[ "$(run_wp route 12)" == '{"issue":12,"route":"single","files":2,"maxFiles":5}' ]] || { echo "route must route issue 12 by its own plan" >&2; exit 1; }
+[[ ! -e "$wp_repo/.claude/worktrees/workflow/issue-12/packages.ini" && ! -e "$wp_repo/.claude/worktrees/issue-12" ]] \
+  || { echo "route must create no packages.ini and no worktree directory" >&2; exit 1; }
+[[ -z "$(git -C "$wp_repo" branch --list 'issue/12-*')" ]] || { echo "route must create no branch" >&2; exit 1; }
+rm -rf "$wp_repo/.claude/worktrees/workflow/issue-12" "$wp_repo/.claude/worktrees/workflow/issue-9/plan.md"
+[[ "$(git -C "$wp_repo" worktree list | wc -l)" == "$route_worktrees_before" ]] || { echo "route must create no worktree" >&2; exit 1; }
+[[ "$(git -C "$wp_repo" branch --list 'issue/9-*' | sort)" == "$route_branches_before" ]] || { echo "route must create no branch" >&2; exit 1; }
+[[ "$(git -C "$wp_repo" status --porcelain --untracked-files=all | sort)" == "$route_status_before" ]] \
+  || { echo "route must leave the working tree unchanged" >&2; exit 1; }
 
 # [S11][S14] Characterization of the plumbing's negative paths and isolation: usage and missing
 # refs are refused before anything is touched, a dirty integration worktree blocks merge and

@@ -149,12 +149,17 @@ sequenceDiagram
     O->>U: plan path + summary
     U-->>O: approve
     O->>O: branch issue/n-slug
-    O->>H: 3. context open n role-wpp → agent start --role work-package-planner → prompt → wait
-    H->>WP: ISSUE, ISSUE_JSON, PLAN, HEAD, REPORT (reports/packages.md)
-    WP->>WP: work-packages.sh waves (validates packages.ini)
-    O->>H: herdr-result.sh role n role-wpp --status-key 'WORK PACKAGES' --accept 'single|k packages in w waves'
-    H-->>O: exit 0 + fields (7 BLOCKED, 3 MISSING|MALFORMED) → context close
-    O->>O: work-packages.sh waves → JSON (ids, owns, test, waves)
+    O->>O: 3. work-packages.sh route n → FILES vs CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES (5) (exit 2 invalid config → stop)
+    alt route single (valid FILES ≤ threshold)
+        O->>O: timing skip packagePlanning · no role-wpp, no packages.ini → single mode (4a), same verification (5)
+    else route packages (above threshold or FILES missing/malformed)
+        O->>H: context open n role-wpp → agent start --role work-package-planner → prompt → wait
+        H->>WP: ISSUE, ISSUE_JSON, PLAN, HEAD, REPORT (reports/packages.md)
+        WP->>WP: work-packages.sh waves (validates packages.ini)
+        O->>H: herdr-result.sh role n role-wpp --status-key 'WORK PACKAGES' --accept 'single|k packages in w waves'
+        H-->>O: exit 0 + fields (7 BLOCKED, 3 MISSING|MALFORMED) → context close
+        O->>O: work-packages.sh waves → JSON (ids, owns, test, waves)
+    end
     loop each wave
         O->>O: work-packages.sh create n base-ref ids…
         par batch ≤ CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS
