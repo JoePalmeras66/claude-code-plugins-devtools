@@ -175,6 +175,21 @@ raise the timeouts in the `env` block of `~/.claude/settings.json` or of the pro
 
 A suite that still ends up in a background shell is covered by `busy`.
 
+### Permission prompts
+
+`mode` is opaque: it is recorded, but only `args` reaches the agent's argv. A role that should run in
+Claude Code's `auto` mode therefore needs both keys in its own profile section:
+
+```ini
+[profile issue-implementer]
+kind = claude
+mode = auto
+args = --permission-mode auto
+```
+
+The other way, version-free allow rules in `~/.claude/settings.json`, is described in
+[Avoiding routine permission prompts](../../plugins/issue-workflow/README.md#avoiding-routine-permission-prompts).
+
 ### Commit delegation (`commit = orchestrator`)
 
 Codex runs its agents in a `workspace-write` sandbox that keeps `.git` read-only, so an implementer

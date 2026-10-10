@@ -47,6 +47,11 @@ Optional knobs (session environment or the same `env` block): `CLAUDE_ISSUE_ID_P
 
 With slow test files keep `CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS` low (for example `2`): every parallel implementer runs its focused test on the same machine, and slow test files running side by side slow each other down.
 
+### Recommended full-gate mode and local runtimes
+
+When the repository has a required PR-CI check, configure `CLAUDE_ISSUE_CI_CHECK` and use the `ci` mode (`FULL_GATE_MODE: ci`) as the default. Then the full gate runs once in CI instead of locally.
+Local runtimes are platform-specific. For example, this repository's suite takes about 1 min in CI and 30–50 min under Git Bash on Windows, mostly spent on process starts. These numbers are examples, not guarantees. Measure your own machine with `tests/timing/profile-tests.sh` (see [Test](#test)) and do not transfer numbers across platforms.
+
 Prerequisites: `gh` authenticated for the repository, a remote named `origin`, Git Bash or another bash with POSIX awk (the pre-existing scripts avoid `jq`), and for `develop-issue` the runtime dependency Herdr plus `jq`, and for issues with UI criteria, once per machine, the Claude in Chrome extension installed in Chrome, signed in with the same account and with its site access for the dev server's host (e.g. `localhost`) set to always allow, plus a `kind = claude` profile for `acceptance-verifier` (the verifier checks those criteria in a real browser and reports `VERIFICATION: BLOCKED` with `BLOCKER: browser automation unavailable` without it; when the planner returned `BROWSER_REQUIRED: no` but a criterion needs a rendered UI, it reports `BLOCKER: planner classified BROWSER_REQUIRED: no but criterion <id> needs a rendered UI`, which takes precedence over `no dev server for browser verification`) (see [Herdr runtime](#herdr-runtime); `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr.sh" probe` is the diagnostic).
 
 ## Use
@@ -106,6 +111,39 @@ Herdr is the runtime dependency of `develop-issue`; its prerequisites are checke
 | `CLAUDE_ISSUE_MAX_CONTINUATIONS` | `2` | fresh agents started for a cut-off implementer (shared with the planner) |
 
 The agent-kind knob of earlier releases was removed in ISSUE-014: a role's runtime is resolved by Herdr alone (see [Profiles](#profiles)), and a start that still finds the variable set is refused with exit 64 `kind_override_removed` instead of silently ignoring it.
+
+### Avoiding routine permission prompts
+
+A claude role starts with `--permission-mode acceptEdits` (`CLAUDE_ISSUE_HERDR_PERMISSION_MODE`). Edits pass, but read-only Bash calls of the plugin scripts still stop at an approval. Agents call those scripts through the versioned cache path `~/.claude/plugins/cache/devtools/issue-workflow/<version>/scripts/`. Reads of the specs and reports under `<repo>/.claude/worktrees/workflow/` stop too, because that directory is outside a package worktree. Two ways avoid these routine prompts. The workflow itself changes no default; the machine owner picks one.
+
+Way 1 — execution mode `auto` in the Herdr profile (`profiles.ini` of [`issue-workflow.profiles`](../../herdr-plugins/issue-workflow-profiles/README.md#permission-prompts)):
+
+```ini
+[profile issue-implementer]
+kind = claude
+mode = auto
+args = --permission-mode auto
+busy = [0-9]+ shells?( still running)?
+```
+
+`mode` is only recorded. The flag reaches the agent through `args`, which come after the adapter's own `--permission-mode`. To change the adapter's mode for every claude role at once, set `CLAUDE_ISSUE_HERDR_PERMISSION_MODE` to `auto` in the `env` block of the project's `.claude/settings.json`; that is the reliable variant.
+
+Way 2 — allow rules in `permissions.allow` of `~/.claude/settings.json`. These are user settings, so every package worktree inherits them. The rules use `*` for the version segment and never name a concrete plugin version, so they survive plugin updates:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "Bash(bash *.claude/plugins/cache/devtools/issue-workflow/*/scripts/*)",
+      "Read(**/.claude/worktrees/workflow/**)"
+    ]
+  }
+}
+```
+
+Keep the rules this narrow: the plugin's script directory and the workflow artefact directory (read only), never `Bash(*)` and never a write rule. For the `acceptance-verifier`, `CLAUDE_ISSUE_VERIFIER_BASH_ALLOW` adds command prefixes it may run without asking.
+
+Neither way turns permission checks off, and the workflow never passes a permission-check override to any runtime (see the `herdr-agent.sh start` bullet below).
 
 ### Profiles
 
