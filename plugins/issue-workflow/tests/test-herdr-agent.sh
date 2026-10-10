@@ -816,18 +816,41 @@ clean_text="$(printf 'VERIFICATION: PASS\n⏵⏵ auto mode on\n')"
 # count_calls <verb>: how many `agent <verb>` calls the fake saw.
 count_calls() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -s --arg v "$1" '[.[] | select(.[0] == "agent" and .[1] == $v)] | length' "$fake_dir/calls.jsonl" | tr -d '\r'; else echo 0; fi; }
 get_reply() { printf '{"type":"agent_info","agent":%s}\\n' "$(agent_json iw9-wp-a pane-a "$1")"; }
+# The `run_agent wait` calls of this block run on the fake clock: the shim's `sleep` returns at
+# once and logs each requested interval to $clock_log, so the round is polled without wall time.
+# run_agent_clock prepends the shim for that one call only and restores PATH afterwards.
+clock_log="$tmp/sleep.log"
+run_agent_clock() {
+  local saved_path="$PATH"
+  : >"$clock_log"
+  PATH="$plugin_root/tests/fakes/clock:$PATH"
+  export FAKE_SLEEP_LOG="$clock_log"
+  run_agent "$@"
+  PATH="$saved_path"
+  unset FAKE_SLEEP_LOG
+}
+# assert_sleeps <n> <what>: the last clocked call requested exactly <n> sleeps of 0.100 s
+# (CLAUDE_ISSUE_HERDR_BUSY_POLL_MS=100) and nothing else.
+assert_sleeps() {
+  local want="" got i
+  for ((i = 0; i < $1; i++)); do want+="0.100"$'\n'; done
+  got="$(tr -d '\r' <"$clock_log")"
+  [[ "$got" == "${want%$'\n'}" ]] \
+    || { echo "$2 must sleep exactly $1 x 0.100 s on the fake clock, got: $(tr '\n' ' ' <"$clock_log")" >&2; exit 1; }
+}
 # a/b. idle and done with a running shell on the screen bottom: the whole round is polled
 # (1 read + 10 polls of 100 ms), the outcome stays working with the real status, nothing is sent.
 for st in idle done; do
   reset_fake
   scenario 'agent get iw9-wp-a' 0 "$(get_reply "$st")"
   scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$shell_text")"
-  run_agent wait 9 wp-a --timeout 1000
+  run_agent_clock wait 9 wp-a --timeout 1000
   [[ $rc -eq 0 ]] || { echo "wait on a busy $st agent must exit 0, got $rc: $err $out" >&2; exit 1; }
   printf '%s' "$out" | jq -e --arg st "$st" '.outcome == "working" and .status == $st and (.reason | test("detached shell"))' >/dev/null \
     || { echo "wait on a busy $st agent must report working with status $st, never settled: $out" >&2; exit 1; }
   [[ "$(count_calls read)" -eq 11 && "$(count_calls get)" -eq 11 ]] \
     || { echo "wait on a busy $st agent must poll the round (11 reads, 11 gets), got $(count_calls read)/$(count_calls get): $(calls_joined)" >&2; exit 1; }
+  assert_sleeps 10 "wait on a busy $st agent (one poll per read after the first)"
   [[ "$(calls_joined)" != *"send-keys"* && "$(calls_joined)" != *"agent prompt"* && "$(calls_joined)" != *"agent wait"* ]] \
     || { echo "wait on a busy $st agent must send nothing: $(calls_joined)" >&2; exit 1; }
   jq -e --arg re "$busy_re" '.backgroundBusy.pattern == $re and .backgroundBusy.where == "wait" and (.backgroundBusy.outputFile | type == "string")' "$records/wp-a.json" >/dev/null \
@@ -845,12 +868,13 @@ cat >"$fake_dir/on-call" <<'HOOK'
 sed -i 's/"agent_status":"working"/"agent_status":"done"/' "$HERDR_FAKE_DIR/scenario"
 HOOK
 chmod +x "$fake_dir/on-call"
-run_agent wait 9 wp-a --timeout 1000
+run_agent_clock wait 9 wp-a --timeout 1000
 rm -f "$fake_dir/on-call"
 [[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.outcome == "working" and .status == "done"' >/dev/null \
   || { echo "an agent_info reply of a busy done agent must stay working, got $rc: $out $err" >&2; exit 1; }
 [[ "$(count_calls wait)" -eq 1 && "$(count_calls read)" -eq 11 ]] \
   || { echo "the agent_info path must poll the rest of the round, got $(calls_joined)" >&2; exit 1; }
+assert_sleeps 10 "the agent_info path (one poll per read after the first)"
 jq -e '.backgroundBusy.pattern' "$records/wp-a.json" >/dev/null || { echo "the agent_info path must record backgroundBusy" >&2; exit 1; }
 # c. the shell ends within the round: two busy reads, then the report without a shell line ->
 # the same wait call ends settled and backgroundBusy is gone (proxy of a > 120 s suite).
@@ -868,11 +892,12 @@ echo "$n" >"$HERDR_FAKE_DIR/reads"
 if [[ $n -ge 3 ]]; then cp "$HERDR_FAKE_DIR/scenario.after" "$HERDR_FAKE_DIR/scenario"; fi
 HOOK
 chmod +x "$fake_dir/on-call"
-run_agent wait 9 wp-a --timeout 1000
+run_agent_clock wait 9 wp-a --timeout 1000
 rm -f "$fake_dir/on-call" "$fake_dir/reads" "$fake_dir/scenario.after"
 [[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.outcome == "settled" and .status == "idle"' >/dev/null \
   || { echo "wait must settle once the shell line is gone, got $rc: $out $err" >&2; exit 1; }
 [[ "$(count_calls read)" -eq 3 ]] || { echo "wait must settle on the first read without the shell line (3 reads), got $(calls_joined)" >&2; exit 1; }
+assert_sleeps 2 "a wait that settles on the third read"
 jq -e 'has("backgroundBusy") | not' "$records/wp-a.json" >/dev/null \
   || { echo "a finished background shell must remove backgroundBusy: $(cat "$records/wp-a.json")" >&2; exit 1; }
 # d. the pattern only in old scrollback (above the last CLAUDE_ISSUE_HERDR_BUSY_LINES=10 lines) is not busy.
@@ -880,9 +905,10 @@ reset_fake
 old_text="$shell_text"$'\n'"$(printf 'line %s\n' 1 2 3 4 5 6 7 8 9 10 11 12)"
 scenario 'agent get iw9-wp-a' 0 "$(get_reply idle)"
 scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$old_text")"
-run_agent wait 9 wp-a --timeout 1000
+run_agent_clock wait 9 wp-a --timeout 1000
 [[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.outcome')" == settled && "$(count_calls read)" -eq 1 ]] \
   || { echo "a shell line only in old scrollback must not keep the agent busy, got $rc: $out $(calls_joined)" >&2; exit 1; }
+assert_sleeps 0 "a wait whose shell line is only in old scrollback"
 # The window is configurable: 20 lines reach the old shell line again.
 reset_fake
 scenario 'agent get iw9-wp-a' 0 "$(get_reply idle)"
@@ -931,11 +957,14 @@ run_agent start 9 wp-a --role issue-implementer
 reset_fake
 scenario 'agent get iw9-wp-a' 0 "$(get_reply idle)"
 scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$shell_text")"
-run_agent wait 9 wp-a --timeout 1000
+run_agent_clock wait 9 wp-a --timeout 1000
 [[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.outcome')" == settled && "$(calls_joined)" == 'agent get iw9-wp-a|' ]] \
   || { echo "without a busy pattern wait must settle without reading the pane: $rc $out $(calls_joined)" >&2; exit 1; }
+assert_sleeps 0 "a wait without a busy pattern"
 jq -e 'has("backgroundBusy") | not' "$records/wp-a.json" >/dev/null || { echo "without a busy pattern nothing is recorded" >&2; exit 1; }
 unset CLAUDE_ISSUE_HERDR_BUSY_POLL_MS
+[[ ":$PATH:" != *":$plugin_root/tests/fakes/clock:"* && -z "${FAKE_SLEEP_LOG:-}" ]] \
+  || { echo "the fake clock must not leak out of the busy-poll block: PATH=$PATH" >&2; exit 1; }
 
 # Session scoping reaches Herdr through the boundary on every call.
 live_context

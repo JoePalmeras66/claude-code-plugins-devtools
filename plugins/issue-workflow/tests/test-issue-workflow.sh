@@ -2256,7 +2256,9 @@ grep -Fq -- "--match-head-commit $gate_sha" "$gate_mock_dir/merged-4" \
 # [S33] ISSUE-036: atomic-pr.sh wait-ci / gate / merge with a configured CI check against a gh mock.
 # wait-ci snapshots come from sequenced fixtures ci-<pr>-<n>.json (n = poll number, the last fixture
 # repeats), counted in count-<pr>; every gh call is logged in gh-calls, `pr merge` stores its
-# arguments in merged-<pr>, `repo view` leaves repo-view. Polls are 1 s, deadlines 2-5 s.
+# arguments in merged-<pr>, `repo view` leaves repo-view. Polls are 1 s, deadlines 2-5 s, on the
+# clock shim tests/fakes/clock/sleep (returns at once, logs each interval to FAKE_SLEEP_LOG), so
+# wait-ci is bounded by its virtual clock; one case marked `# REAL TIMING:` keeps the real sleep.
 ci_mock_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-ci-test.XXXXXX")"
 trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$ci_mock_dir" || true' EXIT
 ci_sha=2222222222222222222222222222222222222222
@@ -2320,10 +2322,21 @@ chmod +x "$ci_mock_dir/git"
 [[ ! -e "$ci_mock_dir/.claude/settings.json" ]] || { echo "the CI mock root must not carry .claude/settings.json" >&2; exit 1; }
 
 # ci_env <VAR=value...> <command...>: runs with all three CI keys unset unless set explicitly.
+# The clock shim is on PATH only for this call (never globally) and logs to $ci_sleep_log;
+# ci_real_clock=1 leaves it off so the real `sleep` runs.
+ci_sleep_log="$ci_mock_dir/sleeps-none"
+ci_real_clock=0
 ci_env() {
+  local ci_clock="$plugin_root/tests/fakes/clock:"
+  [[ "$ci_real_clock" == 1 ]] && ci_clock=""
   env -u CLAUDE_ISSUE_CI_CHECK -u CLAUDE_ISSUE_CI_TIMEOUT_SECONDS -u CLAUDE_ISSUE_CI_POLL_SECONDS \
-    PATH="$ci_mock_dir:$PATH" CLAUDE_ISSUE_REPO=owner/repo CLAUDE_ISSUE_BASE_BRANCH=master "$@"
+    PATH="$ci_clock$ci_mock_dir:$PATH" FAKE_SLEEP_LOG="$ci_sleep_log" \
+    CLAUDE_ISSUE_REPO=owner/repo CLAUDE_ISSUE_BASE_BRANCH=master "$@"
 }
+# ci_case <pr>: a fresh sleep log for the next case; ci_sleeps / ci_sleep_args read it back.
+ci_case() { ci_sleep_log="$ci_mock_dir/sleeps-$1"; rm -f "$ci_sleep_log"; }
+ci_sleeps() { if [[ -f "$ci_sleep_log" ]]; then grep -c . "$ci_sleep_log" || true; else echo 0; fi; }
+ci_sleep_args() { if [[ -f "$ci_sleep_log" ]]; then tr '\n' ' ' <"$ci_sleep_log"; fi; }
 # ci_wait <pr> <expected-head> [timeout-seconds]: wait-ci with check `required`, 1 s polls.
 ci_wait() {
   ci_env CLAUDE_ISSUE_CI_CHECK=required CLAUDE_ISSUE_CI_POLL_SECONDS=1 CLAUDE_ISSUE_CI_TIMEOUT_SECONDS="${3:-5}" \
@@ -2337,21 +2350,36 @@ ci_only_pr_view() {
     && [[ ! -e "$ci_mock_dir/repo-view" ]] && ! compgen -G "$ci_mock_dir/merged-*" >/dev/null
 }
 
-# (a) missing -> missing -> success: exit 0 after at least 3 polls.
+# (a) missing -> missing -> success: exit 0 after at least 3 polls and exactly 2 sleeps of 1 s.
+ci_case 10
 ci_snap 10 1 "$ci_sha" "[$ci_green_other]"
 ci_snap 10 2 "$ci_sha" "[$ci_green_other]"
 ci_snap 10 3 "$ci_sha" "[$ci_green_other,$ci_ok]"
 ci_out="$(ci_wait 10 "$ci_sha")" && ci_rc=0 || ci_rc=$?
 [[ "$ci_rc" -eq 0 && "$ci_out" == *'"result":"success"'* && "$(ci_polls 10)" -ge 3 ]] \
   || { echo "wait-ci missing->success must exit 0 after >=3 polls, got $ci_rc after $(ci_polls 10) (S33, ISSUE-036)" >&2; exit 1; }
+[[ "$(ci_sleeps)" -eq 2 && "$(ci_sleep_args)" == '1 1 ' ]] \
+  || { echo "wait-ci missing->success must sleep exactly twice for 1 s, got '$(ci_sleep_args)' (issue #119)" >&2; exit 1; }
 # (b) pending -> success.
+ci_case 11
 ci_snap 11 1 "$ci_sha" "[$ci_pending]"
 ci_snap 11 2 "$ci_sha" "[$ci_ok]"
 ci_out="$(ci_wait 11 "$ci_sha")" && ci_rc=0 || ci_rc=$?
 [[ "$ci_rc" -eq 0 && "$ci_out" == *'"result":"success"'* && "$(ci_polls 11)" -ge 2 ]] \
   || { echo "wait-ci pending->success must exit 0, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+# REAL TIMING: (b) once more without the clock shim, so the wall-clock path of wait-ci
+# (elapsed = max(SECONDS - start, slept)) stays covered by one real 1 s `sleep`.
+ci_case 24
+ci_snap 24 1 "$ci_sha" "[$ci_pending]"
+ci_snap 24 2 "$ci_sha" "[$ci_ok]"
+ci_out="$(ci_real_clock=1; ci_wait 24 "$ci_sha")" && ci_rc=0 || ci_rc=$?
+ci_elapsed="$(jq -r '.elapsedSeconds' <<<"$ci_out" 2>/dev/null || echo -1)"
+[[ "$ci_rc" -eq 0 && "$ci_out" == *'"result":"success"'* && "$(ci_polls 24)" -eq 2 && "$ci_out" == *'"polls":2'* \
+   && "$ci_elapsed" =~ ^[0-9]+$ && "$ci_elapsed" -ge 1 && "$(ci_sleeps)" -eq 0 ]] \
+  || { echo "wait-ci pending->success on the real clock must exit 0 after 2 polls with elapsedSeconds >= 1 and no shim sleep, got $ci_rc after $(ci_polls 24), elapsed '$ci_elapsed' (issue #119)" >&2; exit 1; }
 # (c) a failed, cancelled, timed-out or action-required check stops with a diagnosis.
 ci_pr=12
+ci_case 12
 for ci_conclusion in FAILURE CANCELLED TIMED_OUT ACTION_REQUIRED; do
   ci_snap "$ci_pr" 1 "$ci_sha" "[$ci_green_other,{\"name\":\"required\",\"status\":\"COMPLETED\",\"conclusion\":\"$ci_conclusion\"}]"
   ci_out="$(ci_wait "$ci_pr" "$ci_sha" 2>/dev/null)" && ci_rc=0 || ci_rc=$?
@@ -2360,23 +2388,31 @@ for ci_conclusion in FAILURE CANCELLED TIMED_OUT ACTION_REQUIRED; do
   ci_pr=$((ci_pr + 1))
 done
 # (d) the PR head changes during the wait; (d2) the head differs already at the start (no sleep).
+ci_case 20
 ci_snap 20 1 "$ci_sha" "[$ci_pending]"
 ci_snap 20 2 "$ci_other_sha" "[$ci_pending]"
 ci_out="$(ci_wait 20 "$ci_sha" 2>/dev/null)" && ci_rc=0 || ci_rc=$?
 [[ "$ci_rc" -eq 7 && "$ci_out" == *'"result":"head_changed"'* ]] \
   || { echo "wait-ci with a head change must exit 7 head_changed, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+ci_case 21
 ci_snap 21 1 "$ci_other_sha" "[$ci_ok]"
 ci_out="$(ci_wait 21 "$ci_sha" 2>/dev/null)" && ci_rc=0 || ci_rc=$?
 [[ "$ci_rc" -eq 7 && "$ci_out" == *'"result":"head_mismatch"'* && "$(ci_polls 21)" -eq 1 && "$ci_out" == *'"polls":1'* ]] \
   || { echo "wait-ci with a head mismatch at the start must exit 7 head_mismatch after one poll, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+[[ "$(ci_sleeps)" -eq 0 ]] || { echo "wait-ci with a head mismatch at the start must not sleep, got '$(ci_sleep_args)' (issue #119)" >&2; exit 1; }
 # (e) always pending: deterministic timeout, bounded polls (no busy loop), read-only.
 rm -f "$ci_mock_dir/gh-calls"
+ci_case 22
 ci_snap 22 1 "$ci_sha" "[$ci_pending]"
 ci_out="$(ci_wait 22 "$ci_sha" 2 2>/dev/null)" && ci_rc=0 || ci_rc=$?
 [[ "$ci_rc" -eq 7 && "$ci_out" == *'"result":"timeout"'* && "$(ci_polls 22)" -ge 2 && "$(ci_polls 22)" -le 4 ]] \
   || { echo "wait-ci always pending must exit 7 timeout within 2-4 polls, got $ci_rc after $(ci_polls 22) (S33, ISSUE-036)" >&2; exit 1; }
+# On the virtual clock the bound is exact: timeout 2 s, poll 1 s -> 3 polls, 2 sleeps of 1 s.
+[[ "$(ci_polls 22)" -eq 3 && "$ci_out" == *'"polls":3'* && "$(ci_sleeps)" -eq 2 && "$(ci_sleep_args)" == '1 1 ' ]] \
+  || { echo "wait-ci always pending must time out after exactly 3 polls and 2 sleeps of 1 s, got $(ci_polls 22) polls, sleeps '$(ci_sleep_args)' (issue #119)" >&2; exit 1; }
 ci_only_pr_view || { echo "wait-ci must only call gh pr view (no merge, no repo view) (S33, ISSUE-036)" >&2; exit 1; }
 # (f) another check is green but `required` is missing: no PASS from wait-ci or the gate.
+ci_case 23
 ci_snap 23 1 "$ci_sha" "[$ci_green_other]"
 ci_out="$(ci_wait 23 "$ci_sha" 2 2>/dev/null)" && ci_rc=0 || ci_rc=$?
 [[ "$ci_rc" -eq 7 && "$ci_out" == *'"result":"timeout"'* && "$ci_out" == *'"state":"missing"'* ]] \
@@ -2873,6 +2909,73 @@ run_wp cleanup 11 --force >/dev/null
 git -C "$wp_repo" branch -D elsewhere >/dev/null
 rm -rf "$wp_repo/.claude/worktrees/workflow/issue-11"
 expect_wp_rc 3 "commit must reject a package of a single-mode manifest" commit 9 a --report "$report_q"
+
+# Issue #119: timing tooling self-test. The clock shim and the timing harness live outside the
+# tests/test-*.sh glob (tooling, no CI job of their own) and are proven here.
+tt_shim="$plugin_root/tests/fakes/clock/sleep"
+tt_profile="$plugin_root/tests/timing/profile-tests.sh"
+for tt_file in "$tt_shim" "$tt_profile"; do
+  [[ -f "$tt_file" && -x "$tt_file" ]] || { echo "$tt_file must exist and be executable (issue #119)" >&2; exit 1; }
+  tt_rel="${tt_file#"$plugin_root/"}"
+  [[ "$(git -C "$plugin_root" ls-files -s "$tt_rel" | cut -d' ' -f1)" == 100755 ]] \
+    || { echo "$tt_rel must be committed with mode 100755 (issue #119)" >&2; exit 1; }
+done
+tt_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-timing-test.XXXXXX")"
+trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$wp_dir" "$tt_dir" || true' EXIT
+# (a) the shim logs each requested interval verbatim, returns 0 at once and rejects a non-number.
+tt_start=$SECONDS
+FAKE_SLEEP_LOG="$tt_dir/sleeps" bash "$tt_shim" 0.100 || { echo "the clock shim must accept 0.100 (issue #119)" >&2; exit 1; }
+FAKE_SLEEP_LOG="$tt_dir/sleeps" bash "$tt_shim" 1 || { echo "the clock shim must accept 1 (issue #119)" >&2; exit 1; }
+FAKE_SLEEP_LOG="$tt_dir/sleeps" bash "$tt_shim" 5 || { echo "the clock shim must accept 5 (issue #119)" >&2; exit 1; }
+(( SECONDS - tt_start < 5 )) || { echo "the clock shim must return without waiting (issue #119)" >&2; exit 1; }
+[[ "$(cat "$tt_dir/sleeps")" == $'0.100\n1\n5' ]] || { echo "the clock shim must log each argument as one line, got '$(cat "$tt_dir/sleeps")' (issue #119)" >&2; exit 1; }
+tt_rc=0; FAKE_SLEEP_LOG="$tt_dir/sleeps" bash "$tt_shim" abc 2>/dev/null || tt_rc=$?
+[[ "$tt_rc" -eq 64 && "$(grep -c . "$tt_dir/sleeps")" -eq 3 ]] || { echo "the clock shim must reject 'abc' with 64 without logging, got $tt_rc (issue #119)" >&2; exit 1; }
+# (b) the harness against throw-away tests: pass, fail, flaky (fails only on its second run).
+printf '#!/usr/bin/env bash\nset -euo pipefail\nexit 0\n' >"$tt_dir/test-pass.sh"
+printf '#!/usr/bin/env bash\nset -euo pipefail\necho broken\nexit 1\n' >"$tt_dir/test-fail.sh"
+cat >"$tt_dir/test-flaky.sh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+n=\$(( \$(cat "$tt_dir/flaky-count" 2>/dev/null || echo 0) + 1 ))
+echo "\$n" >"$tt_dir/flaky-count"
+[[ "\$n" -ne 2 ]]
+EOF
+tt_rc=0
+tt_out="$(bash "$tt_profile" --runs 3 --json "$tt_dir/out.json" "$tt_dir/test-pass.sh" "$tt_dir/test-fail.sh" "$tt_dir/test-flaky.sh" 2>"$tt_dir/err")" || tt_rc=$?
+[[ "$tt_rc" -eq 1 ]] || { echo "profile-tests.sh with a failing run must exit 1, got $tt_rc (issue #119)" >&2; exit 1; }
+grep -Fq 'test-fail.sh run 1/3 failed (exit 1)' "$tt_dir/err" || { echo "profile-tests.sh must report a failed run on stderr (issue #119)" >&2; exit 1; }
+grep -Fxq '| file | runs | median ms | p95 ms | min ms | max ms | failed runs |' <<<"$tt_out" || { echo "profile-tests.sh must print the table header (issue #119)" >&2; exit 1; }
+for tt_row in 'test-pass.sh 0' 'test-fail.sh 3' 'test-flaky.sh 1'; do
+  tt_name="${tt_row% *}" tt_failed="${tt_row#* }"
+  grep -Eq "^\| $tt_name \| 3 \| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \| $tt_failed \|$" <<<"$tt_out" \
+    || { echo "profile-tests.sh must list $tt_name with 3 runs and $tt_failed failed runs (issue #119)" >&2; exit 1; }
+done
+tt_medians="$(grep -E '^\| test-' <<<"$tt_out" | awk -F'|' '{ gsub(/ /, "", $4); print $4 }')"
+[[ "$(grep -c . <<<"$tt_medians")" -eq 3 && "$tt_medians" == "$(sort -nr <<<"$tt_medians")" ]] \
+  || { echo "profile-tests.sh must sort the table by median descending, got $(tr '\n' ' ' <<<"$tt_medians") (issue #119)" >&2; exit 1; }
+grep -Eq '^sum of medians: [0-9]+ ms$' <<<"$tt_out" && grep -Eq '^critical path: [0-9]+ ms \(test-[a-z]+\.sh\)$' <<<"$tt_out" \
+  || { echo "profile-tests.sh must print the sum of medians and the critical path (issue #119)" >&2; exit 1; }
+jq -e 'type == "array" and length == 3
+  and all(.[]; (.median | type) == "number" and (.p95 | type) == "number" and (.failedRuns | type) == "number")
+  and ([.[] | {(.file): .failedRuns}] | add) == {"test-pass.sh": 0, "test-fail.sh": 3, "test-flaky.sh": 1}' \
+  "$tt_dir/out.json" >/dev/null || { echo "profile-tests.sh --json must write median/p95/failedRuns per file (issue #119)" >&2; exit 1; }
+tt_rc=0; bash "$tt_profile" --runs 2 "$tt_dir/test-pass.sh" >/dev/null 2>&1 || tt_rc=$?
+[[ "$tt_rc" -eq 64 ]] || { echo "profile-tests.sh --runs 2 must exit 64, got $tt_rc (issue #119)" >&2; exit 1; }
+tt_rc=0; tt_out="$(bash "$tt_profile" --runs 3 "$tt_dir/test-pass.sh" 2>/dev/null)" || tt_rc=$?
+[[ "$tt_rc" -eq 0 && "$tt_out" == *'| test-pass.sh | 3 |'* ]] || { echo "profile-tests.sh with only passing runs must exit 0, got $tt_rc (issue #119)" >&2; exit 1; }
+
+# Issue #119: the test-only timing overrides never change a production default, and no script
+# references the clock shim. The strings are pinned exactly; never change a default to pass this.
+for tt_pin in 'herdr-agent.sh|CLAUDE_ISSUE_HERDR_WAIT_MS:-300000' 'herdr-agent.sh|CLAUDE_ISSUE_HERDR_BUSY_POLL_MS:-5000' \
+    'herdr-agent.sh|CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS:-2000' 'atomic-pr.sh|CLAUDE_ISSUE_CI_TIMEOUT_SECONDS:-1800' \
+    'atomic-pr.sh|CLAUDE_ISSUE_CI_POLL_SECONDS:-30' 'dev-server.sh|CLAUDE_ISSUE_DEV_SERVER_TIMEOUT_MS:-60000'; do
+  grep -Fq -- "\${${tt_pin#*|}}" "$scripts/${tt_pin%%|*}" \
+    || { echo "${tt_pin%%|*} must keep the production default \${${tt_pin#*|}} (issue #119)" >&2; exit 1; }
+done
+if grep -rlE 'fakes/clock|FAKE_SLEEP_LOG' "$scripts" >/dev/null; then
+  echo "no production script may reference the clock shim: $(grep -rlE 'fakes/clock|FAKE_SLEEP_LOG' "$scripts" | tr '\n' ' ') (issue #119)" >&2; exit 1
+fi
 
 # CI runs the deterministic regression (this test), every Herdr integration test against the fake
 # (the glob keeps a new tests/test-herdr-*.sh from being forgotten), the self-skipping smoke test

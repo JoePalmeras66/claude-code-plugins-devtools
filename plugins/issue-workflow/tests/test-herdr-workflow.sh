@@ -243,6 +243,14 @@ printf 'half done\n' >"$(wt_of "$1")/$1.txt"
 EOF
 }
 expect_rc() { [[ $rc -eq $1 ]] || { echo "$2: expected exit $1, got $rc: $out $err" >&2; exit 1; }; }
+# Real timing (not the injectable clock): poll the wall clock every 0.05 s until its
+# ISO second differs from $1 (a record's startedAt), bounded to 3 s, then fail.
+wait_clock_past() {
+  local since="$1" deadline=$((SECONDS + 3))
+  while [[ "$(date -u +%Y-%m-%dT%H:%M:%SZ)" == "$since" ]]; do
+    (( SECONDS < deadline )) || { echo "wait_clock_past: the clock did not move past $since within 3 s" >&2; exit 1; }; sleep 0.05
+  done
+}
 
 role_agent_json() {
   # <short> <status> <name>
@@ -619,10 +627,11 @@ collect a --base "$base_sha"; expect_rc 3 "collect after exit"
 [[ "$(field .status)" == MISSING && "$(field .evidence.agentStatus)" == gone ]] || { echo "no report after an exit is MISSING: $out" >&2; exit 1; }
 max_continuations=2
 for n in 1 2; do
+  prev_start="$(jq -r '.startedAt' "$repo/.claude/worktrees/workflow/issue-12/herdr/wp-a.json" | tr -d '\r')"
   ctx_close a; expect_rc 0 "close before continuation $n"
   status[a]=idle; wait[a]=gone
   render_scenario a
-  sleep 1
+  wait_clock_past "$prev_start"
   ctx_open a; expect_rc 0 "reopen for continuation $n"
   write_prompt a "$base_sha" CONTINUE
   agent_start a; expect_rc 0 "fresh start $n"

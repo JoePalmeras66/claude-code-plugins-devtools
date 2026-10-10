@@ -445,19 +445,28 @@ scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json
 run_agent answer 9 wp-a --decision approve --expect "$expect"
 [[ $rc -eq 5 && "$err" == *"agent_mismatch"* && "$(calls_joined)" == "${profile_calls}agent get iw9-wp-a|" ]] || { echo "a mismatched agent must exit 5 before reading, got $rc: $err" >&2; exit 1; }
 # The settle pause comes from the environment; the flag-free default is never hit in tests, but the
-# value must be validated (checked above) and honoured.
-started_agent
-scenario_profiles "$profiles_dir"
-scenario 'agent get iw9-wp-a' 0 "$(agent_info blocked)"
-scenario 'agent read *' 0 "$(read_reply "$dialog")"
-scenario 'agent send-keys *' 0 "$ok_reply"
-after 'agent get iw9-wp-a' 0 "$(agent_info idle)"
-after 'agent read *' 0 "$(read_reply 'ok')"
-t0="$(date +%s)"
-set +e
-(cd "$repo" && CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS=1500 bash "$agent_sh" answer 9 wp-a --decision approve --expect "$expect") >/dev/null 2>&1; rc=$?
-set -e
-[[ $rc -eq 0 && $(( $(date +%s) - t0 )) -ge 1 ]] || { echo "the settle pause must be honoured, got $rc" >&2; exit 1; }
+# value must be validated (checked above) and honoured. The clock shim (tests/fakes/clock/sleep) is
+# put on PATH for these calls only: it logs its argument to FAKE_SLEEP_LOG and returns at once, so
+# the exact pause is asserted without waiting for it.
+clock_dir="$plugin_root/tests/fakes/clock"
+[[ -x "$clock_dir/sleep" ]] || { echo "tests/fakes/clock/sleep must exist and be executable" >&2; exit 1; }
+settle_case() {
+  started_agent
+  scenario_profiles "$profiles_dir"
+  scenario 'agent get iw9-wp-a' 0 "$(agent_info blocked)"
+  scenario 'agent read *' 0 "$(read_reply "$dialog")"
+  scenario 'agent send-keys *' 0 "$ok_reply"
+  after 'agent get iw9-wp-a' 0 "$(agent_info idle)"
+  after 'agent read *' 0 "$(read_reply 'ok')"
+  rm -f "$tmp/sleep.log"
+  set +e
+  (cd "$repo" && PATH="$clock_dir:$PATH" FAKE_SLEEP_LOG="$tmp/sleep.log" CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS="$1" bash "$agent_sh" answer 9 wp-a --decision approve --expect "$expect") >/dev/null 2>&1; rc=$?
+  set -e
+}
+settle_case 1500
+[[ $rc -eq 0 && -f "$tmp/sleep.log" && "$(tr -d '\r' <"$tmp/sleep.log")" == "1.500" ]] || { echo "the settle pause must be honoured as exactly one sleep 1.500, got $rc: $(cat "$tmp/sleep.log" 2>/dev/null)" >&2; exit 1; }
+settle_case 0
+[[ $rc -eq 0 && ! -s "$tmp/sleep.log" ]] || { echo "a settle pause of 0 must not sleep at all, got $rc: $(cat "$tmp/sleep.log" 2>/dev/null)" >&2; exit 1; }
 # Session scoping reaches Herdr on every call of answer.
 started_agent
 scenario_profiles "$profiles_dir" true '--session iw-t '
