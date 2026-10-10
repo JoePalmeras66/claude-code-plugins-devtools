@@ -99,7 +99,22 @@
 # a Herdr `timeout` is `working` (exit 0), never ambiguous; blocked -> 7,
 # gone -> 10, unknown -> 5. An agent already idle/done/blocked is answered
 # from `agent get` without waiting. `settled` requires idle|done AND no `busy`
-# pattern on the screen bottom (see Busy panes below).
+# pattern on the screen bottom (see Busy panes below) — unless the record holds
+# a reportPath/statusKey (see Report status below).
+#
+# Report status: when start found a `REPORT:` line in the prompt file, the
+# record holds reportPath and statusKey, and an idle/done agent settles on its
+# report: a final status line (the last `<statusKey>:` line with a value other
+# than IN_PROGRESS) is `settled` at once, even when the screen bottom still
+# matches the `busy` pattern (the reason names the status line). A missing or
+# pending report with a `busy` match stays `working`. A missing or pending
+# report without one is re-read every CLAUDE_ISSUE_HERDR_BUSY_POLL_MS for up
+# to CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS (default 15000, 0 disables), outside
+# the round budget: a report that appears within the grace settles in the same
+# call ("report status found after <n> ms"), otherwise the agent settles after
+# the grace ("no final report status after the grace"). A record without
+# reportPath (older records, a start without a prompt file) behaves exactly as
+# without this section.
 #
 # Busy panes: when the profile of the record declares `busy` — an ERE that
 # Herdr's configuration owns, e.g. the "1 shell still running" line of a runtime
@@ -137,6 +152,12 @@
 # not_interactive: stdout {"answered": false, "reason": "not_interactive",
 # "status": "working", "herdrError": "agent_not_idle", "outputFile": null},
 # nothing was sent — observe, then ask the user again.
+# When --expect is not on screen but the agent is working and shows no dialog
+# at all, the user already answered the dialog in the pane: nothing is sent,
+# no lastAnswer is written, stdout {"answered": false, "resolvedInPane": true,
+# "reason": "answered_in_pane", "status": "working", "expect", "outputFile"},
+# exit 0 — continue with the next wait round. Another visible dialog, or any
+# status other than working, stays 5 expectation_mismatch.
 #
 # The decision stays semantic all the way: approve|reject|cancel is what the
 # user chose, and the keys that express it come from the Herdr profile of the
@@ -160,7 +181,8 @@
 # any other re-read error keeps the resolved status, prints a warning and
 # reports reread "failed" (0 or 7 by that status); in both cases outputFile is
 # the pre-send screen. lastAnswer.statusAfter and agentStatus are always
-# written. Exit codes of answer: 0 answered; 7 still blocked or a dialog is
+# written. Exit codes of answer: 0 answered, or answered_in_pane (nothing
+# sent); 7 still blocked or a dialog is
 # still visible; 5 expectation_mismatch/not_interactive, including a pre-send
 # read refused with agent_not_idle (nothing sent);
 # 64 usage/no_dialog_profile (nothing sent); 4 untrusted dialog profile;
@@ -206,6 +228,10 @@
 #   lastAnswer {decision, keys, expect, at, statusAfter}
 #   backgroundBusy {at, where, pattern, outputFile} (only while an idle/done
 #                  agent's screen bottom matches the profile's `busy` pattern)
+#   reportPath, statusKey (only when the prompt file <ctx>.prompt.md held a
+#                  `REPORT:` line at start: the report the role writes and
+#                  the key of its final status line, roles.sh status-key;
+#                  a start without one removes both)
 #
 # Environment:
 #   CLAUDE_ISSUE_HERDR_PERMISSION_MODE    --permission-mode of the claude
@@ -216,7 +242,10 @@
 #                                         5001..300000 (default 20000;
 #                                         --wait-timeout wins)
 #   CLAUDE_ISSUE_HERDR_WAIT_MS            one `wait` round, 1000..300000
-#                                         (default 300000; --timeout wins)
+#                                         (default 120000; --timeout wins)
+#   CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS    grace of `wait` for a missing or
+#                                         pending report of an idle/done
+#                                         agent, 0..60000 (default 15000)
 #   CLAUDE_ISSUE_HERDR_BUSY_POLL_MS       poll interval of `wait` while an
 #                                         idle/done agent is busy, 100..60000
 #                                         (default 5000)
@@ -352,6 +381,15 @@ update_record() {
   record="$(cat "$record_file")"
 }
 
+# prompt_report_path: the trimmed value of the last `REPORT:` line of the
+# context's prompt file <workflow_dir>/herdr/<ctx>.prompt.md (empty when the
+# file or the line is missing).
+prompt_report_path() {
+  local prompt_file="$workflow_dir/herdr/$ctx.prompt.md"
+  [[ -f "$prompt_file" ]] || return 0
+  tr -d '\r' <"$prompt_file" | grep -E '^REPORT:' | tail -n 1 | sed -E 's/^REPORT:[[:space:]]*//; s/[[:space:]]+$//' || true
+}
+
 # pane_of_context: prints the pane that hosts the agent: the recorded root pane
 # or, when the context was opened without one, the only pane of the workspace.
 pane_of_context() {
@@ -419,6 +457,7 @@ cmd_start() {
   local adapter gates gates_json profile_gates use_fallback=false profile_json profile_rc profile_record adapter_arg
   local resolved_by="issue-workflow.profiles" fallback_used=false gates_enforced_json=null profile_arg
   local -a agent_args=() argv=() start_args=() profile_args=() resolve_args=() record_args=()
+  local report_path report_status_field
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --role)
@@ -529,8 +568,14 @@ cmd_start() {
   # call site — in that order and never mixed.
   argv+=(${profile_args[@]+"${profile_args[@]}"})
   argv+=("${agent_args[@]}")
+  # The report the role writes its final status line into (the last REPORT:
+  # line of the prompt file the orchestrator wrote before start) and the
+  # role's status key: `wait` settles only on a final status in that report.
+  report_path="$(prompt_report_path)"
+  report_status_field="$(role_status_key "$role")"
   record_args=(--argjson profile "$profile_record" --arg resolvedBy "$resolved_by"
-    --argjson fallbackUsed "$fallback_used" --argjson gatesEnforcedBy "$gates_enforced_json")
+    --argjson fallbackUsed "$fallback_used" --argjson gatesEnforcedBy "$gates_enforced_json"
+    --arg reportPath "$report_path" --arg statusKey "$report_status_field")
 
   resolve_context
   pane="$(pane_of_context)"
@@ -550,7 +595,7 @@ cmd_start() {
     recorded_role="$(printf '%s' "$record" | jq -r '.role // empty')"
     [[ -z "$recorded_role" || "$recorded_role" == "$role" ]] \
       || fail 5 "role_mismatch: the agent $agent_name of $ctx was started for role $recorded_role, not for $role; close the context or start the other role in its own context"
-    update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: (.agentKind // $kind), adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: (.argv // $ARGS.positional), startedAt: (.startedAt // $now), agentStatus: $status} | del(.startupError)' \
+    update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: (.agentKind // $kind), adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: (.argv // $ARGS.positional), startedAt: (.startedAt // $now), agentStatus: $status} | del(.startupError) | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
       --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       --arg status "$(printf '%s' "$existing" | jq -r '.agent_status // "unknown"')" "${record_args[@]}" --args -- "${argv[@]}"
     jq -cn --argjson agent "$existing" --argjson record "$record" '{alreadyStarted: true, agent: $agent, record: $record}' | tr -d '\r'
@@ -565,7 +610,7 @@ cmd_start() {
   if [[ $rc -eq 0 ]]; then
     printf '%s' "$reply" | jq -e '.type == "agent_started" and (.agent.pane_id | type == "string")' >/dev/null 2>&1 \
       || fail 65 "unexpected reply to \`agent start\`: $reply"
-    update_record '. + {role: $role, agentName: $name, agentPaneId: $agent.pane_id, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: ($agent.agent_status // "unknown")} | del(.startupError)' \
+    update_record '. + {role: $role, agentName: $name, agentPaneId: $agent.pane_id, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: ($agent.agent_status // "unknown")} | del(.startupError) | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
       --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       --argjson agent "$(printf '%s' "$reply" | jq -c '.agent')" "${record_args[@]}" --args -- "${argv[@]}"
     jq -cn --argjson agent "$(printf '%s' "$reply" | jq -c '.agent')" --argjson record "$record" \
@@ -574,7 +619,7 @@ cmd_start() {
   fi
   case "$(error_code)" in
     agent_not_ready)
-      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "blocked", startupError: "agent_not_ready"}' \
+      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "blocked", startupError: "agent_not_ready"} | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
         --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${record_args[@]}" --args -- "${argv[@]}"
       recorded_name="$agent_name"
       agent_status=blocked
@@ -582,7 +627,7 @@ cmd_start() {
       fail 5 "startup_blocked: $agent_name is waiting at a dialog during startup in pane $pane ($(error_message)); inspect it with \`herdr agent read $agent_name\` and ask the user before answering"
       ;;
     timeout)
-      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "unknown", startupError: "timeout"}' \
+      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "unknown", startupError: "timeout"} | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
         --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${record_args[@]}" --args -- "${argv[@]}"
       recorded_name="$agent_name"
       agent_status=unknown
@@ -923,6 +968,22 @@ wait_outcome() {
   check_exhausted wait
   case "$1" in
     idle | done)
+      check_report
+      case "$report_state" in
+        final)
+          clear_busy
+          emit_outcome settled "$1" "$2; the report shows the final status line $report_status_name: $report_value — evidence (report, worktree) still required"
+          return 0
+          ;;
+        missing | pending)
+          if check_busy wait; then
+            emit_outcome working "$1" "$(busy_reason)"
+            return 0
+          fi
+          wait_report_grace "$1" "$2"
+          return 0
+          ;;
+      esac
       if check_busy wait; then
         emit_outcome working "$1" "$(busy_reason)"
         return 0
@@ -945,8 +1006,52 @@ wait_outcome() {
   esac
 }
 
+# check_report: sets $report_state from the record's reportPath/statusKey —
+# none (no reportPath or statusKey: the record predates them), missing (no
+# file), pending (no `<statusKey>:` line, an empty value or IN_PROGRESS) or
+# final — and $report_status_name/$report_value (the last such line's value).
+check_report() {
+  local path
+  report_status_name="$(printf '%s' "$record" | jq -r '.statusKey // empty')"
+  path="$(printf '%s' "$record" | jq -r '.reportPath // empty')"
+  report_value=""
+  if [[ -z "$path" || -z "$report_status_name" ]]; then
+    report_state=none
+    return 0
+  fi
+  if [[ ! -f "$path" ]]; then
+    report_state=missing
+    return 0
+  fi
+  report_value="$(tr -d '\r' <"$path" | awk -v prefix="$report_status_name:" 'index($0, prefix) == 1 { v = substr($0, length(prefix) + 1) } END { gsub(/^[ \t]+|[ \t]+$/, "", v); print v }')"
+  case "$report_value" in
+    "" | IN_PROGRESS) report_state=pending ;;
+    *) report_state=final ;;
+  esac
+}
+
+# wait_report_grace <status> <reason>: an idle/done agent without a busy match
+# whose report is missing or pending: re-reads the report every
+# CLAUDE_ISSUE_HERDR_BUSY_POLL_MS for up to CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS
+# (not counted in the round budget), then settles either way.
+wait_report_grace() {
+  local spent=0 step
+  while [[ "$report_state" != final ]] && ((spent < report_grace_ms)); do
+    step=$((report_grace_ms - spent))
+    ((step <= busy_poll_ms)) || step=$busy_poll_ms
+    sleep "$(printf '%d.%03d' $((step / 1000)) $((step % 1000)))"
+    spent=$((spent + step))
+    check_report
+  done
+  if [[ "$report_state" == final ]]; then
+    emit_outcome settled "$1" "$2; report status found after ${spent} ms: $report_status_name: $report_value — evidence (report, worktree) still required"
+    return 0
+  fi
+  emit_outcome settled "$1" "$2; no final report status after the grace of ${report_grace_ms} ms ($report_state) — evidence (report, worktree) still required, this proves nothing about the work"
+}
+
 cmd_wait() {
-  local wait_ms="${CLAUDE_ISSUE_HERDR_WAIT_MS:-300000}" status
+  local wait_ms="${CLAUDE_ISSUE_HERDR_WAIT_MS:-120000}" status
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --timeout)
@@ -964,6 +1069,8 @@ cmd_wait() {
   validate_ms "wait timeout" "$wait_ms" 1000 300000
   busy_poll_ms="${CLAUDE_ISSUE_HERDR_BUSY_POLL_MS:-5000}"
   validate_ms CLAUDE_ISSUE_HERDR_BUSY_POLL_MS "$busy_poll_ms" 100 60000
+  report_grace_ms="${CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS:-15000}"
+  validate_ms CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS "$report_grace_ms" 0 60000
   wait_spent=0
   resolve_agent
   case "$agent_status" in
@@ -995,7 +1102,8 @@ wait_settle() {
   agent_status="$1"
   pane_read_done=0
   check_exhausted wait
-  while check_busy wait; do
+  # A final report status ends the busy polling at once (wait_outcome settles).
+  while check_report && [[ "$report_state" != final ]] && check_busy wait; do
     if ((wait_spent >= wait_ms)); then
       update_record '.agentStatus = $status' --arg status "$agent_status"
       emit_outcome working "$agent_status" "$(busy_reason) (polled ${wait_spent} ms)"
@@ -1347,6 +1455,16 @@ cmd_answer() {
     fail 5 "not_interactive: Herdr refused to read $recorded_name (agent_not_idle: it is working, not waiting at a dialog); nothing was sent — observe, then ask the user again"
   fi
   if ! printf '%s\n' "$text" | grep -Fq -- "$expect"; then
+    # The dialog is gone and the agent works again with no other dialog on
+    # screen: the user already answered it in the pane. Nothing is sent and
+    # nothing is a failure; any other mismatch stays expectation_mismatch.
+    if [[ "$status_before" == working ]] && ! looks_interactive "$tail"; then
+      update_record '.agentStatus = $status' --arg status "$status_before"
+      jq -cn --arg status "$status_before" --arg file "$output_file" --arg expect "$expect" \
+        '{answered: false, resolvedInPane: true, reason: "answered_in_pane", status: $status, expect: $expect, outputFile: $file}' | tr -d '\r'
+      echo "answered in pane: the dialog of $recorded_name is gone and the agent is working again; nothing was sent — continue with the next wait round" >&2
+      exit 0
+    fi
     update_record '.agentStatus = $status' --arg status "$status_before"
     jq -cn --arg reason expectation_mismatch --arg status "$status_before" --arg file "$output_file" --arg expect "$expect" \
       '{answered: false, reason: $reason, status: $status, expect: $expect, outputFile: $file}' | tr -d '\r'

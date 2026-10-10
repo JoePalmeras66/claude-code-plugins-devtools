@@ -91,7 +91,7 @@ export HERDR_FAKE_REAL="$fake"
 export CLAUDE_ISSUE_HERDR_BIN="$wrapper"
 export CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS=0
 unset CLAUDE_ISSUE_HERDR_SESSION CLAUDE_ISSUE_HERDR_AGENT_KIND CLAUDE_ISSUE_HERDR_PERMISSION_MODE \
-  CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS CLAUDE_ISSUE_HERDR_PROMPT_WAIT_MS CLAUDE_ISSUE_HERDR_WAIT_MS CLAUDE_PLUGIN_ROOT
+  CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS CLAUDE_ISSUE_HERDR_PROMPT_WAIT_MS CLAUDE_ISSUE_HERDR_WAIT_MS CLAUDE_PLUGIN_ROOT CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS
 
 repo="$tmp/repo"
 git -c init.defaultBranch=master init -q "$repo"
@@ -358,6 +358,29 @@ for st in working done unknown; do
   run_agent answer 9 wp-a --decision approve --expect 'rm -rf build'
   [[ $rc -eq 5 && "$err" == *"not_interactive"* && "$(nsend)" -eq 0 ]] || { echo "a $st agent without a dialog must be refused with 5, got $rc" >&2; exit 1; }
 done
+# The user already answered the dialog in the pane (issue #134): the expected text is gone, the
+# agent works again and shows no dialog -> exit 0 answered_in_pane, nothing sent, no lastAnswer.
+started_agent
+scenario_profiles "$profiles_dir"
+scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
+scenario 'agent read *' 0 "$(read_reply "$(printf 'Running the build...\n\n  2 files changed\n')")"
+scenario 'agent send-keys *' 0 "$ok_reply"
+run_agent answer 9 wp-a --decision approve --expect "$expect"
+[[ $rc -eq 0 && "$err" == *"answered in pane"* ]] || { echo "a dialog answered in the pane must exit 0 answered_in_pane, got $rc: $err" >&2; exit 1; }
+out_check '.answered == false and .resolvedInPane == true and .reason == "answered_in_pane" and .status == "working"' "answered_in_pane output wrong"
+[[ "$(nsend)" -eq 0 ]] || { echo "answered_in_pane must send nothing: $(calls_joined)" >&2; exit 1; }
+record_check '(has("lastAnswer") | not) and .agentStatus == "working"' "answered_in_pane must not record lastAnswer and must record working"
+# A working agent that shows another dialog stays expectation_mismatch (5), nothing sent.
+started_agent
+scenario_profiles "$profiles_dir"
+scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
+scenario 'agent read *' 0 "$(read_reply "$(printf 'Some other dialog\nDo you want to overwrite?\n\xe2\x9d\xaf 1. Yes\n  2. No\n')")"
+scenario 'agent send-keys *' 0 "$ok_reply"
+run_agent answer 9 wp-a --decision approve --expect "$expect"
+[[ $rc -eq 5 && "$err" == *"expectation_mismatch"* ]] || { echo "a working agent with another dialog must exit 5 expectation_mismatch, got $rc: $err" >&2; exit 1; }
+out_check '.answered == false and .reason == "expectation_mismatch" and .status == "working"' "expectation_mismatch (working, other dialog) output wrong"
+[[ "$(nsend)" -eq 0 ]] || { echo "expectation_mismatch must send nothing" >&2; exit 1; }
+record_check 'has("lastAnswer") | not' "expectation_mismatch must not record lastAnswer"
 # An idle agent that shows a dialog Herdr did not classify as blocked is answerable — a dialog is a
 # dialog whatever the lifecycle state says.
 started_agent

@@ -27,7 +27,8 @@ mkdir -p "$fake_dir"
 export HERDR_FAKE_DIR="$fake_dir"
 export CLAUDE_ISSUE_HERDR_BIN="$fake"
 unset CLAUDE_ISSUE_HERDR_SESSION CLAUDE_ISSUE_HERDR_AGENT_KIND CLAUDE_ISSUE_HERDR_PERMISSION_MODE \
-  CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS CLAUDE_PLUGIN_ROOT CLAUDE_ISSUE_VERIFY_CMD CLAUDE_ISSUE_VERIFIER_BASH_ALLOW
+  CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS CLAUDE_PLUGIN_ROOT CLAUDE_ISSUE_VERIFY_CMD CLAUDE_ISSUE_VERIFIER_BASH_ALLOW \
+  CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS CLAUDE_ISSUE_HERDR_WAIT_MS
 
 # Temporary repository with two package worktrees from work-packages.sh and contexts from
 # herdr-context.sh; the agent script builds on both and owns neither.
@@ -962,6 +963,136 @@ run_agent_clock wait 9 wp-a --timeout 1000
   || { echo "without a busy pattern wait must settle without reading the pane: $rc $out $(calls_joined)" >&2; exit 1; }
 assert_sleeps 0 "a wait without a busy pattern"
 jq -e 'has("backgroundBusy") | not' "$records/wp-a.json" >/dev/null || { echo "without a busy pattern nothing is recorded" >&2; exit 1; }
+# Report-aware wait (issue #134): start stores the REPORT: path of the context's prompt file and
+# the role's status key; an idle/done agent then settles on a final report status line even with a
+# busy screen bottom, stays working with a busy screen and a missing/pending report, and without a
+# busy match gets a grace (CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS) re-reading only the report file.
+write_profiles '[profile issue-implementer]' 'kind = claude' "busy = $busy_re"
+report_a="$tmp/reports/wp-a.md"
+mkdir -p "$tmp/reports"
+printf 'MODE: package\nROLE: issue-implementer\nREPORT: %s\r\n' "$report_a" >"$records/wp-a.prompt.md"
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 ]] || { echo "start with a prompt file must succeed: $err" >&2; exit 1; }
+jq -e --arg p "$report_a" '.reportPath == $p and .statusKey == "IMPLEMENTATION_STATUS"' "$records/wp-a.json" >/dev/null \
+  || { echo "start must record reportPath and statusKey from the prompt file: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# A later start without the prompt file (already started path) removes both fields.
+rm -f "$records/wp-a.prompt.md"
+reset_fake
+scenario 'workspace get ws-a' 0 "$info_a\n"
+scenario_profiles
+scenario 'agent list' 0 "{\"type\":\"agent_list\",\"agents\":[$(agent_json iw9-wp-a pane-a idle)]}\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 ]] && jq -e '(has("reportPath") or has("statusKey")) | not' "$records/wp-a.json" >/dev/null \
+  || { echo "a start without a prompt file must remove reportPath/statusKey, got $rc: $err $(cat "$records/wp-a.json")" >&2; exit 1; }
+# A fresh start without a prompt file records neither field.
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 ]] && jq -e '(has("reportPath") or has("statusKey")) | not' "$records/wp-a.json" >/dev/null \
+  || { echo "a start without a prompt file must not record reportPath/statusKey: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# l. that record (no reportPath, like every older record) behaves exactly as before: a done agent
+# without a busy match settles on the first read, no grace sleep.
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply done)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$clean_text")"
+run_agent_clock wait 9 wp-a --timeout 1000
+[[ $rc -eq 0 && "$(count_calls get)" -eq 1 && "$(count_calls read)" -eq 1 ]] \
+  && printf '%s' "$out" | jq -e '.outcome == "settled" and .reason == "the agent is already done — evidence (report, worktree) still required, this proves nothing about the work"' >/dev/null \
+  || { echo "a record without reportPath must settle as before, got $rc: $out $(calls_joined)" >&2; exit 1; }
+assert_sleeps 0 "a wait on a record without reportPath"
+put_record wp-a ".reportPath = \"$report_a\" | .statusKey = \"IMPLEMENTATION_STATUS\""
+# g. done + busy + final report status -> settled at once, no poll, backgroundBusy gone.
+printf '## Progress\nDone: 1\n\nIMPLEMENTATION_STATUS: READY_FOR_MERGE\n' >"$report_a"
+put_record wp-a '.backgroundBusy = {at: "x", where: "wait", pattern: "p", outputFile: "o"}'
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply done)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$shell_text")"
+run_agent_clock wait 9 wp-a --timeout 1000
+[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.outcome == "settled" and .status == "done" and (.reason | test("IMPLEMENTATION_STATUS: READY_FOR_MERGE"))' >/dev/null \
+  || { echo "done + busy + final report must settle naming the status line, got $rc: $out $err" >&2; exit 1; }
+assert_sleeps 0 "a wait with a final report status"
+jq -e 'has("backgroundBusy") | not' "$records/wp-a.json" >/dev/null \
+  || { echo "a final report status must clear backgroundBusy: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# h/i. done + busy + IN_PROGRESS or missing report -> working, the round is polled as before.
+for state in pending missing; do
+  if [[ $state == pending ]]; then printf '## Progress\nIMPLEMENTATION_STATUS: IN_PROGRESS\n' >"$report_a"; else rm -f "$report_a"; fi
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "$(get_reply done)"
+  scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$shell_text")"
+  run_agent_clock wait 9 wp-a --timeout 1000
+  [[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.outcome == "working" and .status == "done" and (.reason | test("detached shell"))' >/dev/null \
+    || { echo "done + busy + $state report must stay working, got $rc: $out $err" >&2; exit 1; }
+  [[ "$(count_calls read)" -eq 11 ]] || { echo "done + busy + $state report must poll the round: $(calls_joined)" >&2; exit 1; }
+  assert_sleeps 10 "done + busy + $state report"
+done
+# j. done, not busy, no report: settled only after the whole grace (10 report re-reads of 100 ms),
+# never on the first read; the grace reads only the report file, never Herdr.
+rm -f "$report_a"
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply done)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$clean_text")"
+export CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS=1000
+run_agent_clock wait 9 wp-a --timeout 1000
+[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.outcome == "settled" and (.reason | test("no final report status after the grace of 1000 ms"))' >/dev/null \
+  || { echo "done without busy and without report must settle only after the grace, got $rc: $out $err" >&2; exit 1; }
+assert_sleeps 10 "the report grace of 1000 ms"
+[[ "$(count_calls read)" -eq 1 && "$(count_calls get)" -eq 1 ]] \
+  || { echo "the grace must re-read only the report file, never Herdr: $(calls_joined)" >&2; exit 1; }
+# k. the report appears during the grace (on the 3rd sleep): settled in the same call. A test-local
+# sleep in front of the clock shim writes the report, then delegates to the shim.
+mkdir -p "$tmp/clock-report"
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'n=$(( $(cat "%s" 2>/dev/null || echo 0) + 1 ))\n' "$tmp/clock-report/n"
+  printf 'echo "$n" >"%s"\n' "$tmp/clock-report/n"
+  printf 'if [[ $n -eq 3 ]]; then printf "IMPLEMENTATION_STATUS: READY_FOR_MERGE\\n" >"%s"; fi\n' "$report_a"
+  printf 'exec bash "%s" "$@"\n' "$plugin_root/tests/fakes/clock/sleep"
+} >"$tmp/clock-report/sleep"
+chmod +x "$tmp/clock-report/sleep"
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply done)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$clean_text")"
+saved_report_path="$PATH"
+: >"$clock_log"
+PATH="$tmp/clock-report:$PATH"
+export FAKE_SLEEP_LOG="$clock_log"
+run_agent wait 9 wp-a --timeout 1000
+PATH="$saved_report_path"
+unset FAKE_SLEEP_LOG
+[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.outcome == "settled" and (.reason | test("report status found after 300 ms: IMPLEMENTATION_STATUS: READY_FOR_MERGE"))' >/dev/null \
+  || { echo "a report that appears within the grace must settle in the same call, got $rc: $out $err" >&2; exit 1; }
+assert_sleeps 3 "a report that appears on the third grace poll"
+# m. the grace is a validated knob: 60001 is a usage error, 0 disables the grace.
+rm -f "$report_a"
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply done)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$clean_text")"
+CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS=60001 run_agent wait 9 wp-a --timeout 1000
+[[ $rc -eq 64 ]] || { echo "CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS=60001 must exit 64, got $rc: $err" >&2; exit 1; }
+CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS=0 run_agent_clock wait 9 wp-a --timeout 1000
+[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.outcome == "settled"' >/dev/null || { echo "a grace of 0 must settle at once: $out $err" >&2; exit 1; }
+assert_sleeps 0 "a grace of 0"
+unset CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS
+# Default and explicit wait round (issue #134): 120000 ms without the environment, the
+# environment wins over the default, --timeout wins over the environment.
+put_record wp-a 'del(.reportPath, .statusKey)'
+for wait_case in "default|120000" "env|5000" "flag|7000"; do
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "$(get_reply working)"
+  scenario 'agent wait iw9-wp-a *' 0 "$(get_reply idle)"
+  scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$clean_text")"
+  case "${wait_case%%|*}" in
+    default) run_agent wait 9 wp-a ;;
+    env) CLAUDE_ISSUE_HERDR_WAIT_MS=5000 run_agent wait 9 wp-a ;;
+    flag) CLAUDE_ISSUE_HERDR_WAIT_MS=5000 run_agent wait 9 wp-a --timeout 7000 ;;
+  esac
+  [[ $rc -eq 0 && "$(calls_joined)" == *"agent wait iw9-wp-a --timeout ${wait_case#*|}|"* ]] \
+    || { echo "wait (${wait_case%%|*}) must call agent wait with --timeout ${wait_case#*|}, got $rc: $(calls_joined) $err" >&2; exit 1; }
+done
 unset CLAUDE_ISSUE_HERDR_BUSY_POLL_MS
 [[ ":$PATH:" != *":$plugin_root/tests/fakes/clock:"* && -z "${FAKE_SLEEP_LOG:-}" ]] \
   || { echo "the fake clock must not leak out of the busy-poll block: PATH=$PATH" >&2; exit 1; }
@@ -1185,7 +1316,8 @@ printf '%s' "$out" | jq -e '.answered == true and .statusAfter == "blocked" and 
 # ISSUE-088: before the keys, Herdr refuses the scrollback read of a working agent (agent_not_idle).
 # answer must not end with 1: the pre-send read uses --source visible unless the agent is idle/done,
 # and a refused pre-send read is refused as 5 not_interactive — nothing was sent.
-# (d) working, not at a dialog: the visible screen shows no dialog.
+# (d) working, not at a dialog: the visible screen shows no dialog. Since issue #134 the expected
+# dialog being gone while the agent works again is answered_in_pane: exit 0, nothing sent.
 reset_fake
 scenario_profiles
 scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a working)}\n"
@@ -1194,8 +1326,8 @@ scenario 'agent read iw9-wp-a --source visible *' 0 "$(read_reply 'Running...')"
 scenario 'agent send-keys *' 0 '{"type":"ok"}\n'
 put_record wp-a 'del(.lastAnswer) | .agentStatus = "blocked"'
 CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS=0 run_agent answer 9 wp-a --decision approve --expect 'Do you want to make this edit?'
-[[ $rc -eq 5 && "$err" == *"nothing was sent"* ]] || { echo "answer of a working agent must exit 5 and say nothing was sent, got $rc: $err $out" >&2; exit 1; }
-printf '%s' "$out" | jq -e '.answered == false and .status == "working"' >/dev/null \
+[[ $rc -eq 0 && "$err" == *"nothing was sent"* ]] || { echo "answer of a working agent without a dialog must exit 0 answered_in_pane and say nothing was sent, got $rc: $err $out" >&2; exit 1; }
+printf '%s' "$out" | jq -e '.answered == false and .status == "working" and .reason == "answered_in_pane"' >/dev/null \
   || { echo "answer of a working agent must report answered false/working: $out" >&2; exit 1; }
 [[ "$(count_calls send-keys)" -eq 0 ]] || { echo "answer of a working agent must send no key: $(calls_joined)" >&2; exit 1; }
 [[ "$(calls_joined)" != *"--source recent-unwrapped"* ]] || { echo "the pre-send read of a working agent must use --source visible: $(calls_joined)" >&2; exit 1; }

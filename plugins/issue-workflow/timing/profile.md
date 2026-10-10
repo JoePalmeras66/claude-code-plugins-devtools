@@ -116,7 +116,7 @@ The flake rate did not rise: no failed run before or after, including the real-t
 
 ## Wait inventory
 
-Every place where a script or test of the suite waits, its category and what this issue did with it. Production defaults are unchanged and pinned by the contract test in `test-issue-workflow.sh` (`herdr-agent.sh` 300000/5000/2000 ms, `atomic-pr.sh` 1800/30 s, `dev-server.sh` 60000 ms).
+Every place where a script or test of the suite waits, its category and what this issue did with it. Production defaults are unchanged and pinned by the contract test in `test-issue-workflow.sh` (`herdr-agent.sh` 120000/5000/2000 ms plus the report grace of 15000 ms — the wait round was lowered from 300000 ms deliberately by issue #134 —, `atomic-pr.sh` 1800/30 s, `dev-server.sh` 60000 ms).
 
 | wait site | category | replacement |
 |---|---|---|
