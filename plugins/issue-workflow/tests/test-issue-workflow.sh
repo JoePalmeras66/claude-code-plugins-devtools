@@ -744,6 +744,26 @@ done
 verifier_step4="$(awk '/^## Verification procedure$/ { inside = 1; next } inside && /^## / { exit } inside && /^4\. / { print }' "$roles_dir/acceptance-verifier.md")"
 [[ -n "$verifier_step4" ]] || { echo "$roles_dir/acceptance-verifier.md '## Verification procedure' must carry a step 4 (issue #69)" >&2; exit 1; }
 [[ "$verifier_step4" == *'Long-running commands'* ]] || { echo "$roles_dir/acceptance-verifier.md verification step 4 must reference '## Long-running commands' (issue #69)" >&2; exit 1; }
+# Background shells and narrow test runs (issue #135): every role that runs builds or tests waits for or
+# stops its background shells before the status line, the planners never run or time the whole suite,
+# the README recommends a low parallelism for slow test files, and the adapters stay in sync.
+for role in issue-planner issue-implementer implementation-fixer implementation-merger acceptance-verifier; do
+  contract="$roles_dir/$role.md"
+  grep -Fxq '## Long-running commands' "$contract" || { echo "$contract must carry the section '## Long-running commands' (issue #135)" >&2; exit 1; }
+  long_running_body="$(awk '/^## Long-running commands$/ { inside = 1; next } inside && /^## / { exit } inside { print }' "$contract")"
+  for phrase in 'wait for or stop every background shell you started' 'never start a test run while the same run is still running' 'the status line is your last action'; do
+    [[ "$long_running_body" == *"$phrase"* ]] || { echo "$contract '## Long-running commands' must contain '$phrase' (issue #135)" >&2; exit 1; }
+  done
+done
+for phrase in 'Never run the complete verification command or the whole test suite' 'never time a suite run'; do
+  grep -Fq "$phrase" "$roles_dir/issue-planner.md" || { echo "$roles_dir/issue-planner.md must contain '$phrase' (issue #135)" >&2; exit 1; }
+done
+for phrase in 'the narrowest available' 'instead of the whole test file'; do
+  grep -Fq "$phrase" "$roles_dir/work-package-planner.md" || { echo "$roles_dir/work-package-planner.md must contain '$phrase' (issue #135)" >&2; exit 1; }
+done
+awk 'index($0, "CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS") && index($0, "slow test files") { found = 1 } END { exit !found }' "$plugin_root/README.md" \
+  || { echo "$plugin_root/README.md must recommend a low CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS for slow test files on one line (issue #135)" >&2; exit 1; }
+bash "$roles_sh" check-sync >/dev/null || { echo "$roles_sh check-sync must exit 0: role adapters out of sync (issue #135)" >&2; exit 1; }
 # Two-phase verification with a fail-fast full gate (issue #78): phase 1 (acceptance and focused checks)
 # runs to completion before phase 2, which runs the complete verification command exactly once and only
 # when phase 1 is fully green; otherwise the gate is SKIPPED and commands.md says why.
