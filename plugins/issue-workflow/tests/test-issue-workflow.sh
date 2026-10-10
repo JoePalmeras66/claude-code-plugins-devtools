@@ -3055,4 +3055,59 @@ expect_required 1 '{}' "an empty needs object must fail"
 expect_required 1 'not json' "input that is no JSON object must fail"
 unset -f expect_required
 
+# ISSUE-072: the README documents both ways to avoid routine permission prompts (Herdr profile mode
+# `auto` and version-free allow rules), recommends the `ci` full-gate mode, marks local runtimes as
+# platform-specific, and none of these sections names a permission bypass.
+perm_section() { # <file> <heading>: the section body up to the next heading of level 1-3; empty when missing
+  awk -v h="$2" '$0==h{f=1;next} f&&/^(#|##|###) /{f=0} f' "$1"
+}
+perm_docs_ok() { # <plugin-readme> <profiles-readme>
+  local prompts gate profiles needle
+  prompts="$(perm_section "$1" '### Avoiding routine permission prompts')"
+  gate="$(perm_section "$1" '### Recommended full-gate mode and local runtimes')"
+  profiles="$(perm_section "$2" '### Permission prompts')"
+  [[ -n "$prompts" ]] || { echo "ISSUE-072: missing section 'Avoiding routine permission prompts' in $1" >&2; return 1; }
+  for needle in 'mode = auto' '```ini' '```json' '"allow"' 'issue-workflow/*/scripts/' '.claude/worktrees/workflow/**'; do
+    grep -Fq -- "$needle" <<<"$prompts" || { echo "ISSUE-072: prompts section of $1 lacks '$needle'" >&2; return 1; }
+  done
+  if grep -E 'Bash\(|Read\(' <<<"$prompts" | grep -Eq '[0-9]+\.[0-9]+\.[0-9]+'; then
+    echo "ISSUE-072: an allow rule in $1 names a plugin version" >&2; return 1
+  fi
+  for needle in 'CLAUDE_ISSUE_CI_CHECK' '`ci`' 'platform-specific'; do
+    grep -Fq -- "$needle" <<<"$gate" || { echo "ISSUE-072: full-gate section of $1 lacks '$needle'" >&2; return 1; }
+  done
+  for needle in 'mode = auto' '--permission-mode auto'; do
+    grep -Fq -- "$needle" <<<"$profiles" || { echo "ISSUE-072: 'Permission prompts' section of $2 lacks '$needle'" >&2; return 1; }
+  done
+  if printf '%s\n%s\n%s\n' "$prompts" "$gate" "$profiles" | grep -Eiq 'dangerously|bypassPermissions|skip-permissions|bypass-hook-trust'; then
+    echo "ISSUE-072: a permission-prompt section names a permission bypass" >&2; return 1
+  fi
+}
+perm_plugin_readme="$plugin_root/README.md"
+perm_profiles_readme="$plugin_root/../../herdr-plugins/issue-workflow-profiles/README.md"
+perm_docs_ok "$perm_plugin_readme" "$perm_profiles_readme" || exit 1
+perm_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-perm-test.XXXXXX")"
+# (a) a bypass flag inside the prompts section must fail
+awk '{print} $0=="### Avoiding routine permission prompts"{print "Run claude --dangerously-skip-permissions."}' "$perm_plugin_readme" >"$perm_dir/bypass.md"
+if perm_docs_ok "$perm_dir/bypass.md" "$perm_profiles_readme" 2>/dev/null; then
+  echo "ISSUE-072: a bypass flag in the prompts section must fail" >&2; rm -rf "$perm_dir"; exit 1
+fi
+# (b) a versioned allow rule must fail
+sed 's#issue-workflow/\*/scripts/#issue-workflow/0.9.0/scripts/#' "$perm_plugin_readme" >"$perm_dir/versioned.md"
+if perm_docs_ok "$perm_dir/versioned.md" "$perm_profiles_readme" 2>/dev/null; then
+  echo "ISSUE-072: an allow rule with a plugin version must fail" >&2; rm -rf "$perm_dir"; exit 1
+fi
+# (b2) an extra versioned rule next to the version-free one must fail on the version check itself
+awk '{print} /"Bash\(bash .*issue-workflow\/\*\/scripts\/\*\)",/{print "      \"Bash(bash *.claude/plugins/cache/devtools/issue-workflow/0.9.0/scripts/*)\","}' "$perm_plugin_readme" >"$perm_dir/extra-versioned.md"
+perm_err="$(perm_docs_ok "$perm_dir/extra-versioned.md" "$perm_profiles_readme" 2>&1)" && {
+  echo "ISSUE-072: an additional versioned allow rule must fail" >&2; rm -rf "$perm_dir"; exit 1; }
+grep -Fq 'names a plugin version' <<<"$perm_err" || { echo "ISSUE-072: versioned rule must fail on the version check: $perm_err" >&2; rm -rf "$perm_dir"; exit 1; }
+# (c) a full-gate section without 'platform-specific' must fail
+sed 's#platform-specific#local#g' "$perm_plugin_readme" >"$perm_dir/no-platform.md"
+if perm_docs_ok "$perm_dir/no-platform.md" "$perm_profiles_readme" 2>/dev/null; then
+  echo "ISSUE-072: a full-gate section without 'platform-specific' must fail" >&2; rm -rf "$perm_dir"; exit 1
+fi
+rm -rf "$perm_dir"
+unset -f perm_section perm_docs_ok
+
 echo "issue-workflow plugin checks passed"
