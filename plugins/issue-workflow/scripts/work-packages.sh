@@ -21,6 +21,14 @@
 # The message is the last `COMMIT_MESSAGE:` line of the report, else
 # `feat(wp-<id>): <goal>`; every --trailer line follows after a blank line.
 # Without changes it prints "committed":false and the current HEAD.
+#
+# route reads the last `FILES:` line of the plan index (default
+# .claude/worktrees/workflow/issue-<issue>/plan.md) and prints one JSON line
+# with "route":"single" when the value is a positive integer up to
+# CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES (default 5), else "route":"packages" with
+# "reason":"above_threshold" or "files_invalid" (missing or malformed FILES).
+# It creates no file, worktree or branch: exit 0 routed, 2 missing plan or an
+# invalid CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES.
 set -euo pipefail
 
 usage() {
@@ -32,6 +40,7 @@ usage: work-packages.sh waves    <issue> [manifest]
        work-packages.sh cleanup  <issue> [--force]
        work-packages.sh status   <issue>
        work-packages.sh commit   <issue> <id> --report <path> [--trailer <line>]...
+       work-packages.sh route    <issue> [plan]
 EOF
   exit 64
 }
@@ -322,6 +331,36 @@ cmd_waves() {
       awk -v issue="$issue" "$waves_awk" "$manifest" -
 }
 
+# Routes a plan by its FILES line without any side effect: a valid FILES value
+# up to CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES (default 5) prints "route":"single";
+# a larger value, or a missing or malformed one, prints "route":"packages", so
+# a plan never takes the fast path by estimate. Values above 9 digits count as
+# above the threshold, which avoids an arithmetic overflow.
+cmd_route() {
+  local plan="${1:-}" max_files="${CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES:-5}" line value
+  [[ $# -le 1 ]] || usage
+  [[ "$max_files" =~ ^[1-9][0-9]{0,8}$ ]] \
+    || fail 2 "CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES must be a positive integer, got '$max_files'"
+  if [[ -z "$plan" ]]; then
+    plan=".claude/worktrees/workflow/issue-$issue/plan.md"
+  elif [[ "$plan" != /* && ! "$plan" =~ ^[A-Za-z]: ]]; then
+    plan="$invocation_dir/$plan"
+  fi
+  [[ -f "$plan" ]] || fail 2 "plan $plan not found"
+  line="$(grep -E '^FILES:' "$plan" | tail -n 1 || true)"
+  value="${line#FILES:}"
+  value="${value//$'\r'/}"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  if [[ -z "$line" || ! "$value" =~ ^[1-9][0-9]*$ ]]; then
+    printf '{"issue":%s,"route":"packages","files":null,"maxFiles":%s,"reason":"files_invalid"}\n' "$issue" "$max_files"
+  elif [[ ${#value} -le 9 ]] && (( value <= max_files )); then
+    printf '{"issue":%s,"route":"single","files":%s,"maxFiles":%s}\n' "$issue" "$value" "$max_files"
+  else
+    printf '{"issue":%s,"route":"packages","files":%s,"maxFiles":%s,"reason":"above_threshold"}\n' "$issue" "$value" "$max_files"
+  fi
+}
+
 cmd_create() {
   local base_ref="${1:-}" id branch path entries=""
   [[ -n "$base_ref" && $# -ge 2 ]] || usage
@@ -544,5 +583,6 @@ case "$command_name" in
   cleanup) cmd_cleanup "$@" ;;
   status) cmd_status "$@" ;;
   commit) cmd_commit "$@" ;;
+  route) cmd_route "$@" ;;
   *) usage ;;
 esac
