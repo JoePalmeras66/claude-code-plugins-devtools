@@ -571,7 +571,8 @@ grep -Fq 'A dialog is a decision of the user, never yours' "$skill" || { echo "w
 grep -Fq 'Never treat an idle agent with a visible dialog as complete' "$skill" || { echo "workflow must not treat idle+dialog as complete" >&2; exit 1; }
 grep -Fq 'never resend the prompt, and never send a key on your own' "$skill" || { echo "workflow must never resend or send keys on its own" >&2; exit 1; }
 grep -Fq 'herdr/<ctx>.output.txt' "$skill" || { echo "workflow must show the observe output path" >&2; exit 1; }
-grep -Fq 'Ask with AskUserQuestion, offering exactly `approve`, `reject`, `cancel` and `inspect`' "$skill" || { echo "workflow must ask the user before answering" >&2; exit 1; }
+grep -Fq 'Ask with AskUserQuestion, offering exactly `approve`, `reject`, `cancel`, `inspect` and `done in pane`' "$skill" || { echo "workflow must ask the user before answering, including done in pane (issue #134)" >&2; exit 1; }
+grep -Fq 'answered_in_pane' "$skill" || { echo "workflow must handle answer reason answered_in_pane (issue #134)" >&2; exit 1; }
 grep -Fq 'Only after an explicit user choice run' "$skill" && grep -Fq 'herdr-agent.sh" answer <number> <ctx> --decision <choice> --expect' "$skill" || { echo "workflow must call answer only after an explicit user choice, with --expect" >&2; exit 1; }
 grep -Fq 'Never loop `answer` automatically and never answer on the user'"'"'s behalf' "$skill" || { echo "workflow must never loop answer or answer for the user" >&2; exit 1; }
 grep -Fq 'On `cancel`, or when the user does not decide, proceed like `IMPLEMENTATION_STATUS: BLOCKED`' "$skill" || { echo "workflow must end a cancelled dialog as BLOCKED" >&2; exit 1; }
@@ -642,7 +643,7 @@ for line in 'MODE: package' 'ROLE: issue-implementer' 'REPO: <main repository pa
 done
 grep -Fq 'paths only, never file contents' "$skill" || { echo "the prompt file must carry paths only" >&2; exit 1; }
 grep -Fq 'herdr-agent.sh" wait <number> <ctx>' "$skill" || { echo "workflow must wait through herdr-agent.sh" >&2; exit 1; }
-grep -q 'CLAUDE_ISSUE_HERDR_MAX_WAIT_ROUNDS' "$skill" && grep -Fq 'defaulting to `6`' "$skill" || { echo "wait rounds must be bounded by CLAUDE_ISSUE_HERDR_MAX_WAIT_ROUNDS (default 6)" >&2; exit 1; }
+grep -q 'CLAUDE_ISSUE_HERDR_MAX_WAIT_ROUNDS' "$skill" && grep -Fq 'defaulting to `15`' "$skill" || { echo "wait rounds must be bounded by CLAUDE_ISSUE_HERDR_MAX_WAIT_ROUNDS (default 15, issue #134)" >&2; exit 1; }
 grep -Fq 'wait budget exhausted after <n> rounds' "$skill" || { echo "an exhausted wait budget must be reported as a blocker" >&2; exit 1; }
 grep -Fq 'a stall or timeout never proves non-delivery' "$skill" || { echo "workflow must not treat a stall/timeout as non-delivery" >&2; exit 1; }
 grep -Fq 'a second ambiguous delivery stops' "$skill" || { echo "an ambiguous delivery must never be retried indefinitely" >&2; exit 1; }
@@ -1296,6 +1297,10 @@ for var in $(grep -oh 'CLAUDE_ISSUE_HERDR_[A-Z_]*' "$scripts"/*.sh | sort -u | g
   grep -Fq "$var" "$setup" || { echo "setup must name $var" >&2; exit 1; }
 done
 grep -Fq 'CLAUDE_ISSUE_HERDR_MAX_WAIT_ROUNDS' README.md || { echo "README.md must document CLAUDE_ISSUE_HERDR_MAX_WAIT_ROUNDS" >&2; exit 1; }
+# Issue #134: the documented defaults follow the code (120000 ms round, 15 rounds, 15000 ms grace).
+grep -E '^\| `CLAUDE_ISSUE_HERDR_WAIT_MS`.*120000' README.md >/dev/null || { echo "README.md must document CLAUDE_ISSUE_HERDR_WAIT_MS with 120000 (issue #134)" >&2; exit 1; }
+grep -E '^\| `CLAUDE_ISSUE_HERDR_MAX_WAIT_ROUNDS`.*15' README.md >/dev/null || { echo "README.md must document CLAUDE_ISSUE_HERDR_MAX_WAIT_ROUNDS with 15 (issue #134)" >&2; exit 1; }
+grep -E '^\| `CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS`.*15000' README.md >/dev/null || { echo "README.md must document CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS with 15000 (issue #134)" >&2; exit 1; }
 
 # Architecture documentation: the diagram must exist, be Mermaid, name every agent and skill,
 # and be linked from the README, so it cannot silently go stale.
@@ -2967,7 +2972,10 @@ tt_rc=0; tt_out="$(bash "$tt_profile" --runs 3 "$tt_dir/test-pass.sh" 2>/dev/nul
 
 # Issue #119: the test-only timing overrides never change a production default, and no script
 # references the clock shim. The strings are pinned exactly; never change a default to pass this.
-for tt_pin in 'herdr-agent.sh|CLAUDE_ISSUE_HERDR_WAIT_MS:-300000' 'herdr-agent.sh|CLAUDE_ISSUE_HERDR_BUSY_POLL_MS:-5000' \
+# The wait round (120000, formerly 300000) and the report grace (15000) were changed
+# deliberately by issue #134 together with the default of CLAUDE_ISSUE_HERDR_MAX_WAIT_ROUNDS (15).
+for tt_pin in 'herdr-agent.sh|CLAUDE_ISSUE_HERDR_WAIT_MS:-120000' 'herdr-agent.sh|CLAUDE_ISSUE_HERDR_BUSY_POLL_MS:-5000' \
+    'herdr-agent.sh|CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS:-15000' \
     'herdr-agent.sh|CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS:-2000' 'atomic-pr.sh|CLAUDE_ISSUE_CI_TIMEOUT_SECONDS:-1800' \
     'atomic-pr.sh|CLAUDE_ISSUE_CI_POLL_SECONDS:-30' 'dev-server.sh|CLAUDE_ISSUE_DEV_SERVER_TIMEOUT_MS:-60000'; do
   grep -Fq -- "\${${tt_pin#*|}}" "$scripts/${tt_pin%%|*}" \

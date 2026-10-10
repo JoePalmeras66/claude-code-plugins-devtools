@@ -28,7 +28,7 @@ mkdir -p "$fake_dir"
 export HERDR_FAKE_DIR="$fake_dir"
 export CLAUDE_ISSUE_HERDR_BIN="$fake"
 unset CLAUDE_ISSUE_HERDR_SESSION CLAUDE_ISSUE_HERDR_AGENT_KIND CLAUDE_ISSUE_HERDR_PERMISSION_MODE \
-  CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS CLAUDE_ISSUE_HERDR_PROMPT_WAIT_MS CLAUDE_ISSUE_HERDR_WAIT_MS CLAUDE_PLUGIN_ROOT
+  CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS CLAUDE_ISSUE_HERDR_PROMPT_WAIT_MS CLAUDE_ISSUE_HERDR_WAIT_MS CLAUDE_PLUGIN_ROOT CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS
 
 # Temporary repository with one package worktree from work-packages.sh, a context from
 # herdr-context.sh and an agent from herdr-agent.sh start.
@@ -445,8 +445,8 @@ scenario 'agent wait *' 1 '' "$(herdr_error timeout 'timed out')"
 run_agent wait 9 wp-a
 [[ $rc -eq 0 ]] || { echo "a wait timeout must exit 0, got $rc: $err" >&2; exit 1; }
 out_check '.outcome == "working" and .status == "working" and (.reason | test("wait again")) and (.outcome != "ambiguous")' "wait timeout output wrong"
-[[ "$(calls_joined)" == 'agent get iw9-wp-a|agent wait iw9-wp-a --timeout 300000|' ]] || { echo "wait call sequence wrong: $(calls_joined)" >&2; exit 1; }
-call_of wait | jq -e '. == ["agent","wait","iw9-wp-a","--timeout","300000"]' >/dev/null || { echo "agent wait argv wrong: $(call_of wait)" >&2; exit 1; }
+[[ "$(calls_joined)" == 'agent get iw9-wp-a|agent wait iw9-wp-a --timeout 120000|' ]] || { echo "wait call sequence wrong: $(calls_joined)" >&2; exit 1; }
+call_of wait | jq -e '. == ["agent","wait","iw9-wp-a","--timeout","120000"]' >/dev/null || { echo "agent wait argv wrong: $(call_of wait)" >&2; exit 1; }
 [[ "$(record_field .agentStatus)" == working ]] || { echo "wait must record the status" >&2; exit 1; }
 reset_fake
 scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
@@ -492,7 +492,7 @@ scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
 scenario 'agent wait *' 0 '{"type":"wait_matched","event":{"event":"pane_updated","data":{"type":"pane_updated","pane_id":"pane-a"}}}\n'
 run_agent wait 9 wp-a
 [[ $rc -eq 0 ]] && out_check '.outcome == "working"' "fallback wait output wrong" || { echo "a wait_matched without status must fall back to agent get, got $rc: $err" >&2; exit 1; }
-[[ "$(calls_joined)" == 'agent get iw9-wp-a|agent wait iw9-wp-a --timeout 300000|agent get iw9-wp-a|' ]] || { echo "fallback sequence wrong: $(calls_joined)" >&2; exit 1; }
+[[ "$(calls_joined)" == 'agent get iw9-wp-a|agent wait iw9-wp-a --timeout 120000|agent get iw9-wp-a|' ]] || { echo "fallback sequence wrong: $(calls_joined)" >&2; exit 1; }
 # herdr 0.9.1 answers `agent_info` (not wait_matched) when the agent settled between agent get and
 # agent wait; the status comes from that reply, and a blocked one is still 7.
 reset_fake
@@ -500,7 +500,7 @@ scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
 scenario 'agent wait *' 0 "$(agent_info idle)"
 run_agent wait 9 wp-a
 [[ $rc -eq 0 ]] && out_check '.outcome == "settled" and .status == "idle"' "agent_info wait output wrong" || { echo "an agent_info reply to wait must settle, got $rc: $err" >&2; exit 1; }
-[[ "$(calls_joined)" == 'agent get iw9-wp-a|agent wait iw9-wp-a --timeout 300000|' ]] || { echo "agent_info wait must not re-get: $(calls_joined)" >&2; exit 1; }
+[[ "$(calls_joined)" == 'agent get iw9-wp-a|agent wait iw9-wp-a --timeout 120000|' ]] || { echo "agent_info wait must not re-get: $(calls_joined)" >&2; exit 1; }
 reset_fake
 scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
 scenario 'agent wait *' 0 "$(agent_info blocked)"

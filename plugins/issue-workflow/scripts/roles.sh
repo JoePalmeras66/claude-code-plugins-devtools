@@ -19,6 +19,9 @@
 #   roles.sh check <role>       exit 0 when the role is known, 64 otherwise
 #   roles.sh contract <role>    prints the path of the portable role contract
 #   roles.sh gates <role>       prints the gate ids the role needs enforced
+#   roles.sh status-key <role>  prints the key of the role's final report status
+#                               line (e.g. IMPLEMENTATION_STATUS), the key
+#                               herdr-agent.sh wait checks before `settled`
 #   roles.sh render <role>      prints the Claude adapter file of the role
 #   roles.sh sync [<role>...]   writes the rendered adapter files under agents/
 #   roles.sh check-sync         exit 1 listing adapters that drifted
@@ -102,6 +105,25 @@ ISSUE_WORKFLOW_ROLE_GATES_implementation_fixer="no-full-gate"
 # when the role needs none). The caller has validated the role.
 role_gates() {
   local var="ISSUE_WORKFLOW_ROLE_GATES_${1//-/_}"
+  printf '%s' "${!var:-}"
+}
+
+# The key of the final status line each role writes as the last line of its
+# report (the same keys herdr-result.sh reads). herdr-agent.sh start stores it
+# with the report path so that `wait` settles only on a final report status.
+ISSUE_WORKFLOW_ROLE_STATUS_KEY_issue_selector="ISSUE_SELECTION"
+ISSUE_WORKFLOW_ROLE_STATUS_KEY_issue_planner="PLAN_STATUS"
+ISSUE_WORKFLOW_ROLE_STATUS_KEY_work_package_planner="WORK PACKAGES"
+ISSUE_WORKFLOW_ROLE_STATUS_KEY_issue_implementer="IMPLEMENTATION_STATUS"
+ISSUE_WORKFLOW_ROLE_STATUS_KEY_implementation_merger="MERGE_STATUS"
+ISSUE_WORKFLOW_ROLE_STATUS_KEY_acceptance_verifier="VERIFICATION"
+ISSUE_WORKFLOW_ROLE_STATUS_KEY_implementation_fixer="FIX_STATUS"
+ISSUE_WORKFLOW_ROLE_STATUS_KEY_issue_close="ISSUE_CLOSE"
+
+# role_status_key <role> : prints the report status key of the role (empty for
+# an unknown role). The caller has validated the role.
+role_status_key() {
+  local var="ISSUE_WORKFLOW_ROLE_STATUS_KEY_${1//-/_}"
   printf '%s' "${!var:-}"
 }
 
@@ -227,7 +249,7 @@ roles_codex_required() {
 # CLI, only when executed directly (sourcing must not consume the caller's $@).
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   set -u
-  usage_line="usage: roles.sh list | check <role> | contract <role> | gates <role> | render <role> | sync [<role>...] | check-sync | profiles | codex-required"
+  usage_line="usage: roles.sh list | check <role> | contract <role> | gates <role> | status-key <role> | render <role> | sync [<role>...] | check-sync | profiles | codex-required"
   case "${1:-}" in
     list)
       [[ $# -eq 1 ]] || { echo "$usage_line" >&2; exit 64; }
@@ -248,6 +270,12 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
       require_role "$2"
       gates="$(role_gates "$2")"
       [[ -z "$gates" ]] || printf '%s\n' $gates
+      ;;
+    status-key)
+      [[ $# -eq 2 ]] || { echo "$usage_line" >&2; exit 64; }
+      require_role "$2"
+      role_status_key "$2"
+      printf '\n'
       ;;
     render)
       [[ $# -eq 2 ]] || { echo "$usage_line" >&2; exit 64; }
