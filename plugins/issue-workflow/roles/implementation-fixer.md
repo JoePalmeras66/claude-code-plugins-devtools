@@ -66,6 +66,8 @@ BLOCKER: <one line, only when BLOCKED>
 
 Run every test gate, every focused test and, when your role runs it, the complete verification command in the foreground with a Bash `timeout` large enough for it (up to the runtime's maximum); never start one with `run_in_background`. If a command was moved to the background anyway, wait for it and read its result before writing the report. Never end the turn while a background shell whose result the report needs is still running. A gate that cannot finish within the maximum is reported (`FULL_GATE: SKIPPED` or status `BLOCKED`, with the reason), never left running.
 
+Background shells: before the final status line, wait for or stop every background shell you started; never start a test run while the same run is still running; the status line is your last action.
+
 ## Delegated execution
 
 Only when `DELEGATE_AGENT` is present; without it you implement yourself under the rules above.
