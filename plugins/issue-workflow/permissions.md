@@ -12,7 +12,7 @@ This file lists every permission the issue-workflow needs, phase by phase. It is
 
 | Tier / id | Rules | Default |
 |---|---|---|
-| `base` | one rule per orchestration script (`workflow-summary.sh`, `herdr-result.sh`, `herdr-context.sh`, `herdr-agent.sh`, `herdr.sh`, `roles.sh`, `work-packages.sh`, `select-issue-save.sh`, `select-issue.sh`, `outline.sh`, `stack-proposals.sh`, `dev-server.sh`) under the versioned cache root and the `--plugin-dir` root, quoted or unquoted; `codex-auth.sh status`; `atomic-pr.sh verified\|wait-ci\|gate`; `Read(**/.claude/worktrees/workflow/**)`; `gh issue list\|view`, `gh repo view`, `gh pr view\|list\|checks`; `git status\|diff\|log\|rev-parse\|worktree list\|branch --show-current`; `run-quiet.sh` narrowed to the focused-test prefix (`--focused`) | offered as one group, written only after `Add them` |
+| `base` | one rule per orchestration script (`workflow-summary.sh`, `herdr-result.sh`, `herdr-context.sh`, `herdr-agent.sh`, `herdr.sh`, `roles.sh`, `work-packages.sh`, `select-issue-save.sh`, `select-issue.sh`, `outline.sh`, `stack-proposals.sh`, `dev-server.sh`, `repo-inventory.sh` — `repo-inventory.sh ensure` only) under the versioned cache root and the `--plugin-dir` root, quoted or unquoted; `codex-auth.sh status`; `atomic-pr.sh verified\|wait-ci\|gate`; `Read(**/.claude/worktrees/workflow/**)`; `gh issue list\|view`, `gh repo view`, `gh pr view\|list\|checks`; `git status\|diff\|log\|rev-parse\|worktree list\|branch --show-current`; `run-quiet.sh` narrowed to the focused-test prefix (`--focused`) | offered as one group, written only after `Add them` |
 | `local-git` | `git add`, `git commit`, `git switch`, `git merge` | opt-in |
 | `push-pr` | `atomic-pr.sh prepare` (commit, push, open the PR) | opt-in |
 | `merge` | `atomic-pr.sh merge` (merges the PR after its gate) | opt-in |
@@ -43,9 +43,9 @@ Columns: role, Claude tools (`agents/<role>.md`), concrete command shapes, rule 
 
 | Role | Claude tools | Command shapes | Rule id + tier | Interactive? | Enforcement point |
 |---|---|---|---|---|---|
-| `issue-planner` | Read, Grep, Glob, Bash, Write, Edit | `outline.sh`, `git log\|diff --stat`, Write of `plan.md`/`plan/*.md` | `outline`, `git-read`, `artifact-read` base | Write: no (acceptEdits) | PreToolUse gates `plan-write` (`restrict-plan-write.sh`), `run-quiet`, bounded inspection |
+| `issue-planner` | Read, Grep, Glob, Bash, Write, Edit | `outline.sh`, `git log\|diff --stat`, Write of `plan.md`/`plan/*.md`, Read of `INVENTORY` (`.claude/worktrees/workflow/inventory/inventory.md`) | `outline`, `git-read`, `artifact-read` base (the `INVENTORY` read goes through `artifact-read`) | Write: no (acceptEdits) | PreToolUse gates `plan-write` (`restrict-plan-write.sh`), `run-quiet`, bounded inspection |
 | `work-package-planner` | Read, Grep, Glob, Bash, Write, Agent | `work-packages.sh waves\|route`, Read of `.claude/worktrees/workflow/**` | `work-packages`, `artifact-read` base | no | permission rule; script validation (exit 3) |
-| orchestrator | Bash | `workflow-summary.sh set\|timing\|start\|stop`, `herdr-agent.sh start\|prompt\|wait\|observe\|answer`, `herdr-context.sh`, `herdr-result.sh`, `herdr.sh profile`, `roles.sh` | the matching script ids, base | no | permission rule; APPROVE plan gate |
+| orchestrator | Bash | `workflow-summary.sh set\|timing\|start\|stop`, `herdr-agent.sh start\|prompt\|wait\|observe\|answer`, `herdr-context.sh`, `herdr-result.sh`, `herdr.sh profile`, `roles.sh`, `repo-inventory.sh ensure` (step 2, before the planner; never reads the inventory) | the matching script ids (`repo-inventory` for the inventory), base | no | permission rule; APPROVE plan gate |
 
 ### Implement (single and packages)
 

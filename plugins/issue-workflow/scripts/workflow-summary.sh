@@ -47,6 +47,7 @@
 #   FILES_OVER_LIMIT MULTI_COMPONENT RISK_PATH_CI RISK_PATH_MIGRATION
 #   RISK_PATH_SECURITY RISK_PATH_DEPENDENCY SHARED_CONTRACT_CHANGE
 #   RISK_PATH_WORKFLOW INDEPENDENT_STEPS UNKNOWN_SIGNAL;
+#   inventory reused|built|unavailable;
 #   verification PASS|READY_FOR_CI|FAIL|BLOCKED; commit 40-hex SHA;
 #   commitCreated true|false; pr positive int;
 #   prUrl https://github.com/<owner>/<repo>/pull/<n>; gateResult PASS|FAIL;
@@ -149,7 +150,7 @@ def nowiso: now | floor | todate;
 
 # The schema in its fixed key order; missing keys become null. timings is
 # appended after closeResult only when present.
-order='. as $s | {schema:1,issue,mode,status,stopReason,planApproval,route,routeReasons,verification,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,mergeStrategy,mergedAt,closeResult} + (if $s.timings then {timings: ($s.timings | tord)} else {} end)'
+order='. as $s | {schema:1,issue,mode,status,stopReason,planApproval,route,routeReasons,inventory,verification,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,mergeStrategy,mergedAt,closeResult} + (if $s.timings then {timings: ($s.timings | tord)} else {} end)'
 
 error() { printf '{"error":"%s"}\n' "$2"; exit "$1"; }
 
@@ -173,6 +174,7 @@ value_json() {
       printf '[%s]' "$list"
       return 0
       ;;
+    inventory) [[ "$value" =~ ^(reused|built|unavailable)$ ]] ;;
     verification) [[ "$value" =~ ^(PASS|READY_FOR_CI|FAIL|BLOCKED)$ ]] ;;
     commit) [[ "$value" =~ ^[0-9a-f]{40}$ ]] ;;
     commitCreated) [[ "$value" == true || "$value" == false ]] && { printf '%s' "$value"; return 0; } ;;

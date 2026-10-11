@@ -73,7 +73,8 @@ sub_rules() {
 build_catalogue() {
   local s
   for s in workflow-summary herdr-result herdr-context herdr-agent herdr roles \
-           work-packages select-issue-save select-issue outline stack-proposals dev-server; do
+           work-packages select-issue-save select-issue outline stack-proposals dev-server \
+           repo-inventory; do
     script_rules "$s" base "$s.sh"
   done
   sub_rules codex-auth-status base codex-auth.sh status
