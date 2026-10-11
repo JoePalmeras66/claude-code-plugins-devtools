@@ -84,6 +84,7 @@ calls=(
   'work-packages.sh status 1' 'select-issue-save.sh next' 'select-issue.sh 7' 'outline.sh a.sh'
   'stack-proposals.sh list' 'dev-server.sh stop 1' 'codex-auth.sh status'
   'atomic-pr.sh verified 1' 'atomic-pr.sh wait-ci 1' 'atomic-pr.sh gate 1'
+  'repo-inventory.sh ensure'
 )
 for call in "${calls[@]}"; do
   script="${call%% *}" args="${call#* }"

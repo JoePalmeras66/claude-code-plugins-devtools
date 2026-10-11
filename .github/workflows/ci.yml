@@ -17,6 +17,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-issue-workflow.sh
       - name: Least-privilege permission provisioning tests (permissions.sh merge, matcher contract, gate regressions; temp dir, jq required)
         run: bash plugins/issue-workflow/tests/test-permissions.sh
+      - name: Repository inventory tests (repo-inventory.sh ensure/check in a temp git repo; jq required)
+        run: bash plugins/issue-workflow/tests/test-repo-inventory.sh
 
   herdr-discover:
     runs-on: ubuntu-latest

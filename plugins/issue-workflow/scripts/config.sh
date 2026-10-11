@@ -35,6 +35,10 @@
 #                                    running CLAUDE_ISSUE_VERIFY_CMD locally
 #   CLAUDE_ISSUE_CI_TIMEOUT_SECONDS  positive integer, max seconds wait-ci waits, default 1800
 #   CLAUDE_ISSUE_CI_POLL_SECONDS     positive integer, seconds between wait-ci polls, default 30
+#   CLAUDE_ISSUE_INVENTORY_MAX_PATHS positive integer, most entries of the path index of the
+#                                    repository inventory (scripts/repo-inventory.sh), default
+#                                    1500; more paths set TRUNCATED: yes; a non-positive or
+#                                    non-integer value exits 64; part of the inventory fingerprint
 #   Route knobs of `work-packages.sh route` (single fast path vs work-package planner;
 #   a non-positive integer or a malformed RISK_PATHS entry exits 2 and stops the run):
 #   CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES       positive integer, most changed files (FILES), default 5

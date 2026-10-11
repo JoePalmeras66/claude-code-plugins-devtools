@@ -57,7 +57,7 @@ same_bytes() {
 
 field() { jq -c ".$2" "$(file_of "$1")" | tr -d '\r'; }
 
-keys='["schema","issue","mode","status","stopReason","planApproval","route","routeReasons","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","mergeStrategy","mergedAt","closeResult"]'
+keys='["schema","issue","mode","status","stopReason","planApproval","route","routeReasons","inventory","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","mergeStrategy","mergedAt","closeResult"]'
 
 assert_keys() {
   local got
@@ -99,7 +99,7 @@ expect 3 start 5 approve
 # start writes exactly the schema keys in order, all null but the header.
 expect 0 start 5 APPROVE
 assert_keys 5
-[[ "$(jq -c . "$(file_of 5)" | tr -d '\r')" == '{"schema":1,"issue":5,"mode":"APPROVE","status":"running","stopReason":null,"planApproval":null,"route":null,"routeReasons":null,"verification":null,"commit":null,"commitCreated":null,"pr":null,"prUrl":null,"gateResult":null,"fullGate":null,"fullGateHead":null,"mergeStrategy":null,"mergedAt":null,"closeResult":null}' ]] \
+[[ "$(jq -c . "$(file_of 5)" | tr -d '\r')" == '{"schema":1,"issue":5,"mode":"APPROVE","status":"running","stopReason":null,"planApproval":null,"route":null,"routeReasons":null,"inventory":null,"verification":null,"commit":null,"commitCreated":null,"pr":null,"prUrl":null,"gateResult":null,"fullGate":null,"fullGateHead":null,"mergeStrategy":null,"mergedAt":null,"closeResult":null}' ]] \
   || fail "fresh summary wrong: $(cat "$(file_of 5)")"
 [[ "$out" == "$(jq -c . "$(file_of 5)" | tr -d '\r')" ]] || fail "start must print the summary as one compact line"
 [[ "$(tail -c 1 "$(file_of 5)" | od -An -c | tr -d ' ')" == '\n' ]] || fail "summary must end with a newline"
@@ -120,6 +120,14 @@ done
 expect 0 set 5 route=SINGLE_FAST_PATH routeReasons=FILES_WITHIN_LIMIT,COMPONENTS_WITHIN_LIMIT,NO_RISK_PATH,STEP_GROUPS_WITHIN_LIMIT
 [[ "$(jq -c '[.planApproval,.route,.routeReasons]' "$(file_of 5)" | tr -d '\r')" == '["auto-approved","SINGLE_FAST_PATH",["FILES_WITHIN_LIMIT","COMPONENTS_WITHIN_LIMIT","NO_RISK_PATH","STEP_GROUPS_WITHIN_LIMIT"]]' ]] \
   || fail "route and routeReasons must be stored together after planApproval"
+for v in reused built unavailable; do
+  expect 0 set 5 inventory=$v
+  [[ "$(field 5 inventory)" == "\"$v\"" ]] || fail "inventory $v must be stored as a string"
+done
+expect 0 set 5 inventory=reused
+assert_keys 5
+[[ "$(jq -c '[.routeReasons[0],.inventory]' "$(file_of 5)" | tr -d '\r')" == '["FILES_WITHIN_LIMIT","reused"]' ]] \
+  || fail "inventory must be stored as a string right after routeReasons"
 for v in PASS READY_FOR_CI FAIL BLOCKED; do expect 0 set 5 verification=$v; done
 for v in true false; do expect 0 set 5 commitCreated=$v; done
 [[ "$(field 5 commitCreated)" == false ]] || fail "commitCreated must be a JSON bool"
@@ -152,6 +160,7 @@ for bad in \
   "verification=PASS please" "planApproval=manual token=abc" "closeResult=ghp_abcdefghijklmnop" \
   "commit=$sha_a"$'\n'"diff --git a/x b/x" "verification=PASS"$'\n' "prUrl=$url_a?token=x" \
   route=single route=packages route=single_fast_path route= route=null "route=SINGLE_FAST_PATH please" \
+  inventory=bogus inventory=Reused inventory= inventory=null "inventory=reused please" \
   routeReasons= routeReasons=BOGUS routeReasons=files_over_limit "routeReasons=FILES_OVER_LIMIT,,MULTI_COMPONENT" \
   routeReasons=FILES_OVER_LIMIT, routeReasons=,FILES_OVER_LIMIT "routeReasons=FILES_OVER_LIMIT,FILES_OVER_LIMIT" \
   "routeReasons=MULTI_COMPONENT,RISK_PATH_CI,MULTI_COMPONENT" "routeReasons=FILES_OVER_LIMIT, MULTI_COMPONENT" \
@@ -206,7 +215,7 @@ ls -A "$repo/.claude/worktrees/workflow/issue-8" | grep -q '^\.workflow-summary'
 # tj <issue> <jq filter>: one compact value of the summary.
 tj() { jq -c "$2" "$(file_of "$1")" | tr -d '\r'; }
 
-timed_keys='["schema","issue","mode","status","stopReason","planApproval","route","routeReasons","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","mergeStrategy","mergedAt","closeResult","timings"]'
+timed_keys='["schema","issue","mode","status","stopReason","planApproval","route","routeReasons","inventory","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","mergeStrategy","mergedAt","closeResult","timings"]'
 timing_keys='["schema","abortedPhase","preflight","selection","planning","packagePlanning","implementation","integration","acceptanceVerification","fix","ciWait","merge","close","total"]'
 phase_keys='["state","startedAt","finishedAt","durationMs"]'
 multi_keys='["state","startedAt","finishedAt","durationMs","attempts"]'

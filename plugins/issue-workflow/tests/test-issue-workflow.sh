@@ -1154,6 +1154,50 @@ for f in issue current-state steps acceptance-matrix test-strategy risks; do
   grep -Fq "(\`plan/$f.md\`)" <<<"$planner_contract" || { echo "roles/issue-planner.md must write a section to plan/$f.md (ISSUE-021)" >&2; exit 1; }
 done
 grep -Fq 'Read only the index `PLAN`' <<<"$planner_contract" && grep -Fq 'never the reference files under `plan/`' <<<"$planner_contract" || { echo "roles/issue-planner.md must read only the index on CONTINUE: yes (ISSUE-021)" >&2; exit 1; }
+# [S36] ISSUE-065 (#121): the planner reads the optional repository inventory first, ignores a stale or
+# malformed one without asking, and never takes it as issue evidence or a requirements source;
+# develop-issue step 2 refreshes it with repo-inventory.sh ensure and never stops on a failure.
+grep -Eq '^\| S36 \|' safeguards.md || { echo "safeguards.md must carry the S36 row ([S36], ISSUE-065)" >&2; exit 1; }
+for needle in 'scripts/repo-inventory.sh' 'tests/test-repo-inventory.sh' 'ISSUE-065'; do
+  grep -E '^\| S36 \|' safeguards.md | grep -Fq -- "$needle" || { echo "the S36 row must name '$needle' ([S36], ISSUE-065)" >&2; exit 1; }
+done
+for needle in \
+  'optionally `INVENTORY`' \
+  '## Repository inventory' \
+  'read it first, before any' \
+  'A stale or malformed inventory is ignored without asking' \
+  'never replaces the issue-specific Grep, Read and outline evidence' \
+  'never interprets requirements or acceptance criteria' \
+  ; do
+  grep -Fq -- "$needle" <<<"$planner_contract" || { echo "roles/issue-planner.md must state '$needle' ([S36], ISSUE-065)" >&2; exit 1; }
+  grep -Fq -- "$needle" agents/issue-planner.md || { echo "agents/issue-planner.md must be re-synced with '$needle' ([S36], ISSUE-065)" >&2; exit 1; }
+done
+s36_step2="$(sed -n '/^## 2\. Plan gate/,/^## 3\./p' "$skill")"
+for needle in \
+  'scripts/repo-inventory.sh" ensure' \
+  'INVENTORY: <' \
+  'inventory=<state>' \
+  'inventory=unavailable' \
+  'never a stop and never a user question' \
+  'never read into this context and never deleted by a cleanup' \
+  ; do
+  grep -Fq -- "$needle" <<<"$s36_step2" || { echo "develop-issue step 2 must state '$needle' ([S36], ISSUE-065)" >&2; exit 1; }
+done
+# [S36] Plan-quality regression (#121): the inventory must not thin out the plan; all seven sections,
+# the per-criterion matrix and the evidence rule stay in the contract.
+for f in issue current-state steps acceptance-matrix test-strategy risks files; do
+  grep -Fq "(\`plan/$f.md\`)" <<<"$planner_contract" || { echo "roles/issue-planner.md must keep the plan section plan/$f.md ([S36], ISSUE-065)" >&2; exit 1; }
+done
+for needle in 'one row per acceptance criterion' 'The plan is not complete when any criterion lacks verifiable evidence'; do
+  grep -Fq -- "$needle" <<<"$planner_contract" || { echo "roles/issue-planner.md must keep '$needle' ([S36], ISSUE-065)" >&2; exit 1; }
+done
+# [S36] The planner timing tool and protocol keep the follow-up measurement explicit.
+[[ -f tests/timing/planner-timing.sh ]] || { echo "tests/timing/planner-timing.sh must exist ([S36], ISSUE-065)" >&2; exit 1; }
+grep -Fq -- '--compare' tests/timing/planner-timing.sh || { echo "tests/timing/planner-timing.sh must name --compare ([S36], ISSUE-065)" >&2; exit 1; }
+for needle in '## Protocol' '## Results' 'planner-timing.sh --compare' 'pending' 'follow-up issue'; do
+  grep -Fq -- "$needle" timing/planner.md || { echo "timing/planner.md must state '$needle' ([S36], ISSUE-065)" >&2; exit 1; }
+done
+bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/issue-planner.md must stay in sync with its contract ([S36], ISSUE-065)" >&2; exit 1; }
 # ISSUE-021: the plan readers load the index first and each needed reference file in its own subagent.
 for role in work-package-planner acceptance-verifier implementation-fixer; do
   for needle in '## Loading the plan' 'Read only the index `PLAN` first.' 'one subagent per reference file' 'returns only the requested excerpt' 'Never read a reference file `plan/*.md` in your own context'; do
