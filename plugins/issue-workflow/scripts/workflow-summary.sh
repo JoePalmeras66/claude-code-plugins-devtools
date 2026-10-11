@@ -40,6 +40,13 @@
 # and total, and complete finishes total.
 #
 # Settable keys (set): planApproval manual|auto-approved;
+#   route SINGLE_FAST_PATH|WORK_PACKAGE_PLANNER;
+#   routeReasons <code>[,<code>]... (stored as a JSON array in the given
+#   order; no empty item, no duplicate) with the codes FILES_WITHIN_LIMIT
+#   COMPONENTS_WITHIN_LIMIT NO_RISK_PATH STEP_GROUPS_WITHIN_LIMIT
+#   FILES_OVER_LIMIT MULTI_COMPONENT RISK_PATH_CI RISK_PATH_MIGRATION
+#   RISK_PATH_SECURITY RISK_PATH_DEPENDENCY SHARED_CONTRACT_CHANGE
+#   RISK_PATH_WORKFLOW INDEPENDENT_STEPS UNKNOWN_SIGNAL;
 #   verification PASS|READY_FOR_CI|FAIL|BLOCKED; commit 40-hex SHA;
 #   commitCreated true|false; pr positive int;
 #   prUrl https://github.com/<owner>/<repo>/pull/<n>; gateResult PASS|FAIL;
@@ -92,6 +99,8 @@ summary="$workflow_dir/workflow-summary.json"
 
 stop_reasons=" awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted work_packages_blocked implementation_blocked merger_blocked dev_server_failed verification_blocked verifier_no_verdict fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict full_gate_missing "
 
+route_reasons=" FILES_WITHIN_LIMIT COMPONENTS_WITHIN_LIMIT NO_RISK_PATH STEP_GROUPS_WITHIN_LIMIT FILES_OVER_LIMIT MULTI_COMPONENT RISK_PATH_CI RISK_PATH_MIGRATION RISK_PATH_SECURITY RISK_PATH_DEPENDENCY SHARED_CONTRACT_CHANGE RISK_PATH_WORKFLOW INDEPENDENT_STEPS UNKNOWN_SIGNAL "
+
 # jq helpers for the optional timings block.
 defs='
 def phases: ["preflight","selection","planning","packagePlanning","implementation","integration","acceptanceVerification","fix","ciWait","merge","close","total"];
@@ -140,7 +149,7 @@ def nowiso: now | floor | todate;
 
 # The schema in its fixed key order; missing keys become null. timings is
 # appended after closeResult only when present.
-order='. as $s | {schema:1,issue,mode,status,stopReason,planApproval,verification,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,mergeStrategy,mergedAt,closeResult} + (if $s.timings then {timings: ($s.timings | tord)} else {} end)'
+order='. as $s | {schema:1,issue,mode,status,stopReason,planApproval,route,routeReasons,verification,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,mergeStrategy,mergedAt,closeResult} + (if $s.timings then {timings: ($s.timings | tord)} else {} end)'
 
 error() { printf '{"error":"%s"}\n' "$2"; exit "$1"; }
 
@@ -149,6 +158,21 @@ value_json() {
   local key="$1" value="$2"
   case "$key" in
     planApproval) [[ "$value" == manual || "$value" == auto-approved ]] ;;
+    route) [[ "$value" =~ ^(SINGLE_FAST_PATH|WORK_PACKAGE_PLANNER)$ ]] ;;
+    routeReasons)
+      # Comma-separated reason codes: no empty item, no duplicate, order kept.
+      [[ "$value" =~ ^[A-Z_]+(,[A-Z_]+)*$ ]] || return 3
+      local code seen=" " list=""
+      local -a codes
+      IFS=, read -r -a codes <<<"$value"
+      for code in "${codes[@]}"; do
+        [[ "$route_reasons" == *" $code "* && "$seen" != *" $code "* ]] || return 3
+        seen+="$code "
+        list+="${list:+,}\"$code\""
+      done
+      printf '[%s]' "$list"
+      return 0
+      ;;
     verification) [[ "$value" =~ ^(PASS|READY_FOR_CI|FAIL|BLOCKED)$ ]] ;;
     commit) [[ "$value" =~ ^[0-9a-f]{40}$ ]] ;;
     commitCreated) [[ "$value" == true || "$value" == false ]] && { printf '%s' "$value"; return 0; } ;;

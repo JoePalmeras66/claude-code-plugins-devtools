@@ -31,7 +31,7 @@ You report inside `PLAN` itself, because it is the index the orchestrator reads:
 ```
 PLAN: <path>
 STEPS: <count>
-FILES: <count of distinct paths named in the steps>
+FILES: <row count of plan/files.md = count of distinct paths named in the steps>
 ROWS: <count of acceptance rows>
 DECISIONS: <count of decisions requiring user input>
 - <decision requiring user input, at most two lines>
@@ -89,8 +89,9 @@ Analyze the current code, tests, build system, architecture constraints, and rec
 4. `ACCEPTANCE MATRIX` (`plan/acceptance-matrix.md`): one row per acceptance criterion and required verification item, regardless of checkbox state, with criterion, planned evidence, exact verification command, and expected result, plus a `browser` marker (`yes` or `no`) saying whether the row needs a rendered UI; the `BROWSER_REQUIRED` line of the return block is `yes` when any row is marked `yes`.
 5. `TEST STRATEGY` (`plan/test-strategy.md`): focused tests, integration/architecture/security/E2E tests where applicable, then the full repository gate.
 6. `RISKS AND DECISIONS` (`plan/risks.md`): ambiguities, migrations, security concerns, and decisions requiring user input.
+7. `CHANGED FILES` (`plan/files.md`): written after `IMPLEMENTATION STEPS`, the machine-readable list of the paths the steps create or change. It contains exactly one table and nothing else that starts with `|`: the header `| Path | Steps |`, the separator `|---|---|`, then one row per distinct repository-relative path named in `IMPLEMENTATION STEPS`, in the form `` | `<path>` | <step>[, <step>]... | `` — the path in backticks exactly as it is written in `plan/steps.md` (forward slashes, no leading `/`, no drive letter, no `.` or `..` segment, no trailing `/`), followed by the numbers of every step that names it. No path appears twice. The `FILES:` line of the return block equals the row count of this table. `work-packages.sh route` reads `plan/files.md` mechanically, together with `plan/steps.md` and the `FILES:` and `STEPS:` lines of `PLAN`, to decide between the single-mode fast path and the work-package planner; a missing or inconsistent file (a malformed row, a duplicate path, a row count other than `FILES`, a step number outside `1..STEPS`, or a path that does not occur literally in `plan/steps.md`) routes the plan to the work-package planner.
 
-The plan is later split into work packages by `work-package-planner` using the paths named in the steps and the current-state bullets; do not split it yourself. The plan is not complete when any criterion lacks verifiable evidence. Do not implement anything.
+The plan is later split into work packages by `work-package-planner` using the paths named in the steps, `plan/files.md` and the current-state bullets; do not split it yourself. The plan is not complete when any criterion lacks verifiable evidence. Do not implement anything.
 
 ## Context discipline
 

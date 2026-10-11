@@ -150,9 +150,11 @@ sequenceDiagram
     U-->>O: approve
     O->>O: branch issue/n-slug
     O->>O: 3. work-packages.sh route n → FILES vs CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES (5) (exit 2 invalid config → stop)
-    alt route single (valid FILES ≤ threshold)
+    Note over O: all predicates, always evaluated, agent-free (plan.md FILES/STEPS + plan/files.md + plan/steps.md):<br/>files ≤ MAX_FILES (5) · components ≤ MAX_COMPONENTS (1) at COMPONENT_DEPTH (2)<br/>no RISK_PATHS match · step groups ≤ MAX_STEP_GROUPS (3) · signal consistent (else UNKNOWN_SIGNAL)
+    O->>O: workflow-summary.sh set n route=DECISION routeReasons=CODE,CODE… (from the route JSON)
+    alt route single · decision SINGLE_FAST_PATH (every predicate passes)
         O->>O: timing skip packagePlanning · no role-wpp, no packages.ini → single mode (4a), same verification (5)
-    else route packages (above threshold or FILES missing/malformed)
+    else route packages · decision WORK_PACKAGE_PLANNER (reasons = failing codes, e.g. FILES_OVER_LIMIT, MULTI_COMPONENT, RISK_PATH_*, SHARED_CONTRACT_CHANGE, INDEPENDENT_STEPS, UNKNOWN_SIGNAL)
         O->>H: context open n role-wpp → agent start --role work-package-planner → prompt → wait
         H->>WP: ISSUE, ISSUE_JSON, PLAN, HEAD, REPORT (reports/packages.md)
         WP->>WP: work-packages.sh waves (validates packages.ini)
@@ -332,7 +334,7 @@ Every role has `permissionMode: default`. `work-package-planner`, `issue-impleme
 
 ### 6c. Plan format: index plus reference files
 
-`plan.md` is a small index of at most 8192 bytes: the header, a table `| Section | File | Bytes | Summary |`, the acceptance criteria as a short list and the planner's summary lines, with `PLAN_STATUS:` as its last line. Every plan section lives in exactly one reference file next to it: `plan/issue.md`, `plan/current-state.md`, `plan/steps.md`, `plan/acceptance-matrix.md`, `plan/test-strategy.md` and `plan/risks.md`. The orchestrator's checks (`grep -c '^## Progress'`, `grep -q '^PLAN_STATUS: READY$'`) and `herdr-result.sh role` read only the index; its table rows start with `|`, so they never become result fields.
+`plan.md` is a small index of at most 8192 bytes: the header, a table `| Section | File | Bytes | Summary |`, the acceptance criteria as a short list and the planner's summary lines, with `PLAN_STATUS:` as its last line. Every plan section lives in exactly one reference file next to it: `plan/issue.md`, `plan/current-state.md`, `plan/steps.md`, `plan/acceptance-matrix.md`, `plan/test-strategy.md`, `plan/risks.md` and `plan/files.md` — seven reference files. `plan/files.md` (section `CHANGED FILES`) is the machine-readable route signal: exactly one table `| Path | Steps |` with one row per distinct changed repository-relative path and the plan steps that touch it; the index's `FILES:` equals its row count, and `work-packages.sh route` reads it together with `plan/steps.md` to decide `SINGLE_FAST_PATH` or `WORK_PACKAGE_PLANNER` (README, `CLAUDE_ISSUE_SINGLE_MODE_*`). The orchestrator's checks (`grep -c '^## Progress'`, `grep -q '^PLAN_STATUS: READY$'`) and `herdr-result.sh role` read only the index; its table rows start with `|`, so they never become result fields.
 
 Loading rule: `work-package-planner`, `acceptance-verifier` and `implementation-fixer` read only the index first and load a reference file only when their task needs it, one read-only subagent per reference file, which returns only the requested excerpt (verbatim for step and matrix copies, otherwise a bounded summary). The planner on `CONTINUE: yes` reads only the index. Since ISSUE-022 the implementer follows the same rule (section 6d): in single mode it reads the index `plan.md` and loads `plan/steps.md`, `plan/acceptance-matrix.md` and `plan/test-strategy.md` by subagent, never directly; a package-mode implementer reads `plan.md` only when its spec points to it, and a reference file under `plan/` only by subagent.
 

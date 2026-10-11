@@ -170,6 +170,29 @@ grep -Fq 'CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES:-5' "$plugin_root/scripts/work-pack
 grep -Fq '`CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES` (5;' "$plugin_root/README.md" || { echo "README must document CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES with default 5 (issue #82)" >&2; exit 1; }
 grep -Fq 'work-packages.sh route' "$plugin_root/README.md" || { echo "README must name work-packages.sh route (issue #82)" >&2; exit 1; }
 grep -Fq 'work-packages.sh route n' "$plugin_root/workflow-architecture.md" || { echo "workflow-architecture must show the route step (issue #82)" >&2; exit 1; }
+# Issue #155: the route evaluates files, components, risk paths, topology and unknown signals; the
+# skill, the docs and the planner contract name the knobs, the decisions and the plan/files.md signal,
+# and the decision with its reason codes is recorded in the workflow summary right after the route.
+for route_knob in CLAUDE_ISSUE_SINGLE_MODE_MAX_COMPONENTS CLAUDE_ISSUE_SINGLE_MODE_MAX_STEP_GROUPS \
+  CLAUDE_ISSUE_SINGLE_MODE_COMPONENT_DEPTH CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS; do
+  grep -Fq "\`$route_knob\`" "$skill" || { echo "workflow must name $route_knob (issue #155)" >&2; exit 1; }
+  grep -Fq "\`$route_knob\` (" "$plugin_root/README.md" || { echo "README must document $route_knob with its default (issue #155)" >&2; exit 1; }
+done
+for route_word in SINGLE_FAST_PATH WORK_PACKAGE_PLANNER UNKNOWN_SIGNAL routeReasons= plan/files.md '| Path | Steps |'; do
+  grep -Fq -- "$route_word" "$skill" || { echo "workflow must name $route_word (issue #155)" >&2; exit 1; }
+done
+grep -Fq 'workflow-summary.sh" set <number> route=<decision> routeReasons=' "$skill" \
+  || { echo "workflow must record the route decision and reasons with workflow-summary.sh set (issue #155)" >&2; exit 1; }
+awk '/work-packages\.sh" route <number>/ { routed = NR } routed && NR > routed && /workflow-summary\.sh" set <number> route=/ { found = 1 } END { exit !found }' "$skill" \
+  || { echo "workflow must record the route summary after the route call (issue #155)" >&2; exit 1; }
+grep -Fq 'routeReasons' "$plugin_root/README.md" || { echo "README must name routeReasons (issue #155)" >&2; exit 1; }
+grep -Fq 'SINGLE_FAST_PATH' "$plugin_root/workflow-architecture.md" || { echo "workflow-architecture must name SINGLE_FAST_PATH (issue #155)" >&2; exit 1; }
+grep -Fq 'plan/files.md' "$plugin_root/workflow-architecture.md" || { echo "workflow-architecture must name plan/files.md (issue #155)" >&2; exit 1; }
+grep -Fq 'plan/files.md' "$plugin_root/roles/issue-planner.md" || { echo "issue-planner must write plan/files.md (issue #155)" >&2; exit 1; }
+grep -Fq '| Path | Steps |' "$plugin_root/roles/issue-planner.md" || { echo "issue-planner must name the | Path | Steps | table (issue #155)" >&2; exit 1; }
+for route_default in 'CLAUDE_ISSUE_SINGLE_MODE_MAX_COMPONENTS:-1' 'CLAUDE_ISSUE_SINGLE_MODE_MAX_STEP_GROUPS:-3' 'CLAUDE_ISSUE_SINGLE_MODE_COMPONENT_DEPTH:-2'; do
+  grep -Fq "$route_default" "$plugin_root/scripts/work-packages.sh" || { echo "work-packages.sh must default $route_default (issue #155)" >&2; exit 1; }
+done
 grep -Fq 'issue.json' "$skill" || { echo "workflow must pass the issue JSON by path" >&2; exit 1; }
 grep -Fq 'reports/wp-<id>.md' "$skill" || { echo "workflow must collect implementer reports as files" >&2; exit 1; }
 grep -q 'IMPLEMENTATION_STATUS: READY_FOR_MERGE' $agents/issue-implementer.md
@@ -2812,70 +2835,210 @@ mkdir -p "$wp_repo/.claude/worktrees/workflow/issue-9"
 printf 'mode = single\n' > "$wp_repo/.claude/worktrees/workflow/issue-9/packages.ini"
 [[ "$(run_wp waves 9)" == '{"issue":9,"mode":"single"}' ]] || { echo "waves must default to .claude/worktrees/workflow/issue-<n>/packages.ini" >&2; exit 1; }
 
-# Issue #82: `route` sends a plan whose FILES value is a positive integer up to
-# CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES (default 5) straight to single mode, everything else
-# (above the threshold, missing or malformed FILES) to the work-package planner, and refuses an
-# invalid threshold with exit 2. It is read-only: no file, worktree or branch appears.
-route_plan() { # <file> <FILES line or empty for none>
-  { printf '# Plan\n\nSTEPS: 2\n'; [[ -z "$2" ]] || printf '%s\n' "$2"; printf 'PLAN_STATUS: READY\n'; } > "$1"
+# Issue #82 / #155: `route` reads the last FILES: and STEPS: lines of the plan index plus
+# plan/files.md and plan/steps.md next to it and sends a plan to single mode only when every
+# predicate passes (files up to CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES, one component, no risk path, at
+# most three step groups, no unknown signal); everything else goes to the work-package planner with
+# the failing reason codes in a fixed order. An invalid knob stops with exit 2. It is read-only and
+# agent-free: no file, worktree or branch appears and no herdr, claude or codex is started.
+route_plan() { # <dir> <FILES line or empty for none> [<path>:<steps>]... ; ROUTE_STEPS overrides STEPS
+  local dir="$1" files_line="$2" entry path steps step max=1
+  shift 2
+  mkdir -p "$dir/plan"
+  : > "$dir/plan/steps.md"
+  { printf '# CHANGED FILES\n\n| Path | Steps |\n|---|---|\n'; } > "$dir/plan/files.md"
+  for entry in "$@"; do
+    path="${entry%:*}"
+    steps="${entry##*:}"
+    printf '| `%s` | %s |\n' "$path" "$steps" >> "$dir/plan/files.md"
+    for step in ${steps//,/ }; do
+      [[ "$step" =~ ^[0-9]+$ ]] && (( 10#$step > max )) && max=$((10#$step))
+      printf 'Step %s changes `%s`.\n' "$step" "$path" >> "$dir/plan/steps.md"
+    done
+  done
+  { printf '# Plan\n\nSTEPS: %s\n' "${ROUTE_STEPS:-$max}"; [[ -z "$files_line" ]] || printf '%s\n' "$files_line"; printf 'PLAN_STATUS: READY\n'; } > "$dir/plan.md"
 }
 expect_route() { # <expected JSON> <plan> <message>
   local got
   got="$(run_wp route 9 "$2")" || { echo "$3 (route exited non-zero)" >&2; exit 1; }
   [[ "$got" == "$1" ]] || { echo "$3: expected $1, got $got" >&2; exit 1; }
 }
+expect_route_rc() { # <expected rc> <expected stderr fragment> <plan> <message>
+  local rc=0 err
+  err="$(run_wp route 9 "$3" 2>&1 >/dev/null)" || rc=$?
+  [[ "$rc" -eq "$1" ]] || { echo "$4: expected exit $1, got $rc ($err)" >&2; exit 1; }
+  [[ "$err" == *"$2"* ]] || { echo "$4: expected '$2' in the diagnosis, got: $err" >&2; exit 1; }
+}
+route_pass='"reasons":["FILES_WITHIN_LIMIT","COMPONENTS_WITHIN_LIMIT","NO_RISK_PATH","STEP_GROUPS_WITHIN_LIMIT"]'
+route_wpp='"route":"packages","decision":"WORK_PACKAGE_PLANNER"'
+route_sfp='"route":"single","decision":"SINGLE_FAST_PATH"'
+route_rd="$wp_dir/route"
+
+# Read-only and agent-free: fake herdr, claude and codex first on PATH log every call; the log must
+# stay empty and the worktree list, the issue branches and the working tree must not change.
+route_fake_bin="$wp_dir/route-fake-bin"
+route_agent_log="$wp_dir/route-agents.log"
+mkdir -p "$route_fake_bin"
+for route_agent in herdr claude codex; do
+  printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "%s" "$*" >> "%s"\nexit 0\n' "$route_agent" "$route_agent_log" > "$route_fake_bin/$route_agent"
+  chmod +x "$route_fake_bin/$route_agent"
+done
+route_saved_path="$PATH"
+export PATH="$route_fake_bin:$PATH"
+[[ "$(command -v herdr)" == "$route_fake_bin/herdr" && "$(command -v claude)" == "$route_fake_bin/claude" && "$(command -v codex)" == "$route_fake_bin/codex" ]] \
+  || { echo "the fake herdr, claude and codex must come first on PATH" >&2; exit 1; }
 route_worktrees_before="$(git -C "$wp_repo" worktree list | wc -l)"
 route_branches_before="$(git -C "$wp_repo" branch --list 'issue/9-*' | sort)"
 route_status_before="$(git -C "$wp_repo" status --porcelain --untracked-files=all | sort)"
-route_plan "$wp_dir/route-1.md" 'FILES: 1'
-expect_route '{"issue":9,"route":"single","files":1,"maxFiles":5}' "$wp_dir/route-1.md" "route must send FILES: 1 to single mode"
-route_plan "$wp_dir/route-5.md" 'FILES: 5'
-expect_route '{"issue":9,"route":"single","files":5,"maxFiles":5}' "$wp_dir/route-5.md" "route must send FILES at the default threshold 5 to single mode"
-route_plan "$wp_dir/route-6.md" 'FILES: 6'
-expect_route '{"issue":9,"route":"packages","files":6,"maxFiles":5,"reason":"above_threshold"}' "$wp_dir/route-6.md" "route must send FILES: 6 to the work-package planner"
-CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES=6 expect_route '{"issue":9,"route":"single","files":6,"maxFiles":6}' "$wp_dir/route-6.md" "route must honour a raised CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES"
-CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES=1 expect_route '{"issue":9,"route":"packages","files":5,"maxFiles":1,"reason":"above_threshold"}' "$wp_dir/route-5.md" "route must honour a lowered CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES"
-route_plan "$wp_dir/route-big.md" 'FILES: 123456789012345678901234567890'
-CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES=999999999 expect_route '{"issue":9,"route":"packages","files":123456789012345678901234567890,"maxFiles":999999999,"reason":"above_threshold"}' "$wp_dir/route-big.md" "route must treat a 30-digit FILES value as above the threshold without overflow"
+
+# Migrated #82 cases: same routing outcome, new fixtures (index + plan/files.md + plan/steps.md) and JSON.
+route_plan "$route_rd/f1" 'FILES: 1' 'docs/guide/a.md:1'
+expect_route "{\"issue\":9,$route_sfp,\"files\":1,\"maxFiles\":5,\"components\":1,\"maxComponents\":1,\"stepGroups\":1,\"maxStepGroups\":3,$route_pass}" "$route_rd/f1/plan.md" "route must send FILES: 1 to single mode"
+route_plan "$route_rd/f5" 'FILES: 5' 'docs/guide/a.md:1' 'docs/guide/b.md:1' 'docs/guide/c.md:1' 'docs/guide/d.md:2' 'docs/guide/e.md:2'
+expect_route "{\"issue\":9,$route_sfp,\"files\":5,\"maxFiles\":5,\"components\":1,\"maxComponents\":1,\"stepGroups\":2,\"maxStepGroups\":3,$route_pass}" "$route_rd/f5/plan.md" "route must send FILES at the default threshold 5 to single mode"
+route_plan "$route_rd/f6" 'FILES: 6' 'docs/guide/a.md:1' 'docs/guide/b.md:1' 'docs/guide/c.md:1' 'docs/guide/d.md:1' 'docs/guide/e.md:1' 'docs/guide/f.md:1'
+expect_route "{\"issue\":9,$route_wpp,\"files\":6,\"maxFiles\":5,\"components\":1,\"maxComponents\":1,\"stepGroups\":1,\"maxStepGroups\":3,\"reasons\":[\"FILES_OVER_LIMIT\"]}" "$route_rd/f6/plan.md" "route must send FILES: 6 to the work-package planner"
+CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES=6 expect_route "{\"issue\":9,$route_sfp,\"files\":6,\"maxFiles\":6,\"components\":1,\"maxComponents\":1,\"stepGroups\":1,\"maxStepGroups\":3,$route_pass}" "$route_rd/f6/plan.md" "route must honour a raised CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES"
+CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES=1 expect_route "{\"issue\":9,$route_wpp,\"files\":5,\"maxFiles\":1,\"components\":1,\"maxComponents\":1,\"stepGroups\":2,\"maxStepGroups\":3,\"reasons\":[\"FILES_OVER_LIMIT\"]}" "$route_rd/f5/plan.md" "route must honour a lowered CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES"
+route_plan "$route_rd/big" 'FILES: 123456789012345678901234567890' 'docs/guide/a.md:1'
+CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES=999999999 expect_route "{\"issue\":9,$route_wpp,\"files\":123456789012345678901234567890,\"maxFiles\":999999999,\"components\":null,\"maxComponents\":1,\"stepGroups\":null,\"maxStepGroups\":3,\"reasons\":[\"FILES_OVER_LIMIT\",\"UNKNOWN_SIGNAL\"]}" "$route_rd/big/plan.md" "route must treat a 30-digit FILES value as above the threshold without overflow"
 route_invalid_n=0
 for route_value in '0' '-3' 'three' '05' '' '2 files' '1.5' '+2'; do
   route_invalid_n=$((route_invalid_n + 1))
-  route_plan "$wp_dir/route-invalid-$route_invalid_n.md" "FILES: $route_value"
-  expect_route '{"issue":9,"route":"packages","files":null,"maxFiles":5,"reason":"files_invalid"}' "$wp_dir/route-invalid-$route_invalid_n.md" "route must never fast-path the malformed FILES value '$route_value'"
+  route_plan "$route_rd/invalid-$route_invalid_n" "FILES: $route_value" 'docs/guide/a.md:1' 'docs/guide/b.md:1'
+  expect_route "{\"issue\":9,$route_wpp,\"files\":null,\"maxFiles\":5,\"components\":null,\"maxComponents\":1,\"stepGroups\":null,\"maxStepGroups\":3,\"reasons\":[\"UNKNOWN_SIGNAL\"]}" "$route_rd/invalid-$route_invalid_n/plan.md" "route must never fast-path the malformed FILES value '$route_value'"
 done
-route_plan "$wp_dir/route-missing.md" ''
-expect_route '{"issue":9,"route":"packages","files":null,"maxFiles":5,"reason":"files_invalid"}' "$wp_dir/route-missing.md" "route must never fast-path a plan without a FILES line"
-printf '# Plan\r\nFILES: 3 \r\nPLAN_STATUS: READY\r\n' > "$wp_dir/route-crlf.md"
-expect_route '{"issue":9,"route":"single","files":3,"maxFiles":5}' "$wp_dir/route-crlf.md" "route must strip CR and blanks from the FILES value"
-printf '# Plan\nFILES: 2\nnotes\nFILES: 7\n' > "$wp_dir/route-last.md"
-expect_route '{"issue":9,"route":"packages","files":7,"maxFiles":5,"reason":"above_threshold"}' "$wp_dir/route-last.md" "route must use the last FILES line"
-printf '# Plan\n  FILES: 2\nFILESX: 1\n' > "$wp_dir/route-indented.md"
-expect_route '{"issue":9,"route":"packages","files":null,"maxFiles":5,"reason":"files_invalid"}' "$wp_dir/route-indented.md" "route must read only a FILES line at the start of a line"
-for route_threshold in 0 -1 abc 05 1234567890; do
-  route_rc=0
-  route_err="$(CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES="$route_threshold" run_wp route 9 "$wp_dir/route-1.md" 2>&1 >/dev/null)" || route_rc=$?
-  [[ "$route_rc" -eq 2 ]] || { echo "route must stop with exit 2 on CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES=$route_threshold (got $route_rc)" >&2; exit 1; }
-  [[ "$route_err" == *"CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES must be a positive integer, got '$route_threshold'"* ]] \
-    || { echo "route must name CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES in its diagnosis for '$route_threshold', got: $route_err" >&2; exit 1; }
+route_plan "$route_rd/missing" '' 'docs/guide/a.md:1' 'docs/guide/b.md:1'
+expect_route "{\"issue\":9,$route_wpp,\"files\":null,\"maxFiles\":5,\"components\":null,\"maxComponents\":1,\"stepGroups\":null,\"maxStepGroups\":3,\"reasons\":[\"UNKNOWN_SIGNAL\"]}" "$route_rd/missing/plan.md" "route must never fast-path a plan without a FILES line"
+route_plan "$route_rd/crlf" 'FILES: 3' 'docs/guide/a.md:1' 'docs/guide/b.md:1' 'docs/guide/c.md:1'
+printf '# Plan\r\nSTEPS: 1 \r\nFILES: 3 \r\nPLAN_STATUS: READY\r\n' > "$route_rd/crlf/plan.md"
+expect_route "{\"issue\":9,$route_sfp,\"files\":3,\"maxFiles\":5,\"components\":1,\"maxComponents\":1,\"stepGroups\":1,\"maxStepGroups\":3,$route_pass}" "$route_rd/crlf/plan.md" "route must strip CR and blanks from the FILES value"
+route_plan "$route_rd/last" 'FILES: 7' 'docs/guide/a.md:1' 'docs/guide/b.md:1' 'docs/guide/c.md:1' 'docs/guide/d.md:1' 'docs/guide/e.md:1' 'docs/guide/f.md:1' 'docs/guide/g.md:1'
+printf '# Plan\nSTEPS: 1\nFILES: 2\nnotes\nFILES: 7\n' > "$route_rd/last/plan.md"
+expect_route "{\"issue\":9,$route_wpp,\"files\":7,\"maxFiles\":5,\"components\":1,\"maxComponents\":1,\"stepGroups\":1,\"maxStepGroups\":3,\"reasons\":[\"FILES_OVER_LIMIT\"]}" "$route_rd/last/plan.md" "route must use the last FILES line"
+route_plan "$route_rd/indented" 'FILES: 2' 'docs/guide/a.md:1' 'docs/guide/b.md:1'
+printf '# Plan\nSTEPS: 1\n  FILES: 2\nFILESX: 2\n' > "$route_rd/indented/plan.md"
+expect_route "{\"issue\":9,$route_wpp,\"files\":null,\"maxFiles\":5,\"components\":null,\"maxComponents\":1,\"stepGroups\":null,\"maxStepGroups\":3,\"reasons\":[\"UNKNOWN_SIGNAL\"]}" "$route_rd/indented/plan.md" "route must read only a FILES line at the start of a line"
+for route_knob in CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES CLAUDE_ISSUE_SINGLE_MODE_MAX_COMPONENTS \
+  CLAUDE_ISSUE_SINGLE_MODE_MAX_STEP_GROUPS CLAUDE_ISSUE_SINGLE_MODE_COMPONENT_DEPTH; do
+  for route_threshold in 0 -1 abc 05 1234567890; do
+    route_rc=0
+    route_err="$(export "$route_knob=$route_threshold"; run_wp route 9 "$route_rd/f1/plan.md" 2>&1 >/dev/null)" || route_rc=$?
+    [[ "$route_rc" -eq 2 ]] || { echo "route must stop with exit 2 on $route_knob=$route_threshold (got $route_rc)" >&2; exit 1; }
+    [[ "$route_err" == *"$route_knob must be a positive integer, got '$route_threshold'"* ]] \
+      || { echo "route must name $route_knob in its diagnosis for '$route_threshold', got: $route_err" >&2; exit 1; }
+  done
 done
+for route_risk in 'nocategory' 'bogus=docs/*' 'ci=' 'ci=docs/*;=x' ' ; ; '; do
+  CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS="$route_risk" expect_route_rc 2 'CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS' "$route_rd/f1/plan.md" "route must stop on the malformed CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS '$route_risk'"
+done
+expect_route_rc 2 'not found' "$route_rd/absent/plan.md" "route must stop with exit 2 on a missing plan"
 route_rc=0
-route_err="$(run_wp route 9 "$wp_dir/route-absent.md" 2>&1 >/dev/null)" || route_rc=$?
-[[ "$route_rc" -eq 2 && "$route_err" == *"not found"* ]] || { echo "route must stop with exit 2 on a missing plan (got $route_rc: $route_err)" >&2; exit 1; }
-route_rc=0
-run_wp route 9 "$wp_dir/route-1.md" extra >/dev/null 2>&1 || route_rc=$?
+run_wp route 9 "$route_rd/f1/plan.md" extra >/dev/null 2>&1 || route_rc=$?
 [[ "$route_rc" -eq 64 ]] || { echo "route must refuse extra arguments with exit 64 (got $route_rc)" >&2; exit 1; }
-route_plan "$wp_repo/.claude/worktrees/workflow/issue-9/plan.md" 'FILES: 4'
-[[ "$(run_wp route 9)" == '{"issue":9,"route":"single","files":4,"maxFiles":5}' ]] \
-  || { echo "route must default to .claude/worktrees/workflow/issue-<n>/plan.md" >&2; exit 1; }
+route_plan "$wp_repo/.claude/worktrees/workflow/issue-9" 'FILES: 4' 'docs/guide/a.md:1' 'docs/guide/b.md:1' 'docs/guide/c.md:2' 'docs/guide/d.md:2'
+[[ "$(run_wp route 9)" == "{\"issue\":9,$route_sfp,\"files\":4,\"maxFiles\":5,\"components\":1,\"maxComponents\":1,\"stepGroups\":2,\"maxStepGroups\":3,$route_pass}" ]] \
+  || { echo "route must default to .claude/worktrees/workflow/issue-<n>/plan.md and its plan/ directory" >&2; exit 1; }
 [[ "$(cat "$wp_repo/.claude/worktrees/workflow/issue-9/packages.ini")" == 'mode = single' ]] \
   || { echo "route must not touch packages.ini" >&2; exit 1; }
-mkdir -p "$wp_repo/.claude/worktrees/workflow/issue-12"
-route_plan "$wp_repo/.claude/worktrees/workflow/issue-12/plan.md" 'FILES: 2'
-[[ "$(run_wp route 12)" == '{"issue":12,"route":"single","files":2,"maxFiles":5}' ]] || { echo "route must route issue 12 by its own plan" >&2; exit 1; }
+route_plan "$wp_repo/.claude/worktrees/workflow/issue-12" 'FILES: 2' 'docs/guide/a.md:1' 'docs/guide/b.md:1'
+[[ "$(run_wp route 12)" == "{\"issue\":12,$route_sfp,\"files\":2,\"maxFiles\":5,\"components\":1,\"maxComponents\":1,\"stepGroups\":1,\"maxStepGroups\":3,$route_pass}" ]] \
+  || { echo "route must route issue 12 by its own plan" >&2; exit 1; }
 [[ ! -e "$wp_repo/.claude/worktrees/workflow/issue-12/packages.ini" && ! -e "$wp_repo/.claude/worktrees/issue-12" ]] \
   || { echo "route must create no packages.ini and no worktree directory" >&2; exit 1; }
 [[ -z "$(git -C "$wp_repo" branch --list 'issue/12-*')" ]] || { echo "route must create no branch" >&2; exit 1; }
-rm -rf "$wp_repo/.claude/worktrees/workflow/issue-12" "$wp_repo/.claude/worktrees/workflow/issue-9/plan.md"
+rm -rf "$wp_repo/.claude/worktrees/workflow/issue-12" "$wp_repo/.claude/worktrees/workflow/issue-9/plan.md" "$wp_repo/.claude/worktrees/workflow/issue-9/plan"
+
+# #155 behaviour. AC9/V1: three files in one local component without a risk path keep the fast path.
+route_plan "$route_rd/local" 'FILES: 3' 'src/app/a.sh:1' 'src/app/b.sh:2' 'src/app/c.sh:3'
+expect_route "{\"issue\":9,$route_sfp,\"files\":3,\"maxFiles\":5,\"components\":1,\"maxComponents\":1,\"stepGroups\":3,\"maxStepGroups\":3,$route_pass}" "$route_rd/local/plan.md" "route must keep three local risk-free files on the fast path"
+# AC2/AC3/V2: few files over two independent modules go to the work-package planner.
+route_plan "$route_rd/modules" 'FILES: 3' 'moda/x/a.sh:1' 'moda/x/b.sh:1' 'modb/y/c.sh:1'
+expect_route "{\"issue\":9,$route_wpp,\"files\":3,\"maxFiles\":5,\"components\":2,\"maxComponents\":1,\"stepGroups\":1,\"maxStepGroups\":3,\"reasons\":[\"MULTI_COMPONENT\"]}" "$route_rd/modules/plan.md" "route must send three files in two components to the work-package planner"
+CLAUDE_ISSUE_SINGLE_MODE_MAX_COMPONENTS=2 expect_route "{\"issue\":9,$route_sfp,\"files\":3,\"maxFiles\":5,\"components\":2,\"maxComponents\":2,\"stepGroups\":1,\"maxStepGroups\":3,$route_pass}" "$route_rd/modules/plan.md" "route must honour a raised CLAUDE_ISSUE_SINGLE_MODE_MAX_COMPONENTS"
+route_plan "$route_rd/depth" 'FILES: 2' 'src/a/x.sh:1' 'src/b/y.sh:1'
+expect_route "{\"issue\":9,$route_wpp,\"files\":2,\"maxFiles\":5,\"components\":2,\"maxComponents\":1,\"stepGroups\":1,\"maxStepGroups\":3,\"reasons\":[\"MULTI_COMPONENT\"]}" "$route_rd/depth/plan.md" "route must count components at the default depth 2"
+CLAUDE_ISSUE_SINGLE_MODE_COMPONENT_DEPTH=1 expect_route "{\"issue\":9,$route_sfp,\"files\":2,\"maxFiles\":5,\"components\":1,\"maxComponents\":1,\"stepGroups\":1,\"maxStepGroups\":3,$route_pass}" "$route_rd/depth/plan.md" "route must honour CLAUDE_ISSUE_SINGLE_MODE_COMPONENT_DEPTH=1"
+route_plan "$route_rd/root" 'FILES: 2' 'README.md:1' 'notes.txt:1'
+expect_route "{\"issue\":9,$route_sfp,\"files\":2,\"maxFiles\":5,\"components\":1,\"maxComponents\":1,\"stepGroups\":1,\"maxStepGroups\":3,$route_pass}" "$route_rd/root/plan.md" "route must count root files as the one component ."
+# AC4/V3-V7: two files on a risk path never bypass the work-package planner, one code per category.
+route_risk_case() { # <name> <expected reason> <path> <path>
+  route_plan "$route_rd/risk-$1" 'FILES: 2' "$3:1" "$4:1"
+  expect_route "{\"issue\":9,$route_wpp,\"files\":2,\"maxFiles\":5,\"components\":1,\"maxComponents\":1,\"stepGroups\":1,\"maxStepGroups\":3,\"reasons\":[\"$2\"]}" "$route_rd/risk-$1/plan.md" "route must send $1 paths to the work-package planner with $2"
+}
+route_risk_case ci RISK_PATH_CI .github/workflows/ci.yml .github/workflows/lint.yml
+route_risk_case migration RISK_PATH_MIGRATION db/migrations/001.sql db/migrations/002.sql
+route_risk_case security RISK_PATH_SECURITY src/auth/login.sh src/auth/logout.sh
+route_risk_case dependency RISK_PATH_DEPENDENCY package.json index.js
+route_risk_case contract SHARED_CONTRACT_CHANGE src/api/types.proto src/api/client.sh
+route_risk_case workflow RISK_PATH_WORKFLOW plugins/p/roles/a.md plugins/p/roles/b.md
+route_risk_case case-insensitive RISK_PATH_CI .GitHub/Workflows/CI.yml .GitHub/Workflows/lint.yml
+# A set CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS replaces the built-in globs; an empty one keeps them.
+CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS='ci=nothing/*' expect_route "{\"issue\":9,$route_sfp,\"files\":2,\"maxFiles\":5,\"components\":1,\"maxComponents\":1,\"stepGroups\":1,\"maxStepGroups\":3,$route_pass}" "$route_rd/risk-security/plan.md" "a custom CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS must replace the built-in globs"
+CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS=' contract = DOCS/GUIDE/* ;' expect_route "{\"issue\":9,$route_wpp,\"files\":1,\"maxFiles\":5,\"components\":1,\"maxComponents\":1,\"stepGroups\":1,\"maxStepGroups\":3,\"reasons\":[\"SHARED_CONTRACT_CHANGE\"]}" "$route_rd/f1/plan.md" "a custom CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS entry must match case-insensitively"
+CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS='  ' expect_route "{\"issue\":9,$route_wpp,\"files\":2,\"maxFiles\":5,\"components\":1,\"maxComponents\":1,\"stepGroups\":1,\"maxStepGroups\":3,\"reasons\":[\"RISK_PATH_SECURITY\"]}" "$route_rd/risk-security/plan.md" "an empty CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS must keep the built-in globs"
+# Topology: four steps without a common path are four groups; steps chained by shared paths are one.
+route_plan "$route_rd/independent" 'FILES: 4' 'docs/guide/a.md:1' 'docs/guide/b.md:2' 'docs/guide/c.md:3' 'docs/guide/d.md:4'
+expect_route "{\"issue\":9,$route_wpp,\"files\":4,\"maxFiles\":5,\"components\":1,\"maxComponents\":1,\"stepGroups\":4,\"maxStepGroups\":3,\"reasons\":[\"INDEPENDENT_STEPS\"]}" "$route_rd/independent/plan.md" "route must send four independent steps to the work-package planner"
+CLAUDE_ISSUE_SINGLE_MODE_MAX_STEP_GROUPS=4 expect_route "{\"issue\":9,$route_sfp,\"files\":4,\"maxFiles\":5,\"components\":1,\"maxComponents\":1,\"stepGroups\":4,\"maxStepGroups\":4,$route_pass}" "$route_rd/independent/plan.md" "route must honour a raised CLAUDE_ISSUE_SINGLE_MODE_MAX_STEP_GROUPS"
+route_plan "$route_rd/chained" 'FILES: 4' 'docs/guide/a.md:1,2' 'docs/guide/b.md:2, 3' 'docs/guide/c.md:3,4' 'docs/guide/d.md:4'
+expect_route "{\"issue\":9,$route_sfp,\"files\":4,\"maxFiles\":5,\"components\":1,\"maxComponents\":1,\"stepGroups\":1,\"maxStepGroups\":3,$route_pass}" "$route_rd/chained/plan.md" "route must join steps that share a path into one step group"
+# AC5/V8: a missing or inconsistent classification fails closed to the work-package planner.
+route_unknown() { # <dir> <files JSON> <message>
+  expect_route "{\"issue\":9,$route_wpp,\"files\":$2,\"maxFiles\":5,\"components\":null,\"maxComponents\":1,\"stepGroups\":null,\"maxStepGroups\":3,\"reasons\":[\"UNKNOWN_SIGNAL\"]}" "$1/plan.md" "$3"
+}
+route_plan "$route_rd/no-files-md" 'FILES: 2' 'docs/guide/a.md:1' 'docs/guide/b.md:1'
+rm "$route_rd/no-files-md/plan/files.md"
+route_unknown "$route_rd/no-files-md" 2 "route must never fast-path a plan without plan/files.md"
+route_plan "$route_rd/no-steps-md" 'FILES: 2' 'docs/guide/a.md:1' 'docs/guide/b.md:1'
+rm "$route_rd/no-steps-md/plan/steps.md"
+route_unknown "$route_rd/no-steps-md" 2 "route must never fast-path a plan without plan/steps.md"
+route_plan "$route_rd/bad-row" 'FILES: 2' 'docs/guide/a.md:1' 'docs/guide/b.md:1'
+printf '| docs/guide/c.md | 1 |\n' >> "$route_rd/bad-row/plan/files.md"
+route_unknown "$route_rd/bad-row" 2 "route must never fast-path a malformed plan/files.md row"
+route_plan "$route_rd/no-header" 'FILES: 2' 'docs/guide/a.md:1' 'docs/guide/b.md:1'
+printf '| Path | Steps |\n' >> "$route_rd/no-header/plan/files.md"
+route_unknown "$route_rd/no-header" 2 "route must never fast-path a plan/files.md with two header lines"
+route_plan "$route_rd/count" 'FILES: 3' 'docs/guide/a.md:1' 'docs/guide/b.md:1'
+route_unknown "$route_rd/count" 3 "route must never fast-path a row count different from FILES"
+route_plan "$route_rd/duplicate" 'FILES: 2' 'docs/guide/a.md:1' 'docs/guide/a.md:1'
+route_unknown "$route_rd/duplicate" 2 "route must never fast-path a duplicate path"
+ROUTE_STEPS=2 route_plan "$route_rd/step-high" 'FILES: 2' 'docs/guide/a.md:1' 'docs/guide/b.md:3'
+route_unknown "$route_rd/step-high" 2 "route must never fast-path a step number above STEPS"
+route_plan "$route_rd/step-zero" 'FILES: 2' 'docs/guide/a.md:1' 'docs/guide/b.md:0'
+route_unknown "$route_rd/step-zero" 2 "route must never fast-path the step number 0"
+route_plan "$route_rd/no-steps" 'FILES: 2' 'docs/guide/a.md:1' 'docs/guide/b.md:1'
+printf '# Plan\nFILES: 2\nPLAN_STATUS: READY\n' > "$route_rd/no-steps/plan.md"
+route_unknown "$route_rd/no-steps" 2 "route must never fast-path a plan without a STEPS line"
+route_plan "$route_rd/not-in-steps" 'FILES: 2' 'docs/guide/a.md:1' 'docs/guide/b.md:1'
+printf 'Step 1 changes `docs/guide/a.md`.\n' > "$route_rd/not-in-steps/plan/steps.md"
+route_unknown "$route_rd/not-in-steps" 2 "route must never fast-path a path that plan/steps.md does not name"
+route_invalid_n=0
+for route_value in 'docs/../guide/a.md' 'docs/./a.md' '/docs/a.md' 'C:/docs/a.md' 'docs\guide\a.md' 'docs/guide/' 'docs//a.md' 'docs/a b.md'; do
+  route_invalid_n=$((route_invalid_n + 1))
+  route_plan "$route_rd/bad-path-$route_invalid_n" 'FILES: 2' 'docs/guide/a.md:1' "$route_value:1"
+  route_unknown "$route_rd/bad-path-$route_invalid_n" 2 "route must never fast-path the invalid path '$route_value'"
+done
+# AC6/V9: several failing predicates at once give the reason codes in the fixed order, whatever the
+# row order, and the same input routed three times gives byte-identical output.
+route_plan "$route_rd/combined" 'FILES: 6' 'docs/guide/b.md:6' 'docs/guide/a.md:5' 'db/migrations/1.sql:4' 'src/auth/a.sh:3' 'plugins/p/roles/r.md:2' '.github/workflows/ci.yml:1'
+route_combined="{\"issue\":9,$route_wpp,\"files\":6,\"maxFiles\":5,\"components\":5,\"maxComponents\":1,\"stepGroups\":6,\"maxStepGroups\":3,\"reasons\":[\"FILES_OVER_LIMIT\",\"MULTI_COMPONENT\",\"RISK_PATH_CI\",\"RISK_PATH_MIGRATION\",\"RISK_PATH_SECURITY\",\"RISK_PATH_WORKFLOW\",\"INDEPENDENT_STEPS\"]}"
+expect_route "$route_combined" "$route_rd/combined/plan.md" "route must list every failing code in the fixed order"
+for route_run in 1 2 3; do
+  run_wp route 9 "$route_rd/combined/plan.md" > "$wp_dir/route-run-$route_run.out" || { echo "route must route the combined plan (run $route_run)" >&2; exit 1; }
+done
+cmp -s "$wp_dir/route-run-1.out" "$wp_dir/route-run-2.out" && cmp -s "$wp_dir/route-run-1.out" "$wp_dir/route-run-3.out" \
+  || { echo "route must give byte-identical output for identical input" >&2; exit 1; }
+[[ "$(cat "$wp_dir/route-run-1.out")" == "$route_combined" ]] || { echo "route must print the pinned JSON on every run" >&2; exit 1; }
+for route_run in 1 2 3; do
+  run_wp route 9 "$route_rd/local/plan.md" > "$wp_dir/route-fast-$route_run.out" || { echo "route must route the fast-path plan (run $route_run)" >&2; exit 1; }
+done
+cmp -s "$wp_dir/route-fast-1.out" "$wp_dir/route-fast-2.out" && cmp -s "$wp_dir/route-fast-1.out" "$wp_dir/route-fast-3.out" \
+  || { echo "route must give byte-identical fast-path output for identical input" >&2; exit 1; }
+
+# AC8/V10: no agent was started by any route call above, the fast path included, and nothing changed.
+[[ ! -s "$route_agent_log" ]] || { echo "route must start no herdr, claude or codex agent: $(cat "$route_agent_log")" >&2; exit 1; }
+export PATH="$route_saved_path"
 [[ "$(git -C "$wp_repo" worktree list | wc -l)" == "$route_worktrees_before" ]] || { echo "route must create no worktree" >&2; exit 1; }
 [[ "$(git -C "$wp_repo" branch --list 'issue/9-*' | sort)" == "$route_branches_before" ]] || { echo "route must create no branch" >&2; exit 1; }
 [[ "$(git -C "$wp_repo" status --porcelain --untracked-files=all | sort)" == "$route_status_before" ]] \
