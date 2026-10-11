@@ -1076,8 +1076,8 @@ for needle in 'respond) cmd_respond' 'dialog_unsupported'; do
 done
 
 # [S25] Selection and planning roles run on Herdr and report into files (ISSUE-017): the skill
-# runs `issue-selector`, `issue-planner` and `work-package-planner` through the role lifecycle of
-# section R instead of delegating to a subagent, and their status comes from the report file only,
+# runs `issue-planner` and `work-package-planner` through the role lifecycle of section R instead
+# of delegating to a subagent (selection runs without a role since ISSUE-038), and their status comes from the report file only,
 # read by `herdr-result.sh role` — never from the pane text and never from the agent state. The
 # planner still writes nothing but the plan, its continuation stays bounded and starts a fresh
 # agent. APPROVE keeps the user plan gate; explicit AUTO records auto-approved and continues.
@@ -1090,17 +1090,48 @@ done
 grep -Fq '## R. Role lifecycle' <<<"$skill_text" || { echo "the skill must document the role lifecycle as section R (ISSUE-017)" >&2; exit 1; }
 for needle in \
   'herdr-context.sh" open <number> role-<short>' \
-  'open select role-sel' \
   'herdr-agent.sh" start <number> role-<short> --role <role>' \
   'herdr-result.sh" role <number> role-<short> --report <report path> --status-key <KEY>' \
-  'role select role-sel --report <repo>/.claude/worktrees/workflow/select/select.md --status-key ISSUE_SELECTION --accept' \
   'role <number> role-plan --report <plan path> --status-key PLAN_STATUS --accept' \
   "--status-key 'WORK PACKAGES' --accept 'single|[0-9]+ packages in [0-9]+ waves'" \
   'Close the context, always' \
-  'fields.ISSUE_NUMBER' \
   ; do
   grep -Fq -- "$needle" <<<"$skill_text" || { echo "the skill must carry the role lifecycle string '$needle' (ISSUE-017)" >&2; exit 1; }
 done
+
+# [ISSUE-038] Selection is deterministic and runs without a Herdr role: step 1 of develop-issue
+# runs exactly one Bash call to select-issue-save.sh, takes ISSUE_NUMBER/ISSUE_JSON from its stdout,
+# stops before the planner on exit 7, 64 or any other exit, and opens no `role-sel` Herdr context.
+# Later agents still receive only the path of issue.json. select-issue.sh and the Herdr scripts keep
+# their `select`/`role-sel` support for compatibility; only the skill text drops it.
+select_section="$(sed -n '/^## 1\. Select/,/^## 2\. Plan gate/p' "$skill")"
+[[ -n "$select_section" ]] || { echo "the skill must keep the heading '## 1. Select' (ISSUE-038)" >&2; exit 1; }
+for needle in \
+  'bash "${CLAUDE_PLUGIN_ROOT}/scripts/select-issue-save.sh" <the normalized selector>' \
+  'Run exactly one Bash call from the repository root' \
+  'from the `ISSUE_NUMBER:` line' \
+  'the `ISSUE_JSON:` line' \
+  '<repo>/.claude/worktrees/workflow/issue-<number>/issue.json' \
+  'Exit 7 (`ISSUE_SELECTION: BLOCKED`) stops with its `BLOCKER:` line before the planner' \
+  'Exit 64 (usage) or any other exit stops with the script'"'"'s message before the planner' \
+  'no Herdr context is opened and no summary is recorded' \
+  'every later agent receives the path of `issue.json`, never the JSON itself' \
+  '<selection-at>' \
+  ; do
+  grep -Fq -- "$needle" <<<"$select_section" || { echo "step 1 of the skill must carry '$needle' (ISSUE-038)" >&2; exit 1; }
+done
+grep -Fq 'scripts/select-issue-save.sh' <<<"$select_section" || { echo "step 1 must run scripts/select-issue-save.sh (ISSUE-038)" >&2; exit 1; }
+for forbidden in 'role-sel' 'open select' 'ROLE: issue-selector' '--status-key ISSUE_SELECTION'; do
+  if grep -Fq -- "$forbidden" "$skill"; then
+    echo "the skill must not describe a selector role lifecycle any more: found '$forbidden' (ISSUE-038)" >&2; exit 1
+  fi
+done
+for forbidden in 'herdr-context.sh' 'herdr-agent.sh' 'herdr-result.sh'; do
+  if grep -Fq -- "$forbidden" <<<"$select_section"; then
+    echo "step 1 must not touch Herdr: found '$forbidden' (ISSUE-038)" >&2; exit 1
+  fi
+done
+grep -Fq 'ISSUE_JSON: <absolute path of issue.json>' "$skill" || { echo "the planner prompt must keep 'ISSUE_JSON: <absolute path of issue.json>' (ISSUE-038)" >&2; exit 1; }
 # The planner continuation: bounded, never resumed, always a fresh agent, and the plan gate intact.
 for needle in \
   'is interrupted, not failed. Never resume that agent' \
@@ -1435,7 +1466,7 @@ if grep -Eq 'RAG-[0-9]' "$matrix"; then
   exit 1
 fi
 
-bash -n $scripts/work-packages.sh $scripts/select-issue.sh $scripts/close-issue.sh $scripts/config.sh $scripts/stack-proposals.sh $scripts/roles.sh
+bash -n $scripts/work-packages.sh $scripts/select-issue.sh $scripts/select-issue-save.sh $scripts/close-issue.sh $scripts/config.sh $scripts/stack-proposals.sh $scripts/roles.sh
 bash -n "$plugin_root/tests/test-issue-workflow.sh"
 
 # stack-proposals.sh prints every key of the contract for every known stack and rejects others.
@@ -3267,7 +3298,7 @@ done
 
 # CI runs every check in its own parallel job (issue #77): each non-Herdr test exactly once, every
 # Herdr test as one matrix job of its own, and the aggregate job `required` as the single gate.
-for name in test-issue-workflow.sh test-herdr-smoke.sh test-profiles.sh test-codex-auth.sh test-dev-server.sh test-workflow-summary.sh; do
+for name in test-issue-workflow.sh test-herdr-smoke.sh test-profiles.sh test-codex-auth.sh test-dev-server.sh test-workflow-summary.sh test-select-issue.sh; do
   n="$(grep -Fc "bash plugins/issue-workflow/tests/$name" "$ci" || true)"
   [[ "$n" == 1 ]] || { echo "CI must run $name exactly once (found $n)" >&2; exit 1; }
 done
@@ -3279,7 +3310,7 @@ done
 for literal in 'fail-fast: false' 'fromJSON(needs.herdr-discover.outputs.tests)' 'bash "plugins/issue-workflow/tests/${{ matrix.test }}"' \
     '*/test-herdr-smoke.sh) continue' 'claude plugin validate .' '$1 != "100755"' '$1 != "i/lf"' \
     'if: always()' 'bash .github/scripts/ci-required.sh' 'NEEDS_JSON: ${{ toJSON(needs) }}' \
-    'needs: [contract, herdr-discover, herdr, herdr-smoke, profiles, codex-auth, dev-server, workflow-summary, manifest, hygiene]'; do
+    'needs: [contract, herdr-discover, herdr, herdr-smoke, profiles, codex-auth, dev-server, workflow-summary, select-issue, manifest, hygiene]'; do
   grep -Fq -- "$literal" "$ci" || { echo "CI must contain: $literal" >&2; exit 1; }
 done
 grep -Eq '^  required:$' "$ci" || { echo "CI must define the aggregate job required" >&2; exit 1; }

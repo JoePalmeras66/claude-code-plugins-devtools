@@ -83,6 +83,13 @@ jobs:
       - name: Workflow summary and atomic-pr audit output tests (fake gh in a temp dir; no network, jq required)
         run: bash plugins/issue-workflow/tests/test-workflow-summary.sh
 
+  select-issue:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deterministic issue selection tests (select-issue-save.sh with fake gh and herdr; no network, jq required)
+        run: bash plugins/issue-workflow/tests/test-select-issue.sh
+
   manifest:
     runs-on: ubuntu-latest
     steps:
@@ -107,7 +114,7 @@ jobs:
   required:
     name: required
     if: always()
-    needs: [contract, herdr-discover, herdr, herdr-smoke, profiles, codex-auth, dev-server, workflow-summary, manifest, hygiene]
+    needs: [contract, herdr-discover, herdr, herdr-smoke, profiles, codex-auth, dev-server, workflow-summary, select-issue, manifest, hygiene]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
