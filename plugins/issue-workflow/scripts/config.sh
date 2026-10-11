@@ -35,6 +35,18 @@
 #                                    running CLAUDE_ISSUE_VERIFY_CMD locally
 #   CLAUDE_ISSUE_CI_TIMEOUT_SECONDS  positive integer, max seconds wait-ci waits, default 1800
 #   CLAUDE_ISSUE_CI_POLL_SECONDS     positive integer, seconds between wait-ci polls, default 30
+#   Route knobs of `work-packages.sh route` (single fast path vs work-package planner;
+#   a non-positive integer or a malformed RISK_PATHS entry exits 2 and stops the run):
+#   CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES       positive integer, most changed files (FILES), default 5
+#   CLAUDE_ISSUE_SINGLE_MODE_MAX_COMPONENTS  positive integer, most distinct components, default 1
+#   CLAUDE_ISSUE_SINGLE_MODE_COMPONENT_DEPTH positive integer, leading directory segments that
+#                                            form a path's component (root file = .), default 2
+#   CLAUDE_ISSUE_SINGLE_MODE_MAX_STEP_GROUPS positive integer, most groups of steps linked by a
+#                                            common path, default 3
+#   CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS      `;`-separated <category>=<glob> entries, category
+#                                            ci|migration|security|dependency|contract|workflow,
+#                                            case-insensitive glob, * crosses /; unset or empty =
+#                                            built-in defaults, a set value replaces them entirely
 
 ISSUE_WORKFLOW_CONFIG_KEYS=(
   CLAUDE_ISSUE_VERIFY_CMD

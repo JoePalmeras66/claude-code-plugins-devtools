@@ -57,7 +57,7 @@ same_bytes() {
 
 field() { jq -c ".$2" "$(file_of "$1")" | tr -d '\r'; }
 
-keys='["schema","issue","mode","status","stopReason","planApproval","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","mergeStrategy","mergedAt","closeResult"]'
+keys='["schema","issue","mode","status","stopReason","planApproval","route","routeReasons","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","mergeStrategy","mergedAt","closeResult"]'
 
 assert_keys() {
   local got
@@ -99,7 +99,7 @@ expect 3 start 5 approve
 # start writes exactly the schema keys in order, all null but the header.
 expect 0 start 5 APPROVE
 assert_keys 5
-[[ "$(jq -c . "$(file_of 5)" | tr -d '\r')" == '{"schema":1,"issue":5,"mode":"APPROVE","status":"running","stopReason":null,"planApproval":null,"verification":null,"commit":null,"commitCreated":null,"pr":null,"prUrl":null,"gateResult":null,"fullGate":null,"fullGateHead":null,"mergeStrategy":null,"mergedAt":null,"closeResult":null}' ]] \
+[[ "$(jq -c . "$(file_of 5)" | tr -d '\r')" == '{"schema":1,"issue":5,"mode":"APPROVE","status":"running","stopReason":null,"planApproval":null,"route":null,"routeReasons":null,"verification":null,"commit":null,"commitCreated":null,"pr":null,"prUrl":null,"gateResult":null,"fullGate":null,"fullGateHead":null,"mergeStrategy":null,"mergedAt":null,"closeResult":null}' ]] \
   || fail "fresh summary wrong: $(cat "$(file_of 5)")"
 [[ "$out" == "$(jq -c . "$(file_of 5)" | tr -d '\r')" ]] || fail "start must print the summary as one compact line"
 [[ "$(tail -c 1 "$(file_of 5)" | od -An -c | tr -d ' ')" == '\n' ]] || fail "summary must end with a newline"
@@ -107,6 +107,19 @@ grep -q $'\r' "$(file_of 5)" && fail "summary must use LF line endings"
 
 # Every enum value and pattern is accepted.
 for v in manual auto-approved; do expect 0 set 5 planApproval=$v; done
+for v in SINGLE_FAST_PATH WORK_PACKAGE_PLANNER; do
+  expect 0 set 5 route=$v
+  [[ "$(field 5 route)" == "\"$v\"" ]] || fail "route $v must be stored as a string"
+done
+all_codes=FILES_WITHIN_LIMIT,COMPONENTS_WITHIN_LIMIT,NO_RISK_PATH,STEP_GROUPS_WITHIN_LIMIT,FILES_OVER_LIMIT,MULTI_COMPONENT,RISK_PATH_CI,RISK_PATH_MIGRATION,RISK_PATH_SECURITY,RISK_PATH_DEPENDENCY,SHARED_CONTRACT_CHANGE,RISK_PATH_WORKFLOW,INDEPENDENT_STEPS,UNKNOWN_SIGNAL
+for v in UNKNOWN_SIGNAL "RISK_PATH_WORKFLOW,FILES_OVER_LIMIT,MULTI_COMPONENT" "$all_codes"; do
+  expect 0 set 5 "routeReasons=$v"
+  [[ "$(field 5 routeReasons)" == "$(jq -cn --arg v "$v" '$v | split(",")' | tr -d '\r')" ]] \
+    || fail "routeReasons $v must be stored as an array in the given order, got $(field 5 routeReasons)"
+done
+expect 0 set 5 route=SINGLE_FAST_PATH routeReasons=FILES_WITHIN_LIMIT,COMPONENTS_WITHIN_LIMIT,NO_RISK_PATH,STEP_GROUPS_WITHIN_LIMIT
+[[ "$(jq -c '[.planApproval,.route,.routeReasons]' "$(file_of 5)" | tr -d '\r')" == '["auto-approved","SINGLE_FAST_PATH",["FILES_WITHIN_LIMIT","COMPONENTS_WITHIN_LIMIT","NO_RISK_PATH","STEP_GROUPS_WITHIN_LIMIT"]]' ]] \
+  || fail "route and routeReasons must be stored together after planApproval"
 for v in PASS READY_FOR_CI FAIL BLOCKED; do expect 0 set 5 verification=$v; done
 for v in true false; do expect 0 set 5 commitCreated=$v; done
 [[ "$(field 5 commitCreated)" == false ]] || fail "commitCreated must be a JSON bool"
@@ -137,7 +150,13 @@ for bad in \
   mergedAt=2026-10-06T12:34:56+02:00 closeResult=OPEN status=completed stopReason=gate_failed \
   schema=2 issue=6 mode=AUTO foo=bar noequals   verification=ready_for_ci fullGate=pass fullGate=SKIPPED fullGate=null fullGate=PASS   fullGateHead=abc fullGateHead=${sha_a^^} fullGateHead=null "fullGateHead=$sha_a token=x" \
   "verification=PASS please" "planApproval=manual token=abc" "closeResult=ghp_abcdefghijklmnop" \
-  "commit=$sha_a"$'\n'"diff --git a/x b/x" "verification=PASS"$'\n' "prUrl=$url_a?token=x"; do
+  "commit=$sha_a"$'\n'"diff --git a/x b/x" "verification=PASS"$'\n' "prUrl=$url_a?token=x" \
+  route=single route=packages route=single_fast_path route= route=null "route=SINGLE_FAST_PATH please" \
+  routeReasons= routeReasons=BOGUS routeReasons=files_over_limit "routeReasons=FILES_OVER_LIMIT,,MULTI_COMPONENT" \
+  routeReasons=FILES_OVER_LIMIT, routeReasons=,FILES_OVER_LIMIT "routeReasons=FILES_OVER_LIMIT,FILES_OVER_LIMIT" \
+  "routeReasons=MULTI_COMPONENT,RISK_PATH_CI,MULTI_COMPONENT" "routeReasons=FILES_OVER_LIMIT, MULTI_COMPONENT" \
+  "routeReasons=FILES_OVER_LIMIT because too many files" "routeReasons=[\"FILES_OVER_LIMIT\"]" \
+  "routeReasons=UNKNOWN_SIGNAL"$'\n' "routeReasons=UNKNOWN_SIGNAL token=x"; do
   expect 3 set 5 "$bad"
   [[ "$out" == '{"error":"invalid_value"}' ]] || fail "invalid set must print invalid_value, got $out"
   same_bytes "$(file_of 5)" "$tmp/before" || fail "rejected set '$bad' changed the file"
@@ -187,7 +206,7 @@ ls -A "$repo/.claude/worktrees/workflow/issue-8" | grep -q '^\.workflow-summary'
 # tj <issue> <jq filter>: one compact value of the summary.
 tj() { jq -c "$2" "$(file_of "$1")" | tr -d '\r'; }
 
-timed_keys='["schema","issue","mode","status","stopReason","planApproval","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","mergeStrategy","mergedAt","closeResult","timings"]'
+timed_keys='["schema","issue","mode","status","stopReason","planApproval","route","routeReasons","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","mergeStrategy","mergedAt","closeResult","timings"]'
 timing_keys='["schema","abortedPhase","preflight","selection","planning","packagePlanning","implementation","integration","acceptanceVerification","fix","ciWait","merge","close","total"]'
 phase_keys='["state","startedAt","finishedAt","durationMs"]'
 multi_keys='["state","startedAt","finishedAt","durationMs","attempts"]'
@@ -253,7 +272,7 @@ expect 3 timing 30 finish planning
 same_bytes "$(file_of 30)" "$tmp/before" || fail "invalid_transition changed the file"
 assert_keys 30
 
-# The first timing call appends timings after the 17 ISSUE-029 keys, all 12
+# The first timing call appends timings after the 19 ISSUE-029 keys, all 12
 # phases not_run except the touched one; the ISSUE-029 fields stay identical.
 expect 0 timing 30 skip packagePlanning
 assert_timings 30

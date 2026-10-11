@@ -22,13 +22,22 @@
 # `feat(wp-<id>): <goal>`; every --trailer line follows after a blank line.
 # Without changes it prints "committed":false and the current HEAD.
 #
-# route reads the last `FILES:` line of the plan index (default
-# .claude/worktrees/workflow/issue-<issue>/plan.md) and prints one JSON line
-# with "route":"single" when the value is a positive integer up to
-# CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES (default 5), else "route":"packages" with
-# "reason":"above_threshold" or "files_invalid" (missing or malformed FILES).
-# It creates no file, worktree or branch: exit 0 routed, 2 missing plan or an
-# invalid CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES.
+# route reads the last `FILES:` and `STEPS:` lines of the plan index (default
+# .claude/worktrees/workflow/issue-<issue>/plan.md) plus plan/files.md and
+# plan/steps.md next to it, evaluates the files, component, risk-path, topology
+# and unknown-signal predicates and prints one JSON line
+# {"issue","route","decision","files","maxFiles","components","maxComponents",
+# "stepGroups","maxStepGroups","reasons"}: "route":"single" with
+# "decision":"SINGLE_FAST_PATH" only when no predicate fails, else
+# "route":"packages" with "decision":"WORK_PACKAGE_PLANNER" and the failing
+# codes in the fixed order FILES_OVER_LIMIT, MULTI_COMPONENT, RISK_PATH_CI,
+# RISK_PATH_MIGRATION, RISK_PATH_SECURITY, RISK_PATH_DEPENDENCY,
+# SHARED_CONTRACT_CHANGE, RISK_PATH_WORKFLOW, INDEPENDENT_STEPS, UNKNOWN_SIGNAL.
+# Knobs: CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES (5), _MAX_COMPONENTS (1),
+# _MAX_STEP_GROUPS (3), _COMPONENT_DEPTH (2) and _RISK_PATHS (`;`-separated
+# `<category>=<glob>`, replaces the built-in globs). It creates no file,
+# worktree or branch and starts no agent: exit 0 routed, 2 missing plan, an
+# invalid integer knob or a malformed _RISK_PATHS entry, 64 extra arguments.
 set -euo pipefail
 
 usage() {
@@ -331,34 +340,263 @@ cmd_waves() {
       awk -v issue="$issue" "$waves_awk" "$manifest" -
 }
 
-# Routes a plan by its FILES line without any side effect: a valid FILES value
-# up to CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES (default 5) prints "route":"single";
-# a larger value, or a missing or malformed one, prints "route":"packages", so
-# a plan never takes the fast path by estimate. Values above 9 digits count as
-# above the threshold, which avoids an arithmetic overflow.
+# Built-in risk globs, used when CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS is unset
+# or empty. Setting the variable replaces this list; it does not extend it.
+route_default_risk_paths='ci=.github/*;ci=*.gitlab-ci.yml;ci=.circleci/*;ci=*jenkinsfile*;ci=*azure-pipelines*;'\
+'migration=*migration*;migration=*/schema*;migration=*.sql;migration=*flyway*;migration=*liquibase*;'\
+'security=*auth*;security=*security*;security=*permission*;security=*secret*;security=*credential*;security=*.pem;'\
+'dependency=package.json;dependency=*/package.json;dependency=*lock.json;dependency=*.lock;dependency=*pom.xml;'\
+'dependency=*.gradle;dependency=*.gradle.kts;dependency=*go.mod;dependency=*go.sum;dependency=*cargo.toml;'\
+'dependency=*requirements*.txt;dependency=*pyproject.toml;dependency=*gemfile*;dependency=makefile;'\
+'dependency=*/makefile;dependency=*dockerfile*;'\
+'contract=*/api/*;contract=*contract*;contract=*.proto;contract=*openapi*;contract=*/ports/*;contract=*.d.ts;'\
+'workflow=*/.claude-plugin/*;workflow=*/hooks/hooks.json;workflow=*/scripts/hooks/*;workflow=.claude/settings*.json;'\
+'workflow=*/skills/develop-issue/*;workflow=*/scripts/work-packages.sh;workflow=*/scripts/herdr-*.sh;'\
+'workflow=*/roles/*;workflow=*/agents/*'
+route_risk_cats=()
+route_risk_globs=()
+route_parent=()
+
+route_trim() {
+  local s="$1"
+  s="${s#"${s%%[![:space:]]*}"}"
+  s="${s%"${s##*[![:space:]]}"}"
+  printf '%s' "$s"
+}
+
+# Exit 2 unless the value of the named knob is a positive integer of at most 9 digits.
+route_check_int() {
+  [[ "$2" =~ ^[1-9][0-9]{0,8}$ ]] || fail 2 "$1 must be a positive integer, got '$2'"
+}
+
+# Parses CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS (`;`-separated `<category>=<glob>`
+# entries, empty entries ignored) into route_risk_cats and route_risk_globs.
+# Exit 2 on an entry without `=`, with an unknown category or an empty glob.
+route_parse_risk_paths() {
+  local spec="${CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS:-}" entry cat glob
+  local -a entries=()
+  [[ -n "$(route_trim "$spec")" ]] || spec="$route_default_risk_paths"
+  IFS=';' read -r -a entries <<<"$spec"
+  route_risk_cats=()
+  route_risk_globs=()
+  for entry in ${entries[@]+"${entries[@]}"}; do
+    entry="$(route_trim "$entry")"
+    [[ -n "$entry" ]] || continue
+    [[ "$entry" == *=* ]] \
+      || fail 2 "CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS entry '$entry' must be <category>=<glob>"
+    cat="$(route_trim "${entry%%=*}")"
+    glob="$(route_trim "${entry#*=}")"
+    case "$cat" in
+      ci | migration | security | dependency | contract | workflow) ;;
+      *) fail 2 "CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS entry '$entry' has an unknown category '$cat' (ci|migration|security|dependency|contract|workflow)" ;;
+    esac
+    [[ -n "$glob" ]] || fail 2 "CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS entry '$entry' has an empty glob"
+    route_risk_cats+=("$cat")
+    route_risk_globs+=("$glob")
+  done
+  [[ ${#route_risk_cats[@]} -gt 0 ]] \
+    || fail 2 "CLAUDE_ISSUE_SINGLE_MODE_RISK_PATHS contains no <category>=<glob> entry"
+}
+
+# Prints the reason codes of one repository-relative path, space-separated and
+# de-duplicated (an empty line when no risk glob matches). A glob is a bash
+# pattern (`*` crosses `/`) matched case-insensitively; nocasematch is set only
+# for the matcher and restored afterwards.
+route_risk_codes() {
+  local path="$1" i code="" codes="" restore
+  restore="$(shopt -p nocasematch || true)"
+  shopt -s nocasematch
+  for i in "${!route_risk_cats[@]}"; do
+    # shellcheck disable=SC2053 # the glob is intentionally unquoted
+    if [[ "$path" == ${route_risk_globs[$i]} ]]; then
+      case "${route_risk_cats[$i]}" in
+        ci) code=RISK_PATH_CI ;;
+        migration) code=RISK_PATH_MIGRATION ;;
+        security) code=RISK_PATH_SECURITY ;;
+        dependency) code=RISK_PATH_DEPENDENCY ;;
+        contract) code=SHARED_CONTRACT_CHANGE ;;
+        workflow) code=RISK_PATH_WORKFLOW ;;
+      esac
+      [[ " $codes " == *" $code "* ]] || codes+="${codes:+ }$code"
+    fi
+  done
+  eval "$restore"
+  printf '%s\n' "$codes"
+}
+
+# Value of the last `<key>:` line of the plan index, CR and blanks stripped.
+route_index_value() {
+  local line
+  line="$(grep -E "^$1:" "$2" | tail -n 1 || true)"
+  line="${line#"$1":}"
+  line="${line//$'\r'/}"
+  route_trim "$line"
+}
+
+# A changed path is repository-relative and normalized: no backslash, no
+# whitespace, no leading `/` or drive letter, no `.`/`..` or empty segment and
+# no trailing `/`.
+route_valid_path() {
+  local p="$1"
+  if [[ -z "$p" || "$p" == *\\* || "$p" =~ [[:space:]] || "$p" == /* || "$p" =~ ^[A-Za-z]: \
+    || "$p" == */ || "$p" == *//* || "/$p/" == */./* || "/$p/" == */../* ]]; then
+    return 1
+  fi
+  return 0
+}
+
+# Root of a step in the union-find forest route_parent.
+route_find() {
+  local x="$1"
+  while [[ "${route_parent[$x]}" != "$x" ]]; do x="${route_parent[$x]}"; done
+  printf '%s' "$x"
+}
+
+# Routes a plan without any side effect and without starting an agent. It reads
+# the last FILES: and STEPS: lines of the index plus plan/files.md and
+# plan/steps.md next to it and evaluates every predicate each time: FILES
+# against CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES (default 5); components (the first
+# CLAUDE_ISSUE_SINGLE_MODE_COMPONENT_DEPTH directory segments, default 2, `.`
+# for a root file) against CLAUDE_ISSUE_SINGLE_MODE_MAX_COMPONENTS (default 1);
+# the risk globs; and step groups (steps linked by a common path) against
+# CLAUDE_ISSUE_SINGLE_MODE_MAX_STEP_GROUPS (default 3). A missing, malformed or
+# inconsistent signal yields UNKNOWN_SIGNAL and skips the path predicates, so a
+# plan never takes the fast path by estimate. FILES values above 9 digits count
+# as above the limit, which avoids an arithmetic overflow.
 cmd_route() {
-  local plan="${1:-}" max_files="${CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES:-5}" line value
+  local plan="${1:-}" max_files="${CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES:-5}"
+  local max_components="${CLAUDE_ISSUE_SINGLE_MODE_MAX_COMPONENTS:-1}"
+  local max_step_groups="${CLAUDE_ISSUE_SINGLE_MODE_MAX_STEP_GROUPS:-3}"
+  local component_depth="${CLAUDE_ISSUE_SINGLE_MODE_COMPONENT_DEPTH:-2}"
+  local plan_dir files_md steps_md files_value steps_value line path steps step first root other code
+  local files_json=null components_json=null groups_json=null route decision comp i n take
+  local over=0 unknown=0 multi=0 independent=0 headers=0 ncomp=0 groups=0 risk_found=" " comps=$'\n'
+  local -a paths=() row_steps=() step_list=() segs=() reasons=()
+  local hdr_re='^[|][[:space:]]*Path[[:space:]]*[|][[:space:]]*Steps[[:space:]]*[|][[:space:]]*$'
+  local sep_re='^[|][[:space:]]*:?-{3,}:?[[:space:]]*[|][[:space:]]*:?-{3,}:?[[:space:]]*[|][[:space:]]*$'
+  local row_re='^[|][[:space:]]*`([^`]*)`[[:space:]]*[|][[:space:]]*([0-9]+([[:space:]]*,[[:space:]]*[0-9]+)*)[[:space:]]*[|][[:space:]]*$'
   [[ $# -le 1 ]] || usage
-  [[ "$max_files" =~ ^[1-9][0-9]{0,8}$ ]] \
-    || fail 2 "CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES must be a positive integer, got '$max_files'"
+  route_check_int CLAUDE_ISSUE_SINGLE_MODE_MAX_FILES "$max_files"
+  route_check_int CLAUDE_ISSUE_SINGLE_MODE_MAX_COMPONENTS "$max_components"
+  route_check_int CLAUDE_ISSUE_SINGLE_MODE_MAX_STEP_GROUPS "$max_step_groups"
+  route_check_int CLAUDE_ISSUE_SINGLE_MODE_COMPONENT_DEPTH "$component_depth"
+  route_parse_risk_paths
+  route_parent=()
   if [[ -z "$plan" ]]; then
     plan=".claude/worktrees/workflow/issue-$issue/plan.md"
   elif [[ "$plan" != /* && ! "$plan" =~ ^[A-Za-z]: ]]; then
     plan="$invocation_dir/$plan"
   fi
   [[ -f "$plan" ]] || fail 2 "plan $plan not found"
-  line="$(grep -E '^FILES:' "$plan" | tail -n 1 || true)"
-  value="${line#FILES:}"
-  value="${value//$'\r'/}"
-  value="${value#"${value%%[![:space:]]*}"}"
-  value="${value%"${value##*[![:space:]]}"}"
-  if [[ -z "$line" || ! "$value" =~ ^[1-9][0-9]*$ ]]; then
-    printf '{"issue":%s,"route":"packages","files":null,"maxFiles":%s,"reason":"files_invalid"}\n' "$issue" "$max_files"
-  elif [[ ${#value} -le 9 ]] && (( value <= max_files )); then
-    printf '{"issue":%s,"route":"single","files":%s,"maxFiles":%s}\n' "$issue" "$value" "$max_files"
+  plan_dir="$(dirname "$plan")"
+  files_md="$plan_dir/plan/files.md"
+  steps_md="$plan_dir/plan/steps.md"
+
+  # 1. files
+  files_value="$(route_index_value FILES "$plan")"
+  if [[ ! "$files_value" =~ ^[1-9][0-9]*$ ]]; then
+    unknown=1
   else
-    printf '{"issue":%s,"route":"packages","files":%s,"maxFiles":%s,"reason":"above_threshold"}\n' "$issue" "$value" "$max_files"
+    files_json="$files_value"
+    if [[ ${#files_value} -gt 9 ]] || (( files_value > max_files )); then over=1; fi
   fi
+  steps_value="$(route_index_value STEPS "$plan")"
+  [[ "$steps_value" =~ ^[1-9][0-9]{0,8}$ ]] || unknown=1
+
+  # 5. unknown signals of plan/files.md and plan/steps.md
+  if [[ ! -f "$files_md" || ! -f "$steps_md" ]]; then
+    unknown=1
+  else
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      line="${line//$'\r'/}"
+      [[ "$line" == '|'* ]] || continue
+      if [[ "$line" =~ $hdr_re ]]; then headers=$((headers + 1)); continue; fi
+      if [[ "$line" =~ $sep_re ]]; then continue; fi
+      if [[ ! "$line" =~ $row_re ]]; then unknown=1; continue; fi
+      path="${BASH_REMATCH[1]}"
+      steps="${BASH_REMATCH[2]//[[:space:]]/}"
+      if ! route_valid_path "$path"; then unknown=1; continue; fi
+      for other in ${paths[@]+"${paths[@]}"}; do
+        [[ "$other" != "$path" ]] || unknown=1
+      done
+      IFS=',' read -r -a step_list <<<"$steps"
+      for step in "${step_list[@]}"; do
+        if [[ ! "$step" =~ ^[1-9][0-9]{0,8}$ ]]; then
+          unknown=1
+        elif [[ "$steps_value" =~ ^[1-9][0-9]{0,8}$ ]] && (( step > steps_value )); then
+          unknown=1
+        fi
+      done
+      grep -Fq -- "$path" "$steps_md" || unknown=1
+      paths+=("$path")
+      row_steps+=("$steps")
+    done <"$files_md"
+    [[ $headers -eq 1 ]] || unknown=1
+    [[ "$files_json" != null && "${#paths[@]}" == "$files_value" ]] || unknown=1
+  fi
+
+  if [[ $unknown -eq 0 ]]; then
+    for i in "${!paths[@]}"; do
+      path="${paths[$i]}"
+      # 2. components
+      IFS='/' read -r -a segs <<<"$path"
+      n=$((${#segs[@]} - 1))
+      take=$((n < component_depth ? n : component_depth))
+      comp=""
+      for ((n = 0; n < take; n++)); do comp+="${comp:+/}${segs[$n]}"; done
+      [[ -n "$comp" ]] || comp="."
+      if [[ "$comps" != *$'\n'"$comp"$'\n'* ]]; then
+        comps+="$comp"$'\n'
+        ncomp=$((ncomp + 1))
+      fi
+      # 3. risk paths
+      for code in $(route_risk_codes "$path"); do
+        [[ "$risk_found" == *" $code "* ]] || risk_found+="$code "
+      done
+      # 4. topology: union-find over the steps that name a common path
+      IFS=',' read -r -a step_list <<<"${row_steps[$i]}"
+      first="${step_list[0]}"
+      for step in "${step_list[@]}"; do
+        [[ -n "${route_parent[$step]+x}" ]] || route_parent[$step]=$step
+      done
+      for step in "${step_list[@]}"; do
+        root="$(route_find "$first")"
+        other="$(route_find "$step")"
+        if ((root < other)); then
+          route_parent[$other]=$root
+        elif ((other < root)); then
+          route_parent[$root]=$other
+        fi
+      done
+    done
+    for step in "${!route_parent[@]}"; do
+      [[ "${route_parent[$step]}" != "$step" ]] || groups=$((groups + 1))
+    done
+    components_json=$ncomp
+    groups_json=$groups
+    ((ncomp <= max_components)) || multi=1
+    ((groups <= max_step_groups)) || independent=1
+  fi
+
+  [[ $over -eq 0 ]] || reasons+=(FILES_OVER_LIMIT)
+  [[ $multi -eq 0 ]] || reasons+=(MULTI_COMPONENT)
+  for code in RISK_PATH_CI RISK_PATH_MIGRATION RISK_PATH_SECURITY RISK_PATH_DEPENDENCY \
+    SHARED_CONTRACT_CHANGE RISK_PATH_WORKFLOW; do
+    [[ "$risk_found" != *" $code "* ]] || reasons+=("$code")
+  done
+  [[ $independent -eq 0 ]] || reasons+=(INDEPENDENT_STEPS)
+  [[ $unknown -eq 0 ]] || reasons+=(UNKNOWN_SIGNAL)
+  if [[ ${#reasons[@]} -eq 0 ]]; then
+    route=single
+    decision=SINGLE_FAST_PATH
+    reasons=(FILES_WITHIN_LIMIT COMPONENTS_WITHIN_LIMIT NO_RISK_PATH STEP_GROUPS_WITHIN_LIMIT)
+  else
+    route=packages
+    decision=WORK_PACKAGE_PLANNER
+  fi
+  printf '{"issue":%s,"route":"%s","decision":"%s","files":%s,"maxFiles":%s,"components":%s,"maxComponents":%s,"stepGroups":%s,"maxStepGroups":%s,"reasons":%s}\n' \
+    "$issue" "$route" "$decision" "$files_json" "$max_files" "$components_json" "$max_components" \
+    "$groups_json" "$max_step_groups" "$(json_array "${reasons[@]}")"
 }
 
 cmd_create() {
