@@ -15,7 +15,7 @@ The plugin lives in the `devtools` marketplace of this repository. Once per mach
 /plugin install issue-workflow@devtools
 ```
 
-Install at **user** scope so the skills and agents are available in every project. Updates: `/plugin marketplace update devtools`, then restart the session. For development: `claude --plugin-dir <path>/plugins/issue-workflow`.
+Install at **user** scope so the skills and agents are available in every project. The install itself does not touch any project: it writes no project file and grants no permission (a plugin cannot ship `permissions`). Each project is finalized once with `/issue-workflow:setup` (next section), which is mandatory before the workflow runs. Updates: `/plugin marketplace update devtools`, then restart the session. For development: `claude --plugin-dir <path>/plugins/issue-workflow`.
 
 ## Configure a project (once)
 
@@ -28,6 +28,9 @@ The skill inspects the repository for evidence (Makefile targets, build files, `
 - `.claude/settings.json` → `"env"` with the seven `CLAUDE_ISSUE_*` keys (see below);
 - `.gitignore` → `.claude/worktrees/` (covers `.claude/worktrees/workflow/`);
 - `CLAUDE.md` → a `## Verification` block between `<!-- issue-workflow:verification -->` markers.
+- `.claude/settings.json` → `"permissions"."allow"` with the least-privilege rules of [permissions.md](./permissions.md) (setup step `6a. Permissions`, the mandatory finalization after the install; it also runs when the project is already configured).
+
+Permissions are merged by `scripts/permissions.sh` and only after approval. The file is updated only when `Add them` was chosen or a high-risk id was selected, and only with the rules that are still missing. The **base** tier covers the plugin's orchestration scripts, read-only `gh`/`git`, Read of `.claude/worktrees/workflow/` and the focused-test `run-quiet.sh` call; it is offered as one group. The high-risk ids `local-git`, `push-pr`, `merge`, `close` and `issue-create` are **opt-in** one by one, and none is preselected. A rule the project already lists in `permissions.deny` or `permissions.ask` is never added, because deny and ask win. Every other key (`env`, `enabledPlugins`, `hooks`, existing `allow`/`ask`/`deny` entries and their order) stays unchanged. A changed file gets a backup `settings.json.bak-<timestamp>` first. A rerun adds no duplicates and writes nothing. Malformed JSON fails closed: exit 65, the file is left byte-identical, and nothing is written.
 
 Restart the session afterwards so the `env` block is active. Run `/issue-workflow:setup --reconfigure` to change values. Until a project is configured, every workflow skill, hook and script stops with `issue-workflow is not configured for this project … run /issue-workflow:setup` (exit 64) – nothing is guessed.
 
@@ -128,7 +131,27 @@ busy = [0-9]+ shells?( still running)?
 
 `mode` is only recorded. The flag reaches the agent through `args`, which come after the adapter's own `--permission-mode`. To change the adapter's mode for every claude role at once, set `CLAUDE_ISSUE_HERDR_PERMISSION_MODE` to `auto` in the `env` block of the project's `.claude/settings.json`; that is the reliable variant.
 
-Way 2 — allow rules in `permissions.allow` of `~/.claude/settings.json`. These are user settings, so every package worktree inherits them. The rules use `*` for the version segment and never name a concrete plugin version, so they survive plugin updates:
+Way 2 — the provisioned allow rules. `/issue-workflow:setup` (step `6a. Permissions`) offers them and writes them into `permissions.allow` of the project's committed `.claude/settings.json`, so every package worktree reads the same rules. The rules use `*` for the version segment and never name a concrete plugin version, so they survive plugin updates. Each rule names exactly one script (or one subcommand), one read-only command, or the workflow artefact directory. An example after setup, with the existing `env`, `enabledPlugins` and `deny` kept and the rules shortened to a few:
+
+```json
+{
+  "env": { "CLAUDE_ISSUE_VERIFY_CMD": "npm run verify" },
+  "enabledPlugins": { "issue-workflow@devtools": true },
+  "permissions": {
+    "deny": ["Bash(git push --force*)"],
+    "allow": [
+      "Bash(bash *.claude/plugins/cache/devtools/issue-workflow/*/scripts/workflow-summary.sh*)",
+      "Bash(bash *.claude/plugins/cache/devtools/issue-workflow/*/scripts/atomic-pr.sh\" gate*)",
+      "Bash(bash *.claude/plugins/cache/devtools/issue-workflow/*/scripts/run-quiet.sh* *.log npm test -- *)",
+      "Read(**/.claude/worktrees/workflow/**)",
+      "Bash(gh pr checks*)",
+      "Bash(git status*)"
+    ]
+  }
+}
+```
+
+Earlier releases documented one broader, hand-written user-level rule set instead. Setup reports a rule like this as `legacy` and never removes it; delete it yourself once the provisioned rules are in place:
 
 ```json
 {
@@ -141,7 +164,14 @@ Way 2 — allow rules in `permissions.allow` of `~/.claude/settings.json`. These
 }
 ```
 
-Keep the rules this narrow: the plugin's script directory and the workflow artefact directory (read only), never `Bash(*)` and never a write rule. For the `acceptance-verifier`, `CLAUDE_ISSUE_VERIFIER_BASH_ALLOW` adds command prefixes it may run without asking.
+- **Inspect:** `bash <plugin root>/scripts/permissions.sh plan .claude/settings.json --focused '<prefix>'` (read-only; lists the rules to add, those already present, those skipped because of deny/ask, and legacy rules), `permissions.sh list all` for the whole catalogue, and `/permissions` in a session for the rules that are actually in effect.
+- **Revoke:** remove the entry from `permissions.allow`, or add the same rule to `permissions.deny`. A later setup run never re-adds a denied rule.
+- **Still interactive:** every `Write`/`Edit` outside acceptEdits, `run-quiet.sh` with anything other than the focused-test prefix, the complete verification command (outside the verifier's `--allowedTools`), raw `git push`, `git push --delete`, `git branch -D`, `git reset --hard`, `git clean`, `gh pr merge`, `gh issue close`, `codex-auth.sh ensure`, and the opt-in ids that were not selected.
+- **Trade-offs:** `run-quiet.sh` executes its argv, so its rule can only require the focused-test prefix after a `.log` argument; the PreToolUse gates `run-quiet` and `no-full-gate` still run before any permission rule. `Bash(git diff*)` also allows `git diff --output`. The details are in [permissions.md](./permissions.md).
+- **Restart:** settings are read at process start. Restart the session after setup; running Herdr agents keep the old rules until they are restarted.
+- **Other agent kinds:** project settings reach only `kind = claude` profiles. A Codex or other profile needs its own runtime grants (see the [profiles README](../../herdr-plugins/issue-workflow-profiles/README.md#permission-prompts)).
+
+`permissions.allow` is not `CLAUDE_ISSUE_VERIFIER_BASH_ALLOW`. The allow rules apply to every claude role. The verifier list is passed only to the `acceptance-verifier`, as `--allowedTools`, and adds the command prefixes it may run without asking. Keep the two consistent. Never write `Bash(*)` and never a write rule.
 
 Neither way turns permission checks off, and the workflow never passes a permission-check override to any runtime (see the `herdr-agent.sh start` bullet below).
 

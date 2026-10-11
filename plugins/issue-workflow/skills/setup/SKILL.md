@@ -12,7 +12,7 @@ The plugin has no built-in tech-stack profile. Every project states its build sy
 
 Interpret `$ARGUMENTS`:
 
-- empty: configure when not yet configured; otherwise report the current configuration and stop;
+- empty: configure when not yet configured; otherwise report the current configuration and continue with the permission step 6a and the Herdr check of step 8;
 - `--reconfigure`: run the questions again and overwrite the previous values;
 - anything else: stop and show the accepted syntax.
 
@@ -31,7 +31,7 @@ The configuration contract (all seven keys are required; `"${CLAUDE_PLUGIN_ROOT}
 ## 1. Current state
 
 1. Read `.claude/settings.json` in the repository root if it exists (create nothing yet). Collect the `env` values of the seven keys.
-2. If all seven are set and `--reconfigure` was not given: print them as a table, say that `/issue-workflow:setup --reconfigure` changes them, run the Herdr runtime check of step 8, and stop.
+2. If all seven are set and `--reconfigure` was not given: print them as a table, say that `/issue-workflow:setup --reconfigure` changes them, then skip steps 2-7 and continue with the permission step 6a (it runs on every setup, so an already configured project also gets its permissions) and the Herdr runtime check of step 8.
 
 ## 2. Evidence from the repository (read-only)
 
@@ -86,9 +86,27 @@ Show the seven resulting values in a table and ask one `AskUserQuestion`: "Write
    <!-- /issue-workflow:verification -->
    ```
 
+## 6a. Permissions (also when already configured)
+
+Setup is the mandatory finalization after the plugin install. The user-scoped `/plugin install` did not change this project, and a plugin cannot ship `permissions`. So this step offers the least-privilege rules of `permissions.md` (the inventory in the plugin root) for the project's committed `.claude/settings.json`. Nothing is written without approval.
+
+1. Derive the focused-test prefix from `CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX`: the leading words up to, but not including, the test selector (for `./gradlew test --tests 'a.b.FooTest'` it is `./gradlew test --tests `; for `bash plugins/x/tests/test-foo.sh` it is `bash plugins/x/tests/`). Then run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/permissions.sh" plan .claude/settings.json --focused '<prefix>'`. It is read-only and prints one JSON line `{file,state,add,present,skippedDeny,skippedAsk,legacy}`.
+2. Exit 65: the file is not valid JSON, or its `permissions` block is malformed. Report that, change nothing, and continue with step 8. Exit 64 naming `jq`: report the missing prerequisite, write nothing, and continue with step 8.
+3. Show the result as a before/after diff: the rules to add, the rules already present, the rules skipped because the user listed them in `permissions.deny` or `permissions.ask` (deny and ask always win, and such a rule is never added), and `legacy` broader issue-workflow rules (for example an old `.../issue-workflow/*/scripts/*` rule). Legacy rules are only reported, never removed.
+4. `AskUserQuestion` "Add these base permissions?" with the options `Add them` and `Skip`. In the same call, ask a second multi-select question, "Allow these high-risk actions without asking?". It lists each sensitive id with its risk, and none is preselected: `local-git` (`git add|commit|switch|merge`), `push-pr` (`atomic-pr.sh prepare`: commit, push, open the PR), `merge` (`atomic-pr.sh merge`), `close` (`close-issue.sh`: close the issue, delete the merged branch), `issue-create` (`gh issue create`).
+5. On `Skip` with no sensitive id selected, write nothing. Otherwise run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/permissions.sh" apply .claude/settings.json --focused '<prefix>' --sensitive '<approved ids, comma-separated>'` with exactly the approved ids. When the user chose `Skip` for the base rules but selected sensitive ids, run `apply .claude/settings.json --no-base --sensitive '<ids>'` instead, so that only the approved ids are added. `apply` appends only missing rules to `permissions.allow` and keeps `env`, `allow`, `ask`, `deny`, `enabledPlugins`, `hooks` and every other key unchanged. It writes a backup `<file>.bak-<timestamp>` before a change. A rerun adds no duplicates (`"changed":false`, no write, no backup). Print the backup path and the result.
+6. State explicitly:
+   - the native install did not change the project;
+   - `permissions.allow` (every claude role in the project and its worktrees) is not `CLAUDE_ISSUE_VERIFIER_BASH_ALLOW` (only the `acceptance-verifier`'s `--allowedTools`);
+   - the rules take effect after a restart, and running Herdr agents keep the old rules until they are restarted;
+   - `.claude/settings.json` must be committed so that worktrees read it;
+   - Herdr profiles of another agent kind (for example Codex) need their own runtime grants and gate hook adapter.
+
+Never write `Bash(*)`, a whole `scripts/*` rule, a `Write`/`Edit` rule or any bypass mode; `permissions.sh` contains none.
+
 ## 7. Report
 
-Print the written paths and the seven values, and state that the `env` block takes effect in a new session: the user must restart Claude Code (or start a new session in this directory) before `/issue-workflow:develop-issue` can run. Do not run any workflow skill yourself; continue with step 8.
+Print the written paths, the seven values and the permission result of step 6a (rules added, backup path, or that nothing was written), and state that the `env` block takes effect in a new session: the user must restart Claude Code (or start a new session in this directory) before `/issue-workflow:develop-issue` can run. Do not run any workflow skill yourself; continue with step 8.
 
 ## 8. Herdr runtime check (read-only)
 
