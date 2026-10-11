@@ -21,7 +21,6 @@ flowchart LR
     end
 
     subgraph agents["Roles on Herdr (role-&lt;short&gt; contexts)"]
-        A1["issue-selector<br/>role-sel"]
         A2["issue-planner<br/>role-plan"]
         A3["work-package-planner<br/>role-wpp"]
         A6["acceptance-verifier<br/>role-verify · one context per attempt"]
@@ -42,6 +41,7 @@ flowchart LR
         C9["herdr-agent.sh<br/>start · prompt · wait · observe · answer"]
         C10["herdr-result.sh<br/>collect"]
         C1["stack-proposals.sh"]
+        C11["select-issue-save.sh<br/>deterministic selection, no agent<br/>exit 0 READY · 7 BLOCKED · 64 usage"]
         C2["select-issue.sh"]
         C3["work-packages.sh<br/>waves · create · merge · finalize · cleanup · status"]
         C4["run-quiet.sh"]
@@ -72,7 +72,7 @@ flowchart LR
     S0 -- writes --> P0
     S1 -- gate --> C0
     C0 -. reads .-> P0
-    S1 --> A1 --> A2 --> A3
+    S1 --> C11 --> A2 --> A3
     S1 -- probe --> C7
     S1 --> C8 --> HW
     S1 --> C9 --> A4
@@ -83,14 +83,14 @@ flowchart LR
     C8 & C9 & C10 --> C7
     HW --- A4
     S1 --> C3
-    A1 --> C2 --> G1
+    C11 --> C2 --> G1
     A2 --> C5 & C4
     A3 --> C3
     A4 --> C4
     A5 --> C3
     A2 -.- H1 & H2 & H3
     A4 -.- H1
-    A1 -- issue.json --> P1
+    C11 -- issue.json + select/select.md --> P1
     A2 -- plan.md + plan/*.md --> P1
     A3 -- packages.ini, specs --> P1
     A4 -- reports, commits --> P1 & P2
@@ -106,7 +106,7 @@ flowchart LR
     S3 --> G1
 
     classDef herdr fill:#e8fff0,stroke:#2f9e5f,color:#000
-    class A1,A2,A3,A6,A7,A8 herdr
+    class A2,A3,A6,A7,A8 herdr
     class A4,A5,HW herdr
 ```
 
@@ -119,7 +119,6 @@ sequenceDiagram
     autonumber
     actor U as User
     participant O as develop-issue (orchestrator)
-    participant SEL as issue-selector (role-sel on Herdr)
     participant PL as issue-planner (role-plan on Herdr)
     participant WP as work-package-planner (role-wpp on Herdr)
     participant H as Herdr (herdr-*.sh)
@@ -132,12 +131,9 @@ sequenceDiagram
     U->>O: /issue-workflow:develop-issue [next|n] [mode=APPROVE|mode=AUTO]
     O->>O: 0. config gate: require_all_config (exit 64 → "run /issue-workflow:setup")
     O->>H: 0. herdr.sh probe → "server":true (else stop: Herdr unavailable)
-    O->>H: 1. context open select role-sel → agent start --role issue-selector → prompt → wait
-    H->>SEL: SELECTOR, WORKFLOW_DIR, REPORT (prompt file, paths only)
-    SEL->>GH: select-issue.sh (gh issue list/view)
-    SEL->>SEL: saves issue.json + select/select.md
-    O->>H: herdr-result.sh role select role-sel --status-key ISSUE_SELECTION --accept READY
-    H-->>O: exit 0 + fields.ISSUE_NUMBER / ISSUE_JSON (7 BLOCKED, 3 MISSING|MALFORMED) → context close
+    O->>GH: 1. select-issue-save.sh next|n (select-issue.sh → gh issue list/view)
+    O->>O: issue-n/issue.json + select/select.md (exit 0 READY, 7 BLOCKED)
+    Note over O: deterministic selection, no Herdr agent and no role context;<br/>ISSUE_NUMBER / ISSUE_JSON from select/select.md, exit 64 = usage error
     O->>H: 2. context open n role-plan → agent start --role issue-planner → prompt → wait
     H->>PL: REPO, ISSUE, ISSUE_JSON, PLAN, REPORT (= PLAN)
     Note over PL: writes each section to plan/*.md, indexes it in plan.md<br/>gates: run-quiet · bounded inspection · plan-only writes<br/>PLAN_STATUS is the last line of plan.md
@@ -298,7 +294,7 @@ No value is applied without the user choosing it; the proposals are options, not
 
 | Role | Inputs | Writes | Gates | Status line |
 |---|---|---|---|---|
-| `issue-selector` | `SELECTOR` (`next` or a positive issue number), `WORKFLOW_DIR`, `REPORT` | `issue-<n>/issue.json` (the command's JSON, unchanged) and `REPORT` (`select/select.md`) | – | `ISSUE_SELECTION:` |
+| `issue-selector` | deprecated compatibility contract, not started by `develop-issue` (which runs `select-issue-save.sh` instead): `SELECTOR` (`next` or a positive issue number), `WORKFLOW_DIR`, `REPORT` | `issue-<n>/issue.json` (the command's JSON, unchanged) and `REPORT` (`select/select.md`) | – | `ISSUE_SELECTION:` |
 | `issue-planner` | `REPO`, `ISSUE`, `ISSUE_JSON`, `PLAN`, `REPORT` (= `PLAN`), optionally `CONTINUE: yes` | the index `plan.md` (`PLAN_STATUS:` is its last line) and its reference files `plan/<name>.md` | run-quiet, bounded-inspection, plan-write | `PLAN_STATUS:` |
 | `work-package-planner` | `ISSUE`, paths of `plan.md` and `issue.json`, `HEAD`, `REPORT` (`reports/packages.md`) | `packages.ini`, one spec index per package under `packages/` with its detail files `packages/wp-<id>/`, `REPORT` | – | `WORK PACKAGES:` |
 | `issue-implementer` | `MODE`, `REPO`, `SPEC` or `plan.md`, `WORKTREE`, `BRANCH`, `BASE`, `TEST`, `REPORT`, optionally `CONTINUE: yes`, `COMMIT: orchestrator` (then no commits, `COMMIT_MESSAGE:` in the report) and `DELEGATE_AGENT`/`DELEGATE_MODE`/`DELEGATE_ARGS` (the editing runs in that subagent, the role keeps scope check, focused tests, report and status; a missing or failed subagent is `BLOCKED`) | owned paths inside the worktree (single mode: the plan's scope in the main working tree), `REPORT` and `<REPORT>.d/`, logs | run-quiet, no-full-gate | `IMPLEMENTATION_STATUS:` |
@@ -313,7 +309,7 @@ No value is applied without the user choosing it; the proposals are options, not
 
 | Role | Gates | Writes | Status key | Report |
 |---|---|---|---|---|
-| `issue-selector` | – | `issue-<n>/issue.json` | `ISSUE_SELECTION` | `select/select.md` |
+| `issue-selector` | – | `issue-<n>/issue.json` (deprecated, not started by `develop-issue`) | `ISSUE_SELECTION` | `select/select.md` |
 | `issue-planner` | run-quiet, bounded-inspection, plan-write | `plan.md`, `plan/<name>.md` | `PLAN_STATUS` | `plan.md` |
 | `work-package-planner` | – | `packages.ini`, `packages/wp-<id>.md`, `packages/wp-<id>/` | `WORK PACKAGES` | `reports/packages.md` |
 | `issue-implementer` | run-quiet, no-full-gate | worktree commits (`commit = self`) or uncommitted owned paths (`commit = orchestrator`), logs; with a profile `delegate_agent` the edits come from that subagent, status and report from the role | `IMPLEMENTATION_STATUS` | `reports/wp-<id>.md` or `reports/single.md` (+ `.d/`) |
@@ -360,7 +356,7 @@ Run state: `.claude/worktrees/workflow/issue-<n>/workflow-summary.json` is the i
 
 ## 7. Herdr script chain and failure domains
 
-Every role (`role-sel`, `role-plan`, `role-wpp`, `role-merge`, `role-verify`, `role-fix`, `role-close` and the implementer contexts) runs outside the Claude Code session, on whichever kind its profile resolves. Everything the orchestrator does with them goes through one fixed chain of plugin scripts; the skill never calls the `herdr` binary, never sends keys or text to a pane and never answers a dialog without the user. Each script prints one JSON line and a fixed exit code, and every script reaches Herdr only through `herdr.sh`, so binary resolution (`CLAUDE_ISSUE_HERDR_BIN`, then `herdr` on the PATH), session scoping (`CLAUDE_ISSUE_HERDR_SESSION`) and reply validation exist exactly once.
+Every role (`role-plan`, `role-wpp`, `role-merge`, `role-verify`, `role-fix`, `role-close` and the implementer contexts) runs outside the Claude Code session, on whichever kind its profile resolves. The issue selection is no role run: `develop-issue` calls `scripts/select-issue-save.sh` directly (deterministic, no Herdr agent, no context). Everything the orchestrator does with them goes through one fixed chain of plugin scripts; the skill never calls the `herdr` binary, never sends keys or text to a pane and never answers a dialog without the user. Each script prints one JSON line and a fixed exit code, and every script reaches Herdr only through `herdr.sh`, so binary resolution (`CLAUDE_ISSUE_HERDR_BIN`, then `herdr` on the PATH), session scoping (`CLAUDE_ISSUE_HERDR_SESSION`) and reply validation exist exactly once.
 
 ```mermaid
 flowchart LR

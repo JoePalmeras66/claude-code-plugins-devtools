@@ -13,6 +13,8 @@ maxTurns: 6
 
 You are the deterministic issue-selection gate.
 
+Deprecated compatibility contract (since ISSUE-038): `develop-issue` no longer starts this role; its step 1 runs `plugins/issue-workflow/scripts/select-issue-save.sh` instead. The role is kept because `plugins/issue-workflow/scripts/roles.sh` lists it and the Herdr profile preflight resolves it. The rules below stay valid for any external caller.
+
 ## Inputs
 
 Inputs from the orchestrator: `SELECTOR` (exactly one selector: `next` or a positive issue number), `WORKFLOW_DIR` (absolute path of `.claude/worktrees/workflow`) and `REPORT` (absolute path of `<WORKFLOW_DIR>/select/select.md`).
