@@ -30,7 +30,7 @@ The configuration contract (all seven keys are required; `"${CLAUDE_PLUGIN_ROOT}
 
 ## 1. Current state
 
-1. Read `.claude/settings.json` in the repository root if it exists (create nothing yet). Collect the `env` values of the seven keys.
+1. Read `.claude/settings.json` in the repository root if it exists (create nothing yet). Collect the `env` values of the seven keys, and note whether `env` sets `CLAUDE_CODE_USE_POWERSHELL_TOOL` (a Claude Code key, not an issue-workflow key: on Windows it adds the PowerShell tool next to Bash; see step 6a).
 2. If all seven are set and `--reconfigure` was not given: print them as a table, say that `/issue-workflow:setup --reconfigure` changes them, then skip steps 2-7 and continue with the permission step 6a (it runs on every setup, so an already configured project also gets its permissions) and the Herdr runtime check of step 8.
 
 ## 2. Evidence from the repository (read-only)
@@ -68,7 +68,7 @@ Show the seven resulting values in a table and ask one `AskUserQuestion`: "Write
 
 ## 6. Write
 
-1. `.claude/settings.json`: create the directory and file if missing. Merge, never overwrite other keys: keep every existing top-level key and every existing `env` entry, set or replace the seven `CLAUDE_ISSUE_*` entries and the optional keys of step 4 that have a value (remove an optional key the user set to `None`; `CLAUDE_ISSUE_CI_CHECK`, `CLAUDE_ISSUE_CI_TIMEOUT_SECONDS` and `CLAUDE_ISSUE_CI_POLL_SECONDS` are written into `env` only when the user gave them). Escape backslashes and double quotes in the JSON strings (`\[` becomes `"\\["`). Keep two-space indentation. Read the file back and validate it with `python -c 'import json,sys; json.load(open(sys.argv[1]))' .claude/settings.json` or, when Python is unavailable, `node -e "JSON.parse(require('fs').readFileSync('.claude/settings.json','utf8'))"`; if neither exists, re-read the file with `Read` and check it visually.
+1. `.claude/settings.json`: create the directory and file if missing. Merge, never overwrite other keys: keep every existing top-level key and every existing `env` entry, including Claude Code keys such as `CLAUDE_CODE_USE_POWERSHELL_TOOL` (never add, change or remove it), set or replace the seven `CLAUDE_ISSUE_*` entries and the optional keys of step 4 that have a value (remove an optional key the user set to `None`; `CLAUDE_ISSUE_CI_CHECK`, `CLAUDE_ISSUE_CI_TIMEOUT_SECONDS` and `CLAUDE_ISSUE_CI_POLL_SECONDS` are written into `env` only when the user gave them). Escape backslashes and double quotes in the JSON strings (`\[` becomes `"\\["`). Keep two-space indentation. Read the file back and validate it with `python -c 'import json,sys; json.load(open(sys.argv[1]))' .claude/settings.json` or, when Python is unavailable, `node -e "JSON.parse(require('fs').readFileSync('.claude/settings.json','utf8'))"`; if neither exists, re-read the file with `Read` and check it visually.
 2. `.gitignore`: append the line `.claude/worktrees/` when it is missing (it covers the workflow artifacts under `.claude/worktrees/workflow/` and the package worktrees) (exact-line match with `grep -Fxq`). Do not touch other lines.
 3. `CLAUDE.md`: insert or replace the block between the markers `<!-- issue-workflow:verification -->` and `<!-- /issue-workflow:verification -->`; when the markers are missing, append the block at the end of the file (create `CLAUDE.md` when it does not exist). The block:
 
@@ -100,13 +100,14 @@ Setup is the mandatory finalization after the plugin install. The user-scoped `/
    - `permissions.allow` (every claude role in the project and its worktrees) is not `CLAUDE_ISSUE_VERIFIER_BASH_ALLOW` (only the `acceptance-verifier`'s `--allowedTools`);
    - the rules take effect after a restart, and running Herdr agents keep the old rules until they are restarted;
    - `.claude/settings.json` must be committed so that worktrees read it;
-   - Herdr profiles of another agent kind (for example Codex) need their own runtime grants and gate hook adapter.
+   - Herdr profiles of another agent kind (for example Codex) need their own runtime grants and gate hook adapter;
+   - only when step 1 found `CLAUDE_CODE_USE_POWERSHELL_TOOL`: the workflow scripts are bash scripts and must be run through the Bash tool. Every provisioned rule is a `Bash(...)` rule and every role gate matches `Bash`, so a `PowerShell` call of the same script matches no rule and prompts. The roles' tool lists hold no PowerShell tool, so their gates still apply.
 
 Never write `Bash(*)`, a whole `scripts/*` rule, a `Write`/`Edit` rule or any bypass mode; `permissions.sh` contains none.
 
 ## 7. Report
 
-Print the written paths, the seven values and the permission result of step 6a (rules added, backup path, or that nothing was written), and state that the `env` block takes effect in a new session: the user must restart Claude Code (or start a new session in this directory) before `/issue-workflow:develop-issue` can run. Do not run any workflow skill yourself; continue with step 8.
+Print the written paths, the seven values and the permission result of step 6a (rules added, backup path, or that nothing was written), the PowerShell note of step 6a when it applies, and state that the `env` block takes effect in a new session: the user must restart Claude Code (or start a new session in this directory) before `/issue-workflow:develop-issue` can run. Do not run any workflow skill yourself; continue with step 8.
 
 ## 8. Herdr runtime check (read-only)
 
