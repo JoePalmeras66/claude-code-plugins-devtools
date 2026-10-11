@@ -106,6 +106,12 @@ These stay interactive, or are blocked by a gate. No tier contains them:
 - Codex and other agent kinds read their own runtime configuration. They need their own grants, plus the gate hook adapter from `herdr-plugins/issue-workflow-profiles/adapters/<kind>/hooks.json`, trusted once in that runtime, and `gates = hooks` in the role's profile. Setup configures none of this.
 - Herdr profiles may add `args = --permission-mode auto`. That is the machine owner's choice; the provisioned rules work without it.
 
+## PowerShell tool
+
+- `CLAUDE_CODE_USE_POWERSHELL_TOOL` is a Claude Code `env` key, not an issue-workflow key. On Windows it adds a `PowerShell` tool next to `Bash`. Setup keeps the key when it merges `env` and never adds, changes or removes it.
+- Every rule in the catalogue is a `Bash(...)` rule, and every PreToolUse gate in `agents/*.md` matches `Bash` (`Write|Edit` for `plan-write`). The workflow scripts are bash scripts, so the main session must run them through the Bash tool. A `PowerShell` call of the same script matches no rule and prompts. It is also not covered by any gate.
+- The role tool lists (`agents/*.md`) hold no `PowerShell` tool, so Herdr-started claude roles and subagents keep using `Bash` and their gates. `permissions.sh` writes no `PowerShell(...)` rule.
+
 ## Reload
 
 Claude Code reads settings at process start. After `permissions.sh apply`, restart the session. Herdr agents that are already running keep the old rules until they are restarted. Commit `.claude/settings.json` so that package worktrees see the same rules.

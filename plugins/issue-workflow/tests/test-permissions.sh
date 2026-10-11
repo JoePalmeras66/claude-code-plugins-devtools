@@ -275,6 +275,13 @@ for needle in '## Lifecycle' '## Phases' '## Never provisioned' '## Not safely e
   grep -Fq -- "$needle" "$inv" || fail "permissions.md lacks '$needle'"
 done
 [[ "$(grep -c '^### ' "$inv")" -ge 7 ]] || fail "permissions.md must have one table per phase"
+# CLAUDE_CODE_USE_POWERSHELL_TOOL: setup keeps the key and states that the scripts run through Bash.
+for f in "$setup" "$readme" "$inv"; do
+  grep -Fq 'CLAUDE_CODE_USE_POWERSHELL_TOOL' "$f" || fail "$f must document CLAUDE_CODE_USE_POWERSHELL_TOOL"
+done
+grep -Fq 'never add, change or remove it' "$setup" || fail "setup must keep CLAUDE_CODE_USE_POWERSHELL_TOOL unchanged"
+grep -Fq '## PowerShell tool' "$inv" || fail "permissions.md lacks the PowerShell tool section"
+bash "$plugin_root/scripts/permissions.sh" list all | grep -q 'PowerShell(' && fail "the catalogue must not contain PowerShell rules"
 for needle in 'kind = claude' 'gates = hooks' 'permissions.allow' 'restart'; do
   grep -Fq -- "$needle" "$profiles" || fail "profiles README lacks '$needle'"
 done
