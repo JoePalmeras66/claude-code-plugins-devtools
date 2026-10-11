@@ -187,8 +187,17 @@ mode = auto
 args = --permission-mode auto
 ```
 
-The other way, version-free allow rules in `~/.claude/settings.json`, is described in
-[Avoiding routine permission prompts](../../plugins/issue-workflow/README.md#avoiding-routine-permission-prompts).
+The other way is the version-free allow rules that `/issue-workflow:setup` writes into
+`permissions.allow` of the project's committed `.claude/settings.json` (step `6a. Permissions`). They are described in
+[Avoiding routine permission prompts](../../plugins/issue-workflow/README.md#avoiding-routine-permission-prompts)
+and inventoried in [permissions.md](../../plugins/issue-workflow/permissions.md).
+
+Provider boundary:
+
+- Those project rules reach only profiles with `kind = claude`, because only Claude Code reads `.claude/settings.json`.
+- A profile with another kind (for example Codex) needs its own grants in that runtime's configuration, plus the gate hook adapter from `adapters/<kind>/hooks.json`, trusted once in that runtime, and `gates = hooks` in the role's profile. This plugin and setup configure none of it.
+- The workflow never passes a permission bypass or a hook-trust bypass to any kind.
+- Settings and grants are read when the agent process starts. After a change, restart the agent; Herdr agents that are already running keep the old rules.
 
 ### Commit delegation (`commit = orchestrator`)
 
