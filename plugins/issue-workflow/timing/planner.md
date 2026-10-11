@@ -17,13 +17,13 @@ Measures whether the repository inventory (`scripts/repo-inventory.sh`, passed t
    ```
 
    Exit 3 (`too_few_values`) means a set has fewer than three finished planning phases; add runs instead of lowering the threshold.
-7. Copy the JSON output verbatim into the table below. Acceptance (AC7/V5): `after.medianMs < before.medianMs`, i.e. `deltaMs < 0`.
+7. Copy the JSON output verbatim into the table below. The success criterion `deltaMs < 0` is evaluated in the follow-up measurement issue.
 
 Only real `planner-timing.sh --compare` output goes into the table; no value is estimated or extrapolated.
 
 ## Results
 
-Status: **pending** — not yet measured.
+Status: **pending** — the real before/after measurement (at least three comparable runs per side) is delegated to a follow-up issue; issue #121 only delivers the tool and this protocol.
 
 - Machine: pending
 - `before` HEAD: pending

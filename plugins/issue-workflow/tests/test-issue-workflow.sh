@@ -1191,6 +1191,12 @@ done
 for needle in 'one row per acceptance criterion' 'The plan is not complete when any criterion lacks verifiable evidence'; do
   grep -Fq -- "$needle" <<<"$planner_contract" || { echo "roles/issue-planner.md must keep '$needle' ([S36], ISSUE-065)" >&2; exit 1; }
 done
+# [S36] The planner timing tool and protocol keep the follow-up measurement explicit.
+[[ -f tests/timing/planner-timing.sh ]] || { echo "tests/timing/planner-timing.sh must exist ([S36], ISSUE-065)" >&2; exit 1; }
+grep -Fq -- '--compare' tests/timing/planner-timing.sh || { echo "tests/timing/planner-timing.sh must name --compare ([S36], ISSUE-065)" >&2; exit 1; }
+for needle in '## Protocol' '## Results' 'planner-timing.sh --compare' 'pending' 'follow-up issue'; do
+  grep -Fq -- "$needle" timing/planner.md || { echo "timing/planner.md must state '$needle' ([S36], ISSUE-065)" >&2; exit 1; }
+done
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/issue-planner.md must stay in sync with its contract ([S36], ISSUE-065)" >&2; exit 1; }
 # ISSUE-021: the plan readers load the index first and each needed reference file in its own subagent.
 for role in work-package-planner acceptance-verifier implementation-fixer; do

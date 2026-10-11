@@ -215,4 +215,36 @@ rc=0
 bash "$timing_sh" --compare "$tmp/before" >/dev/null 2>&1 || rc=$?
 [[ $rc -eq 64 ]] || fail "(j) --compare with one directory must exit 64, got $rc"
 
+# Invalid summaries are skipped without changing the valid values or comparison.
+expected_compare="$got"
+printf 'not json {\n' >"$tmp/after/4.json"
+summary "$tmp/after/5.json" finished '"60"'
+summary "$tmp/after/6.json" finished -5
+printf '{"timings":{"schema":1}}\n' >"$tmp/after/7.json"
+: >"$tmp/after/8.json"
+rc=0
+got="$(bash "$timing_sh" "$tmp"/after/*.json | tr -d '\r')" || rc=$?
+[[ $rc -eq 0 ]] || fail "(j) invalid summaries must be skipped, got exit $rc"
+[[ "$got" == '{"runs":3,"medianMs":70,"values":[50,70,90]}' ]] || fail "(j) invalid summaries must not change the median: $got"
+rc=0
+got="$(bash "$timing_sh" --compare "$tmp/before" "$tmp/after" | tr -d '\r')" || rc=$?
+[[ $rc -eq 0 ]] || fail "(j) compare must skip invalid summaries, got exit $rc"
+[[ "$got" == "$expected_compare" ]] || fail "(j) invalid summaries must not change the comparison (deltaMs -180): $got"
+mkdir -p "$tmp/few"
+summary "$tmp/few/1.json" finished 50
+summary "$tmp/few/2.json" finished 70
+printf 'not json {\n' >"$tmp/few/3.json"
+rc=0
+got="$(bash "$timing_sh" --compare "$tmp/before" "$tmp/few" | tr -d '\r')" || rc=$?
+[[ $rc -eq 3 ]] || fail "(j) compare with two valid summaries must exit 3, got $rc"
+[[ "$got" == '{"error":"too_few_values","runs":2}' ]] || fail "(j) compare must count only valid summaries: $got"
+rc=0
+got="$(bash "$timing_sh" "$tmp"/after/*.json "$tmp/nonexistent.json" | tr -d '\r')" || rc=$?
+[[ $rc -eq 0 ]] || fail "(j) a nonexistent summary must be skipped, got exit $rc"
+[[ "$got" == '{"runs":3,"medianMs":70,"values":[50,70,90]}' ]] || fail "(j) a nonexistent summary must not change the median: $got"
+rc=0
+got="$(bash "$timing_sh" "$tmp/nonexistent.json" | tr -d '\r')" || rc=$?
+[[ $rc -eq 3 ]] || fail "(j) a nonexistent summary alone must exit 3, got $rc"
+[[ "$got" == '{"error":"too_few_values","runs":0}' ]] || fail "(j) a nonexistent summary must not count as a value: $got"
+
 echo "test-repo-inventory: OK"
