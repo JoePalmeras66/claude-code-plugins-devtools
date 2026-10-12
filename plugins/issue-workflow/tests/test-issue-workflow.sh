@@ -2689,6 +2689,30 @@ if (cd "$wp_a" && bash "$wp_script" status 9 >/dev/null 2>&1); then
   exit 1
 fi
 
+mkdir -p "$wp_repo/.claude/worktrees/workflow/issue-9/packages"
+cat > "$wp_repo/.claude/worktrees/workflow/issue-9/packages.ini" <<'EOF'
+mode = parallel
+issue = 9
+
+[a]
+goal = Package a
+owns = a.txt
+test = true
+
+[b]
+goal = Package b
+owns = b.txt
+test = true
+
+[c]
+goal = Package c
+owns = shared.txt
+test = true
+EOF
+: > "$wp_repo/.claude/worktrees/workflow/issue-9/packages/wp-a.md"
+: > "$wp_repo/.claude/worktrees/workflow/issue-9/packages/wp-b.md"
+: > "$wp_repo/.claude/worktrees/workflow/issue-9/packages/wp-c.md"
+
 printf 'a2\n' > "$wp_a/a.txt"
 git -C "$wp_a" commit -q -am "feat(a): package a"
 set +e
@@ -2731,6 +2755,14 @@ set -e
 printf 'resolved\n' > "$wp_integration/shared.txt"
 git -C "$wp_integration" add shared.txt
 git -C "$wp_integration" commit -q -m "merge wp-c resolved"
+
+# The merge fixture is no longer needed; preserve finalize's empty-directory check.
+rm "$wp_repo/.claude/worktrees/workflow/issue-9/packages.ini" \
+  "$wp_repo/.claude/worktrees/workflow/issue-9/packages/wp-a.md" \
+  "$wp_repo/.claude/worktrees/workflow/issue-9/packages/wp-b.md" \
+  "$wp_repo/.claude/worktrees/workflow/issue-9/packages/wp-c.md"
+rmdir "$wp_repo/.claude/worktrees/workflow/issue-9/packages" \
+  "$wp_repo/.claude/worktrees/workflow/issue-9" "$wp_repo/.claude/worktrees/workflow"
 
 # [S10][S14] finalize: staged changes and overlapping dirty files block; unrelated dirty files do not.
 printf 'x\n' > "$wp_repo/x.txt"
@@ -3149,6 +3181,24 @@ run_wp create 10 HEAD a >/dev/null
 wp_other="$wp_repo/.claude/worktrees/issue-10/wp-a"
 [[ -d "$wp_other" ]]
 
+mkdir -p "$wp_repo/.claude/worktrees/workflow/issue-9/packages"
+cat > "$wp_repo/.claude/worktrees/workflow/issue-9/packages.ini" <<'EOF'
+mode = parallel
+issue = 9
+
+[e]
+goal = Package e
+owns = a.txt
+test = true
+
+[f]
+goal = Package f
+owns = b.txt
+test = true
+EOF
+: > "$wp_repo/.claude/worktrees/workflow/issue-9/packages/wp-e.md"
+: > "$wp_repo/.claude/worktrees/workflow/issue-9/packages/wp-f.md"
+
 run_wp create 9 HEAD e f >/dev/null
 expect_wp_rc 2 "merge must reject an unknown package branch" merge 9 HEAD issue/9-wp-nope
 printf 'e\n' > "$wp_repo/.claude/worktrees/issue-9/wp-e/a.txt"
@@ -3163,6 +3213,7 @@ expect_wp_rc 5 "merge must refuse a dirty integration worktree" merge 9 HEAD iss
 expect_wp_rc 5 "finalize must refuse a dirty integration worktree" finalize 9 issue/9-topic
 [[ -f "$wp_integration/stray.txt" && "$(git -C "$wp_repo" diff --cached --name-only)" == "" ]] || { echo "a refused merge/finalize must not touch anything" >&2; exit 1; }
 rm "$wp_integration/stray.txt"
+printf 'mode = single\n' > "$wp_repo/.claude/worktrees/workflow/issue-9/packages.ini"
 
 status_json="$(run_wp status 9)"
 [[ "$status_json" == *'"branch":"issue/9-integration"'* && "$status_json" == *'"branch":"issue/9-wp-e"'* && "$status_json" != *'issue/10-wp-a'* ]] || { echo "status must list only the issue's own branches" >&2; exit 1; }
@@ -3191,6 +3242,116 @@ git -C "$wp_repo" show-ref --verify --quiet refs/heads/issue/10-wp-a && [[ -d "$
 [[ "$(git -C "$wp_repo" worktree list | wc -l)" -eq 3 ]] || { echo "only the main tree, other-wt and issue-10 must remain" >&2; exit 1; }
 [[ "$(run_wp cleanup 10 --force)" == *'"removedWorktrees":["issue/10-wp-a"]'* ]]
 [[ -d "$wp_dir/other-wt" && -f "$wp_repo/x.txt" ]] || { echo "cleanup of issue 10 must keep unrelated work too" >&2; exit 1; }
+
+# Issue 163: merge enforces ownership before creating or touching integration.
+wp_g="$wp_repo/.claude/worktrees/issue-13/wp-g"
+wp_h="$wp_repo/.claude/worktrees/issue-13/wp-h"
+wp_13_integration="$wp_repo/.claude/worktrees/issue-13/integration"
+run_wp create 13 HEAD g h >/dev/null
+expect_wp_rc 2 "merge must require a package manifest" merge 13 HEAD issue/13-wp-g issue/13-wp-h
+if git -C "$wp_repo" show-ref --verify --quiet refs/heads/issue/13-integration; then
+  echo "missing manifest must not create integration" >&2; exit 1
+fi
+[[ ! -e "$wp_13_integration" ]]
+mkdir -p "$wp_repo/.claude/worktrees/workflow/issue-13/packages"
+cat > "$wp_repo/.claude/worktrees/workflow/issue-13/packages.ini" <<'EOF'
+mode = parallel
+issue = 13
+
+[g]
+goal = Package g
+owns = dir
+test = true
+
+[h]
+goal = Package h
+owns = h.txt
+test = true
+EOF
+: > "$wp_repo/.claude/worktrees/workflow/issue-13/packages/wp-g.md"
+: > "$wp_repo/.claude/worktrees/workflow/issue-13/packages/wp-h.md"
+
+expect_wp_rc 2 "merge must reject a branch from another issue" merge 13 HEAD issue/9-topic
+run_wp create 13 HEAD unknown >/dev/null
+expect_wp_rc 3 "merge must reject an unknown package" merge 13 HEAD issue/13-wp-unknown
+mkdir -p "$wp_g/dir/sub"
+printf 'g\n' > "$wp_g/dir/sub/x.sh"
+git -C "$wp_g" add dir/sub/x.sh
+git -C "$wp_g" commit -q -m "owned directory descendant"
+printf 'h\n' > "$wp_h/h.txt"
+git -C "$wp_h" add h.txt
+git -C "$wp_h" commit -q -m "owned file"
+merge_json="$(run_wp merge 13 HEAD issue/13-wp-g issue/13-wp-h)"
+[[ "$merge_json" == *'"conflict":false'* && "$merge_json" == *'"merged":["issue/13-wp-g","issue/13-wp-h"]'* ]] || { echo "owned packages must retain merge success shape" >&2; exit 1; }
+run_wp cleanup 13 --force >/dev/null
+
+# Fresh packages: a directory prefix without a slash is not ownership.
+run_wp create 13 HEAD g h >/dev/null
+mkdir -p "$wp_g/dir/sub" "$wp_g/dirx"
+printf 'g\n' > "$wp_g/dir/sub/x.sh"
+printf 'unowned\n' > "$wp_g/dirx/a"
+git -C "$wp_g" add dir dirx
+git -C "$wp_g" commit -q -m "directory prefix violation"
+printf 'h\n' > "$wp_h/h.txt"
+git -C "$wp_h" add h.txt
+git -C "$wp_h" commit -q -m "owned file"
+expect_ownership_block() {
+  local expected="$1" got rc
+  shift
+  set +e
+  got="$(run_wp merge 13 HEAD "$@" 2>/dev/null)"
+  rc=$?
+  set -e
+  [[ "$rc" -eq 7 && "$got" == "$expected" ]] || { echo "ownership gate: expected exit 7 and $expected, got $rc $got" >&2; exit 1; }
+}
+expect_no_13_integration() {
+  if git -C "$wp_repo" show-ref --verify --quiet refs/heads/issue/13-integration; then
+    echo "ownership rejection must not create integration branch" >&2; exit 1
+  fi
+  [[ ! -e "$wp_13_integration" ]] || { echo "ownership rejection must not create integration worktree" >&2; exit 1; }
+}
+expect_ownership_block '{"issue":13,"blocked":true,"outOfScopePaths":{"g":["dirx/a"]}}' issue/13-wp-g issue/13-wp-h
+expect_no_13_integration
+printf 'other\n' > "$wp_h/other.txt"
+git -C "$wp_h" add other.txt
+git -C "$wp_h" commit -q -m "second ownership violation"
+expect_ownership_block '{"issue":13,"blocked":true,"outOfScopePaths":{"g":["dirx/a"],"h":["other.txt"]}}' issue/13-wp-g issue/13-wp-h
+expect_no_13_integration
+expect_ownership_block '{"issue":13,"blocked":true,"outOfScopePaths":{"h":["other.txt"],"g":["dirx/a"]}}' issue/13-wp-h issue/13-wp-g
+expect_no_13_integration
+run_wp cleanup 13 --force >/dev/null
+
+# A blocked merge must preserve an existing integration branch and clean worktree.
+run_wp create 13 HEAD g h >/dev/null
+mkdir -p "$wp_g/dir/sub"
+printf 'g\n' > "$wp_g/dir/sub/x.sh"
+git -C "$wp_g" add dir
+git -C "$wp_g" commit -q -m "owned change"
+printf 'h\n' > "$wp_h/h.txt"
+git -C "$wp_h" add h.txt
+git -C "$wp_h" commit -q -m "owned change"
+run_wp merge 13 HEAD issue/13-wp-g issue/13-wp-h >/dev/null
+integration_before="$(git -C "$wp_repo" rev-parse issue/13-integration)"
+mkdir -p "$wp_g/dirx"
+printf 'unowned\n' > "$wp_g/dirx/a"
+git -C "$wp_g" add dirx
+git -C "$wp_g" commit -q -m "unowned follow-up"
+expect_ownership_block '{"issue":13,"blocked":true,"outOfScopePaths":{"g":["dirx/a"]}}' issue/13-wp-g issue/13-wp-h
+[[ "$(git -C "$wp_repo" rev-parse issue/13-integration)" == "$integration_before" ]] || { echo "blocked merge must preserve integration head" >&2; exit 1; }
+[[ -z "$(git -C "$wp_13_integration" status --porcelain --untracked-files=all)" ]] || { echo "blocked merge must leave integration clean" >&2; exit 1; }
+run_wp cleanup 13 --force >/dev/null
+
+# Disabling rename detection exposes the unowned source of a move into dir/.
+run_wp create 13 HEAD g h >/dev/null
+mkdir -p "$wp_g/dir"
+git -C "$wp_g" mv a.txt dir/moved.txt
+git -C "$wp_g" commit -q -m "move unowned source into owned directory"
+expect_ownership_block '{"issue":13,"blocked":true,"outOfScopePaths":{"g":["a.txt"]}}' issue/13-wp-g
+expect_no_13_integration
+run_wp cleanup 13 --force >/dev/null
+for doc in roles/implementation-merger.md agents/implementation-merger.md skills/develop-issue/SKILL.md; do
+  grep -Fq 'outOfScopePaths' "$plugin_root/$doc" || { echo "$doc must describe ownership blockers" >&2; exit 1; }
+done
 
 # [S4] commit: the orchestrator commits a package on behalf of an implementer that does not commit
 # itself. Only owned paths are staged, out-of-scope changes block without staging anything, a
