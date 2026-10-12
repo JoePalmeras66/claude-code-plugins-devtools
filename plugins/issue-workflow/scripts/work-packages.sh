@@ -11,7 +11,10 @@
 # CLAUDE_ISSUE_MAX_PACKAGE_STEPS plan steps, default 4), 4 package already exists,
 # 5 package not ready (dirty worktree, no commits, unresolved integration
 # state), 6 merge conflict, 7 main working tree has changes that block the
-# squash or touch owned paths.
+# squash or touch owned paths, or a package branch changes paths outside its owns.
+# merge requires the parallel package manifest (exit 2 missing, 3 unknown package).
+# On merge exit 7, outOfScopePaths is keyed by package id: nothing is merged,
+# the integration branch is untouched, and the merger reports MERGE_STATUS: BLOCKED.
 #
 # commit stages and commits the work of one package inside its worktree on
 # behalf of an implementer that does not commit itself. Only owned paths are
@@ -179,7 +182,7 @@ END {
   for (a = 1; a <= np; a++) for (b = 1; b <= np; b++)
     if (owner[paths[a]] != owner[paths[b]] && inside(paths[b], paths[a]))
       err("path '" paths[b] "' of [" owner[paths[b]] "] lies inside '" paths[a] "' of [" owner[paths[a]] "]")
-  # Lookup mode of `commit`: print the goal and then one owned path per line.
+  # Lookup mode of `commit` and `merge`: print the goal and then one owned path per line.
   want = ENVIRON["WP_PACKAGE"]
   if (want != "") {
     if (!(want in seen)) err("unknown package '" want "'")
@@ -622,11 +625,61 @@ cmd_create() {
     "$issue" "$base_ref" "$(git rev-parse "$base_ref^{commit}")" "$entries"
 }
 
+# Print the package goal followed by its normalized owned paths.
+package_lookup() {
+  local manifest="$1" id="$2"
+  WP_MANIFEST="$manifest" WP_SPEC_DIR="$(dirname "$manifest")/packages" WP_PACKAGE="$id" \
+    WP_MAX_PATHS="${CLAUDE_ISSUE_MAX_PACKAGE_PATHS:-8}" WP_MAX_STEPS="${CLAUDE_ISSUE_MAX_PACKAGE_STEPS:-4}" \
+    awk -v issue="$issue" "$waves_awk" "$manifest" - </dev/null
+}
+
+path_is_owned() {
+  local path="$1" owned
+  shift
+  for owned in "$@"; do
+    [[ "$path" == "$owned" || "$path" == "$owned/"* ]] && return 0
+  done
+  return 1
+}
+
+# Filter NUL-delimited paths on stdin, preserving their order and spelling.
+out_of_scope_paths() {
+  local path
+  while IFS= read -r -d '' path; do
+    if ! path_is_owned "$path" "$@"; then printf '%s\0' "$path"; fi
+  done
+}
+
 cmd_merge() {
   local base_ref="${1:-}" branch path merged=() conflicts
   [[ -n "$base_ref" && $# -ge 2 ]] || usage
   shift
   git rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null || fail 2 "base ref $base_ref not found"
+
+  local manifest=".claude/worktrees/workflow/issue-$issue/packages.ini"
+  local id lookup owns=() out_of_scope=() p list violations=""
+  [[ -f "$manifest" ]] || fail 2 "package manifest $manifest not found"
+  for branch in "$@"; do
+    branch_exists "$branch" || fail 2 "branch $branch not found"
+    [[ "$branch" =~ ^issue/$issue-wp-([a-z0-9]+(-[a-z0-9]+)*)$ ]] \
+      || fail 2 "branch $branch is not a package branch of issue $issue"
+    id="${BASH_REMATCH[1]}"
+    lookup="$(package_lookup "$manifest" "$id")" || exit 3
+    mapfile -t owns < <(printf '%s\n' "$lookup" | tail -n +2 | sed '/^$/d')
+    out_of_scope=()
+    while IFS= read -r -d '' p; do
+      out_of_scope+=("$p")
+    done < <(git diff --name-only --no-renames -z "$base_ref...$branch" -- | out_of_scope_paths "${owns[@]}")
+    if [[ ${#out_of_scope[@]} -gt 0 ]]; then
+      list=""
+      for p in "${out_of_scope[@]}"; do list+="${list:+,}$(json_str "$p")"; done
+      violations+="${violations:+,}$(json_str "$id"):[$list]"
+    fi
+  done
+  if [[ -n "$violations" ]]; then
+    printf '{"issue":%s,"blocked":true,"outOfScopePaths":{%s}}\n' "$issue" "$violations"
+    fail 7 "package branches change paths outside their owned paths; nothing was merged"
+  fi
 
   if ! branch_exists "$integration_branch"; then
     mkdir -p "$worktree_root"
@@ -726,7 +779,7 @@ cmd_status() {
 cmd_commit() {
   local id="${1:-}" report="" trailers=() manifest=".claude/worktrees/workflow/issue-$issue/packages.ini"
   local lookup goal owns=() branch path current line value message subject entry xy p
-  local changed=() out_of_scope=() stage=() owned in
+  local changed=() out_of_scope=() stage=() owned
   [[ "$id" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || usage
   shift
   while [[ $# -gt 0 ]]; do
@@ -740,9 +793,7 @@ cmd_commit() {
   [[ "$report" == /* || "$report" =~ ^[A-Za-z]: ]] || report="$invocation_dir/$report"
 
   [[ -f "$manifest" ]] || fail 2 "package manifest $manifest not found"
-  lookup="$(WP_MANIFEST="$manifest" WP_SPEC_DIR="$(dirname "$manifest")/packages" WP_PACKAGE="$id" \
-    WP_MAX_PATHS="${CLAUDE_ISSUE_MAX_PACKAGE_PATHS:-8}" WP_MAX_STEPS="${CLAUDE_ISSUE_MAX_PACKAGE_STEPS:-4}" \
-    awk -v issue="$issue" "$waves_awk" "$manifest" - </dev/null)" || exit 3
+  lookup="$(package_lookup "$manifest" "$id")" || exit 3
   goal="$(printf '%s\n' "$lookup" | head -n 1)"
   mapfile -t owns < <(printf '%s\n' "$lookup" | tail -n +2 | sed '/^$/d')
 
@@ -769,11 +820,7 @@ cmd_commit() {
     fi
   done < <(git -C "$path" status --porcelain -z --untracked-files=all)
   for p in "${changed[@]+"${changed[@]}"}"; do
-    in=false
-    for owned in "${owns[@]}"; do
-      if [[ "$p" == "$owned" || "$p" == "$owned/"* ]]; then in=true; break; fi
-    done
-    [[ "$in" == true ]] || out_of_scope+=("$p")
+    path_is_owned "$p" "${owns[@]}" || out_of_scope+=("$p")
   done
   if [[ ${#out_of_scope[@]} -gt 0 ]]; then
     local list=""
