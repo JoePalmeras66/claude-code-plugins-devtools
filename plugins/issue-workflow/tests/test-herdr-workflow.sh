@@ -556,6 +556,8 @@ git -C "$repo" show-ref --verify --quiet refs/heads/feature/keep && [[ -d "$tmp/
 I=11
 git -C "$repo" switch -q -c issue/11-topic
 wp create 11 HEAD a b; expect_rc 0 "create issue 11"
+mkdir -p "$repo/.claude/worktrees/workflow/issue-11"
+printf 'mode = parallel\nissue = %s\n\n[a]\ngoal = Package a\nowns = a.txt\ntest = true\n\n[b]\ngoal = Package b\nowns = b.txt\ntest = true\n' "$I" >"$repo/.claude/worktrees/workflow/issue-11/packages.ini"
 status[a]=idle; status[b]=idle; prompt[a]=stalled; prompt[b]=timeout; wait[a]=idle; wait[b]=timeout
 render_scenario a b
 effect_ready a; effect_ready b
@@ -611,6 +613,8 @@ git -C "$repo" reset -q --hard "$base_sha"
 I=12
 git -C "$repo" switch -q -c issue/12-topic
 wp create 12 HEAD a; expect_rc 0 "create issue 12"
+mkdir -p "$repo/.claude/worktrees/workflow/issue-12"
+printf 'mode = parallel\nissue = %s\n\n[a]\ngoal = Package a\nowns = a.txt\ntest = true\n\n[b]\ngoal = Package b\nowns = b.txt\ntest = true\n' "$I" >"$repo/.claude/worktrees/workflow/issue-12/packages.ini"
 status[a]=idle; prompt[a]=working; wait[a]=gone
 render_scenario a
 effect_none a
@@ -1422,6 +1426,8 @@ role_close "$I" wpp; expect_rc 0 "k: close role-wpp"
 
 # --- 2. The implementers on kind codex, gates asserted by the profile --------------------------
 wp create "$I" HEAD a b; expect_rc 0 "k: create the packages"
+mkdir -p "$repo/.claude/worktrees/workflow/issue-$I"
+printf 'mode = parallel\nissue = %s\n\n[a]\ngoal = Package a\nowns = a.txt\ntest = true\n\n[b]\ngoal = Package b\nowns = b.txt\ntest = true\n' "$I" >"$repo/.claude/worktrees/workflow/issue-$I/packages.ini"
 status[a]=idle; status[b]=idle; prompt[a]=idle; prompt[b]=idle; wait[a]=idle; wait[b]=idle
 text[a]=$'Implementing...\n'; text[b]=$'Implementing...\n'
 render_scenario a b
