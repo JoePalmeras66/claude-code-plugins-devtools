@@ -9,6 +9,7 @@
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
 cd "$plugin_root"
 agent_sh="$plugin_root/scripts/herdr-agent.sh"
 ctx_sh="$plugin_root/scripts/herdr-context.sh"
@@ -20,7 +21,7 @@ jq --version >/dev/null 2>&1 || { echo "jq is required to run this test" >&2; ex
 [[ -x "$fake" ]] || { echo "tests/fakes/herdr must exist and be executable" >&2; exit 1; }
 bash -n "$agent_sh"
 
-tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-herdr-agent-test.XXXXXX")"
+tmp="$(fixture_tmpdir claude-herdr-agent-test)"
 trap 'rm -rf "$tmp" || true' EXIT
 fake_dir="$tmp/fake"
 mkdir -p "$fake_dir"

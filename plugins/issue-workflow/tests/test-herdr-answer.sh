@@ -12,6 +12,7 @@
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
 cd "$plugin_root"
 agent_sh="$plugin_root/scripts/herdr-agent.sh"
 ctx_sh="$plugin_root/scripts/herdr-context.sh"
@@ -67,7 +68,7 @@ if grep -Eq 'git worktree|branch -D|git switch|git checkout|git reset|git clean'
   echo "herdr-agent.sh must never touch git worktrees or branches" >&2; exit 1
 fi
 
-tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-herdr-answer-test.XXXXXX")"
+tmp="$(fixture_tmpdir claude-herdr-answer-test)"
 trap 'rm -rf "$tmp" || true' EXIT
 fake_dir="$tmp/fake"
 mkdir -p "$fake_dir"

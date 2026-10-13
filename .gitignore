@@ -2,3 +2,5 @@
 !.claude/settings.json
 .claude/worktrees/
 .claude/worktrees/workflow/
+# Leftover test fixture directories from older checkouts
+plugins/issue-workflow/claude-*/

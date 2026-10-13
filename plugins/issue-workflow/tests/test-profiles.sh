@@ -17,6 +17,7 @@
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
 cd "$plugin_root"
 repo_root="$(cd "$plugin_root/../.." && pwd)"
 profiles_sh="$repo_root/herdr-plugins/issue-workflow-profiles/bin/profiles.sh"
@@ -30,7 +31,7 @@ code="$(grep -v '^[[:space:]]*#' "$profiles_sh")"
 eval_hits="$(grep -c -w eval <<<"$code" || true)"
 [[ "$eval_hits" -eq 0 ]] || { echo "profiles.sh must never use eval on an owner-supplied value" >&2; exit 1; }
 
-tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-profiles-test.XXXXXX")"
+tmp="$(fixture_tmpdir claude-profiles-test)"
 trap 'rm -rf "$tmp" || true' EXIT
 config_dir="$tmp/config"
 mkdir -p "$config_dir"

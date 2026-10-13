@@ -10,6 +10,7 @@
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
 repo_root="$(cd "$plugin_root/../.." && pwd)"
 perm="$plugin_root/scripts/permissions.sh"
 hooks="$plugin_root/scripts/hooks"
@@ -18,7 +19,7 @@ hooks="$plugin_root/scripts/hooks"
   || { echo "permissions.sh must be executable in git" >&2; exit 1; }
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
 
-tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-permissions-test.XXXXXX")"
+tmp="$(fixture_tmpdir claude-permissions-test)"
 trap 'rm -rf "$tmp" || true' EXIT
 
 fail() { echo "test-permissions: $*" >&2; exit 1; }

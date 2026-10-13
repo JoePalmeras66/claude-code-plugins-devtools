@@ -9,6 +9,7 @@
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
 inv_sh="$plugin_root/scripts/repo-inventory.sh"
 wp_sh="$plugin_root/scripts/work-packages.sh"
 timing_sh="$plugin_root/tests/timing/planner-timing.sh"
@@ -20,7 +21,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 while IFS= read -r var; do unset "$var"; done < <(compgen -v CLAUDE_ISSUE_ || true)
 
-tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-repo-inventory-test.XXXXXX")"
+tmp="$(fixture_tmpdir claude-repo-inventory-test)"
 trap 'rm -rf "$tmp" || true' EXIT
 repo="$tmp/repo"
 mkdir -p "$repo"

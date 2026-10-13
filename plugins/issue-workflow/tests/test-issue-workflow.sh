@@ -6,6 +6,7 @@
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
 cd "$plugin_root"
 agents=agents
 skills=skills
@@ -349,7 +350,7 @@ grep -Fq -- 'never guesses a check name' "$skills/setup/SKILL.md" \
   || { echo "setup must state that the plugin never guesses a check name (S33, ISSUE-036)" >&2; exit 1; }
 # Negative cases on scratch copies (S33): the helper must reject a section without `mergedAt`, with
 # role-close before the merge, and with a skill call.
-s33_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-s33-test.XXXXXX")"
+s33_dir="$(fixture_tmpdir claude-s33-test)"
 trap 'rm -rf "$s33_dir" || true' EXIT
 grep -v 'mergedAt' "$atomic_skill" >"$s33_dir/no-merged-at.md"
 grep -Fq 'atomic-pr.sh" merge' "$s33_dir/no-merged-at.md" && grep -Fq 'role-close' "$s33_dir/no-merged-at.md" \
@@ -753,7 +754,7 @@ for bad_usage in "gates" "gates bogus" "contract bogus" "render bogus" "check-sy
 done
 bash "$roles_sh" check-sync >/dev/null || { echo "roles.sh check-sync must exit 0 for this tree (ISSUE-016)" >&2; exit 1; }
 # Drift is reported with exit 1 naming the role, and sync repairs it (proven on a throw-away copy).
-sync_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-roles-sync-test.XXXXXX")"
+sync_dir="$(fixture_tmpdir claude-roles-sync-test)"
 mkdir -p "$sync_dir/scripts" "$sync_dir/agents" "$sync_dir/roles"
 cp "$roles_sh" "$sync_dir/scripts/roles.sh"
 cp "$roles_dir"/*.md "$sync_dir/roles/"
@@ -988,7 +989,7 @@ grep -Fq 'profiles' "$roles_sh" || { echo "roles.sh must offer the profiles pref
 # The shape of `roles.sh profiles` (ISSUE-024 A): every role resolved through herdr.sh and the REAL
 # resolver (only the Herdr binary is the fake of tests/fakes/herdr), each entry exactly
 # {kind, model, mode, gates, commit, fallback, delegate}; a delegate on one role, null on the others.
-pf_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-roles-profiles-test.XXXXXX")"
+pf_dir="$(fixture_tmpdir claude-roles-profiles-test)"
 trap 'rm -rf "$pf_dir" || true' EXIT
 mkdir -p "$pf_dir/fake" "$pf_dir/config"
 : >"$pf_dir/config/profiles.ini"
@@ -1560,7 +1561,7 @@ CLAUDE_ISSUE_VERIFY_CMD=x CLAUDE_ISSUE_BUILD_PATTERN=x CLAUDE_ISSUE_SIGNAL_PATTE
 # agent of any kind and the gate hooks it runs — still finds the project's values, because
 # require_config reads <git toplevel>/.claude/settings.json itself. The environment always wins and
 # a key that is nowhere is still exit 64: the contract fails closed, it never guesses.
-cfg_repo="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-cfg-test.XXXXXX")"
+cfg_repo="$(fixture_tmpdir claude-cfg-test)"
 git -C "$cfg_repo" init -q
 printf '%s\n' '{' '  "env": {' \
   '    "CLAUDE_ISSUE_VERIFY_CMD": "./gradlew build",' \
@@ -1782,7 +1783,7 @@ fi
 
 # [S2] run-quiet.sh keeps complete command output in a log and prints only exit code, log path and
 # signal lines; the hook blocks build calls that bypass it.
-rq_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-rq-test.XXXXXX")"
+rq_dir="$(fixture_tmpdir claude-rq-test)"
 trap 'rm -rf "$rq_dir" || true' EXIT
 rq_log="$rq_dir/logs/sub/build.log"
 rq_out="$(bash "$rq" "$rq_log" bash -c 'for i in $(seq 1 200); do echo "line $i"; done; echo "Foo.java:3: error: boom"; printf "BUILD FAILED\r\n"; exit 7'; echo "rc=$?")"
@@ -1978,7 +1979,7 @@ done
 
 # outline.sh prints declaration-level lines of Java files (signatures with continuation lines,
 # fields, nested types) and never bodies, imports, comments or marker annotations.
-ol_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-outline-test.XXXXXX")"
+ol_dir="$(fixture_tmpdir claude-outline-test)"
 trap 'rm -rf "$rq_dir" "$ol_dir" || true' EXIT
 mkdir -p "$ol_dir/sub"
 cat > "$ol_dir/Sample.java" <<'EOF'
@@ -2108,7 +2109,7 @@ load_stack gradle
 
 grep -Fq "sort_by(.number) | .[0]" $scripts/select-issue.sh
 
-mock_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-workflow-test.XXXXXX")"
+mock_dir="$(fixture_tmpdir claude-workflow-test)"
 trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" || true' EXIT
 
 printf '%s\n' '#!/usr/bin/env bash' > "$mock_dir/gh"
@@ -2155,7 +2156,7 @@ grep -Fq 'startswith(\"issue/' $scripts/close-issue.sh
 grep -Fq 'git branch -D' $scripts/close-issue.sh
 grep -Fq 'merge --ff-only' $scripts/close-issue.sh
 
-close_mock_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-close-test.XXXXXX")"
+close_mock_dir="$(fixture_tmpdir claude-close-test)"
 trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" || true' EXIT
 
 cat > "$close_mock_dir/gh" <<EOF
@@ -2300,7 +2301,7 @@ fi
 
 # [S33] ISSUE-032: atomic-pr.sh gate/merge behaviour with a gh mock. An empty or missing
 # statusCheckRollup must fail the gate (exit 7) and must never reach `gh pr merge`.
-gate_mock_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-gate-test.XXXXXX")"
+gate_mock_dir="$(fixture_tmpdir claude-gate-test)"
 trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" || true' EXIT
 
 # Fixed local HEAD of the mock git; every fixture's PR head equals it.
@@ -2396,7 +2397,7 @@ grep -Fq -- "--match-head-commit $gate_sha" "$gate_mock_dir/merged-4" \
 # arguments in merged-<pr>, `repo view` leaves repo-view. Polls are 1 s, deadlines 2-5 s, on the
 # clock shim tests/fakes/clock/sleep (returns at once, logs each interval to FAKE_SLEEP_LOG), so
 # wait-ci is bounded by its virtual clock; one case marked `# REAL TIMING:` keeps the real sleep.
-ci_mock_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-ci-test.XXXXXX")"
+ci_mock_dir="$(fixture_tmpdir claude-ci-test)"
 trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$ci_mock_dir" || true' EXIT
 ci_sha=2222222222222222222222222222222222222222
 ci_other_sha=3333333333333333333333333333333333333333
@@ -2647,7 +2648,7 @@ rm -rf "$ci_mock_dir"
 trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" || true' EXIT
 
 # [S4][S8][S14] work-packages.sh against a real temporary repository: create, merge, conflict, finalize, cleanup.
-wp_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-wp-test.XXXXXX")"
+wp_dir="$(fixture_tmpdir claude-wp-test)"
 trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$wp_dir" || true' EXIT
 wp_script="$plugin_root/scripts/work-packages.sh"
 git -c init.defaultBranch=master init -q "$wp_dir/repo"
@@ -3427,7 +3428,7 @@ for tt_file in "$tt_shim" "$tt_profile"; do
   [[ "$(git -C "$plugin_root" ls-files -s "$tt_rel" | cut -d' ' -f1)" == 100755 ]] \
     || { echo "$tt_rel must be committed with mode 100755 (issue #119)" >&2; exit 1; }
 done
-tt_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-timing-test.XXXXXX")"
+tt_dir="$(fixture_tmpdir claude-timing-test)"
 trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$wp_dir" "$tt_dir" || true' EXIT
 # (a) the shim logs each requested interval verbatim, returns 0 at once and rejects a non-number.
 tt_start=$SECONDS
@@ -3576,7 +3577,7 @@ perm_docs_ok() { # <plugin-readme> <profiles-readme>
 perm_plugin_readme="$plugin_root/README.md"
 perm_profiles_readme="$plugin_root/../../herdr-plugins/issue-workflow-profiles/README.md"
 perm_docs_ok "$perm_plugin_readme" "$perm_profiles_readme" || exit 1
-perm_dir="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-perm-test.XXXXXX")"
+perm_dir="$(fixture_tmpdir claude-perm-test)"
 # (a) a bypass flag inside the prompts section must fail
 awk '{print} $0=="### Avoiding routine permission prompts"{print "Run claude --dangerously-skip-permissions."}' "$perm_plugin_readme" >"$perm_dir/bypass.md"
 if perm_docs_ok "$perm_dir/bypass.md" "$perm_profiles_readme" 2>/dev/null; then
@@ -3599,5 +3600,70 @@ if perm_docs_ok "$perm_dir/no-platform.md" "$perm_profiles_readme" 2>/dev/null; 
 fi
 rm -rf "$perm_dir"
 unset -f perm_section perm_docs_ok
+
+# ISSUE-101: test fixtures must stay outside the checkout and honor the helper's base selection.
+fx_pat='mktemp[^|]*(plugin''_root|repo''_root)'
+fx_hits="$(grep -rnE "$fx_pat" "$plugin_root/tests/" || true)"
+[[ -z "$fx_hits" ]] || { echo "ISSUE-101: repository-based temporary directory calls: $fx_hits" >&2; exit 1; }
+fx_literal='${TMPDIR:-$'plugin_root
+fx_hits="$(grep -nHF "$fx_literal" "$plugin_root"/tests/test-*.sh || true)"
+[[ -z "$fx_hits" ]] || { echo "ISSUE-101: repository fallback in test scripts: $fx_hits" >&2; exit 1; }
+
+(
+  fx_d1="$(fixture_tmpdir claude-fx-tmp-base 2>/dev/null)" || { echo "ISSUE-101: cannot create TMPDIR base" >&2; exit 1; }
+  trap 'rm -rf "$fx_d1" "${fx_d2:-}" "${fx_from_tmp:-}" "${fx_from_temp:-}" "${fx_from_default:-}" || true' EXIT
+  fx_d2="$(fixture_tmpdir claude-fx-temp-base 2>/dev/null)" || { echo "ISSUE-101: cannot create TEMP base" >&2; exit 1; }
+  fx_helper="$plugin_root/tests/lib/tmpdir.sh"
+  fx_from_tmp="$(TMPDIR="$fx_d1" bash -c '. "$1"; fixture_tmpdir claude-fx-choice' _ "$fx_helper" 2>/dev/null)" \
+    || { echo "ISSUE-101: TMPDIR fixture creation failed" >&2; exit 1; }
+  [[ -d "$fx_from_tmp" && "$fx_from_tmp" == "$fx_d1"/claude-fx-choice.* ]] \
+    || { echo "ISSUE-101: TMPDIR must select its directory" >&2; exit 1; }
+  fx_from_temp="$(env -u TMPDIR TEMP="$fx_d2" bash -c '. "$1"; fixture_tmpdir claude-fx-choice' _ "$fx_helper" 2>/dev/null)" \
+    || { echo "ISSUE-101: TEMP fixture creation failed" >&2; exit 1; }
+  [[ -d "$fx_from_temp" && "$fx_from_temp" == "$fx_d2"/claude-fx-choice.* ]] \
+    || { echo "ISSUE-101: TEMP must select its directory when TMPDIR is unset" >&2; exit 1; }
+  fx_from_default="$(env -u TMPDIR -u TEMP bash -c '. "$1"; fixture_tmpdir claude-fx-choice' _ "$fx_helper" 2>/dev/null)" \
+    || { echo "ISSUE-101: /tmp fixture creation failed" >&2; exit 1; }
+  [[ -d "$fx_from_default" && "$fx_from_default" == /tmp/claude-fx-choice.* ]] \
+    || { echo "ISSUE-101: /tmp must be the default directory" >&2; exit 1; }
+  if bash -c '. "$1"; fixture_tmpdir ""' _ "$fx_helper" >/dev/null 2>&1; then
+    echo "ISSUE-101: an empty prefix must fail" >&2; exit 1
+  fi
+)
+
+# A forced stop skips the child test's EXIT trap. Its fixture must remain outside the checkout.
+fx_repo="$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$plugin_root" rev-parse --show-toplevel 2>/dev/null)" \
+  || { echo "ISSUE-101: cannot find repository root" >&2; exit 1; }
+fx_before="$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$fx_repo" status --short --untracked-files=all 2>/dev/null)" \
+  || { echo "ISSUE-101: cannot read initial repository status" >&2; exit 1; }
+fx_base="$(fixture_tmpdir claude-fx-kill-test 2>/dev/null)" \
+  || { echo "ISSUE-101: cannot create kill-test base" >&2; exit 1; }
+trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$wp_dir" "$tt_dir" "$fx_base" || true' EXIT
+env -u TMPDIR TEMP="$fx_base" bash "$plugin_root/tests/test-herdr-agent.sh" >/dev/null 2>&1 </dev/null &
+fx_pid=$!
+fx_fixture=''
+for ((fx_poll = 0; fx_poll < 600; fx_poll++)); do
+  for fx_candidate in "$fx_base"/claude-herdr-agent-test.*; do
+    if [[ -d "$fx_candidate" ]]; then fx_fixture="$fx_candidate"; break; fi
+  done
+  [[ -z "$fx_fixture" ]] || break
+  if ! kill -0 "$fx_pid" 2>/dev/null; then
+    wait "$fx_pid" 2>/dev/null || true
+    echo "ISSUE-101: Herdr child exited before creating its fixture" >&2; exit 1
+  fi
+  sleep 0.1
+done
+if [[ -z "$fx_fixture" ]]; then
+  kill -9 "$fx_pid" 2>/dev/null || true
+  wait "$fx_pid" 2>/dev/null || true
+  echo "ISSUE-101: timed out waiting for the Herdr fixture" >&2; exit 1
+fi
+kill -9 "$fx_pid" 2>/dev/null || true
+wait "$fx_pid" 2>/dev/null || true
+[[ -d "$fx_fixture" ]] || { echo "ISSUE-101: killed Herdr child did not leave its fixture" >&2; exit 1; }
+fx_after="$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$fx_repo" status --short --untracked-files=all 2>/dev/null)" \
+  || { echo "ISSUE-101: cannot read final repository status" >&2; exit 1; }
+[[ "$fx_after" == "$fx_before" ]] || { echo "ISSUE-101: Herdr fixture changed repository status" >&2; exit 1; }
+rm -rf "$fx_base" || true
 
 echo "issue-workflow plugin checks passed"
