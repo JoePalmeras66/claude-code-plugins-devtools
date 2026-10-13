@@ -7,12 +7,13 @@
 #
 # Runs every given test file N times sequentially (`bash <file>`; default: every
 # plugins/issue-workflow/tests/test-*.sh, N defaults to 3 and must be >= 3),
-# measures the wall-clock milliseconds of each run and prints a Markdown table
-# sorted by median descending: file, runs, median ms, p95 ms (nearest rank),
+# measures the wall-clock milliseconds of each run and prints a platform line
+# and a runs-per-file line before a Markdown table sorted by median descending:
+# file, runs, median ms, p95 ms (nearest rank),
 # min, max, failed runs (flake count). It is followed by the sum of medians
 # (sequential suite cost) and the critical path (largest median, the bound of
 # the parallel CI jobs). `--json <out>` writes the same data as one JSON array
-# with one object per file.
+# with one object per file, including a platform string in every object.
 #
 # Every run gets its own TMPDIR inside a private temp dir, so no test falls back
 # to creating scratch dirs inside the plugin; the temp dir is removed on exit.
@@ -139,6 +140,14 @@ for f in "${files[@]}"; do
   [[ -f $f ]] || die_usage "no such test file: $f"
 done
 
+uname_info=$(uname -s -r -m 2>/dev/null) || uname_info='?'
+[[ -n $uname_info ]] || uname_info='?'
+jq_info=$(jq --version 2>/dev/null) || jq_info='jq missing'
+[[ -n $jq_info ]] || jq_info='jq missing'
+cpu_count=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || printf '?')
+[[ -n $cpu_count ]] || cpu_count='?'
+platform="$uname_info; bash $BASH_VERSION; $jq_info; $cpu_count CPUs"
+
 work=$(mktemp -d "${TMPDIR:-/tmp}/profile-tests.XXXXXX")
 cleanup() { rm -rf "$work"; }
 trap cleanup EXIT
@@ -200,6 +209,8 @@ mapfile -t ordered < <(printf '%s\n' "${records[@]}" | sort -t$'\t' -k1,1nr)
 sum=0
 critical=0
 critical_file=
+printf 'platform: %s\n' "$platform"
+printf 'runs per file: %d\n\n' "$runs"
 printf '| file | runs | median ms | p95 ms | min ms | max ms | failed runs |\n'
 printf '|---|---:|---:|---:|---:|---:|---:|\n'
 for rec in "${ordered[@]}"; do
@@ -221,8 +232,8 @@ if [[ -n $json_out ]]; then
     sep=
     for rec in "${ordered[@]}"; do
       IFS=$'\t' read -r median p95 min max failed f <<<"$rec"
-      printf '%s\n  {"file": "%s", "path": "%s", "runs": %d, "median": %d, "p95": %d, "min": %d, "max": %d, "failedRuns": %d}' \
-        "$sep" "$(json_escape "$(basename "$f")")" "$(json_escape "$f")" "$runs" "$median" "$p95" "$min" "$max" "$failed"
+      printf '%s\n  {"file": "%s", "path": "%s", "runs": %d, "median": %d, "p95": %d, "min": %d, "max": %d, "failedRuns": %d, "platform": "%s"}' \
+        "$sep" "$(json_escape "$(basename "$f")")" "$(json_escape "$f")" "$runs" "$median" "$p95" "$min" "$max" "$failed" "$(json_escape "$platform")"
       sep=,
     done
     printf '\n]\n'

@@ -329,10 +329,49 @@ herdr_call() {
     0 | 1) ;;
     *) exit "$rc" ;;
   esac
+  if [[ $rc -eq 1 ]]; then load_reply_error; fi
 }
 
-error_code() { printf '%s' "$reply" | jq -r '.error.code // "herdr_error"'; }
-error_message() { printf '%s' "$reply" | jq -r '.error.message // ""'; }
+load_reply_error() {
+  local fields
+  if ! fields="$(printf '%s' "$reply" | jq -r '[.error.code // "herdr_error", .error.message // ""] | @sh' 2>/dev/null)"; then
+    reply_error_code="$(printf '%s' "$reply" | jq -r '.error.code // "herdr_error"')" || true
+    reply_error_message="$(printf '%s' "$reply" | jq -r '.error.message // ""')" || true
+    return 0
+  fi
+  fields="${fields%$'\r'}"
+  eval "set -- $fields"
+  reply_error_code="${1:-}"
+  reply_error_message="${2:-}"
+  trim_jq_newlines reply_error_code
+  trim_jq_newlines reply_error_message
+}
+error_code() { printf '%s\n' "$reply_error_code"; }
+error_message() { printf '%s\n' "$reply_error_message"; }
+
+trim_jq_newlines() {
+  local -n value="$1"
+  while [[ "$value" == *$'\n' ]]; do value="${value%$'\n'}"; done
+}
+
+reply_extract() {
+  local fields filter="$1"
+  shift
+  fields="$(printf '%s' "$reply" | jq -r "$@" "$filter | @sh" 2>/dev/null)" || return 1
+  fields="${fields%$'\r'}"
+  [[ -n "$fields" ]] || return 1
+  eval "reply_fields=( $fields )"
+  local field
+  for field in "${!reply_fields[@]}"; do trim_jq_newlines "reply_fields[$field]"; done
+}
+
+pane_reply_text() {
+  output_file="$workflow_dir/herdr/$ctx.output.txt"
+  if ! printf '%s' "$1" | jq -r 'if .type == "pane_read" and (.read.text | type == "string") then .read.text else halt_error(1) end' 2>/dev/null | tr -d '\r' >"$output_file.tmp"; then
+    rm -f "$output_file.tmp"
+    return 1
+  fi
+}
 
 command_name="${1:-}"
 issue="${2:-}"
@@ -345,8 +384,12 @@ ctx="${3:-}"
 [[ "$issue" != select || "$ctx" == role-sel ]] || usage
 shift 3
 
-root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail 2 "not inside a git repository"
-[[ "$(git rev-parse --git-dir)" == "$(git rev-parse --git-common-dir)" ]] \
+git_paths="$(git rev-parse --show-toplevel --git-dir --git-common-dir 2>/dev/null)" || fail 2 "not inside a git repository"
+root="${git_paths%%$'\n'*}"
+git_paths="${git_paths#*$'\n'}"
+git_dir="${git_paths%%$'\n'*}"
+git_common_dir="${git_paths#*$'\n'}"
+[[ "$git_dir" == "$git_common_dir" ]] \
   || fail 2 "run herdr-agent.sh from the main working tree, not from a linked worktree"
 cd "$root"
 jq --version >/dev/null 2>&1 || fail 64 "jq is required by the Herdr scripts of the issue-workflow plugin"
@@ -369,6 +412,25 @@ resolve_context() {
   rc=$?
   set -e
   [[ $rc -eq 0 ]] || fail "$rc" "context $ctx of issue $issue is not live (herdr-context.sh resolve exited $rc)"
+  load_record_fields
+}
+
+load_record_fields() {
+  local fields
+  fields="$(printf '%s' "$record" | jq -r '[(.paneId // ""), .workspaceId, (.tabId // ""), (.role // ""), (.agentName // ""), (.agentPaneId // ""), (.agentKind // ""), (.statusKey // ""), (.reportPath // ""), .lastPrompt.seq, (.lastPrompt.outcome // ""), (.lastPrompt.marker // ""), (.profile.exhausted // ""), (.profile.busy // ""), (.profile.profile // ""), has("backgroundBusy"), ((.lastPrompt.seq // 0) + 1)] | @sh')"
+  fields="${fields%$'\r'}"
+  eval "set -- $fields"
+  record_pane_id="${1:-}" record_workspace_id="${2:-}" record_tab_id="${3:-}" record_role="${4:-}"
+  record_agent_name="${5:-}" record_agent_pane_id="${6:-}" record_agent_kind="${7:-}"
+  record_status_field="${8:-}" record_report_path="${9:-}"
+  if [[ $# -ge 9 ]]; then shift 9; else set --; fi
+  record_last_seq="${1:-}" record_last_outcome="${2:-}" record_last_marker="${3:-}"
+  record_exhausted="${4:-}" record_busy="${5:-}" record_profile_name="${6:-}"
+  record_has_busy_state="${7:-false}" record_next_seq="${8:-}"
+  local field
+  for field in record_pane_id record_workspace_id record_tab_id record_role record_agent_name record_agent_pane_id record_agent_kind record_status_field record_report_path record_last_seq record_last_outcome record_last_marker record_exhausted record_busy record_profile_name record_next_seq; do
+    trim_jq_newlines "$field"
+  done
 }
 
 # update_record <jq filter> [jq args...]: rewrites the record atomically and
@@ -378,7 +440,8 @@ update_record() {
   shift
   jq -c "$filter" "$@" <"$record_file" | tr -d '\r' >"$record_file.tmp"
   mv "$record_file.tmp" "$record_file"
-  record="$(cat "$record_file")"
+  record="$(<"$record_file")"
+  load_record_fields
 }
 
 # prompt_report_path: the trimmed value of the last `REPORT:` line of the
@@ -387,26 +450,35 @@ update_record() {
 prompt_report_path() {
   local prompt_file="$workflow_dir/herdr/$ctx.prompt.md"
   [[ -f "$prompt_file" ]] || return 0
-  tr -d '\r' <"$prompt_file" | grep -E '^REPORT:' | tail -n 1 | sed -E 's/^REPORT:[[:space:]]*//; s/[[:space:]]+$//' || true
+  local line found=""
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line//$'\r'/}"
+    if [[ "$line" == REPORT:* ]]; then
+      found="${line#REPORT:}"
+      found="${found#"${found%%[![:space:]]*}"}"
+      found="${found%"${found##*[![:space:]]}"}"
+    fi
+  done <"$prompt_file"
+  [[ -z "$found" ]] || printf '%s\n' "$found"
 }
 
 # pane_of_context: prints the pane that hosts the agent: the recorded root pane
 # or, when the context was opened without one, the only pane of the workspace.
 pane_of_context() {
   local pane workspace_id tab_id panes count
-  pane="$(printf '%s' "$record" | jq -r '.paneId // empty')"
+  pane="$record_pane_id"
   if [[ -n "$pane" ]]; then
     printf '%s\n' "$pane"
     return 0
   fi
-  workspace_id="$(printf '%s' "$record" | jq -r '.workspaceId')"
-  tab_id="$(printf '%s' "$record" | jq -r '.tabId // empty')"
+  workspace_id="$record_workspace_id"
+  tab_id="$record_tab_id"
   herdr_call pane list --workspace "$workspace_id"
-  [[ $rc -eq 0 ]] || fail 5 "no_pane: the record of $ctx has no pane and \`pane list --workspace $workspace_id\` failed: $(error_code): $(error_message)"
-  printf '%s' "$reply" | jq -e '.type == "pane_list" and (.panes | type == "array")' >/dev/null 2>&1 \
+  [[ $rc -eq 0 ]] || fail 5 "no_pane: the record of $ctx has no pane and \`pane list --workspace $workspace_id\` failed: $reply_error_code: $reply_error_message"
+  reply_extract '[if .type == "pane_list" and (.panes | type == "array") then "ok" else "bad" end, ([.panes[] | select(.pane_id | type == "string") | select($tab == "" or .tab_id == $tab)] | tojson)]' --arg tab "$tab_id" \
     || fail 65 "unexpected reply to \`pane list\`: $reply"
-  panes="$(printf '%s' "$reply" | jq -c --arg tab "$tab_id" \
-    '[.panes[] | select(.pane_id | type == "string") | select($tab == "" or .tab_id == $tab)]')"
+  [[ ${reply_fields[0]} == ok ]] || fail 65 "unexpected reply to \`pane list\`: $reply"
+  panes="${reply_fields[1]}"
   count="$(printf '%s' "$panes" | jq 'length')"
   case "$count" in
     1) printf '%s' "$panes" | jq -r '.[0].pane_id' ;;
@@ -584,15 +656,16 @@ cmd_start() {
   # collision anywhere else. Names are unique per server, so starting again
   # would fail or, worse, address a stranger.
   herdr_call agent list
-  [[ $rc -eq 0 ]] || fail 1 "agent list failed: $(error_code): $(error_message)"
-  printf '%s' "$reply" | jq -e '.type == "agent_list" and (.agents | type == "array")' >/dev/null 2>&1 \
+  [[ $rc -eq 0 ]] || fail 1 "agent list failed: $reply_error_code: $reply_error_message"
+  reply_extract '[if .type == "agent_list" and (.agents | type == "array") then "ok" else "bad" end, ([.agents[] | select(.name == $name)] | first // empty | tojson)]' --arg name "$agent_name" \
     || fail 65 "unexpected reply to \`agent list\`: $reply"
-  existing="$(printf '%s' "$reply" | jq -c --arg name "$agent_name" '[.agents[] | select(.name == $name)] | first // empty')"
+  [[ ${reply_fields[0]} == ok ]] || fail 65 "unexpected reply to \`agent list\`: $reply"
+  existing="${reply_fields[1]:-}"
   if [[ -n "$existing" ]]; then
     existing_pane="$(printf '%s' "$existing" | jq -r '.pane_id // ""')"
     [[ "$existing_pane" == "$pane" ]] \
       || fail 4 "agent_name_taken: an agent named $agent_name already runs in pane $existing_pane, not in pane $pane of $ctx"
-    recorded_role="$(printf '%s' "$record" | jq -r '.role // empty')"
+    recorded_role="$record_role"
     [[ -z "$recorded_role" || "$recorded_role" == "$role" ]] \
       || fail 5 "role_mismatch: the agent $agent_name of $ctx was started for role $recorded_role, not for $role; close the context or start the other role in its own context"
     update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: (.agentKind // $kind), adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: (.argv // $ARGS.positional), startedAt: (.startedAt // $now), agentStatus: $status} | del(.startupError) | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
@@ -608,23 +681,24 @@ cmd_start() {
   fi
   herdr_call "${start_args[@]}"
   if [[ $rc -eq 0 ]]; then
-    printf '%s' "$reply" | jq -e '.type == "agent_started" and (.agent.pane_id | type == "string")' >/dev/null 2>&1 \
+    reply_extract '[if .type == "agent_started" and (.agent.pane_id | type == "string") then "ok" else "bad" end, (.agent | tojson)]' \
       || fail 65 "unexpected reply to \`agent start\`: $reply"
+    [[ ${reply_fields[0]} == ok ]] || fail 65 "unexpected reply to \`agent start\`: $reply"
     update_record '. + {role: $role, agentName: $name, agentPaneId: $agent.pane_id, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: ($agent.agent_status // "unknown")} | del(.startupError) | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
       --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-      --argjson agent "$(printf '%s' "$reply" | jq -c '.agent')" "${record_args[@]}" --args -- "${argv[@]}"
-    jq -cn --argjson agent "$(printf '%s' "$reply" | jq -c '.agent')" --argjson record "$record" \
+      --argjson agent "${reply_fields[1]}" "${record_args[@]}" --args -- "${argv[@]}"
+    jq -cn --argjson agent "${reply_fields[1]}" --argjson record "$record" \
       '{alreadyStarted: false, agent: $agent, record: $record}' | tr -d '\r'
     return 0
   fi
-  case "$(error_code)" in
+  case "$reply_error_code" in
     agent_not_ready)
       update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "blocked", startupError: "agent_not_ready"} | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
         --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${record_args[@]}" --args -- "${argv[@]}"
       recorded_name="$agent_name"
       agent_status=blocked
       check_exhausted startup
-      fail 5 "startup_blocked: $agent_name is waiting at a dialog during startup in pane $pane ($(error_message)); inspect it with \`herdr agent read $agent_name\` and ask the user before answering"
+      fail 5 "startup_blocked: $agent_name is waiting at a dialog during startup in pane $pane ($reply_error_message); inspect it with \`herdr agent read $agent_name\` and ask the user before answering"
       ;;
     timeout)
       update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "unknown", startupError: "timeout"} | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
@@ -632,10 +706,10 @@ cmd_start() {
       recorded_name="$agent_name"
       agent_status=unknown
       check_exhausted startup
-      fail 6 "startup_timeout: Herdr did not detect a ready $kind agent in pane $pane within ${timeout_ms} ms ($(error_message)); inspect the pane with \`herdr agent read $agent_name\` or \`herdr pane read $pane\` before starting again"
+      fail 6 "startup_timeout: Herdr did not detect a ready $kind agent in pane $pane within ${timeout_ms} ms ($reply_error_message); inspect the pane with \`herdr agent read $agent_name\` or \`herdr pane read $pane\` before starting again"
       ;;
     *)
-      fail 1 "agent start of $agent_name in pane $pane failed: $(error_code): $(error_message)"
+      fail 1 "agent start of $agent_name in pane $pane failed: $reply_error_code: $reply_error_message"
       ;;
   esac
 }
@@ -644,9 +718,10 @@ cmd_start() {
 # record file, without any Herdr call (2 when there is no record or no agent).
 load_agent_record() {
   [[ -f "$record_file" ]] || fail 2 "no context record for issue $issue/$ctx ($record_file); run herdr-context.sh open first"
-  record="$(cat "$record_file")"
-  recorded_name="$(printf '%s' "$record" | jq -r '.agentName // empty')"
-  recorded_pane="$(printf '%s' "$record" | jq -r '.agentPaneId // empty')"
+  record="$(<"$record_file")"
+  load_record_fields
+  recorded_name="$record_agent_name"
+  recorded_pane="$record_agent_pane_id"
   [[ -n "$recorded_name" && -n "$recorded_pane" ]] || fail 2 "context $ctx of issue $issue has no started agent; run herdr-agent.sh start first"
 }
 
@@ -658,16 +733,17 @@ resolve_agent() {
   load_agent_record
   herdr_call agent get "$recorded_name"
   if [[ $rc -ne 0 ]]; then
-    case "$(error_code)" in
-      not_found | agent_not_found) fail 10 "agent_gone: Herdr no longer knows agent $recorded_name of $ctx ($(error_message)); start it again" ;;
-      *) fail 1 "agent get $recorded_name failed: $(error_code): $(error_message)" ;;
+    case "$reply_error_code" in
+      not_found | agent_not_found) fail 10 "agent_gone: Herdr no longer knows agent $recorded_name of $ctx ($reply_error_message); start it again" ;;
+      *) fail 1 "agent get $recorded_name failed: $reply_error_code: $reply_error_message" ;;
     esac
   fi
-  printf '%s' "$reply" | jq -e '.type == "agent_info" and (.agent.pane_id | type == "string")' >/dev/null 2>&1 \
+  reply_extract '[if .type == "agent_info" and (.agent.pane_id | type == "string") then "ok" else "bad" end, .agent.pane_id, (.agent.name // ""), (.agent.agent_status // "unknown")]' \
     || fail 65 "unexpected reply to \`agent get\`: $reply"
-  pane="$(printf '%s' "$reply" | jq -r '.agent.pane_id')"
-  name="$(printf '%s' "$reply" | jq -r '.agent.name // ""')"
-  agent_status="$(printf '%s' "$reply" | jq -r '.agent.agent_status // "unknown"')"
+  [[ ${reply_fields[0]} == ok ]] || fail 65 "unexpected reply to \`agent get\`: $reply"
+  pane="${reply_fields[1]}"
+  name="${reply_fields[2]}"
+  agent_status="${reply_fields[3]}"
   [[ "$pane" == "$recorded_pane" && "$name" == "$recorded_name" ]] \
     || fail 5 "agent_mismatch: Herdr reports agent '$name' in pane $pane, the record of $ctx expects $recorded_name in pane $recorded_pane; the pane was reused or the agent replaced"
 }
@@ -698,7 +774,7 @@ emit_outcome() {
 # of the profile the role was started with and lives in the record. Without a
 # pattern no pane is read and no exhaustion exists; with one, a match is the
 # outcome `exhausted` (exit 11) and nothing is ever sent to the pane.
-exhaustion_pattern() { printf '%s' "$record" | jq -r '.profile.exhausted // empty'; }
+exhaustion_pattern() { printf '%s\n' "$record_exhausted"; }
 
 # read_pane_soft <lines>: like read_pane, but a Herdr failure only returns
 # non-zero instead of ending the script — an exhaustion check must never turn a
@@ -710,9 +786,7 @@ read_pane_soft() {
   soft_rc=$?
   set -e
   [[ $soft_rc -eq 0 ]] || return 1
-  printf '%s' "$soft_reply" | jq -e '.type == "pane_read" and (.read.text | type == "string")' >/dev/null 2>&1 || return 1
-  output_file="$workflow_dir/herdr/$ctx.output.txt"
-  printf '%s' "$soft_reply" | jq -r '.read.text' | tr -d '\r' >"$output_file.tmp"
+  pane_reply_text "$soft_reply" || return 1
   mv "$output_file.tmp" "$output_file"
   text="$(cat "$output_file")"
   tail="$(printf '%s\n' "$text" | tail -n 20)"
@@ -740,7 +814,7 @@ check_exhausted() {
     --arg status "${agent_status:-unknown}" --arg now "$(now)" --arg where "$where" --arg pattern "$pattern" --arg file "$output_file"
   emit_outcome exhausted "${agent_status:-unknown}" \
     "the pane of $recorded_name matches the exhaustion pattern of its profile ($where): the provider reports no usage left; nothing was sent — close the context, reopen it and start once with --fallback" \
-    "$(jq -cn --arg file "$output_file" --arg tail "$tail" --arg profile "$(printf '%s' "$record" | jq -r '.profile.profile // ""')" \
+    "$(jq -cn --arg file "$output_file" --arg tail "$tail" --arg profile "$record_profile_name" \
       '{outputFile: $file, tail: $tail, profile: $profile}' | tr -d '\r')"
   exit 11
 }
@@ -753,7 +827,7 @@ check_exhausted() {
 # ever busy; with one, an idle/done agent whose screen bottom (the last
 # CLAUDE_ISSUE_HERDR_BUSY_LINES lines, never older scrollback) matches it is
 # reported `working`, never `settled`.
-busy_pattern() { printf '%s' "$record" | jq -r '.profile.busy // empty'; }
+busy_pattern() { printf '%s\n' "$record_busy"; }
 
 # busy_reason: the reason of a `working` outcome for a busy idle/done agent.
 busy_reason() {
@@ -762,7 +836,7 @@ busy_reason() {
 
 # clear_busy: removes .backgroundBusy from the record when it is there.
 clear_busy() {
-  if printf '%s' "$record" | jq -e 'has("backgroundBusy")' >/dev/null 2>&1; then
+  if [[ "$record_has_busy_state" == true ]]; then
     update_record 'del(.backgroundBusy)'
   fi
 }
@@ -843,10 +917,10 @@ cmd_prompt() {
   # The duplicate guard reads only the record: an unresolved previous prompt
   # is never resent, and no Herdr call happens before the guard.
   load_agent_record
-  last_outcome="$(printf '%s' "$record" | jq -r '.lastPrompt.outcome // empty')"
+  last_outcome="$record_last_outcome"
   case "$last_outcome" in
     pending | ambiguous | unresolved)
-      fail 9 "duplicate_prompt: the previous prompt #$(printf '%s' "$record" | jq -r '.lastPrompt.seq') of $ctx is $last_outcome; run \`herdr-agent.sh observe $issue $ctx\` to decide whether it was delivered before prompting again"
+      fail 9 "duplicate_prompt: the previous prompt #$record_last_seq of $ctx is $last_outcome; run \`herdr-agent.sh observe $issue $ctx\` to decide whether it was delivered before prompting again"
       ;;
   esac
 
@@ -872,7 +946,7 @@ cmd_prompt() {
       ;;
   esac
 
-  seq="$(printf '%s' "$record" | jq -r '(.lastPrompt.seq // 0) + 1')"
+  seq="$record_next_seq"
   marker="<!-- iw-delivery $issue/$ctx/$seq -->"
   text="$text"$'\n'"$marker"
   update_record '.lastPrompt = {seq: ($seq | tonumber), marker: $marker, promptFile: $file, sentAt: $now, outcome: "pending"}' \
@@ -894,11 +968,11 @@ cmd_prompt() {
   local extra
   extra="$(jq -cn --arg seq "$seq" --arg marker "$marker" '{seq: ($seq | tonumber), marker: $marker}')"
   if [[ $rc -eq 0 ]]; then
-    if ! printf '%s' "$reply" | jq -e '.type == "agent_prompted" and (.agent | type == "object")' >/dev/null 2>&1; then
+    if ! reply_extract '[if .type == "agent_prompted" and (.agent | type == "object") then "ok" else "bad" end, (.agent.agent_status // "unknown")]' || [[ ${reply_fields[0]:-} != ok ]]; then
       set_prompt_outcome ambiguous unexpected_reply
       fail 65 "unexpected reply to \`agent prompt\`: $reply"
     fi
-    agent_status="$(printf '%s' "$reply" | jq -r '.agent.agent_status // "unknown"')"
+    agent_status="${reply_fields[1]}"
     set_prompt_outcome delivered agent_prompted
     extra="$(printf '%s' "$extra" | jq -c '. + {recorded: "delivered"}')"
     case "$agent_status" in
@@ -927,36 +1001,37 @@ cmd_prompt() {
     esac
   fi
   local code
-  code="$(error_code)"
+  load_reply_error
+  code="$reply_error_code"
   case "$code" in
     agent_blocked)
       agent_status=blocked
       set_prompt_outcome not_delivered "$code"
-      emit_outcome blocked blocked "Herdr rejected the prompt because the agent waits at a dialog; nothing was sent ($(error_message))" "$(printf '%s' "$extra" | jq -c '. + {recorded: "not_delivered"}')"
+      emit_outcome blocked blocked "Herdr rejected the prompt because the agent waits at a dialog; nothing was sent ($reply_error_message)" "$(printf '%s' "$extra" | jq -c '. + {recorded: "not_delivered"}')"
       exit 7
       ;;
     agent_prompt_stalled)
       agent_status=unknown
       set_prompt_outcome ambiguous "$code"
-      emit_outcome ambiguous unknown "no agent activity within Herdr's stall window; the text may or may not have been delivered ($(error_message)) — run observe, never resend blindly" "$(printf '%s' "$extra" | jq -c '. + {recorded: "ambiguous"}')"
+      emit_outcome ambiguous unknown "no agent activity within Herdr's stall window; the text may or may not have been delivered ($reply_error_message) — run observe, never resend blindly" "$(printf '%s' "$extra" | jq -c '. + {recorded: "ambiguous"}')"
       exit 8
       ;;
     timeout)
       agent_status=working
       set_prompt_outcome delivered "$code"
-      emit_outcome working working "the prompt was submitted and activity was observed, but no settled state within ${wait_ms} ms; continue with wait ($(error_message))" "$(printf '%s' "$extra" | jq -c '. + {recorded: "delivered"}')"
+      emit_outcome working working "the prompt was submitted and activity was observed, but no settled state within ${wait_ms} ms; continue with wait ($reply_error_message)" "$(printf '%s' "$extra" | jq -c '. + {recorded: "delivered"}')"
       return 0
       ;;
     not_found | agent_not_found)
       agent_status=unknown
       set_prompt_outcome not_delivered "$code"
-      emit_outcome exited unknown "Herdr no longer knows agent $recorded_name; nothing was sent ($(error_message))" "$(printf '%s' "$extra" | jq -c '. + {recorded: "not_delivered"}')"
+      emit_outcome exited unknown "Herdr no longer knows agent $recorded_name; nothing was sent ($reply_error_message)" "$(printf '%s' "$extra" | jq -c '. + {recorded: "not_delivered"}')"
       exit 10
       ;;
     *)
       agent_status=unknown
       set_prompt_outcome ambiguous "$code"
-      fail 1 "agent prompt of $ctx failed: $code: $(error_message); the delivery of prompt #$seq is unknown — run observe before prompting again"
+      fail 1 "agent prompt of $ctx failed: $code: $reply_error_message; the delivery of prompt #$seq is unknown — run observe before prompting again"
       ;;
   esac
 }
@@ -1012,8 +1087,8 @@ wait_outcome() {
 # final — and $report_status_name/$report_value (the last such line's value).
 check_report() {
   local path
-  report_status_name="$(printf '%s' "$record" | jq -r '.statusKey // empty')"
-  path="$(printf '%s' "$record" | jq -r '.reportPath // empty')"
+  report_status_name="$record_status_field"
+  path="$record_report_path"
   report_value=""
   if [[ -z "$path" || -z "$report_status_name" ]]; then
     report_state=none
@@ -1146,18 +1221,20 @@ wait_round() {
     # herdr 0.9.1 answers `agent_info` when the agent is already in a settled
     # state at the time of the call, `wait_matched` when a state change ended
     # the wait.
-    if printf '%s' "$reply" | jq -e '.type == "agent_info" and (.agent.agent_status | type == "string")' >/dev/null 2>&1; then
-      status="$(printf '%s' "$reply" | jq -r '.agent.agent_status')"
+    reply_extract '[if .type == "agent_info" and (.agent.agent_status | type == "string") then "info" elif .type == "wait_matched" then "matched" else "bad" end, (.agent.agent_status // ""), (.event.data.type // ""), (.event.data.agent_status // "")]' \
+      || fail 65 "unexpected reply to \`agent wait\`: $reply"
+    if [[ ${reply_fields[0]} == info ]]; then
+      status="${reply_fields[1]}"
       wait_settle "$status" "the agent is already $status"
       return 0
     fi
-    printf '%s' "$reply" | jq -e '.type == "wait_matched"' >/dev/null 2>&1 || fail 65 "unexpected reply to \`agent wait\`: $reply"
-    if printf '%s' "$reply" | jq -e '.event.data.type == "pane_exited" or .event.data.type == "pane_closed"' >/dev/null 2>&1; then
+    [[ ${reply_fields[0]} == matched ]] || fail 65 "unexpected reply to \`agent wait\`: $reply"
+    if [[ ${reply_fields[2]} == pane_exited || ${reply_fields[2]} == pane_closed ]]; then
       update_record '.agentStatus = "unknown"'
       emit_outcome exited unknown "the pane of $recorded_name exited or closed while waiting"
       exit 10
     fi
-    status="$(printf '%s' "$reply" | jq -r '.event.data.agent_status // empty')"
+    status="${reply_fields[3]}"
     if [[ -z "$status" ]]; then
       resolve_agent
       status="$agent_status"
@@ -1165,17 +1242,17 @@ wait_round() {
     wait_settle "$status" "the agent reached $status"
     return 0
   fi
-  case "$(error_code)" in
+  case "$reply_error_code" in
     timeout)
-      wait_outcome working "no settled state within ${wait_ms} ms; the agent is still working — wait again ($(error_message))"
+      wait_outcome working "no settled state within ${wait_ms} ms; the agent is still working — wait again ($reply_error_message)"
       return 0
       ;;
     not_found | agent_not_found)
       update_record '.agentStatus = "unknown"'
-      emit_outcome exited unknown "Herdr no longer knows agent $recorded_name ($(error_message))"
+      emit_outcome exited unknown "Herdr no longer knows agent $recorded_name ($reply_error_message)"
       exit 10
       ;;
-    *) fail 1 "agent wait of $ctx failed: $(error_code): $(error_message)" ;;
+    *) fail 1 "agent wait of $ctx failed: $reply_error_code: $reply_error_message" ;;
   esac
 }
 
@@ -1196,15 +1273,13 @@ pane_source() {
 read_pane() {
   herdr_call agent read "$recorded_name" --source "${2:-recent-unwrapped}" --lines "$1"
   if [[ $rc -ne 0 ]]; then
-    case "$(error_code)" in
-      not_found | agent_not_found) fail 10 "agent_gone: Herdr no longer knows agent $recorded_name ($(error_message))" ;;
-      *) fail 1 "agent read $recorded_name failed: $(error_code): $(error_message)" ;;
+    case "$reply_error_code" in
+      not_found | agent_not_found) fail 10 "agent_gone: Herdr no longer knows agent $recorded_name ($reply_error_message)" ;;
+      *) fail 1 "agent read $recorded_name failed: $reply_error_code: $reply_error_message" ;;
     esac
   fi
-  printf '%s' "$reply" | jq -e '.type == "pane_read" and (.read.text | type == "string")' >/dev/null 2>&1 \
+  pane_reply_text "$reply" \
     || fail 65 "unexpected reply to \`agent read\`: $reply"
-  output_file="$workflow_dir/herdr/$ctx.output.txt"
-  printf '%s' "$reply" | jq -r '.read.text' | tr -d '\r' >"$output_file.tmp"
   mv "$output_file.tmp" "$output_file"
   text="$(cat "$output_file")"
   tail="$(printf '%s\n' "$text" | tail -n 20)"
@@ -1233,16 +1308,14 @@ answer_read_source() {
 read_pane_before_answer() {
   herdr_call agent read "$recorded_name" --source "$2" --lines "$1"
   if [[ $rc -ne 0 ]]; then
-    case "$(error_code)" in
-      not_found | agent_not_found) fail 10 "agent_gone: Herdr no longer knows agent $recorded_name ($(error_message)); nothing was sent" ;;
+    case "$reply_error_code" in
+      not_found | agent_not_found) fail 10 "agent_gone: Herdr no longer knows agent $recorded_name ($reply_error_message); nothing was sent" ;;
       agent_not_idle) return 3 ;;
-      *) fail 1 "agent read $recorded_name failed: $(error_code): $(error_message); nothing was sent" ;;
+      *) fail 1 "agent read $recorded_name failed: $reply_error_code: $reply_error_message; nothing was sent" ;;
     esac
   fi
-  printf '%s' "$reply" | jq -e '.type == "pane_read" and (.read.text | type == "string")' >/dev/null 2>&1 \
+  pane_reply_text "$reply" \
     || fail 65 "unexpected reply to \`agent read\`: $reply; nothing was sent"
-  output_file="$workflow_dir/herdr/$ctx.output.txt"
-  printf '%s' "$reply" | jq -r '.read.text' | tr -d '\r' >"$output_file.tmp"
   mv "$output_file.tmp" "$output_file"
   text="$(cat "$output_file")"
   tail="$(printf '%s\n' "$text" | tail -n 20)"
@@ -1260,8 +1333,8 @@ read_pane_before_answer() {
 read_pane_after_answer() {
   herdr_call agent read "$recorded_name" --source "$2" --lines "$1"
   if [[ $rc -ne 0 ]]; then
-    case "$(error_code)" in
-      not_found | agent_not_found) fail 10 "agent_gone: Herdr no longer knows agent $recorded_name after the keys were sent ($(error_message))" ;;
+    case "$reply_error_code" in
+      not_found | agent_not_found) fail 10 "agent_gone: Herdr no longer knows agent $recorded_name after the keys were sent ($reply_error_message)" ;;
       agent_not_idle) return 3 ;;
       *)
         text=""
@@ -1270,13 +1343,12 @@ read_pane_after_answer() {
         ;;
     esac
   fi
-  if ! printf '%s' "$reply" | jq -e '.type == "pane_read" and (.read.text | type == "string")' >/dev/null 2>&1; then
+  if ! pane_reply_text "$reply"; then
+    load_reply_error
     text=""
     tail=""
     return 4
   fi
-  output_file="$workflow_dir/herdr/$ctx.output.txt"
-  printf '%s' "$reply" | jq -r '.read.text' | tr -d '\r' >"$output_file.tmp"
   mv "$output_file.tmp" "$output_file"
   text="$(cat "$output_file")"
   tail="$(printf '%s\n' "$text" | tail -n 20)"
@@ -1318,11 +1390,11 @@ cmd_observe() {
   check_exhausted observe pane-already-read
   # A dialog on screen: the orchestrator must ask the user (answer).
   if looks_interactive "$tail"; then interactive=true; fi
-  marker="$(printf '%s' "$record" | jq -r '.lastPrompt.marker // empty')"
+  marker="$record_last_marker"
   if [[ -n "$marker" ]]; then
-    seq="$(printf '%s' "$record" | jq -r '.lastPrompt.seq')"
+    seq="$record_last_seq"
     if printf '%s\n' "$text" | grep -Fq -- "$marker"; then delivered=true; else delivered=false; fi
-    last_outcome="$(printf '%s' "$record" | jq -r '.lastPrompt.outcome // empty')"
+    last_outcome="$record_last_outcome"
     new_outcome="$last_outcome"
     case "$last_outcome" in
       pending | ambiguous | unresolved)
@@ -1415,7 +1487,7 @@ cmd_answer() {
   # come back from there. This happens before anything is read, so a kind whose
   # dialogs no profile describes costs neither a pane read nor a key.
   load_agent_record
-  kind="$(printf '%s' "$record" | jq -r '.agentKind // empty')"
+  kind="$record_agent_kind"
   [[ -n "$kind" ]] \
     || fail 64 "no_dialog_profile: the record of $ctx names no agent kind, so no Herdr profile can say how '$decision' is expressed; nothing was read and nothing was sent — answer the dialog by hand in the pane"
   set +e
@@ -1479,9 +1551,9 @@ cmd_answer() {
 
   herdr_call agent send-keys "$recorded_name" "${keys[@]}"
   if [[ $rc -ne 0 ]]; then
-    case "$(error_code)" in
-      not_found | agent_not_found) fail 10 "agent_gone: Herdr no longer knows agent $recorded_name ($(error_message)); nothing was sent" ;;
-      *) fail 1 "agent send-keys $recorded_name ${keys[*]} failed: $(error_code): $(error_message); inspect the pane before deciding again" ;;
+    case "$reply_error_code" in
+      not_found | agent_not_found) fail 10 "agent_gone: Herdr no longer knows agent $recorded_name ($reply_error_message); nothing was sent" ;;
+      *) fail 1 "agent send-keys $recorded_name ${keys[*]} failed: $reply_error_code: $reply_error_message; inspect the pane before deciding again" ;;
     esac
   fi
   update_record '.lastAnswer = {decision: $decision, keys: $keys, expect: $expect, at: $now, statusAfter: null}' \
@@ -1512,7 +1584,7 @@ cmd_answer() {
       ;;
     *)
       reread=failed
-      echo "herdr-agent.sh: re-read of $recorded_name after the $decision input failed: $(error_code): $(error_message); the keys were delivered; inspect with observe" >&2
+      echo "herdr-agent.sh: re-read of $recorded_name after the $decision input failed: $reply_error_code: $reply_error_message; the keys were delivered; inspect with observe" >&2
       ;;
   esac
   update_record '.lastAnswer.statusAfter = $status | .agentStatus = $status' --arg status "$status_after"

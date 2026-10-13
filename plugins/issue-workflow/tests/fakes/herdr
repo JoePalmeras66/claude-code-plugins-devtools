@@ -58,8 +58,35 @@ if [[ -z "${HERDR_FAKE_DIR:-}" || ! -d "$HERDR_FAKE_DIR" ]]; then
   exit 70
 fi
 
-# tr: the Windows build of jq writes CRLF.
-jq -cn '$ARGS.positional' --args -- "$@" | tr -d '\r' >>"$HERDR_FAKE_DIR/calls.jsonl"
+# The fast path writes LF; tr removes CR from the Windows build of jq.
+argv_is_printable_ascii() {
+  local LC_ALL=C a pattern=$'*[!\x20-\x7e\n\t\r]*'
+  for a; do
+    [[ $a == $pattern ]] && return 1
+    # Path-like arguments take the jq path: under MSYS the native jq sees them
+    # converted (/c/x -> C:/x), exactly as callers comparing via jq --arg do.
+    [[ $a == /* || $a == *=/* || $a == *:/* ]] && return 1
+  done
+  return 0
+}
+
+if argv_is_printable_ascii "$@"; then
+  json='['
+  separator=''
+  for a; do
+    a=${a//\\/\\\\}
+    a=${a//\"/\\\"}
+    a=${a//$'\n'/\\n}
+    a=${a//$'\t'/\\t}
+    a=${a//$'\r'/\\r}
+    json+="$separator\"$a\""
+    separator=,
+  done
+  json+=']'
+  printf '%s\n' "$json" >>"$HERDR_FAKE_DIR/calls.jsonl"
+else
+  jq -cn '$ARGS.positional' --args -- "$@" | tr -d '\r' >>"$HERDR_FAKE_DIR/calls.jsonl"
+fi
 
 joined="$*"
 scenario="$HERDR_FAKE_DIR/scenario"

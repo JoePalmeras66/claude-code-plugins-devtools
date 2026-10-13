@@ -139,23 +139,40 @@ run_agent() {
   (cd "$repo" && bash "$agent_sh" "$@") >"$tmp/out" 2>"$tmp/err"
   rc=$?
   set -e
-  out="$(cat "$tmp/out")"
-  err="$(cat "$tmp/err")"
+  out="$(<"$tmp/out")"
+  err="$(<"$tmp/err")"
 }
-ncalls() { if [[ -f "$fake_dir/calls.jsonl" ]]; then wc -l <"$fake_dir/calls.jsonl" | tr -d ' '; else echo 0; fi; }
-calls_joined() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -r 'join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|'; fi; }
+ncalls() {
+  local count=0 line
+  if [[ -f "$fake_dir/calls.jsonl" ]]; then
+    while IFS= read -r line; do ((count+=1)); done <"$fake_dir/calls.jsonl"
+  fi
+  printf '%s\n' "$count"
+}
+calls_joined() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -j 'join(" ") | gsub("\n"; "|") + "|"' "$fake_dir/calls.jsonl" | tr -d '\r'; fi; }
 call_of() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -c --arg sub "$1" 'select(.[0] == "agent" and .[1] == $sub)' "$fake_dir/calls.jsonl" | tr -d '\r'; fi; }
-nsend() { call_of send-keys | wc -l | tr -d ' '; }
+nsend() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -s 'map(select(.[0] == "agent" and .[1] == "send-keys")) | length' "$fake_dir/calls.jsonl" | tr -d '\r'; else printf '0\n'; fi; }
 record_field() { jq -r "$1" "$record"; }
-record_check() { jq -e "$1" "$record" >/dev/null || { echo "$2: $(cat "$record")" >&2; exit 1; }; }
+record_check() { jq -e "$1" "$record" >/dev/null || { echo "$2: $(<"$record")" >&2; exit 1; }; }
 put_record() { jq -c "$1" "$record" | tr -d '\r' >"$record.tmp" && mv "$record.tmp" "$record"; }
 out_check() { printf '%s' "$out" | jq -e "$1" >/dev/null || { echo "$2: $out" >&2; exit 1; }; }
 
-agent_json() { printf '{"terminal_id":"t-%s","agent_status":"%s","workspace_id":"ws-a","tab_id":"tab-a","pane_id":"%s","focused":false,"revision":3,"name":"%s","agent":"claude","display_agent":"Claude","interactive_ready":true,"launch_pending":false,"cwd":null,"state_labels":{},"tokens":{}}' "$2" "$3" "$2" "$1"; }
-agent_info() { printf '{"type":"agent_info","agent":%s}\n' "$(agent_json iw9-wp-a pane-a "$1")"; }
-prompted() { printf '{"type":"agent_prompted","agent":%s}\n' "$(agent_json iw9-wp-a pane-a "$1")"; }
+agent_json() {
+  local format='{"terminal_id":"t-%s","agent_status":"%s","workspace_id":"ws-a","tab_id":"tab-a","pane_id":"%s","focused":false,"revision":3,"name":"%s","agent":"claude","display_agent":"Claude","interactive_ready":true,"launch_pending":false,"cwd":null,"state_labels":{},"tokens":{}}'
+  if [[ $# -eq 4 ]]; then
+    printf -v "$4" "$format" "$2" "$3" "$2" "$1"
+  else
+    printf "$format" "$2" "$3" "$2" "$1"
+  fi
+}
+agent_info() { local json; agent_json iw9-wp-a pane-a "$1" json; printf '{"type":"agent_info","agent":%s}\n' "$json"; }
+prompted() { local json; agent_json iw9-wp-a pane-a "$1" json; printf '{"type":"agent_prompted","agent":%s}\n' "$json"; }
 herdr_error() { printf '{"id":"r","error":{"code":"%s","message":"%s"}}\n' "$1" "$2"; }
-read_reply() { jq -cn --arg text "$1" '{type: "pane_read", read: {pane_id: "pane-a", workspace_id: "ws-a", tab_id: "tab-a", source: "recent_unwrapped", format: "text", text: $text, revision: 7, truncated: false}}' | tr -d '\r' | sed 's/\\/\\\\/g'; printf '\n'; }
+read_reply() {
+  local reply
+  reply="$(jq -cn --arg text "$1" '{type: "pane_read", read: {pane_id: "pane-a", workspace_id: "ws-a", tab_id: "tab-a", source: "recent_unwrapped", format: "text", text: $text, revision: 7, truncated: false}}' | tr -d '\r')"
+  printf '%s\n\n' "${reply//\\/\\\\}"
+}
 ok_reply='{"type":"ok"}\n'
 opened_a='{"type":"worktree_opened","workspace":{"workspace_id":"ws-a","number":2,"label":"issue-9/wp-a","focused":false,"pane_count":1,"tab_count":1,"active_tab_id":"tab-a","agent_status":"unknown"},"tab":{"tab_id":"tab-a","workspace_id":"ws-a","number":1,"label":"","focused":true,"pane_count":1,"agent_status":"unknown"},"root_pane":{"pane_id":"pane-a","terminal_id":"t-a","workspace_id":"ws-a","tab_id":"tab-a","focused":true,"agent_status":"unknown","revision":1},"worktree":{"path":"WT","branch":"issue/9-wp-a","is_bare":false,"is_detached":false,"is_prunable":false,"is_linked_worktree":true,"label":"issue-9/wp-a"},"already_open":false}'
 info_a='{"type":"workspace_info","workspace":{"workspace_id":"ws-a","number":2,"label":"issue-9/wp-a","focused":false,"pane_count":1,"tab_count":1,"active_tab_id":"tab-a","agent_status":"idle"}}'

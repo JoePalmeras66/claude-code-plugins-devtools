@@ -193,6 +193,67 @@ run_bin call agent prompt iw7-single "$weird" --wait --timeout 20000
 last_call | jq -e --arg w "$weird" '. == ["agent","prompt","iw7-single",$w,"--wait","--timeout","20000"]' >/dev/null \
   || { echo "argv must be preserved exactly: $(last_call)" >&2; exit 1; }
 
+# Byte-exact passthrough includes indentation and both trailing newlines.
+reset_fake
+pretty_reply='{\n  "type": "agent_list",\n  "agents": [\n    {"id": "a1"}\n  ]\n}\n\n'
+scenario 'agent list' 0 "$pretty_reply"
+printf '%b' "$pretty_reply" >"$tmp/expected-pretty"
+run_bin call agent list
+[[ $rc -eq 0 ]] || { echo "pretty JSON call must succeed: $err" >&2; exit 1; }
+cmp -s "$tmp/expected-pretty" "$tmp/out" || { echo "pretty JSON reply must pass through byte-identically" >&2; exit 1; }
+
+# A CLI envelope is compacted to .result and ends with one newline.
+reset_fake
+scenario 'workspace get byte-envelope' 0 '{ "id": "cli:workspace:get", "result": { "type": "workspace_info", "workspace": { "workspace_id": "byte-envelope" } } }\n'
+printf '%s\n' '{"type":"workspace_info","workspace":{"workspace_id":"byte-envelope"}}' >"$tmp/expected-envelope"
+run_bin call workspace get byte-envelope
+[[ $rc -eq 0 ]] || { echo "envelope call must succeed: $err" >&2; exit 1; }
+cmp -s "$tmp/expected-envelope" "$tmp/out" || { echo "envelope result must be compact with one trailing newline" >&2; exit 1; }
+
+# Invalid JSON on an ordinary successful call is a malformed Herdr reply.
+reset_fake
+scenario 'workspace get invalid-json' 0 '{"type": invalid}\n'
+run_bin call workspace get invalid-json
+[[ $rc -eq 65 ]] || { echo "invalid JSON reply must exit 65, got $rc" >&2; exit 1; }
+
+# Exit 1 puts normalized errors on stdout, for both JSON and plain-text stderr.
+reset_fake
+scenario 'agent get byte-error' 1 '' '{"id":"r2","error":{"code":"agent_blocked","message":"waiting"}}\n'
+printf '%s\n' '{"error":{"code":"agent_blocked","message":"waiting"}}' >"$tmp/expected-json-error"
+run_bin call agent get byte-error
+[[ $rc -eq 1 ]] || { echo "JSON Herdr error must exit 1, got $rc" >&2; exit 1; }
+cmp -s "$tmp/expected-json-error" "$tmp/out" || { echo "JSON Herdr error must have exact normalized stdout" >&2; exit 1; }
+reset_fake
+scenario 'workspace close byte-error' 1 '' 'plain failure\n'
+printf '%s\n' '{"error":{"code":"herdr_error","message":"plain failure"}}' >"$tmp/expected-text-error"
+run_bin call workspace close byte-error
+[[ $rc -eq 1 ]] || { echo "plain Herdr error must exit 1, got $rc" >&2; exit 1; }
+cmp -s "$tmp/expected-text-error" "$tmp/out" || { echo "plain Herdr error must have exact normalized stdout" >&2; exit 1; }
+
+# Text replies are wrapped with the current field order, escaping, and final newline.
+reset_fake
+scenario 'agent read byte-text --source recent-unwrapped' 0 'line one\nline two\n'
+printf '%s\n' '{"type":"pane_read","read":{"source":"recent-unwrapped","format":"text","text":"line one\nline two\n"}}' >"$tmp/expected-agent-read"
+run_bin call agent read byte-text --source recent-unwrapped
+[[ $rc -eq 0 ]] || { echo "agent read text call must succeed: $err" >&2; exit 1; }
+cmp -s "$tmp/expected-agent-read" "$tmp/out" || { echo "agent read text must have exact wrapped stdout" >&2; exit 1; }
+reset_fake
+scenario 'plugin config-dir byte-plugin' 0 '  /tmp/herdr-config  \n'
+printf '%s\n' '{"type":"plugin_config_dir","plugin_id":"byte-plugin","path":"/tmp/herdr-config"}' >"$tmp/expected-config-dir"
+run_bin call plugin config-dir byte-plugin
+[[ $rc -eq 0 ]] || { echo "plugin config-dir text call must succeed: $err" >&2; exit 1; }
+cmp -s "$tmp/expected-config-dir" "$tmp/out" || { echo "plugin config-dir text must have exact wrapped stdout" >&2; exit 1; }
+
+# The fake records every argv byte through jq, including an empty argument.
+reset_fake
+scenario 'agent prompt *' 0 '{"type":"agent_prompted"}\n'
+boundary_special=$'quote " slash \\ tab \t newline \n CR \r control \x01 UTF-8 \u00e4\u20ac'
+boundary_argv=(agent prompt byte-argv "$boundary_special" '')
+run_bin call "${boundary_argv[@]}"
+[[ $rc -eq 0 ]] || { echo "special-byte argv call must succeed: $err" >&2; exit 1; }
+jq -cn '$ARGS.positional' --args -- "${boundary_argv[@]}" | tr -d '\r' >"$tmp/expected-call"
+cmp -s "$tmp/expected-call" "$fake_dir/calls.jsonl" || { echo "calls.jsonl must record the exact special-byte argv" >&2; exit 1; }
+
 # Session scoping: CLAUDE_ISSUE_HERDR_SESSION is prepended as `--session <name>` before every command.
 reset_fake
 scenario '--session iw-test agent list' 0 '{"type":"agent_list","agents":[]}\n'

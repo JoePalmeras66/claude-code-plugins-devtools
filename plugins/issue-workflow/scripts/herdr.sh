@@ -76,10 +76,10 @@ resolve_bin() {
       echo "herdr.sh: CLAUDE_ISSUE_HERDR_BIN is set but not executable: $CLAUDE_ISSUE_HERDR_BIN" >&2
       exit 64
     fi
-    printf '%s\n' "$CLAUDE_ISSUE_HERDR_BIN"
+    resolved_bin="$CLAUDE_ISSUE_HERDR_BIN"
     return
   fi
-  if ! command -v herdr; then
+  if ! resolved_bin="$(command -v herdr)"; then
     cat >&2 <<'MSG'
 herdr.sh: the Herdr CLI was not found. Either put `herdr` on the PATH of the
 Claude Code session or set CLAUDE_ISSUE_HERDR_BIN to the binary (for example
@@ -126,18 +126,20 @@ read_source() {
       *) shift ;;
     esac
   done
-  printf '%s' "$source"
+  read_source_value="$source"
 }
 
 cmd_call() {
   [[ $# -gt 0 ]] || usage
-  local bin rc
-  bin="$(resolve_bin)"
+  local bin rc class mode
+  resolve_bin
+  bin="$resolved_bin"
   require_jq
   # Not local: the EXIT trap runs after the function returned.
-  call_out="$(mktemp "${TMPDIR:-/tmp}/herdr-out.XXXXXX")"
-  call_err="$(mktemp "${TMPDIR:-/tmp}/herdr-err.XXXXXX")"
-  trap 'rm -f "$call_out" "$call_err"' EXIT
+  call_dir="$(mktemp -d "${TMPDIR:-/tmp}/herdr-call.XXXXXX")"
+  call_out="$call_dir/out"
+  call_err="$call_dir/err"
+  trap 'rm -rf "$call_dir"' EXIT
   set +e
   "$bin" "${session_args[@]}" "$@" </dev/null >"$call_out" 2>"$call_err"
   rc=$?
@@ -148,36 +150,47 @@ cmd_call() {
       # JSON: the boundary wraps it so callers read `.path` like every other
       # field. Whether the plugin is installed or enabled is never derived from
       # this call — `plugin list --json` answers that.
-      if is_config_dir_command "$@" && ! jq -e 'type == "object" and (.type == "plugin_config_dir" or .result.type == "plugin_config_dir")' "$call_out" >/dev/null 2>&1; then
-        jq -Rsc --arg id "$3" '{type: "plugin_config_dir", plugin_id: $id,
-          path: (gsub("\r"; "") | sub("^\\s+"; "") | sub("\\s+$"; ""))}' "$call_out" | tr -d '\r'
-        return 0
-      fi
       # `agent read` and `pane read` print the terminal text itself (herdr
       # 0.9.1), not JSON: the boundary wraps it as the API's pane_read result
       # so every caller reads `.read.text`. A JSON envelope with a pane_read
       # result is unwrapped like any other; a bare pane_read object passes
       # through unchanged.
-      if is_read_command "$@" && ! jq -e 'type == "object" and (.type == "pane_read" or .result.type == "pane_read")' "$call_out" >/dev/null 2>&1; then
-        jq -Rsc --arg source "$(read_source "$@")" '{type: "pane_read", read: {source: $source, format: "text", text: .}}' "$call_out" | tr -d '\r'
-        return 0
-      fi
-      if [[ ! -s "$call_out" ]]; then
+      mode=normal
+      if is_read_command "$@"; then mode=read; fi
+      if is_config_dir_command "$@"; then mode=config; fi
+      if [[ "$mode" == read ]]; then read_source "$@"; fi
+      if [[ "$mode" == normal && ! -s "$call_out" ]]; then
         # Commands without a result (`pane run`) print nothing on success.
         printf '{"type":"ok"}\n'
         return 0
       fi
-      if jq -e . "$call_out" >/dev/null 2>&1; then
-        # The Herdr CLI wraps every API result as {"id": "cli:...", "result":
-        # {...}}; the callers see the bare result object (its "type" tells
-        # them what it is). Anything else is printed unchanged.
-        if jq -e 'type == "object" and has("id") and has("result")' "$call_out" >/dev/null 2>&1; then
-          jq -c '.result' "$call_out" | tr -d '\r'
-        else
-          cat "$call_out"
-        fi
-        return 0
+      class=
+      if jq -s -r --arg mode "$mode" '
+        if $mode == "config" and ((last | type == "object" and (.type == "plugin_config_dir" or .result.type == "plugin_config_dir")) | not) then "wrap_config"
+        elif $mode == "read" and ((last | type == "object" and (.type == "pane_read" or .result.type == "pane_read")) | not) then "wrap_read"
+        elif (last == null or last == false) then "invalid"
+        elif (last | type == "object" and has("id") and has("result")) then "envelope", (.[] | (try .result) | tojson)
+        else "passthrough" end' "$call_out" >"$call_dir/class" 2>/dev/null; then
+        IFS= read -r class <"$call_dir/class" || true
+        class="${class%$'\r'}"
+      elif [[ "$mode" != normal ]]; then
+        class="wrap_$mode"
       fi
+      case "$class" in
+        wrap_config)
+          jq -Rsc --arg id "$3" '{type: "plugin_config_dir", plugin_id: $id,
+            path: (gsub("\r"; "") | sub("^\\s+"; "") | sub("\\s+$"; ""))}' "$call_out" | tr -d '\r'
+          return 0 ;;
+        wrap_read)
+          jq -Rsc --arg source "$read_source_value" '{type: "pane_read", read: {source: $source, format: "text", text: .}}' "$call_out" | tr -d '\r'
+          return 0 ;;
+        envelope)
+          { IFS= read -r class || true; cat; } <"$call_dir/class" | tr -d '\r'
+          return 0 ;;
+        passthrough)
+          cat "$call_out"
+          return 0 ;;
+      esac
       {
         echo "herdr.sh: herdr exited 0 but printed no valid JSON (argv: $*)"
         echo "--- stdout ---"; cat "$call_out"
@@ -186,10 +199,19 @@ cmd_call() {
       exit 65
       ;;
     1)
-      if jq -e '.error | type == "object"' "$call_err" >/dev/null 2>&1; then
-        jq -c '{error: {code: (.error.code // "herdr_error"), message: (.error.message // "")}}' "$call_err" | tr -d '\r'
+      # A stream needs the original last-value classification and per-value output.
+      local norm
+      norm="$(jq -Rsc '. as $raw | try (fromjson | if (type == "object" and (.error | type == "object")) then
+        {error: {code: (.error.code // "herdr_error"), message: (.error.message // "")}}
+        else {error: {code: "herdr_error", message: ($raw | rtrimstr("\n"))}} end) catch false' "$call_err" | tr -d '\r')"
+      if [[ "$norm" == false ]]; then
+        if jq -e '.error | type == "object"' "$call_err" >/dev/null 2>&1; then
+          jq -c '{error: {code: (.error.code // "herdr_error"), message: (.error.message // "")}}' "$call_err" | tr -d '\r'
+        else
+          jq -Rsc '{error: {code: "herdr_error", message: rtrimstr("\n")}}' "$call_err" | tr -d '\r'
+        fi
       else
-        jq -Rsc '{error: {code: "herdr_error", message: rtrimstr("\n")}}' "$call_err" | tr -d '\r'
+        printf '%s\n' "$norm"
       fi
       exit 1
       ;;
@@ -249,29 +271,38 @@ profile_call() {
 # is read with has(), never with `//`: jq's alternative operator treats `false`
 # like a missing key, and a disabled plugin must not look enabled.
 plugin_entry() {
-  printf '%s' "$1" | jq -c --arg id "$profiles_plugin_id" '
+  local fields
+  plugin_found=false plugin_is_enabled=false plugin_root=
+  fields="$(printf '%s' "$1" | jq -r --arg id "$profiles_plugin_id" '
     (if type == "array" then . elif (type == "object" and (.plugins | type == "array")) then .plugins else [] end)
-    | map(select((.plugin_id // .id // "") == $id)) | first // empty' 2>/dev/null || true
+    | map(select((.plugin_id // .id // "") == $id)) | first
+    | if . == null then ["false", "false", ""]
+      else ["true", (if has("enabled") then (.enabled | tostring) else "true" end),
+        ((.plugin_root // .root // .path // "") | if type == "string" then . else tojson end)]
+      end | @sh' 2>/dev/null)" || true
+  [[ -n "$fields" ]] || return 0
+  eval "set -- $fields"
+  plugin_found="$1" plugin_is_enabled="$2" plugin_root="$3"
+  if [[ "$plugin_root" =~ ^[A-Za-z]:[\\/] ]]; then plugin_root="${plugin_root//\\//}"; fi
 }
-plugin_enabled() { printf '%s' "$1" | jq -r 'if has("enabled") then (.enabled | tostring) else "true" end' 2>/dev/null || printf 'false'; }
-plugin_root_of() { to_posix_path "$(printf '%s' "$1" | jq -r '.plugin_root // .root // .path // ""' 2>/dev/null || true)"; }
+plugin_enabled() { printf '%s' "$plugin_is_enabled"; }
+plugin_root_of() { printf '%s' "$plugin_root"; }
 
 # profile_plugin_root: sets $profile_root, or ends the script with the
 # capability diagnostic. Never called in a command substitution: its refusals
 # must end the script, not a subshell. Installed and enabled come from
 # `plugin list --json` only, never from `plugin config-dir`.
 profile_plugin_root() {
-  local entry
   profile_call plugin list --json
   if [[ $profile_rc -ne 0 ]]; then
     [[ $profile_rc -ne 1 ]] || printf '%s\n' "$profile_reply"
     exit "$profile_rc"
   fi
-  entry="$(plugin_entry "$profile_reply")"
-  [[ -n "$entry" ]] || capability_missing "Herdr does not know a plugin $profiles_plugin_id"
-  [[ "$(plugin_enabled "$entry")" == true ]] \
+  plugin_entry "$profile_reply"
+  [[ "$plugin_found" == true ]] || capability_missing "Herdr does not know a plugin $profiles_plugin_id"
+  [[ "$plugin_is_enabled" == true ]] \
     || capability_missing "the plugin $profiles_plugin_id is installed but disabled (\`herdr plugin enable $profiles_plugin_id\`)"
-  profile_root="$(plugin_root_of "$entry")"
+  profile_root="$plugin_root"
   [[ -n "$profile_root" ]] || capability_missing "Herdr reports no plugin_root for $profiles_plugin_id"
   [[ -f "$profile_root/bin/profiles.sh" ]] \
     || capability_missing "the plugin root $profile_root of $profiles_plugin_id has no bin/profiles.sh"
@@ -285,7 +316,8 @@ profile_config_dir() {
     [[ $profile_rc -ne 1 ]] || printf '%s\n' "$profile_reply"
     exit "$profile_rc"
   fi
-  profile_config="$(to_posix_path "$(printf '%s' "$profile_reply" | jq -r '.path // ""')")"
+  profile_config="$(printf '%s' "$profile_reply" | jq -r '.path // ""')"
+  if [[ "$profile_config" =~ ^[A-Za-z]:[\\/] ]]; then profile_config="${profile_config//\\//}"; fi
   [[ -n "$profile_config" ]] || {
     echo "herdr.sh: \`plugin config-dir $profiles_plugin_id\` answered no path: $profile_reply" >&2
     exit 65
@@ -356,42 +388,43 @@ cmd_profile() {
 # probe_profiles: the profile capability as probe evidence, best effort and
 # without a running server; every unknown value is null/false, never a guess.
 probe_profiles() {
-  local list entry installed=false enabled=false root=null config=null protocol=null path caps
+  local list installed=false enabled=false path= config_path= caps= protocol_reply=
   set +e
   list="$(cmd_call plugin list --json 2>/dev/null)"
   set -e
-  entry="$(plugin_entry "$list")"
-  if [[ -n "$entry" ]]; then
+  plugin_entry "$list"
+  if [[ "$plugin_found" == true ]]; then
     installed=true
-    [[ "$(plugin_enabled "$entry")" != true ]] || enabled=true
-    path="$(plugin_root_of "$entry")"
-    [[ -z "$path" ]] || root="$(jq -cn --arg p "$path" '$p' | tr -d '\r')"
+    [[ "$plugin_is_enabled" != true ]] || enabled=true
+    path="$plugin_root"
     if [[ "$enabled" == true && -n "$path" && -f "$path/bin/profiles.sh" ]]; then
       set +e
       caps="$(cmd_call plugin config-dir "$profiles_plugin_id" 2>/dev/null)"
       set -e
-      caps="$(printf '%s' "$caps" | jq -r '.path // ""' 2>/dev/null || true)"
-      if [[ -n "$caps" ]]; then
-        caps="$(to_posix_path "$caps")"
-        config="$(jq -cn --arg p "$caps" '$p' | tr -d '\r')"
+      config_path="$(printf '%s' "$caps" | jq -r '.path // ""' 2>/dev/null || true)"
+      if [[ -n "$config_path" ]]; then
+        if [[ "$config_path" =~ ^[A-Za-z]:[\\/] ]]; then config_path="${config_path//\\//}"; fi
         set +e
         caps="$(cd "$path" && HERDR_PLUGIN_ID="$profiles_plugin_id" HERDR_PLUGIN_ROOT="$path" \
-          HERDR_PLUGIN_CONFIG_DIR="$caps" bash "$path/bin/profiles.sh" capabilities </dev/null 2>/dev/null)"
+          HERDR_PLUGIN_CONFIG_DIR="$config_path" bash "$path/bin/profiles.sh" capabilities </dev/null 2>/dev/null)"
         set -e
-        protocol="$(printf '%s' "$caps" | jq -c '.protocol // null' 2>/dev/null || printf 'null')"
-        [[ -n "$protocol" ]] || protocol=null
+        protocol_reply="$caps"
       fi
     fi
   fi
   jq -cn --arg plugin "$profiles_plugin_id" --argjson installed "$installed" --argjson enabled "$enabled" \
-    --argjson root "$root" --argjson config "$config" --argjson protocol "$protocol" \
-    '{plugin: $plugin, installed: $installed, enabled: $enabled, root: $root, config: $config, protocol: $protocol}' | tr -d '\r'
+    --arg root "$path" --arg config "$config_path" --arg caps "$protocol_reply" \
+    '{plugin: $plugin, installed: $installed, enabled: $enabled,
+      root: (if $root == "" then null else $root end),
+      config: (if $config == "" then null else $config end),
+      protocol: (try ($caps | fromjson | .protocol // null) catch null)}' | tr -d '\r'
 }
 
 cmd_probe() {
   [[ $# -eq 0 ]] || usage
   local bin version jq_version server=false
-  bin="$(resolve_bin)"
+  resolve_bin
+  bin="$resolved_bin"
   require_jq
   if ! version="$("$bin" --version </dev/null 2>/dev/null | head -n 1 | sed -E 's/^herdr[[:space:]]+//; s/[[:space:]]+$//')" || [[ -z "$version" ]]; then
     echo "herdr.sh: $bin did not answer \`--version\`; is it a Herdr binary?" >&2
