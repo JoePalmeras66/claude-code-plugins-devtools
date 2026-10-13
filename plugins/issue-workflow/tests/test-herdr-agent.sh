@@ -85,7 +85,7 @@ resolved_args() {
 }
 # profile_calls: the argv of the capability calls, joined like calls_joined.
 profile_calls() {
-  if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -r 'select(.[0] == "plugin") | join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|'; fi
+  if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -j 'select(.[0] == "plugin") | join(" ") | gsub("\r"; "") | gsub("\n"; "|") | . + "|"' "$fake_dir/calls.jsonl"; fi
 }
 # run_agent <args...>: herdr-agent.sh from the main working tree; stdout in $out, stderr in $err, status in $rc.
 run_agent() {
@@ -93,16 +93,16 @@ run_agent() {
   (cd "$repo" && bash "$agent_sh" "$@") >"$tmp/out" 2>"$tmp/err"
   rc=$?
   set -e
-  out="$(cat "$tmp/out")"
-  err="$(cat "$tmp/err")"
+  out="$(<"$tmp/out")"
+  err="$(<"$tmp/err")"
 }
 # ncalls and calls_joined ignore the two `plugin` calls of the profile
 # capability: they precede every start by construction and are pinned once, in
 # their own block, so the sequences below stay about agents.
-ncalls() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -s '[.[] | select(.[0] != "plugin")] | length' "$fake_dir/calls.jsonl" | tr -d '\r'; else echo 0; fi; }
+ncalls() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -sj '[.[] | select(.[0] != "plugin")] | length' "$fake_dir/calls.jsonl"; else echo 0; fi; }
 call_n() { sed -n "${1}p" "$fake_dir/calls.jsonl"; }
 # calls_joined: one line per call, argv joined with spaces, lines separated by `|`.
-calls_joined() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -r 'select(.[0] != "plugin") | join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|'; fi; }
+calls_joined() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -j 'select(.[0] != "plugin") | join(" ") | gsub("\r"; "") | gsub("\n"; "|") | . + "|"' "$fake_dir/calls.jsonl"; fi; }
 # start_call: the argv of the single `agent start` call the fake saw (JSON array), or nothing.
 start_call() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -c 'select(.[0] == "agent" and .[1] == "start")' "$fake_dir/calls.jsonl" | tr -d '\r'; fi; }
 record_field() { jq -r "$2" "$records/$1.json"; }
@@ -815,8 +815,8 @@ export CLAUDE_ISSUE_HERDR_BUSY_POLL_MS=100
 shell_text="$(printf 'running the full verification gate\n✻ Crunched for 10m 32s · done 8:47 PM · 1 shell still running\n⏵⏵ auto mode on · 1 shell · ↓ to manage\n')"
 clean_text="$(printf 'VERIFICATION: PASS\n⏵⏵ auto mode on\n')"
 # count_calls <verb>: how many `agent <verb>` calls the fake saw.
-count_calls() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -s --arg v "$1" '[.[] | select(.[0] == "agent" and .[1] == $v)] | length' "$fake_dir/calls.jsonl" | tr -d '\r'; else echo 0; fi; }
-get_reply() { printf '{"type":"agent_info","agent":%s}\\n' "$(agent_json iw9-wp-a pane-a "$1")"; }
+count_calls() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -sj --arg v "$1" '[.[] | select(.[0] == "agent" and .[1] == $v)] | length' "$fake_dir/calls.jsonl"; else echo 0; fi; }
+get_reply() { printf '{"type":"agent_info","agent":{"terminal_id":"t-pane-a","agent_status":"%s","workspace_id":"ws-a","tab_id":"tab-a","pane_id":"pane-a","focused":false,"revision":3,"name":"iw9-wp-a","agent":"claude","display_agent":"Claude","interactive_ready":true,"launch_pending":false,"cwd":null,"foreground_cwd":null,"screen_detection_skipped":false,"state_change_seq":1,"state_labels":{},"tokens":{},"terminal_title":null,"terminal_title_stripped":null,"title":null,"agent_session":null}}\\n' "$1"; }
 # The `run_agent wait` calls of this block run on the fake clock: the shim's `sleep` returns at
 # once and logs each requested interval to $clock_log, so the round is polled without wall time.
 # run_agent_clock prepends the shim for that one call only and restores PATH afterwards.

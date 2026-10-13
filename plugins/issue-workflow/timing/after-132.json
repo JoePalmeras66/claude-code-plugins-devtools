@@ -1,0 +1,178 @@
+[
+  {
+    "file": "test-herdr-workflow.sh",
+    "path": "/c/Users/Administrator/IdeaProjects/claude-code-plugins-devtools/.claude/worktrees/issue-132/wp-measure/plugins/issue-workflow/tests/test-herdr-workflow.sh",
+    "runs": 3,
+    "median": 846533,
+    "p95": 852461,
+    "min": 845449,
+    "max": 852461,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-herdr-agent.sh",
+    "path": "/c/Users/Administrator/IdeaProjects/claude-code-plugins-devtools/.claude/worktrees/issue-132/wp-measure/plugins/issue-workflow/tests/test-herdr-agent.sh",
+    "runs": 3,
+    "median": 522438,
+    "p95": 523002,
+    "min": 521801,
+    "max": 523002,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-herdr-answer.sh",
+    "path": "/c/Users/Administrator/IdeaProjects/claude-code-plugins-devtools/.claude/worktrees/issue-132/wp-measure/plugins/issue-workflow/tests/test-herdr-answer.sh",
+    "runs": 3,
+    "median": 315076,
+    "p95": 317074,
+    "min": 314758,
+    "max": 317074,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-permissions.sh",
+    "path": "/c/Users/Administrator/IdeaProjects/claude-code-plugins-devtools/.claude/worktrees/issue-132/wp-measure/plugins/issue-workflow/tests/test-permissions.sh",
+    "runs": 3,
+    "median": 284049,
+    "p95": 284238,
+    "min": 283953,
+    "max": 284238,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-herdr-result.sh",
+    "path": "/c/Users/Administrator/IdeaProjects/claude-code-plugins-devtools/.claude/worktrees/issue-132/wp-measure/plugins/issue-workflow/tests/test-herdr-result.sh",
+    "runs": 3,
+    "median": 165452,
+    "p95": 165825,
+    "min": 164630,
+    "max": 165825,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-workflow-summary.sh",
+    "path": "/c/Users/Administrator/IdeaProjects/claude-code-plugins-devtools/.claude/worktrees/issue-132/wp-measure/plugins/issue-workflow/tests/test-workflow-summary.sh",
+    "runs": 3,
+    "median": 158689,
+    "p95": 159148,
+    "min": 157093,
+    "max": 159148,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-herdr-prompt.sh",
+    "path": "/c/Users/Administrator/IdeaProjects/claude-code-plugins-devtools/.claude/worktrees/issue-132/wp-measure/plugins/issue-workflow/tests/test-herdr-prompt.sh",
+    "runs": 3,
+    "median": 111217,
+    "p95": 112554,
+    "min": 111169,
+    "max": 112554,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-issue-workflow.sh",
+    "path": "plugins/issue-workflow/tests/test-issue-workflow.sh",
+    "runs": 3,
+    "median": 411163,
+    "p95": 411901,
+    "min": 397687,
+    "max": 411901,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.6.7-fb42d713.x86_64 x86_64; bash 5.3.9(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-profiles.sh",
+    "path": "/c/Users/Administrator/IdeaProjects/claude-code-plugins-devtools/.claude/worktrees/issue-132/wp-measure/plugins/issue-workflow/tests/test-profiles.sh",
+    "runs": 3,
+    "median": 64435,
+    "p95": 65056,
+    "min": 64407,
+    "max": 65056,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-herdr.sh",
+    "path": "/c/Users/Administrator/IdeaProjects/claude-code-plugins-devtools/.claude/worktrees/issue-132/wp-measure/plugins/issue-workflow/tests/test-herdr.sh",
+    "runs": 3,
+    "median": 46419,
+    "p95": 46521,
+    "min": 46353,
+    "max": 46521,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-repo-inventory.sh",
+    "path": "/c/Users/Administrator/IdeaProjects/claude-code-plugins-devtools/.claude/worktrees/issue-132/wp-measure/plugins/issue-workflow/tests/test-repo-inventory.sh",
+    "runs": 3,
+    "median": 43452,
+    "p95": 44155,
+    "min": 43279,
+    "max": 44155,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-herdr-context.sh",
+    "path": "/c/Users/Administrator/IdeaProjects/claude-code-plugins-devtools/.claude/worktrees/issue-132/wp-measure/plugins/issue-workflow/tests/test-herdr-context.sh",
+    "runs": 3,
+    "median": 36256,
+    "p95": 36279,
+    "min": 36188,
+    "max": 36279,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-dev-server.sh",
+    "path": "/c/Users/Administrator/IdeaProjects/claude-code-plugins-devtools/.claude/worktrees/issue-132/wp-measure/plugins/issue-workflow/tests/test-dev-server.sh",
+    "runs": 3,
+    "median": 18292,
+    "p95": 19177,
+    "min": 18069,
+    "max": 19177,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-codex-auth.sh",
+    "path": "/c/Users/Administrator/IdeaProjects/claude-code-plugins-devtools/.claude/worktrees/issue-132/wp-measure/plugins/issue-workflow/tests/test-codex-auth.sh",
+    "runs": 3,
+    "median": 7342,
+    "p95": 7607,
+    "min": 7306,
+    "max": 7607,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-select-issue.sh",
+    "path": "/c/Users/Administrator/IdeaProjects/claude-code-plugins-devtools/.claude/worktrees/issue-132/wp-measure/plugins/issue-workflow/tests/test-select-issue.sh",
+    "runs": 3,
+    "median": 6022,
+    "p95": 6296,
+    "min": 5668,
+    "max": 6296,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-herdr-smoke.sh",
+    "path": "/c/Users/Administrator/IdeaProjects/claude-code-plugins-devtools/.claude/worktrees/issue-132/wp-measure/plugins/issue-workflow/tests/test-herdr-smoke.sh",
+    "runs": 3,
+    "median": 119,
+    "p95": 152,
+    "min": 108,
+    "max": 152,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  }
+]

@@ -3467,6 +3467,14 @@ jq -e 'type == "array" and length == 3
   and all(.[]; (.median | type) == "number" and (.p95 | type) == "number" and (.failedRuns | type) == "number")
   and ([.[] | {(.file): .failedRuns}] | add) == {"test-pass.sh": 0, "test-fail.sh": 3, "test-flaky.sh": 1}' \
   "$tt_dir/out.json" >/dev/null || { echo "profile-tests.sh --json must write median/p95/failedRuns per file (issue #119)" >&2; exit 1; }
+[[ "$(grep -Ec '^platform: .+; bash [0-9].*; .+; .+ CPUs$' <<<"$tt_out")" -eq 1 ]] \
+  || { echo "profile-tests.sh must print exactly one platform line (issue #132)" >&2; exit 1; }
+grep -Fxq 'runs per file: 3' <<<"$tt_out" \
+  || { echo "profile-tests.sh must print the runs-per-file line (issue #132)" >&2; exit 1; }
+awk '/^platform: / { platform_line = NR } /^\| file \| runs \|/ { table_line = NR } END { exit !(platform_line > 0 && table_line > platform_line) }' <<<"$tt_out" \
+  || { echo "profile-tests.sh must print the platform line before the table header (issue #132)" >&2; exit 1; }
+jq -e 'all(.[]; (.platform | type) == "string" and (.platform | length) > 0)' "$tt_dir/out.json" >/dev/null \
+  || { echo "profile-tests.sh --json must write a non-empty platform string per file (issue #132)" >&2; exit 1; }
 tt_rc=0; bash "$tt_profile" --runs 2 "$tt_dir/test-pass.sh" >/dev/null 2>&1 || tt_rc=$?
 [[ "$tt_rc" -eq 64 ]] || { echo "profile-tests.sh --runs 2 must exit 64, got $tt_rc (issue #119)" >&2; exit 1; }
 tt_rc=0; tt_out="$(bash "$tt_profile" --runs 3 "$tt_dir/test-pass.sh" 2>/dev/null)" || tt_rc=$?

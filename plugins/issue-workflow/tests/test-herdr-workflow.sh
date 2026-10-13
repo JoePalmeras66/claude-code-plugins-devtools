@@ -100,10 +100,10 @@ I=9
 name_of() { if [[ "$1" == single ]]; then printf 'iw%s-single' "$I"; else printf 'iw%s-wp-%s' "$I" "$1"; fi; }
 ctx_of() { if [[ "$1" == single ]]; then printf 'single'; else printf 'wp-%s' "$1"; fi; }
 wt_of() { printf '%s/.claude/worktrees/issue-%s/wp-%s' "$root" "$I" "$1"; }
-agent_json() { printf '{"terminal_id":"t-%s","agent_status":"%s","workspace_id":"ws-%s","tab_id":"tab-%s","pane_id":"pane-%s","focused":false,"revision":3,"name":"%s","agent":"claude","display_agent":"Claude","interactive_ready":true,"launch_pending":false,"cwd":null,"state_labels":{},"tokens":{}}' "$1" "$2" "$1" "$1" "$1" "$(name_of "$1")"; }
+agent_json() { local n="iw$I-wp-$1"; [[ "$1" == single ]] && n="iw$I-single"; printf '{"terminal_id":"t-%s","agent_status":"%s","workspace_id":"ws-%s","tab_id":"tab-%s","pane_id":"pane-%s","focused":false,"revision":3,"name":"%s","agent":"claude","display_agent":"Claude","interactive_ready":true,"launch_pending":false,"cwd":null,"state_labels":{},"tokens":{}}' "$1" "$2" "$1" "$1" "$1" "$n"; }
 herdr_error() { printf '{"id":"r","error":{"code":"%s","message":"%s"}}\n' "$1" "$2"; }
 status_event() { printf '{"type":"wait_matched","event":{"event":"pane_agent_status_changed","data":{"type":"pane_agent_status_changed","pane_id":"pane-%s","workspace_id":"ws-%s","agent_status":"%s","agent":"claude","display_agent":"Claude","title":null,"state_labels":{}}}}\n' "$1" "$1" "$2"; }
-read_reply() { jq -cn --arg c "$1" --arg text "$2" '{type: "pane_read", read: {pane_id: ("pane-" + $c), workspace_id: ("ws-" + $c), tab_id: ("tab-" + $c), source: "recent_unwrapped", format: "text", text: $text, revision: 7, truncated: false}}' | tr -d '\r' | sed 's/\\/\\\\/g'; printf '\n'; }
+read_reply() { local reply slash='\\' doubled='\\\\'; reply="$(jq -cn --arg c "$1" --arg text "$2" '{type: "pane_read", read: {pane_id: ("pane-" + $c), workspace_id: ("ws-" + $c), tab_id: ("tab-" + $c), source: "recent_unwrapped", format: "text", text: $text, revision: 7, truncated: false}}')" || return; reply="${reply//$'\r'/}"; reply="${reply//$slash/$doubled}"; printf '%s\n\n' "$reply"; }
 scenario() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >>"$fake_dir/scenario"; }
 # The profile capability (ISSUE-014): every `herdr-agent.sh start` of this fixture first asks Herdr
 # which runtime the role gets. The fake points `plugin list --json` at the REAL
@@ -136,7 +136,7 @@ render_scenario() {
   scenario_profiles
   scenario 'agent list' 0 '{"type":"agent_list","agents":[]}\n'
   for c in "$@"; do
-    n="$(name_of "$c")"
+    n="iw$I-wp-$c"; [[ "$c" == single ]] && n="iw$I-single"
     if [[ "$c" == single ]]; then
       scenario 'workspace create *' 0 "{\"type\":\"workspace_created\",\"workspace\":{\"workspace_id\":\"ws-single\",\"label\":\"issue-$I\"},\"tab\":{\"tab_id\":\"tab-single\"},\"root_pane\":{\"pane_id\":\"pane-single\"}}\n"
     else
@@ -165,7 +165,15 @@ render_scenario() {
   done
 }
 reset_calls() { rm -f "$fake_dir/calls.jsonl"; }
-calls_joined() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -r 'join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|'; fi; }
+calls_joined() {
+  local line
+  if [[ -f "$fake_dir/calls.jsonl" ]]; then
+    while IFS= read -r line; do
+      line="${line//$'\r'/}"
+      printf '%s|' "$line"
+    done < <(jq -r 'join(" ")' "$fake_dir/calls.jsonl")
+  fi
+}
 # verbs_of <ctx>: the interesting Herdr verbs (open/start/prompt/wait/close) that touched the context, in order.
 verbs_of() {
   local n ws p label
@@ -177,7 +185,16 @@ verbs_of() {
     | select(. == "worktree open" or . == "workspace create" or . == "agent start" or . == "agent prompt" or . == "agent wait" or . == "workspace close" or . == "agent send-keys")' \
     "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|'
 }
-count_calls() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -r 'join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | grep -c "^$1" || true; else echo 0; fi; }
+count_calls() {
+  local line count=0
+  if [[ -f "$fake_dir/calls.jsonl" ]]; then
+    while IFS= read -r line; do
+      line="${line//$'\r'/}"
+      if [[ "$line" =~ ^$1 ]]; then ((count+=1)); fi
+    done < <(jq -r 'join(" ")' "$fake_dir/calls.jsonl")
+  fi
+  printf '%s\n' "$count"
+}
 
 # ---------------------------------------------------------------------------------------------
 # The script chain as the skill prescribes it (one Bash call each; the orchestrator reads exit
@@ -187,62 +204,68 @@ run() {
   (cd "$repo" && bash "$@") >"$tmp/out" 2>"$tmp/err"
   rc=$?
   set -e
-  out="$(cat "$tmp/out")"
-  err="$(cat "$tmp/err")"
+  out="$(<"$tmp/out")"
+  err="$(<"$tmp/err")"
 }
-field() { printf '%s' "$out" | jq -rc "$1" | tr -d '\r'; }
+field() { local value; value="$(jq -rc "$1" <<<"$out" && printf '\034')" || return; value="${value%$'\034'}"; printf '%s' "${value//$'\r'/}"; }
 wp() { run "$wp_sh" "$@"; }
-ctx_open() { run "$ctx_sh" open "$I" "$(ctx_of "$1")"; }
-ctx_close() { run "$ctx_sh" close "$I" "$(ctx_of "$1")"; }
+ctx_open() { local c="wp-$1"; [[ "$1" == single ]] && c=single; run "$ctx_sh" open "$I" "$c"; }
+ctx_close() { local c="wp-$1"; [[ "$1" == single ]] && c=single; run "$ctx_sh" close "$I" "$c"; }
 ctx_cleanup() { run "$ctx_sh" cleanup "$I"; }
 report_of() { if [[ "$1" == single ]]; then printf '%s/.claude/worktrees/workflow/issue-%s/reports/single.md' "$root" "$I"; else printf '%s/.claude/worktrees/workflow/issue-%s/reports/wp-%s.md' "$root" "$I" "$1"; fi; }
-prompt_file_of() { printf '%s/.claude/worktrees/workflow/issue-%s/herdr/%s.prompt.md' "$root" "$I" "$(ctx_of "$1")"; }
+prompt_file_of() { local c="wp-$1"; [[ "$1" == single ]] && c=single; printf '%s/.claude/worktrees/workflow/issue-%s/herdr/%s.prompt.md' "$root" "$I" "$c"; }
 # write_prompt <ctx> <base> [CONTINUE]: the prompt file with exactly the inputs of step 4b.2 / 4a.2.
 write_prompt() {
-  local c="$1" base="${2:-}" f
-  f="$(prompt_file_of "$c")"
-  mkdir -p "$(dirname "$f")"
+  local c="$1" base="${2:-}" f ctx="wp-$1" report="$root/.claude/worktrees/workflow/issue-$I/reports/wp-$1.md"
+  if [[ "$c" == single ]]; then ctx=single; report="$root/.claude/worktrees/workflow/issue-$I/reports/single.md"; fi
+  f="$root/.claude/worktrees/workflow/issue-$I/herdr/$ctx.prompt.md"
+  mkdir -p "${f%/*}"
   if [[ "$c" == single ]]; then
     {
       printf 'MODE: single\nROLE: issue-implementer\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/.claude/worktrees/workflow/issue-%s/issue.json\nPLAN: %s/.claude/worktrees/workflow/issue-%s/plan.md\nREPORT: %s\nBRANCH: %s\nSTATUS:\n' \
-        "$contract" "$root" "$I" "$root" "$I" "$root" "$I" "$(report_of single)" "$(git -C "$repo" symbolic-ref --short HEAD)"
+        "$contract" "$root" "$I" "$root" "$I" "$root" "$I" "$report" "$(git -C "$repo" symbolic-ref --short HEAD)"
       git -C "$repo" status --short
     } >"$f"
   else
     printf 'MODE: package\nROLE: issue-implementer\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nPACKAGE: %s\nSPEC: %s/.claude/worktrees/workflow/issue-%s/packages/wp-%s.md\nWORKTREE: %s\nBRANCH: issue/%s-wp-%s\nBASE: %s\nTEST: true\nREPORT: %s\n' \
-      "$contract" "$root" "$I" "$c" "$root" "$I" "$c" "$(wt_of "$c")" "$I" "$c" "$base" "$(report_of "$c")" >"$f"
+      "$contract" "$root" "$I" "$c" "$root" "$I" "$c" "$root/.claude/worktrees/issue-$I/wp-$c" "$I" "$c" "$base" "$report" >"$f"
   fi
   [[ "${3:-}" != CONTINUE ]] || printf 'CONTINUE: yes\n' >>"$f"
 }
-agent_start() { run "$agent_sh" start "$I" "$(ctx_of "$1")" --role issue-implementer; }
-agent_prompt() { run "$agent_sh" prompt "$I" "$(ctx_of "$1")" --file "$(prompt_file_of "$1")"; }
-agent_wait() { run "$agent_sh" wait "$I" "$(ctx_of "$1")"; }
-agent_observe() { run "$agent_sh" observe "$I" "$(ctx_of "$1")"; }
-collect() { local c="$1"; shift; run "$result_sh" collect "$I" "$(ctx_of "$c")" --report "$(report_of "$c")" "$@"; }
+agent_start() { local c="wp-$1"; [[ "$1" == single ]] && c=single; run "$agent_sh" start "$I" "$c" --role issue-implementer; }
+agent_prompt() { local c="wp-$1"; [[ "$1" == single ]] && c=single; run "$agent_sh" prompt "$I" "$c" --file "$root/.claude/worktrees/workflow/issue-$I/herdr/$c.prompt.md"; }
+agent_wait() { local c="wp-$1"; [[ "$1" == single ]] && c=single; run "$agent_sh" wait "$I" "$c"; }
+agent_observe() { local c="wp-$1"; [[ "$1" == single ]] && c=single; run "$agent_sh" observe "$I" "$c"; }
+collect() { local c="$1" ctx="wp-$1" report="$root/.claude/worktrees/workflow/issue-$I/reports/wp-$1.md"; if [[ "$c" == single ]]; then ctx=single; report="$root/.claude/worktrees/workflow/issue-$I/reports/single.md"; fi; shift; run "$result_sh" collect "$I" "$ctx" --report "$report" "$@"; }
 # effect_ready <ctx>: the simulated implementer commits a change in its worktree and reports READY.
 effect_ready() {
-  local c="$1" value="${2:-$1 2}"
-  cat >"$fake_dir/effects/$(name_of "$c").sh" <<EOF
+  local c="$1" value="${2:-$1 2}" n="iw$I-wp-$1" report="$root/.claude/worktrees/workflow/issue-$I/reports/wp-$1.md" wt="$root/.claude/worktrees/issue-$I/wp-$1"
+  [[ "$c" == single ]] && { n="iw$I-single"; report="$root/.claude/worktrees/workflow/issue-$I/reports/single.md"; }
+  cat >"$fake_dir/effects/$n.sh" <<EOF
 set -euo pipefail
-printf '%s\n' "$value" >"$(wt_of "$c")/$c.txt"
-git -C "$(wt_of "$c")" add -A
-git -C "$(wt_of "$c")" -c commit.gpgsign=false -c user.email=impl@example.com -c user.name=impl commit -q -m "feat(wp-$c): package $c"
-mkdir -p "$(dirname "$(report_of "$c")")"
-printf '# report\n## Progress\nDone: 1\n%s\n' "$ready_merge" >"$(report_of "$c")"
+printf '%s\n' "$value" >"$wt/$c.txt"
+git -C "$wt" add -A
+git -C "$wt" -c commit.gpgsign=false -c user.email=impl@example.com -c user.name=impl commit -q -m "feat(wp-$c): package $c"
+mkdir -p "${report%/*}"
+printf '# report\n## Progress\nDone: 1\n%s\n' "$ready_merge" >"$report"
 EOF
 }
 effect_blocked() {
-  cat >"$fake_dir/effects/$(name_of "$1").sh" <<EOF
+  local n="iw$I-wp-$1" report="$root/.claude/worktrees/workflow/issue-$I/reports/wp-$1.md"
+  [[ "$1" == single ]] && { n="iw$I-single"; report="$root/.claude/worktrees/workflow/issue-$I/reports/single.md"; }
+  cat >"$fake_dir/effects/$n.sh" <<EOF
 set -euo pipefail
-mkdir -p "$(dirname "$(report_of "$1")")"
-printf '# report\n%s\nBLOCKER: spec impossible\n' "$blocked_status" >"$(report_of "$1")"
+mkdir -p "${report%/*}"
+printf '# report\n%s\nBLOCKER: spec impossible\n' "$blocked_status" >"$report"
 EOF
 }
-effect_none() { rm -f "$fake_dir/effects/$(name_of "$1").sh"; }
+effect_none() { local n="iw$I-wp-$1"; [[ "$1" == single ]] && n="iw$I-single"; rm -f "$fake_dir/effects/$n.sh"; }
 effect_dirty() {
-  cat >"$fake_dir/effects/$(name_of "$1").sh" <<EOF
+  local n="iw$I-wp-$1"
+  [[ "$1" == single ]] && n="iw$I-single"
+  cat >"$fake_dir/effects/$n.sh" <<EOF
 set -euo pipefail
-printf 'half done\n' >"$(wt_of "$1")/$1.txt"
+printf 'half done\n' >"$root/.claude/worktrees/issue-$I/wp-$1/$1.txt"
 EOF
 }
 expect_rc() { [[ $rc -eq $1 ]] || { echo "$2: expected exit $1, got $rc: $out $err" >&2; exit 1; }; }
@@ -297,22 +320,21 @@ merge_report_of() { printf '%s/.claude/worktrees/workflow/issue-%s/merge-%s.md' 
 merge_prompt_of() { printf '%s/.claude/worktrees/workflow/issue-%s/herdr/role-merge.prompt.md' "$root" "$I"; }
 # write_merge_prompt <wave> <base-ref> <packages> <finalize yes|no>: exactly the lines of step 4b.6.
 write_merge_prompt() {
-  local f; f="$(merge_prompt_of)"
-  mkdir -p "$(dirname "$f")"
+  local f="$root/.claude/worktrees/workflow/issue-$I/herdr/role-merge.prompt.md"
+  mkdir -p "${f%/*}"
   printf 'ROLE: implementation-merger\nCONTRACT: %s\nISSUE: %s\nISSUE_JSON: %s/.claude/worktrees/workflow/issue-%s/issue.json\nPLAN: %s/.claude/worktrees/workflow/issue-%s/plan.md\nREPO: %s\nISSUE_BRANCH: %s\nBASE_REF: %s\nWAVE: %s\nPACKAGES: %s\nREPORTS: %s/.claude/worktrees/workflow/issue-%s/reports/\nREPORT: %s\nFINALIZE: %s\n' \
-    "$merger_contract" "$I" "$root" "$I" "$root" "$I" "$root" "$issue_branch" "$2" "$1" "$3" "$root" "$I" "$(merge_report_of "$1")" "$4" >"$f"
+    "$merger_contract" "$I" "$root" "$I" "$root" "$I" "$root" "$issue_branch" "$2" "$1" "$3" "$root" "$I" "$root/.claude/worktrees/workflow/issue-$I/merge-$1.md" "$4" >"$f"
 }
 # effect_merge <wave> <status> <finalize yes|no> <base-ref> <branch>...
 effect_merge() {
-  local wave="$1" status="$2" fin="$3" base="$4" report
+  local wave="$1" status="$2" fin="$3" base="$4" report="$root/.claude/worktrees/workflow/issue-$I/merge-$1.md"
   shift 4
-  report="$(merge_report_of "$wave")"
   {
     echo 'set -euo pipefail'
     echo "cd '$repo'"
     echo "bash '$wp_sh' merge $I '$base' $* >/dev/null"
     [[ "$fin" != yes ]] || echo "bash '$wp_sh' finalize $I '$issue_branch' >/dev/null"
-    echo "mkdir -p '$(dirname "$report")'"
+    echo "mkdir -p '${report%/*}'"
     echo "printf '# merge report\\nMERGED: $*\\nCONFLICTS: 0\\nINTEGRATION_FIXES: no\\nMERGE_STATUS: $status\\n' > '$report'"
   } >"$fake_dir/effects/iw$I-merge.sh"
 }
@@ -320,7 +342,7 @@ effect_merge() {
 effect_merge_silent() { printf 'set -euo pipefail\n:\n' >"$fake_dir/effects/iw$I-merge.sh"; }
 # merge_result <wave>: the reader of step 4b.6, with the accepted values of the contract.
 merge_result() {
-  run "$result_sh" role "$I" role-merge --report "$(merge_report_of "$1")" \
+  run "$result_sh" role "$I" role-merge --report "$root/.claude/worktrees/workflow/issue-$I/merge-$1.md" \
     --status-key MERGE_STATUS --accept 'READY_FOR_VERIFICATION|READY_FOR_NEXT_WAVE'
 }
 
@@ -928,22 +950,22 @@ fix_prompt_of() { printf '%s/herdr/role-fix.prompt.md' "$issue_dir"; }
 # write_verify_prompt <attempt> <implementation report> [ci|local]: exactly the lines of step 5,
 # FULL_GATE_MODE included in every attempt (default local, the fail-closed mode; issue #80).
 write_verify_prompt() {
-  local f; f="$(verify_prompt_of)"
-  mkdir -p "$(dirname "$f")"
+  local f="$issue_dir/herdr/role-verify.prompt.md"
+  mkdir -p "${f%/*}"
   printf 'ROLE: acceptance-verifier\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/issue.json\nPLAN: %s/plan.md\nIMPLEMENTATION_REPORT: %s\nREPORT: %s\nFULL_GATE_MODE: %s\n' \
-    "$verifier_contract" "$root" "$I" "$issue_dir" "$issue_dir" "$2" "$(verify_report_of "$1")" "${3:-local}" >"$f"
+    "$verifier_contract" "$root" "$I" "$issue_dir" "$issue_dir" "$2" "$issue_dir/verification-$1.md" "${3:-local}" >"$f"
 }
 # write_fix_prompt <attempt> <verification report>: exactly the lines of step 6.1.
 write_fix_prompt() {
-  local f; f="$(fix_prompt_of)"
-  mkdir -p "$(dirname "$f")"
+  local f="$issue_dir/herdr/role-fix.prompt.md"
+  mkdir -p "${f%/*}"
   printf 'ROLE: implementation-fixer\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/issue.json\nPLAN: %s/plan.md\nVERIFICATION_REPORT: %s\nREPORT: %s\n' \
-    "$fixer_contract" "$root" "$I" "$issue_dir" "$issue_dir" "$2" "$(fix_report_of "$1")" >"$f"
+    "$fixer_contract" "$root" "$I" "$issue_dir" "$issue_dir" "$2" "$issue_dir/fix-$1.md" >"$f"
 }
 # effect_verify <attempt> <PASS|FAIL|BLOCKED>: the simulated verifier writes its report only. A
 # BLOCKED verdict never ran the full gate, so its FULL_GATE line is SKIPPED, never BLOCKED.
 effect_verify() {
-  local report gate; report="$(verify_report_of "$1")"
+  local report="$issue_dir/verification-$1.md" gate
   gate="$2"; [[ "$2" == BLOCKED ]] && gate=SKIPPED
   {
     echo 'set -euo pipefail'
@@ -954,7 +976,7 @@ effect_verify() {
 effect_verify_silent() { printf 'set -euo pipefail\n:\n' >"$fake_dir/effects/iw$I-verify.sh"; }
 # effect_fix <attempt> <status>: the simulated fixer writes fix-<attempt>.md and nothing else.
 effect_fix() {
-  local report; report="$(fix_report_of "$1")"
+  local report="$issue_dir/fix-$1.md"
   {
     echo 'set -euo pipefail'
     echo "mkdir -p '$issue_dir'"
@@ -965,15 +987,15 @@ effect_fix() {
 # PASS, so a verdict of the other mode is MALFORMED (issue #80).
 verify_result() {
   if [[ "${2:-local}" == ci ]]; then
-    run "$result_sh" role "$I" role-verify --report "$(verify_report_of "$1")" \
+    run "$result_sh" role "$I" role-verify --report "$issue_dir/verification-$1.md" \
       --status-key VERIFICATION --accept 'READY_FOR_CI|FAIL'
   else
-    run "$result_sh" role "$I" role-verify --report "$(verify_report_of "$1")" \
+    run "$result_sh" role "$I" role-verify --report "$issue_dir/verification-$1.md" \
       --status-key VERIFICATION --accept 'PASS|FAIL'
   fi
 }
 fix_result() {
-  run "$result_sh" role "$I" role-fix --report "$(fix_report_of "$1")" \
+  run "$result_sh" role "$I" role-fix --report "$issue_dir/fix-$1.md" \
     --status-key FIX_STATUS --accept READY_FOR_REVERIFICATION
 }
 # run_verify <attempt> <verdict>: the whole lifecycle of step 5 for one attempt.

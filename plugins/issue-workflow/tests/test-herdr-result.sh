@@ -104,12 +104,18 @@ run_collect() {
   (cd "$repo" && bash "$result_sh" "$@") >"$tmp/out" 2>"$tmp/err"
   rc=$?
   set -e
-  out="$(cat "$tmp/out")"
-  err="$(cat "$tmp/err")"
+  out="$(<"$tmp/out")"
+  err="$(<"$tmp/err")"
 }
 collect() { run_collect collect 9 wp-a --report "$report" "$@"; }
-ncalls() { if [[ -f "$fake_dir/calls.jsonl" ]]; then wc -l <"$fake_dir/calls.jsonl" | tr -d ' '; else echo 0; fi; }
-calls_joined() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -r 'join(" ")' "$fake_dir/calls.jsonl" | tr -d '\r' | tr '\n' '|'; fi; }
+ncalls() {
+  local count=0 line
+  if [[ -f "$fake_dir/calls.jsonl" ]]; then
+    while IFS= read -r line; do count=$((count + 1)); done <"$fake_dir/calls.jsonl"
+  fi
+  printf '%s\n' "$count"
+}
+calls_joined() { if [[ -f "$fake_dir/calls.jsonl" ]]; then jq -j 'join(" ") | gsub("\r"; "") | gsub("\n"; "|") + "|"' "$fake_dir/calls.jsonl"; fi; }
 put_record() { jq -c "$1" "$record" | tr -d '\r' >"$record.tmp" && mv "$record.tmp" "$record"; }
 out_check() { printf '%s' "$out" | jq -e "$1" >/dev/null || { echo "$2: $out" >&2; exit 1; }; }
 expect_status() {
@@ -123,9 +129,15 @@ expect_status() {
 }
 
 agent_json() { printf '{"terminal_id":"t-%s","agent_status":"%s","workspace_id":"ws-a","tab_id":"tab-a","pane_id":"%s","focused":false,"revision":3,"name":"%s","agent":"claude","display_agent":"Claude","interactive_ready":true,"launch_pending":false,"cwd":null,"state_labels":{},"tokens":{}}' "$2" "$3" "$2" "$1"; }
-agent_info() { printf '{"type":"agent_info","agent":%s}\n' "$(agent_json iw9-wp-a pane-a "$1")"; }
+agent_info() { printf '{"type":"agent_info","agent":'; agent_json iw9-wp-a pane-a "$1"; printf '}\n'; }
 herdr_error() { printf '{"id":"r","error":{"code":"%s","message":"%s"}}\n' "$1" "$2"; }
-read_reply() { jq -cn --arg text "$1" '{type: "pane_read", read: {pane_id: "pane-a", workspace_id: "ws-a", tab_id: "tab-a", source: "recent_unwrapped", format: "text", text: $text, revision: 7, truncated: false}}' | tr -d '\r' | sed 's/\\/\\\\/g'; printf '\n'; }
+read_reply() {
+  local v
+  v=$(jq -jcn --arg text "$1" '{type: "pane_read", read: {pane_id: "pane-a", workspace_id: "ws-a", tab_id: "tab-a", source: "recent_unwrapped", format: "text", text: $text, revision: 7, truncated: false}}')
+  v=${v//$'\r'/}
+  v=${v//\\/\\\\}
+  printf '%s\n\n' "$v"
+}
 opened_a='{"type":"worktree_opened","workspace":{"workspace_id":"ws-a","number":2,"label":"issue-9/wp-a","focused":false,"pane_count":1,"tab_count":1,"active_tab_id":"tab-a","agent_status":"unknown"},"tab":{"tab_id":"tab-a","workspace_id":"ws-a","number":1,"label":"","focused":true,"pane_count":1,"agent_status":"unknown"},"root_pane":{"pane_id":"pane-a","terminal_id":"t-a","workspace_id":"ws-a","tab_id":"tab-a","focused":true,"agent_status":"unknown","revision":1},"worktree":{"path":"WT","branch":"issue/9-wp-a","is_bare":false,"is_detached":false,"is_prunable":false,"is_linked_worktree":true,"label":"issue-9/wp-a"},"already_open":false}'
 info_a='{"type":"workspace_info","workspace":{"workspace_id":"ws-a","number":2,"label":"issue-9/wp-a","focused":false,"pane_count":1,"tab_count":1,"active_tab_id":"tab-a","agent_status":"idle"}}'
 pane_text="$(printf 'Implementing package a\n> done, all tests pass\nIMPLEMENTATION_STATUS: READY_FOR_MERGE\n<!-- iw-delivery 9/wp-a/1 -->\n')"

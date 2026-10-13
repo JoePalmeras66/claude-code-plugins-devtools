@@ -1,0 +1,178 @@
+[
+  {
+    "file": "test-herdr-workflow.sh",
+    "path": "/tmp/claude/C--Users-Administrator-IdeaProjects-claude-code-plugins-devtools/e47d33ec-eb36-455b-bc5f-d09ccdcfceda/scratchpad/baseline-75cedc3/plugins/issue-workflow/tests/test-herdr-workflow.sh",
+    "runs": 3,
+    "median": 1028805,
+    "p95": 1036746,
+    "min": 1025883,
+    "max": 1036746,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-herdr-agent.sh",
+    "path": "/tmp/claude/C--Users-Administrator-IdeaProjects-claude-code-plugins-devtools/e47d33ec-eb36-455b-bc5f-d09ccdcfceda/scratchpad/baseline-75cedc3/plugins/issue-workflow/tests/test-herdr-agent.sh",
+    "runs": 3,
+    "median": 668414,
+    "p95": 668563,
+    "min": 666001,
+    "max": 668563,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-herdr-answer.sh",
+    "path": "/tmp/claude/C--Users-Administrator-IdeaProjects-claude-code-plugins-devtools/e47d33ec-eb36-455b-bc5f-d09ccdcfceda/scratchpad/baseline-75cedc3/plugins/issue-workflow/tests/test-herdr-answer.sh",
+    "runs": 3,
+    "median": 397741,
+    "p95": 399565,
+    "min": 397272,
+    "max": 399565,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-permissions.sh",
+    "path": "/tmp/claude/C--Users-Administrator-IdeaProjects-claude-code-plugins-devtools/e47d33ec-eb36-455b-bc5f-d09ccdcfceda/scratchpad/baseline-75cedc3/plugins/issue-workflow/tests/test-permissions.sh",
+    "runs": 3,
+    "median": 270266,
+    "p95": 271492,
+    "min": 268109,
+    "max": 271492,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-herdr-result.sh",
+    "path": "/tmp/claude/C--Users-Administrator-IdeaProjects-claude-code-plugins-devtools/e47d33ec-eb36-455b-bc5f-d09ccdcfceda/scratchpad/baseline-75cedc3/plugins/issue-workflow/tests/test-herdr-result.sh",
+    "runs": 3,
+    "median": 183321,
+    "p95": 184155,
+    "min": 183290,
+    "max": 184155,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-herdr-prompt.sh",
+    "path": "/tmp/claude/C--Users-Administrator-IdeaProjects-claude-code-plugins-devtools/e47d33ec-eb36-455b-bc5f-d09ccdcfceda/scratchpad/baseline-75cedc3/plugins/issue-workflow/tests/test-herdr-prompt.sh",
+    "runs": 3,
+    "median": 161610,
+    "p95": 162599,
+    "min": 160654,
+    "max": 162599,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-workflow-summary.sh",
+    "path": "/tmp/claude/C--Users-Administrator-IdeaProjects-claude-code-plugins-devtools/e47d33ec-eb36-455b-bc5f-d09ccdcfceda/scratchpad/baseline-75cedc3/plugins/issue-workflow/tests/test-workflow-summary.sh",
+    "runs": 3,
+    "median": 155651,
+    "p95": 156988,
+    "min": 155003,
+    "max": 156988,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-issue-workflow.sh",
+    "path": "plugins/issue-workflow/tests/test-issue-workflow.sh",
+    "runs": 3,
+    "median": 382242,
+    "p95": 384315,
+    "min": 364464,
+    "max": 384315,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.6.7-fb42d713.x86_64 x86_64; bash 5.3.9(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-profiles.sh",
+    "path": "/tmp/claude/C--Users-Administrator-IdeaProjects-claude-code-plugins-devtools/e47d33ec-eb36-455b-bc5f-d09ccdcfceda/scratchpad/baseline-75cedc3/plugins/issue-workflow/tests/test-profiles.sh",
+    "runs": 3,
+    "median": 62630,
+    "p95": 62908,
+    "min": 62614,
+    "max": 62908,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-herdr.sh",
+    "path": "/tmp/claude/C--Users-Administrator-IdeaProjects-claude-code-plugins-devtools/e47d33ec-eb36-455b-bc5f-d09ccdcfceda/scratchpad/baseline-75cedc3/plugins/issue-workflow/tests/test-herdr.sh",
+    "runs": 3,
+    "median": 50279,
+    "p95": 50619,
+    "min": 49472,
+    "max": 50619,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-repo-inventory.sh",
+    "path": "/tmp/claude/C--Users-Administrator-IdeaProjects-claude-code-plugins-devtools/e47d33ec-eb36-455b-bc5f-d09ccdcfceda/scratchpad/baseline-75cedc3/plugins/issue-workflow/tests/test-repo-inventory.sh",
+    "runs": 3,
+    "median": 45619,
+    "p95": 48363,
+    "min": 44652,
+    "max": 48363,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-herdr-context.sh",
+    "path": "/tmp/claude/C--Users-Administrator-IdeaProjects-claude-code-plugins-devtools/e47d33ec-eb36-455b-bc5f-d09ccdcfceda/scratchpad/baseline-75cedc3/plugins/issue-workflow/tests/test-herdr-context.sh",
+    "runs": 3,
+    "median": 42546,
+    "p95": 42664,
+    "min": 42127,
+    "max": 42664,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-dev-server.sh",
+    "path": "/tmp/claude/C--Users-Administrator-IdeaProjects-claude-code-plugins-devtools/e47d33ec-eb36-455b-bc5f-d09ccdcfceda/scratchpad/baseline-75cedc3/plugins/issue-workflow/tests/test-dev-server.sh",
+    "runs": 3,
+    "median": 17941,
+    "p95": 18075,
+    "min": 17227,
+    "max": 18075,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-codex-auth.sh",
+    "path": "/tmp/claude/C--Users-Administrator-IdeaProjects-claude-code-plugins-devtools/e47d33ec-eb36-455b-bc5f-d09ccdcfceda/scratchpad/baseline-75cedc3/plugins/issue-workflow/tests/test-codex-auth.sh",
+    "runs": 3,
+    "median": 7711,
+    "p95": 7835,
+    "min": 7595,
+    "max": 7835,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-select-issue.sh",
+    "path": "/tmp/claude/C--Users-Administrator-IdeaProjects-claude-code-plugins-devtools/e47d33ec-eb36-455b-bc5f-d09ccdcfceda/scratchpad/baseline-75cedc3/plugins/issue-workflow/tests/test-select-issue.sh",
+    "runs": 3,
+    "median": 5815,
+    "p95": 5935,
+    "min": 5758,
+    "max": 5935,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  },
+  {
+    "file": "test-herdr-smoke.sh",
+    "path": "/tmp/claude/C--Users-Administrator-IdeaProjects-claude-code-plugins-devtools/e47d33ec-eb36-455b-bc5f-d09ccdcfceda/scratchpad/baseline-75cedc3/plugins/issue-workflow/tests/test-herdr-smoke.sh",
+    "runs": 3,
+    "median": 106,
+    "p95": 138,
+    "min": 105,
+    "max": 138,
+    "failedRuns": 0,
+    "platform": "MINGW64_NT-10.0-20348 3.5.4-395fda67.x86_64 x86_64; bash 5.2.37(1)-release; jq-1.8.2; 8 CPUs"
+  }
+]

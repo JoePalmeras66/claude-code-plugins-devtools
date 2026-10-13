@@ -79,8 +79,19 @@ herdr_call() {
   esac
 }
 
-error_code() { printf '%s' "$reply" | jq -r '.error.code // "herdr_error"'; }
-error_message() { printf '%s' "$reply" | jq -r '.error.message // ""'; }
+read_error() {
+  local fields
+  fields="$(printf '%s' "$reply" | jq -r '[.error.code // "herdr_error", .error.message // ""] | @sh' | tr -d '\r')"
+  eval "set -- $fields"
+  error_code_value="$1"
+  error_message_value="$2"
+  # Command substitutions at the call sites used to strip trailing newlines.
+  error_code_text="${error_code_value%"${error_code_value##*[!$'\n']}"}"
+  error_message_text="${error_message_value%"${error_message_value##*[!$'\n']}"}"
+}
+
+error_code() { printf '%s\n' "$error_code_value"; }
+error_message() { printf '%s\n' "$error_message_value"; }
 
 # Prints the worktree path checked out on the given branch, or nothing.
 worktree_of_branch() {
@@ -98,8 +109,11 @@ issue="${2:-}"
 [[ "$issue" =~ ^([1-9][0-9]*|select)$ ]] || usage
 shift 2
 
-root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail 2 "not inside a git repository"
-[[ "$(git rev-parse --git-dir)" == "$(git rev-parse --git-common-dir)" ]] \
+git_output="$(git rev-parse --show-toplevel --git-dir --git-common-dir 2>/dev/null)" \
+  || fail 2 "not inside a git repository"
+mapfile -t git_paths <<< "$git_output"
+root="${git_paths[0]}"
+[[ "${git_paths[1]}" == "${git_paths[2]}" ]] \
   || fail 2 "run herdr-context.sh from the main working tree, not from a linked worktree"
 cd "$root"
 jq --version >/dev/null 2>&1 || fail 64 "jq is required by the Herdr scripts of the issue-workflow plugin"
@@ -173,7 +187,10 @@ cmd_open() {
     label="$label_base"
     [[ "$ctx" == "single" ]] || label="$label_base/$ctx"
     herdr_call workspace create --cwd "$root" --label "$label" --no-focus
-    [[ $rc -eq 0 ]] || fail 1 "workspace create failed: $(error_code): $(error_message)"
+    if [[ $rc -ne 0 ]]; then
+      read_error
+      fail 1 "workspace create failed: $error_code_text: $error_message_text"
+    fi
     printf '%s' "$reply" | jq -e '.type == "workspace_created" and (.workspace.workspace_id | type == "string")' >/dev/null 2>&1 \
       || fail 65 "unexpected reply to \`workspace create\`: $reply"
     write_record "$ctx" workspace "$root" "$branch" "$label"
@@ -194,21 +211,28 @@ cmd_open() {
     args+=(--trust-repository)
   fi
   herdr_call "${args[@]}"
-  [[ $rc -eq 0 ]] || fail 1 "worktree open failed for $path: $(error_code): $(error_message)"
+  if [[ $rc -ne 0 ]]; then
+    read_error
+    fail 1 "worktree open failed for $path: $error_code_text: $error_message_text"
+  fi
   printf '%s' "$reply" | jq -e '.type == "worktree_opened" and (.workspace.workspace_id | type == "string")' >/dev/null 2>&1 \
     || fail 65 "unexpected reply to \`worktree open\`: $reply"
   write_record "$ctx" worktree "$path" "$branch" "$label"
 }
 
 cmd_resolve() {
-  local ctx="${1:-}" file id
+  local ctx="${1:-}" file id record
   [[ -n "$ctx" && $# -eq 1 ]] || usage
   check_ctx "$ctx"
   file="$(record_of "$ctx")"
   [[ -f "$file" ]] || fail 2 "no context record for issue $issue/$ctx ($file); run herdr-context.sh open first"
-  id="$(jq -r '.workspaceId' "$file")"
-  workspace_is_live "$id" || fail 5 "stale_context: Herdr no longer knows workspace $id of $ctx ($(error_code): $(error_message)); close the context and open it again"
-  cat "$file"
+  IFS= read -r -d '' record < "$file" || true
+  id="$(printf '%s' "$record" | jq -r '.workspaceId' | tr -d '\r')"
+  if ! workspace_is_live "$id"; then
+    read_error
+    fail 5 "stale_context: Herdr no longer knows workspace $id of $ctx ($error_code_text: $error_message_text); close the context and open it again"
+  fi
+  printf '%s' "$record"
 }
 
 # close_record <ctx>: closes the workspace of one record and deletes the record.
@@ -222,9 +246,10 @@ close_record() {
   herdr_call workspace close "$id"
   # herdr 0.9.1 answers `workspace_not_found`; `not_found` is kept for older builds.
   if [[ $rc -ne 0 ]]; then
-    case "$(error_code)" in
+    read_error
+    case "$error_code_text" in
       not_found | workspace_not_found) ;;
-      *) fail 1 "workspace close $id of $ctx failed: $(error_code): $(error_message)" ;;
+      *) fail 1 "workspace close $id of $ctx failed: $error_code_text: $error_message_text" ;;
     esac
   fi
   rm -f "$file"
