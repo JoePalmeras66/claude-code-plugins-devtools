@@ -58,7 +58,7 @@ same_bytes() {
 
 field() { jq -c ".$2" "$(file_of "$1")" | tr -d '\r'; }
 
-keys='["schema","issue","mode","status","stopReason","planApproval","route","routeReasons","inventory","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","mergeStrategy","mergedAt","closeResult"]'
+keys='["schema","issue","mode","status","stopReason","planApproval","route","worktree","replans","mergeRepairs","routeReasons","inventory","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","mergeStrategy","mergedAt","closeResult"]'
 
 assert_keys() {
   local got
@@ -100,7 +100,7 @@ expect 3 start 5 approve
 # start writes exactly the schema keys in order, all null but the header.
 expect 0 start 5 APPROVE
 assert_keys 5
-[[ "$(jq -c . "$(file_of 5)" | tr -d '\r')" == '{"schema":1,"issue":5,"mode":"APPROVE","status":"running","stopReason":null,"planApproval":null,"route":null,"routeReasons":null,"inventory":null,"verification":null,"commit":null,"commitCreated":null,"pr":null,"prUrl":null,"gateResult":null,"fullGate":null,"fullGateHead":null,"mergeStrategy":null,"mergedAt":null,"closeResult":null}' ]] \
+[[ "$(jq -c . "$(file_of 5)" | tr -d '\r')" == '{"schema":1,"issue":5,"mode":"APPROVE","status":"running","stopReason":null,"planApproval":null,"route":null,"worktree":null,"replans":null,"mergeRepairs":null,"routeReasons":null,"inventory":null,"verification":null,"commit":null,"commitCreated":null,"pr":null,"prUrl":null,"gateResult":null,"fullGate":null,"fullGateHead":null,"mergeStrategy":null,"mergedAt":null,"closeResult":null}' ]] \
   || fail "fresh summary wrong: $(cat "$(file_of 5)")"
 [[ "$out" == "$(jq -c . "$(file_of 5)" | tr -d '\r')" ]] || fail "start must print the summary as one compact line"
 [[ "$(tail -c 1 "$(file_of 5)" | od -An -c | tr -d ' ')" == '\n' ]] || fail "summary must end with a newline"
@@ -112,15 +112,23 @@ for v in SINGLE_FAST_PATH WORK_PACKAGE_PLANNER; do
   expect 0 set 5 route=$v
   [[ "$(field 5 route)" == "\"$v\"" ]] || fail "route $v must be stored as a string"
 done
+for v in main auto; do
+  expect 0 set 5 worktree=$v
+  [[ "$(field 5 worktree)" == "\"$v\"" ]] || fail "worktree $v must be stored as a string"
+done
+for v in 0 9; do
+  expect 0 set 5 replans=$v mergeRepairs=$v
+  [[ "$(field 5 replans)" == "$v" && "$(field 5 mergeRepairs)" == "$v" ]] || fail "replans and mergeRepairs $v must be stored as JSON ints"
+done
 all_codes=FILES_WITHIN_LIMIT,COMPONENTS_WITHIN_LIMIT,NO_RISK_PATH,STEP_GROUPS_WITHIN_LIMIT,FILES_OVER_LIMIT,MULTI_COMPONENT,RISK_PATH_CI,RISK_PATH_MIGRATION,RISK_PATH_SECURITY,RISK_PATH_DEPENDENCY,SHARED_CONTRACT_CHANGE,RISK_PATH_WORKFLOW,INDEPENDENT_STEPS,UNKNOWN_SIGNAL
 for v in UNKNOWN_SIGNAL "RISK_PATH_WORKFLOW,FILES_OVER_LIMIT,MULTI_COMPONENT" "$all_codes"; do
   expect 0 set 5 "routeReasons=$v"
   [[ "$(field 5 routeReasons)" == "$(jq -cn --arg v "$v" '$v | split(",")' | tr -d '\r')" ]] \
     || fail "routeReasons $v must be stored as an array in the given order, got $(field 5 routeReasons)"
 done
-expect 0 set 5 route=SINGLE_FAST_PATH routeReasons=FILES_WITHIN_LIMIT,COMPONENTS_WITHIN_LIMIT,NO_RISK_PATH,STEP_GROUPS_WITHIN_LIMIT
-[[ "$(jq -c '[.planApproval,.route,.routeReasons]' "$(file_of 5)" | tr -d '\r')" == '["auto-approved","SINGLE_FAST_PATH",["FILES_WITHIN_LIMIT","COMPONENTS_WITHIN_LIMIT","NO_RISK_PATH","STEP_GROUPS_WITHIN_LIMIT"]]' ]] \
-  || fail "route and routeReasons must be stored together after planApproval"
+expect 0 set 5 route=SINGLE_FAST_PATH worktree=main replans=2 mergeRepairs=3 routeReasons=FILES_WITHIN_LIMIT,COMPONENTS_WITHIN_LIMIT,NO_RISK_PATH,STEP_GROUPS_WITHIN_LIMIT
+[[ "$(jq -c '[.planApproval,.route,.worktree,.replans,.mergeRepairs,.routeReasons]' "$(file_of 5)" | tr -d '\r')" == '["auto-approved","SINGLE_FAST_PATH","main",2,3,["FILES_WITHIN_LIMIT","COMPONENTS_WITHIN_LIMIT","NO_RISK_PATH","STEP_GROUPS_WITHIN_LIMIT"]]' ]] \
+  || fail "route, worktree, replans, mergeRepairs and routeReasons must be stored together after planApproval"
 for v in reused built unavailable; do
   expect 0 set 5 inventory=$v
   [[ "$(field 5 inventory)" == "\"$v\"" ]] || fail "inventory $v must be stored as a string"
@@ -144,7 +152,7 @@ expect 0 set 5 commit=$sha_a pr=12 prUrl=$url_a mergedAt=2026-10-06T12:34:56Z
 [[ "$(field 5 commit)" == "\"$sha_a\"" ]] || fail "commit not stored"
 for v in AUTO APPROVE; do expect 0 ensure 5 $v; done
 [[ "$(field 5 commit)" == "\"$sha_a\"" ]] || fail "ensure must keep every other value"
-for r in awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted work_packages_blocked implementation_blocked merger_blocked dev_server_failed verification_blocked verifier_no_verdict fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict full_gate_missing; do
+for r in awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted replan_budget_exhausted work_packages_blocked implementation_blocked merger_blocked merge_repair_exhausted dev_server_failed verification_blocked verifier_no_verdict acceptance_unfulfillable fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict full_gate_missing; do
   expect 0 stop 5 $r
   [[ "$(field 5 stopReason)" == "\"$r\"" && "$(field 5 status)" == '"stopped"' ]] || fail "stop $r not recorded"
 done
@@ -161,6 +169,7 @@ for bad in \
   "verification=PASS please" "planApproval=manual token=abc" "closeResult=ghp_abcdefghijklmnop" \
   "commit=$sha_a"$'\n'"diff --git a/x b/x" "verification=PASS"$'\n' "prUrl=$url_a?token=x" \
   route=single route=packages route=single_fast_path route= route=null "route=SINGLE_FAST_PATH please" \
+  worktree=foo replans=10 replans=-1 replans=x mergeRepairs=10 \
   inventory=bogus inventory=Reused inventory= inventory=null "inventory=reused please" \
   routeReasons= routeReasons=BOGUS routeReasons=files_over_limit "routeReasons=FILES_OVER_LIMIT,,MULTI_COMPONENT" \
   routeReasons=FILES_OVER_LIMIT, routeReasons=,FILES_OVER_LIMIT "routeReasons=FILES_OVER_LIMIT,FILES_OVER_LIMIT" \
@@ -216,7 +225,7 @@ ls -A "$repo/.claude/worktrees/workflow/issue-8" | grep -q '^\.workflow-summary'
 # tj <issue> <jq filter>: one compact value of the summary.
 tj() { jq -c "$2" "$(file_of "$1")" | tr -d '\r'; }
 
-timed_keys='["schema","issue","mode","status","stopReason","planApproval","route","routeReasons","inventory","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","mergeStrategy","mergedAt","closeResult","timings"]'
+timed_keys='["schema","issue","mode","status","stopReason","planApproval","route","worktree","replans","mergeRepairs","routeReasons","inventory","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","mergeStrategy","mergedAt","closeResult","timings"]'
 timing_keys='["schema","abortedPhase","preflight","selection","planning","packagePlanning","implementation","integration","acceptanceVerification","fix","ciWait","merge","close","total"]'
 phase_keys='["state","startedAt","finishedAt","durationMs"]'
 multi_keys='["state","startedAt","finishedAt","durationMs","attempts"]'

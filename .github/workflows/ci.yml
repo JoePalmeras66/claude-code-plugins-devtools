@@ -19,6 +19,10 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-permissions.sh
       - name: Repository inventory tests (repo-inventory.sh ensure/check in a temp git repo; jq required)
         run: bash plugins/issue-workflow/tests/test-repo-inventory.sh
+      - name: AUTO issue worktree tests (auto-worktree.sh in a temp git repo; jq required)
+        run: bash plugins/issue-workflow/tests/test-auto-worktree.sh
+      - name: AUTO recovery tests (AUTO chain, invalid manifest, merge conflict, rebuild, atomic-pr in a temp git repo; jq required)
+        run: bash plugins/issue-workflow/tests/test-auto-recovery.sh
 
   herdr-discover:
     runs-on: ubuntu-latest

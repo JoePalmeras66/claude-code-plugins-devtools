@@ -2,15 +2,17 @@
 # Deterministic git plumbing for the parallel implementation of one issue:
 # validation of the package manifest and its dependency waves, one worktree and
 # branch per work package, an integration branch that merges the packages, and
-# a squash (without commit) of the integrated result into the issue branch. Run
-# from the main working tree.
+# a squash (without commit) of the integrated result into the issue branch.
+# waves can inspect the issue's AUTO worktree, rebuild recreates integration from
+# a new base without changing packages, and finalize can squash into the issue's
+# AUTO worktree. Run from the main working tree.
 #
 # Exit codes: 64 usage, 2 precondition (not main worktree, wrong branch, missing
 # ref or manifest, invalid size cap), 3 invalid package manifest (including a
 # package above CLAUDE_ISSUE_MAX_PACKAGE_PATHS owned paths, default 8, or
 # CLAUDE_ISSUE_MAX_PACKAGE_STEPS plan steps, default 4), 4 package already exists,
 # 5 package not ready (dirty worktree, no commits, unresolved integration
-# state), 6 merge conflict, 7 main working tree has changes that block the
+# state), 6 merge conflict, 7 target working tree has changes that block the
 # squash or touch owned paths, or a package branch changes paths outside its owns.
 # merge requires the parallel package manifest (exit 2 missing, 3 unknown package).
 # On merge exit 7, outOfScopePaths is keyed by package id: nothing is merged,
@@ -45,9 +47,10 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'EOF'
-usage: work-packages.sh waves    <issue> [manifest]
+usage: work-packages.sh waves    <issue> [manifest] [--worktree <path>]
        work-packages.sh create   <issue> <base-ref> <id>...
        work-packages.sh merge    <issue> <base-ref> <branch>...
+       work-packages.sh rebuild  <issue> <base-ref> <branch>...
        work-packages.sh finalize <issue> <issue-branch>
        work-packages.sh cleanup  <issue> [--force]
        work-packages.sh status   <issue>
@@ -84,7 +87,7 @@ json_array() {
 }
 
 # Parser and validator of the package manifest (packages.ini). Input 1 is the
-# manifest, input 2 (stdin) the dirty paths of the main working tree. Prints the
+# manifest, input 2 (stdin) the dirty paths of the selected working tree. Prints the
 # packages and their dependency waves as JSON. Only POSIX awk features are used
 # so that gawk (Git Bash) and mawk (Ubuntu) behave the same.
 waves_awk=$(cat <<'AWK'
@@ -250,6 +253,7 @@ root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail 2 "not inside a git 
 cd "$root"
 
 worktree_root=".claude/worktrees/issue-$issue"
+auto_path="$root/$worktree_root/auto"
 integration_branch="issue/$issue-integration"
 integration_path="$worktree_root/integration"
 
@@ -263,6 +267,16 @@ worktree_of_branch() {
     /^worktree / { path = substr($0, 10) }
     $0 == ref { print path; exit }
   '
+}
+
+# True only for the registered worktree at this issue's AUTO path.
+is_auto_worktree() {
+  local path="$1" branch registered
+  [[ -d "$path" && -d "$auto_path" ]] || return 1
+  [[ "$(cd "$path" && pwd -P)" == "$(cd "$auto_path" && pwd -P)" ]] || return 1
+  branch="$(git -C "$path" symbolic-ref --quiet --short HEAD 2>/dev/null)" || return 1
+  registered="$(worktree_of_branch "$branch")"
+  [[ -n "$registered" && "$(cd "$registered" && pwd -P)" == "$(cd "$auto_path" && pwd -P)" ]]
 }
 
 worktree_is_clean() {
@@ -331,14 +345,28 @@ delete_branches() {
 # reach awk through the environment because `awk -v` interprets backslashes.
 # The size caps keep every package small enough for one implementer context.
 cmd_waves() {
-  local manifest="${1:-.claude/worktrees/workflow/issue-$issue/packages.ini}" spec_dir
+  local manifest="" status_path="$root" has_worktree=false spec_dir
   local max_paths="${CLAUDE_ISSUE_MAX_PACKAGE_PATHS:-8}" max_steps="${CLAUDE_ISSUE_MAX_PACKAGE_STEPS:-4}"
-  [[ $# -le 1 ]] || usage
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --worktree)
+        [[ $# -ge 2 && "$has_worktree" == false ]] || usage
+        status_path="$2"
+        is_auto_worktree "$status_path" || fail 2 "worktree $status_path is not the AUTO worktree of issue $issue"
+        has_worktree=true
+        shift 2 ;;
+      *)
+        [[ -z "$manifest" ]] || usage
+        manifest="$1"
+        shift ;;
+    esac
+  done
+  manifest="${manifest:-.claude/worktrees/workflow/issue-$issue/packages.ini}"
   [[ "$max_paths" =~ ^[1-9][0-9]*$ ]] || fail 2 "CLAUDE_ISSUE_MAX_PACKAGE_PATHS must be a positive integer, got '$max_paths'"
   [[ "$max_steps" =~ ^[1-9][0-9]*$ ]] || fail 2 "CLAUDE_ISSUE_MAX_PACKAGE_STEPS must be a positive integer, got '$max_steps'"
   [[ -f "$manifest" ]] || fail 2 "package manifest $manifest not found"
   spec_dir="$(dirname "$manifest")/packages"
-  git status --porcelain --untracked-files=all | sed -e 's/^...//' -e 's/.* -> //' \
+  git -C "$status_path" status --porcelain --untracked-files=all | sed -e 's/^...//' -e 's/.* -> //' \
     | WP_MANIFEST="$manifest" WP_SPEC_DIR="$spec_dir" WP_MAX_PATHS="$max_paths" WP_MAX_STEPS="$max_steps" \
       awk -v issue="$issue" "$waves_awk" "$manifest" -
 }
@@ -650,12 +678,9 @@ out_of_scope_paths() {
   done
 }
 
-cmd_merge() {
-  local base_ref="${1:-}" branch path merged=() conflicts
-  [[ -n "$base_ref" && $# -ge 2 ]] || usage
+validate_package_ownership() {
+  local base_ref="$1" branch
   shift
-  git rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null || fail 2 "base ref $base_ref not found"
-
   local manifest=".claude/worktrees/workflow/issue-$issue/packages.ini"
   local id lookup owns=() out_of_scope=() p list violations=""
   [[ -f "$manifest" ]] || fail 2 "package manifest $manifest not found"
@@ -680,6 +705,50 @@ cmd_merge() {
     printf '{"issue":%s,"blocked":true,"outOfScopePaths":{%s}}\n' "$issue" "$violations"
     fail 7 "package branches change paths outside their owned paths; nothing was merged"
   fi
+}
+
+validate_package_readiness() {
+  local base_ref="$1" branch path
+  shift
+  for branch in "$@"; do
+    branch_exists "$branch" || fail 2 "branch $branch not found"
+    path="$(worktree_of_branch "$branch")"
+    if [[ -n "$path" ]] && ! worktree_is_clean "$path"; then
+      fail 5 "package worktree $path ($branch) has uncommitted changes; commit them first"
+    fi
+    [[ "$(git rev-list --count "$base_ref..$branch")" -gt 0 ]] || fail 5 "package branch $branch has no commits on top of $base_ref"
+  done
+}
+
+merge_packages() {
+  local rebuilt="$1" branch conflicts merged=()
+  shift
+  for branch in "$@"; do
+    if git -C "$integration_path" merge --no-ff --no-edit "$branch" >/dev/null 2>&1; then
+      merged+=("$branch")
+      continue
+    fi
+    conflicts="$(git -C "$integration_path" diff --name-only --diff-filter=U | tr '\n' ' ')"
+    if [[ "$rebuilt" == true ]]; then
+      printf '{"issue":%s,"conflict":true,"rebuilt":true,"integrationBranch":"%s","path":"%s","merged":%s,"conflictBranch":"%s","paths":%s}\n' \
+        "$issue" "$integration_branch" "$integration_path" "$(json_array "${merged[@]+"${merged[@]}"}")" "$branch" \
+        "$(json_array ${conflicts})"
+    else
+      printf '{"issue":%s,"conflict":true,"integrationBranch":"%s","path":"%s","merged":%s,"conflictBranch":"%s","paths":%s}\n' \
+        "$issue" "$integration_branch" "$integration_path" "$(json_array "${merged[@]+"${merged[@]}"}")" "$branch" \
+        "$(json_array ${conflicts})"
+    fi
+    fail 6 "merge conflict while merging $branch into $integration_branch; resolve it inside $integration_path and commit, then rerun merge for the remaining branches"
+  done
+  merged_packages="$(json_array "${merged[@]}")"
+}
+
+cmd_merge() {
+  local base_ref="${1:-}"
+  [[ -n "$base_ref" && $# -ge 2 ]] || usage
+  shift
+  git rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null || fail 2 "base ref $base_ref not found"
+  validate_package_ownership "$base_ref" "$@"
 
   if ! branch_exists "$integration_branch"; then
     mkdir -p "$worktree_root"
@@ -691,55 +760,78 @@ cmd_merge() {
   integration_path="$(worktree_of_branch "$integration_branch")"
   worktree_is_clean "$integration_path" \
     || fail 5 "integration worktree $integration_path has uncommitted changes or an unresolved merge"
-
-  for branch in "$@"; do
-    branch_exists "$branch" || fail 2 "branch $branch not found"
-    path="$(worktree_of_branch "$branch")"
-    if [[ -n "$path" ]] && ! worktree_is_clean "$path"; then
-      fail 5 "package worktree $path ($branch) has uncommitted changes; commit them first"
-    fi
-    [[ "$(git rev-list --count "$base_ref..$branch")" -gt 0 ]] || fail 5 "package branch $branch has no commits on top of $base_ref"
-  done
-
-  for branch in "$@"; do
-    if git -C "$integration_path" merge --no-ff --no-edit "$branch" >/dev/null 2>&1; then
-      merged+=("$branch")
-      continue
-    fi
-    conflicts="$(git -C "$integration_path" diff --name-only --diff-filter=U | tr '\n' ' ')"
-    printf '{"issue":%s,"conflict":true,"integrationBranch":"%s","path":"%s","merged":%s,"conflictBranch":"%s","paths":%s}\n' \
-      "$issue" "$integration_branch" "$integration_path" "$(json_array "${merged[@]+"${merged[@]}"}")" "$branch" \
-      "$(json_array ${conflicts})"
-    fail 6 "merge conflict while merging $branch into $integration_branch; resolve it inside $integration_path and commit, then rerun merge for the remaining branches"
-  done
+  validate_package_readiness "$base_ref" "$@"
+  merge_packages false "$@"
   printf '{"issue":%s,"conflict":false,"integrationBranch":"%s","path":"%s","merged":%s,"head":"%s"}\n' \
-    "$issue" "$integration_branch" "$integration_path" "$(json_array "${merged[@]}")" "$(git rev-parse "$integration_branch")"
+    "$issue" "$integration_branch" "$integration_path" "$merged_packages" "$(git rev-parse "$integration_branch")"
+}
+
+cmd_rebuild() {
+  local base_ref="${1:-}" old_path
+  [[ -n "$base_ref" && $# -ge 2 ]] || usage
+  shift
+  git rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null || fail 2 "base ref $base_ref not found"
+  validate_package_ownership "$base_ref" "$@"
+  validate_package_readiness "$base_ref" "$@"
+
+  old_path="$(worktree_of_branch "$integration_branch")"
+  [[ "$old_path" != "$root" ]] || fail 2 "integration branch $integration_branch is checked out in the main working tree"
+  if [[ -n "$old_path" ]]; then git worktree remove --force "$old_path" >/dev/null; fi
+  git worktree prune
+  if branch_exists "$integration_branch"; then git branch -D "$integration_branch" >/dev/null; fi
+  mkdir -p "$worktree_root"
+  git worktree add --quiet "$integration_path" -b "$integration_branch" "$base_ref"
+  integration_path="$(worktree_of_branch "$integration_branch")"
+  merge_packages true "$@"
+  printf '{"issue":%s,"rebuilt":true,"integrationBranch":"%s","path":"%s","merged":%s,"head":"%s","base":"%s"}\n' \
+    "$issue" "$integration_branch" "$integration_path" "$merged_packages" "$(git rev-parse "$integration_branch")" "$(git rev-parse "$base_ref^{commit}")"
 }
 
 cmd_finalize() {
-  local issue_branch="${1:-}" current merge_base changed dirty overlap staged
+  local issue_branch="${1:-}" target current merge_base changed dirty overlap staged
   [[ -n "$issue_branch" && $# -eq 1 ]] || usage
   branch_exists "$integration_branch" || fail 2 "integration branch $integration_branch not found; run merge first"
   integration_path="$(worktree_of_branch "$integration_branch")"
   [[ -n "$integration_path" ]] || fail 2 "integration branch $integration_branch has no worktree"
   worktree_is_clean "$integration_path" || fail 5 "integration worktree $integration_path is not clean"
-  current="$(git symbolic-ref --quiet --short HEAD || true)"
+  target="$(worktree_of_branch "$issue_branch")"
+  if [[ -z "$target" ]]; then
+    current="$(git symbolic-ref --quiet --short HEAD || true)"
+    fail 2 "main working tree is on '$current', expected issue branch $issue_branch"
+  fi
+  if [[ "$target" != "$root" ]]; then
+    [[ -n "$target" ]] && is_auto_worktree "$target" \
+      || fail 2 "issue branch $issue_branch must be checked out in the main or AUTO worktree of issue $issue"
+  fi
+  current="$(git -C "$target" symbolic-ref --quiet --short HEAD || true)"
   [[ "$current" == "$issue_branch" ]] || fail 2 "main working tree is on '$current', expected issue branch $issue_branch"
 
   # A real merge refuses any staged change; unstaged changes only block when they overlap.
-  [[ -z "$(git diff --cached --name-only)" ]] || fail 7 "main working tree has staged changes; unstage or commit them before finalize"
-  merge_base="$(git merge-base HEAD "$integration_branch")"
-  changed="$(git diff --name-only "$merge_base" "$integration_branch" | sort -u)"
-  dirty="$(git status --porcelain --untracked-files=all | sed -e 's/^...//' -e 's/.* -> //' | sort -u)"
+  if [[ -n "$(git -C "$target" diff --cached --name-only)" ]]; then
+    if [[ "$target" == "$root" ]]; then
+      fail 7 "main working tree has staged changes; unstage or commit them before finalize"
+    fi
+    fail 7 "AUTO worktree has staged changes; unstage or commit them before finalize"
+  fi
+  merge_base="$(git -C "$target" merge-base HEAD "$integration_branch")"
+  changed="$(git -C "$target" diff --name-only "$merge_base" "$integration_branch" | sort -u)"
+  dirty="$(git -C "$target" status --porcelain --untracked-files=all | sed -e 's/^...//' -e 's/.* -> //' | sort -u)"
   overlap="$(comm -12 <(printf '%s\n' "$changed") <(printf '%s\n' "$dirty") | sed '/^$/d')"
   if [[ -n "$overlap" ]]; then
     printf '{"issue":%s,"blocked":true,"overlap":%s}\n' "$issue" "$(json_array ${overlap})"
-    fail 7 "main working tree has uncommitted changes in files the integration also changes; resolve manually"
+    if [[ "$target" == "$root" ]]; then
+      fail 7 "main working tree has uncommitted changes in files the integration also changes; resolve manually"
+    fi
+    fail 7 "AUTO worktree has uncommitted changes in files the integration also changes; resolve manually"
   fi
 
-  git merge --squash "$integration_branch" >/dev/null 2>&1 \
-    || fail 6 "squash of $integration_branch into $issue_branch failed; inspect 'git status' in the main working tree"
-  staged="$(git diff --cached --name-only | tr '\n' ' ')"
+  if ! git -C "$target" merge --squash "$integration_branch" >/dev/null 2>&1; then
+    if [[ "$target" == "$root" ]]; then
+      fail 6 "squash of $integration_branch into $issue_branch failed; inspect 'git status' in the main working tree"
+    fi
+    fail 6 "squash of $integration_branch into $issue_branch failed; inspect 'git status' in $target"
+  fi
+  staged="$(git -C "$target" diff --cached --name-only | tr '\n' ' ')"
   remove_worktrees true
   delete_branches true
   printf '{"issue":%s,"issueBranch":"%s","squashedFrom":"%s","staged":%s,"removedWorktrees":%s,"deletedBranches":%s}\n' \
@@ -864,6 +956,7 @@ case "$command_name" in
   waves) cmd_waves "$@" ;;
   create) cmd_create "$@" ;;
   merge) cmd_merge "$@" ;;
+  rebuild) cmd_rebuild "$@" ;;
   finalize) cmd_finalize "$@" ;;
   cleanup) cmd_cleanup "$@" ;;
   status) cmd_status "$@" ;;

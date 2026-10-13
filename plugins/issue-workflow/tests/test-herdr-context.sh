@@ -211,6 +211,40 @@ scenario 'workspace create *' 1 '' '{"error":{"code":"server_not_running","messa
 run_ctx open 9 single
 [[ $rc -eq 1 && ! -f "$records/single.json" && "$err" == *"server_not_running"* ]] || { echo "failed workspace create must leave no record, got $rc" >&2; exit 1; }
 
+# An AUTO worktree may host single and role workspaces only when its branch belongs to the issue.
+auto="$root/.claude/worktrees/issue-9/auto"
+git -C "$repo" worktree add --quiet "$auto" -b other/auto HEAD
+reset_fake
+run_ctx open 9 single --worktree "$wp_a"
+[[ $rc -eq 2 && "$err" == *"--worktree must point to"* ]] || { echo "a non-AUTO path must exit 2, got $rc: $err" >&2; exit 1; }
+run_ctx open 9 single --worktree .claude/worktrees/issue-9/auto
+[[ $rc -eq 2 && "$err" == *"issue/9-* branch"* ]] || { echo "AUTO on a wrong branch must exit 2, got $rc: $err" >&2; exit 1; }
+run_ctx open 9 wp-a --worktree "$auto"
+[[ $rc -eq 64 ]] || { echo "wp-a --worktree must exit 64, got $rc: $err" >&2; exit 1; }
+run_ctx open select role-sel --worktree "$auto"
+[[ $rc -eq 64 ]] || { echo "select --worktree must exit 64, got $rc: $err" >&2; exit 1; }
+[[ "$(ncalls)" -eq 0 && ! -f "$records/single.json" ]] || { echo "refused AUTO opens must not call Herdr or write a record" >&2; exit 1; }
+
+git -C "$auto" switch -q -c issue/9-auto
+reset_fake
+scenario 'workspace create *' 0 '{"type":"workspace_created","workspace":{"workspace_id":"ws-auto"}}\n'
+run_ctx open 9 single --worktree .claude/worktrees/issue-9/auto
+[[ $rc -eq 0 && "$(ncalls)" -eq 1 ]] || { echo "single on AUTO must make one Herdr call: $rc $err" >&2; exit 1; }
+call_n 1 | jq -e --arg auto "$auto" '. == ["workspace","create","--cwd",$auto,"--label","issue-9","--no-focus"]' >/dev/null \
+  || { echo "single AUTO argv wrong: $(call_n 1)" >&2; exit 1; }
+jq -e --arg auto "$auto" '.kind == "workspace" and .path == $auto and .branch == "issue/9-auto"' "$records/single.json" >/dev/null \
+  || { echo "single AUTO record wrong: $(cat "$records/single.json")" >&2; exit 1; }
+
+reset_fake
+scenario 'workspace create *' 0 '{"type":"workspace_created","workspace":{"workspace_id":"ws-verify"}}\n'
+run_ctx open 9 role-verify --worktree "$auto"
+[[ $rc -eq 0 && "$(ncalls)" -eq 1 ]] || { echo "role-verify on AUTO must make one Herdr call: $rc $err" >&2; exit 1; }
+call_n 1 | jq -e --arg auto "$auto" '. == ["workspace","create","--cwd",$auto,"--label","issue-9/role-verify","--no-focus"]' >/dev/null \
+  || { echo "role-verify AUTO argv wrong: $(call_n 1)" >&2; exit 1; }
+jq -e --arg auto "$auto" '.kind == "workspace" and .path == $auto and .branch == "issue/9-auto"' "$records/role-verify.json" >/dev/null \
+  || { echo "role-verify AUTO record wrong: $(cat "$records/role-verify.json")" >&2; exit 1; }
+rm -f "$records/single.json" "$records/role-verify.json"
+
 # resolve: missing record 2 (no Herdr call), live record printed, stale record 5 (record kept).
 reset_fake
 run_ctx resolve 9 wp-c

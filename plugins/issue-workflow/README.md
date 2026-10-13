@@ -80,6 +80,12 @@ Runtime artifacts of a run live under `.claude/worktrees/workflow/issue-<n>/` â€
 
 ## Conventions the workflow relies on
 
+Explicit `mode=AUTO` creates `.claude/worktrees/issue-<n>/auto` on `issue/<n>-<slug>` from the default base branch. The main working tree stays on its current branch, even when dirty. Single implementation, merger, verifier, fixer and the atomic PR steps run from the AUTO worktree; `work-packages.sh` plumbing is invoked from the main repository. After a confirmed merge, `auto-worktree.sh remove` removes the AUTO worktree only if clean and reports a failure without force; then the close role runs from the main repository. `APPROVE` keeps the main-tree path.
+
+AUTO retry knobs: `CLAUDE_ISSUE_MAX_REPLANS` (2; positive integer, maximum fresh work-package planner runs after invalid `waves` results) and `CLAUDE_ISSUE_MAX_MERGE_REPAIRS` (2; positive integer, maximum integration rebuilds and fresh merger runs after a blocked or missing verdict). Exhaustion stops with `replan_budget_exhausted` or `merge_repair_exhausted`; `ACCEPTANCE_UNFULFILLABLE` stops with `acceptance_unfulfillable`. The run summary records `worktree`, `replans` and `mergeRepairs`.
+
+Scripts: `auto-worktree.sh ensure <n> issue/<n>-<slug> <base-ref>` creates or reuses the AUTO issue worktree, `status <n>` inspects it, and `remove <n>` removes it only when clean. `work-packages.sh waves <n> [manifest] --worktree <auto>` checks ownership there; `rebuild <n> <base-ref> <branch>...` recreates integration from package branches, and `finalize <n> <issue-branch>` stages the result in the AUTO worktree. These subcommands retain their existing APPROVE behavior.
+
 - Branches: `issue/<n>-<slug>` (issue branch), `issue/<n>-wp-<id>` (package), `issue/<n>-integration` (merge target of a wave).
 - Every agent writes its full report to a file and returns at most ten lines; the orchestrator passes paths, never contents.
 - Build output never enters an agent's context: `run-quiet.sh` logs it and prints only the exit code, the log path and the signal lines; the `require-run-quiet.sh` hook blocks bare build commands for the planner and implementers.

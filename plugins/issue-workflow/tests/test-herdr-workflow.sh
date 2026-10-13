@@ -901,7 +901,10 @@ ctx_cleanup; expect_rc 0 "cleanup after the roles"
 
 # A merger that settles without writing its report is not a result (ISSUE-018): the reader exits 3
 # MISSING, the workflow stops with the report path, and the merger is never prompted again — a
-# half-merged integration worktree is not a state to resume blindly.
+# half-merged integration worktree is not a state to resume blindly. That stop is the APPROVE
+# path; in AUTO the same exit 3 closes role-merge, `work-packages.sh rebuild` replaces the partial
+# integration from the package branch commits, and a fresh role-merge context (REPAIR: <r>) is
+# prompted — the old merger context is still never prompted twice.
 I=9
 issue_branch="issue/9-topic"
 write_profiles "${impl_profile[@]}"
@@ -2013,5 +2016,110 @@ grep -Fq 'scripts/close-issue.sh' <<<"$close_text_019" \
 for f in "$scripts"/herdr*.sh "$scripts/roles.sh" "$wp_sh" "$fake" "$profiles_plugin_root/bin/profiles.sh"; do
   if grep -Eq 'WORKFLOW_RESULT|VERIFICATION: PASS' "$f"; then echo "$f must never emit a verdict" >&2; exit 1; fi
 done
+
+# ---------------------------------------------------------------------------------------------
+# (o) AUTO single mode on a dirty main tree, issue 23 (issue #102): the main working tree carries
+# unrelated user work (an unstaged edit, a staged edit, an untracked file); AUTO never touches it.
+# The chain is auto-worktree.sh ensure -> herdr-context.sh open single --worktree <auto> ->
+# herdr-agent.sh start/prompt/wait (the on-prompt hook edits the AUTO worktree) -> herdr-result.sh
+# collect (READY_FOR_VERIFICATION) -> atomic-pr.sh verified from <auto>. No question is ever put
+# to the user (no answer, no keys), and the main tree is byte-identical before and after.
+I=23
+issue_dir="$root/.claude/worktrees/workflow/issue-$I"
+auto_sh="$scripts/auto-worktree.sh"
+atomic_sh="$scripts/atomic-pr.sh"
+[[ -x "$auto_sh" && -x "$atomic_sh" ]] || { echo "o: auto-worktree.sh and atomic-pr.sh must exist and be executable" >&2; exit 1; }
+printf 'user edit\n' >"$repo/a.txt"
+printf 'user staged\n' >"$repo/b.txt"
+git -C "$repo" add b.txt
+printf 'user notes\n' >"$repo/notes.txt"
+# main_snapshot: status, both diffs, HEAD, branch and the hash of every tracked or untracked file.
+main_snapshot() {
+  (
+    cd "$repo"
+    git status --porcelain --untracked-files=all
+    git diff
+    git diff --cached
+    git rev-parse HEAD
+    git symbolic-ref -q HEAD || true
+    git ls-files -co --exclude-standard | while IFS= read -r f; do printf '%s %s\n' "$(git hash-object -- "$f")" "$f"; done
+  ) | tr -d '\r'
+}
+main_before="$(main_snapshot)"
+[[ "$main_before" == *notes.txt* && -n "$(git -C "$repo" diff --cached)" && -n "$(git -C "$repo" diff)" ]] \
+  || { echo "o: the main tree must start dirty (unstaged, staged and untracked)" >&2; exit 1; }
+main_branch="$(git -C "$repo" symbolic-ref --short HEAD)"
+
+run "$auto_sh" ensure "$I" "issue/$I-topic" "$base_sha"; expect_rc 0 "o: auto-worktree ensure"
+[[ "$(field .state)" == created && "$(field .branch)" == "issue/$I-topic" && "$(field .dirty)" == false ]] \
+  || { echo "o: ensure must create a clean AUTO worktree on the issue branch: $out" >&2; exit 1; }
+auto="$(field .path)"
+[[ -d "$auto" && "$(cat "$auto/a.txt")" == a ]] || { echo "o: the AUTO worktree must hold the base, not the user's edit: $auto" >&2; exit 1; }
+auto_phys="$(cd "$auto" && pwd -P)"
+
+status[single]=idle; prompt[single]=idle; wait[single]=idle
+render_scenario single
+cat >"$fake_dir/effects/iw$I-single.sh" <<EOF
+set -euo pipefail
+printf 'auto change\n' >"$auto/a.txt"
+mkdir -p "$(dirname "$(report_of single)")"
+printf '# report\n%s\n' "$ready_verify" >"$(report_of single)"
+EOF
+reset_calls
+run "$ctx_sh" open "$I" single --worktree "$auto"; expect_rc 0 "o: open single --worktree"
+[[ "$(field .kind)" == workspace && "$(field .branch)" == "issue/$I-topic" && "$(cd "$(field .path)" && pwd -P)" == "$auto_phys" ]] \
+  || { echo "o: the AUTO single context must record the AUTO worktree and its branch: $out" >&2; exit 1; }
+create_cwd="$(jq -r '(if .[0] == "--session" then .[2:] else . end) as $a | select($a[0] == "workspace" and $a[1] == "create") | $a[($a | index("--cwd")) + 1]' "$fake_dir/calls.jsonl" | tr -d '\r')"
+[[ -n "$create_cwd" && -d "$create_cwd" && "$(cd "$create_cwd" && pwd -P)" == "$auto_phys" ]] \
+  || { echo "o: the workspace must be created on the AUTO worktree: $create_cwd" >&2; exit 1; }
+# The prompt of step 4a in AUTO: REPO and BRANCH of <auto>, status of <auto>.
+mkdir -p "$issue_dir/herdr"
+{
+  printf 'MODE: single\nROLE: issue-implementer\nCONTRACT: %s\nREPO: %s\nISSUE: %s\nISSUE_JSON: %s/issue.json\nPLAN: %s/plan.md\nREPORT: %s\nBRANCH: %s\nSTATUS:\n' \
+    "$contract" "$auto" "$I" "$issue_dir" "$issue_dir" "$(report_of single)" "issue/$I-topic"
+  git -C "$auto" status --short
+} >"$(prompt_file_of single)"
+agent_start single; expect_rc 0 "o: start single"
+agent_prompt single; expect_rc 0 "o: prompt single"
+grep -Fxq "REPO: $auto" "$fake_dir/prompts/iw$I-single.txt" && grep -Fxq "BRANCH: issue/$I-topic" "$fake_dir/prompts/iw$I-single.txt" \
+  || { echo "o: the AUTO single prompt must name the AUTO worktree and the issue branch" >&2; exit 1; }
+agent_wait single; expect_rc 0 "o: wait single"
+[[ "$(field .outcome)" == settled ]] || { echo "o: the AUTO single agent must settle: $out" >&2; exit 1; }
+collect single; expect_rc 0 "o: collect single"
+[[ "$(field .status)" == READY_FOR_VERIFICATION && "$(field .evidence.dirty)" == true ]] \
+  || { echo "o: AUTO single mode collects READY_FOR_VERIFICATION on the dirty AUTO worktree: $out" >&2; exit 1; }
+[[ "$(cat "$auto/a.txt")" == "auto change" && "$(cat "$repo/a.txt")" == "user edit" ]] \
+  || { echo "o: the implementer's change belongs to the AUTO worktree, the user's edit to the main tree" >&2; exit 1; }
+ctx_close single; expect_rc 0 "o: close single"
+# The report already exists when wait runs, so the report-aware wait settles without `agent wait`.
+[[ "$(verbs_of single)" == "workspace create|agent start|agent prompt|workspace close|" ]] \
+  || { echo "o: AUTO single sequence wrong: $(verbs_of single)" >&2; exit 1; }
+# No user-question path: no dialog answer, no key, no observe of a blocked agent.
+[[ "$(count_calls 'agent send-keys')" -eq 0 && "$(calls_joined)" != *"agent observe"* ]] \
+  || { echo "o: AUTO single mode must never take a user-question path: $(calls_joined)" >&2; exit 1; }
+[[ ! -f "$issue_dir/herdr/single.json" ]] || { echo "o: the single record must be gone after close" >&2; exit 1; }
+
+# The verifier's PASS lives in the main repository's workflow directory; `atomic-pr.sh verified`
+# runs from <auto> and finds it there.
+printf '# verification\nFULL_GATE: PASS\nVERIFICATION: PASS\n' >"$issue_dir/verification-1.md"
+set +e
+(cd "$auto" && env -u CLAUDE_ISSUE_CI_CHECK bash "$atomic_sh" verified "$I") >"$tmp/out" 2>"$tmp/err"
+rc=$?
+set -e
+out="$(<"$tmp/out")"; err="$(<"$tmp/err")"
+expect_rc 0 "o: atomic-pr.sh verified from the AUTO worktree"
+[[ "$(field .verification)" == PASS && "$(field .fullGate)" == PASS ]] \
+  || { echo "o: verified must read the PASS of the main workflow directory: $out" >&2; exit 1; }
+
+main_after="$(main_snapshot)"
+[[ "$main_after" == "$main_before" && "$(git -C "$repo" symbolic-ref --short HEAD)" == "$main_branch" ]] \
+  || { echo "o: the main tree must be byte-identical after the AUTO run" >&2; diff <(printf '%s\n' "$main_before") <(printf '%s\n' "$main_after") >&2 || true; exit 1; }
+ctx_cleanup; expect_rc 0 "o: context cleanup"
+[[ "$(field .closed)" == 0 ]] || { echo "o: every context must already be closed: $out" >&2; exit 1; }
+git -C "$auto" checkout -q -- a.txt
+run "$auto_sh" remove "$I"; expect_rc 0 "o: remove the AUTO worktree"
+git -C "$repo" restore -q --staged b.txt
+git -C "$repo" checkout -q -- a.txt b.txt
+rm -f "$repo/notes.txt"
 
 echo "herdr workflow checks passed"
