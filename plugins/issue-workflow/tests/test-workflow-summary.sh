@@ -8,12 +8,13 @@
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
 summary_sh="$plugin_root/scripts/workflow-summary.sh"
 atomic_sh="$plugin_root/scripts/atomic-pr.sh"
 [[ -x "$summary_sh" ]] || { echo "$summary_sh must exist and be executable" >&2; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo "test-workflow-summary.sh: jq is required" >&2; exit 1; }
 
-tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-workflow-summary-test.XXXXXX")"
+tmp="$(fixture_tmpdir claude-workflow-summary-test)"
 repo="$tmp/repo"
 cleanup() { rm -rf "$tmp" || true; }
 trap cleanup EXIT

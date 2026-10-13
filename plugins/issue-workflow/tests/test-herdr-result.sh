@@ -10,6 +10,7 @@
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
 cd "$plugin_root"
 result_sh="$plugin_root/scripts/herdr-result.sh"
 agent_sh="$plugin_root/scripts/herdr-agent.sh"
@@ -50,7 +51,7 @@ if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skil
   echo "skills/develop-issue/SKILL.md must not run implementers as subagents after the cutover (ISSUE-009)" >&2; exit 1
 fi
 
-tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-herdr-result-test.XXXXXX")"
+tmp="$(fixture_tmpdir claude-herdr-result-test)"
 trap 'rm -rf "$tmp" || true' EXIT
 fake_dir="$tmp/fake"
 mkdir -p "$fake_dir"

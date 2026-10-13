@@ -8,12 +8,13 @@
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
 save_sh="$plugin_root/scripts/select-issue-save.sh"
 select_sh="$plugin_root/scripts/select-issue.sh"
 [[ -x "$save_sh" ]] || { echo "$save_sh must exist and be executable" >&2; exit 1; }
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
 
-tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-select-issue-test.XXXXXX")"
+tmp="$(fixture_tmpdir claude-select-issue-test)"
 trap 'rm -rf "$tmp" || true' EXIT
 export GH_FAKE_DIR="$tmp/fake"
 mkdir -p "$tmp/bin" "$GH_FAKE_DIR" "$tmp/repo"

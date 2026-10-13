@@ -26,6 +26,7 @@
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
 cd "$plugin_root"
 scripts="$plugin_root/scripts"
 
@@ -40,7 +41,7 @@ else
   [[ -n "$bin" ]] || skip "no herdr on the PATH and CLAUDE_ISSUE_HERDR_BIN is unset"
 fi
 
-tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-herdr-smoke.XXXXXX")"
+tmp="$(fixture_tmpdir claude-herdr-smoke)"
 session="iw-smoke-$$"
 export CLAUDE_ISSUE_HERDR_SESSION="$session"
 export CLAUDE_ISSUE_HERDR_BIN="$bin"

@@ -7,13 +7,14 @@
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
 dev_sh="$plugin_root/scripts/dev-server.sh"
 [[ -x "$dev_sh" ]] || { echo "$dev_sh must exist and be executable" >&2; exit 1; }
 python_bin="$(command -v python3 || command -v python || true)"
 [[ -n "$python_bin" ]] || { echo "test-dev-server.sh: skipped, no python on the PATH"; exit 0; }
 command -v curl >/dev/null 2>&1 || { echo "test-dev-server.sh: skipped, no curl on the PATH"; exit 0; }
 
-tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-dev-server-test.XXXXXX")"
+tmp="$(fixture_tmpdir claude-dev-server-test)"
 repo="$tmp/repo"
 cleanup() {
   (cd "$repo" 2>/dev/null && bash "$dev_sh" stop 7 >/dev/null 2>&1) || true

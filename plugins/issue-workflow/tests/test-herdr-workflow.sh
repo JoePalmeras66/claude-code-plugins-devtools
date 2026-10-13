@@ -16,6 +16,7 @@
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
 cd "$plugin_root"
 scripts="$plugin_root/scripts"
 ctx_sh="$scripts/herdr-context.sh"
@@ -46,7 +47,7 @@ for f in "$ctx_sh" "$agent_sh" "$result_sh" "$wp_sh" "$fake"; do
   [[ -x "$f" ]] || { echo "$f must exist and be executable" >&2; exit 1; }
 done
 
-tmp="$(mktemp -d "${TMPDIR:-$plugin_root}/claude-herdr-workflow-test.XXXXXX")"
+tmp="$(fixture_tmpdir claude-herdr-workflow-test)"
 trap 'rm -rf "$tmp" || true' EXIT
 fake_dir="$tmp/fake"
 mkdir -p "$fake_dir/effects" "$fake_dir/prompts"
