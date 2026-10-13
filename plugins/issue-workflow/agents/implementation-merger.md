@@ -16,6 +16,8 @@ You are the merge agent for the parallel implementation of one issue.
 
 Inputs from the orchestrator: `ISSUE`, the paths of `issue.json` and `plan.md`, the main repository path, the issue branch, `BASE_REF` (the ref the packages started from), `WAVE`, `PACKAGES` (the ids of this wave in manifest order; their branches are `issue/<number>-wp-<id>` and their worktrees `.claude/worktrees/issue-<number>/wp-<id>`), `REPORTS` (directory holding one implementer report `wp-<id>.md` per package), `REPORT` (path of your `merge-<wave>.md`), and the flag `FINALIZE: yes|no`. Load the implementer reports from `REPORTS` as described under Loading reports and specs; read a package spec index under `.claude/worktrees/workflow/issue-<number>/packages/` only when a report lacks the focused test command.
 
+Optional input: `REPAIR: <attempt>`. On repair, the integration branch has already been rebuilt by `work-packages.sh rebuild` from `BASE_REF` and the known package branches; work only from that rebuilt state.
+
 ## Loading reports and specs
 
 Every implementer report `wp-<id>.md` is a small index: it holds the `## Progress` checkpoint, the `Focused test command:` line and the fields `CHANGED_PATHS`, `COMMITS`, `CROSS_PACKAGE_NEEDS: yes|no`, `UNOWNED_PATHS: yes|no` and `BLOCKER`; each detail section lives in its own detail file `wp-<id>.d/<section>.md`, listed in the index table `| Section | File | Bytes | Summary |` with its size and a one-line summary. A package spec `packages/wp-<id>.md` is an index in the same way, with detail files under `packages/wp-<id>/`.
@@ -58,6 +60,8 @@ All git plumbing goes through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/work-packages
 3. On exit 6 (conflict) resolve the listed paths inside the integration worktree only: keep the intent of both packages, never drop or weaken a test, then `git -C <integration-path> add <paths>` and `git -C <integration-path> commit` with a message naming the merged branch. Rerun `merge` with the remaining branches.
 4. In the integration worktree compile and run the focused test commands of all packages of this wave (the `Focused test command:` line of each report index), never the complete verification command; the verifier runs the complete gate later. Fix integration defects there and commit them.
 5. With `FINALIZE: yes` run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh" finalize <number> <issue-branch>`. It squashes the integration branch into the issue branch without committing (the result is staged) and removes all worktrees and temporary branches. Exit 7 means the main working tree has staged or overlapping changes: stop with `MERGE_STATUS: BLOCKED` and report the listed paths without touching them.
+
+On `REPAIR`, resolve the rebuilt integration branch's listed conflict paths as in rule 3, rerun `merge` for the remaining package branches, and re-implement any unmet `CROSS_PACKAGE_NEEDS` in the integration worktree. Never run `rebuild`, reset, or continue an older integration state yourself. `FINALIZE` targets the AUTO worktree transparently; use the same verdict lines above.
 
 ## Long-running commands
 

@@ -41,6 +41,7 @@
 #
 # Settable keys (set): planApproval manual|auto-approved;
 #   route SINGLE_FAST_PATH|WORK_PACKAGE_PLANNER;
+#   worktree main|auto; replans int 0..9; mergeRepairs int 0..9;
 #   routeReasons <code>[,<code>]... (stored as a JSON array in the given
 #   order; no empty item, no duplicate) with the codes FILES_WITHIN_LIMIT
 #   COMPONENTS_WITHIN_LIMIT NO_RISK_PATH STEP_GROUPS_WITHIN_LIMIT
@@ -54,6 +55,14 @@
 #   fullGate CI_PENDING|PASS|FAIL; fullGateHead 40-hex SHA;
 #   mergeStrategy merge|squash|rebase; mergedAt YYYY-MM-DDTHH:MM:SSZ;
 #   closeResult CLOSED|SKIPPED|BLOCKED|MISSING|MALFORMED.
+# Stop reasons (stop): awaiting_manual_pr awaiting_manual_merge plan_rejected
+#   plan_blocked planner_budget_exhausted replan_budget_exhausted
+#   work_packages_blocked implementation_blocked merger_blocked
+#   merge_repair_exhausted dev_server_failed verification_blocked
+#   verifier_no_verdict acceptance_unfulfillable fix_blocked fix_limit_reached
+#   runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed
+#   merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict
+#   full_gate_missing.
 #
 # Full gate: verification PASS means the local full gate passed;
 # READY_FOR_CI means only the acceptance phase passed and the full gate is the
@@ -98,7 +107,7 @@ cd "$root"
 workflow_dir=".claude/worktrees/workflow/issue-$issue"
 summary="$workflow_dir/workflow-summary.json"
 
-stop_reasons=" awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted work_packages_blocked implementation_blocked merger_blocked dev_server_failed verification_blocked verifier_no_verdict fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict full_gate_missing "
+stop_reasons=" awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted replan_budget_exhausted work_packages_blocked implementation_blocked merger_blocked merge_repair_exhausted dev_server_failed verification_blocked verifier_no_verdict acceptance_unfulfillable fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict full_gate_missing "
 
 route_reasons=" FILES_WITHIN_LIMIT COMPONENTS_WITHIN_LIMIT NO_RISK_PATH STEP_GROUPS_WITHIN_LIMIT FILES_OVER_LIMIT MULTI_COMPONENT RISK_PATH_CI RISK_PATH_MIGRATION RISK_PATH_SECURITY RISK_PATH_DEPENDENCY SHARED_CONTRACT_CHANGE RISK_PATH_WORKFLOW INDEPENDENT_STEPS UNKNOWN_SIGNAL "
 
@@ -150,7 +159,7 @@ def nowiso: now | floor | todate;
 
 # The schema in its fixed key order; missing keys become null. timings is
 # appended after closeResult only when present.
-order='. as $s | {schema:1,issue,mode,status,stopReason,planApproval,route,routeReasons,inventory,verification,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,mergeStrategy,mergedAt,closeResult} + (if $s.timings then {timings: ($s.timings | tord)} else {} end)'
+order='. as $s | {schema:1,issue,mode,status,stopReason,planApproval,route,worktree,replans,mergeRepairs,routeReasons,inventory,verification,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,mergeStrategy,mergedAt,closeResult} + (if $s.timings then {timings: ($s.timings | tord)} else {} end)'
 
 error() { printf '{"error":"%s"}\n' "$2"; exit "$1"; }
 
@@ -160,6 +169,8 @@ value_json() {
   case "$key" in
     planApproval) [[ "$value" == manual || "$value" == auto-approved ]] ;;
     route) [[ "$value" =~ ^(SINGLE_FAST_PATH|WORK_PACKAGE_PLANNER)$ ]] ;;
+    worktree) [[ "$value" =~ ^(main|auto)$ ]] ;;
+    replans|mergeRepairs) [[ "$value" =~ ^[0-9]$ ]] && { printf '%s' "$value"; return 0; } ;;
     routeReasons)
       # Comma-separated reason codes: no empty item, no duplicate, order kept.
       [[ "$value" =~ ^[A-Z_]+(,[A-Z_]+)*$ ]] || return 3

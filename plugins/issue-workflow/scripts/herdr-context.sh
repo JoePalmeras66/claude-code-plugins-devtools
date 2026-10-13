@@ -7,7 +7,7 @@
 # main working tree, and run `close`/`cleanup` before `work-packages.sh
 # finalize|cleanup` so Herdr does not hold on to a worktree that git removes.
 #
-#   herdr-context.sh open    <issue> wp-<id>|single|role-<short>
+#   herdr-context.sh open    <issue> wp-<id>|single|role-<short> [--worktree <path>]
 #                                                     open (or re-resolve) a context
 #   herdr-context.sh resolve <issue> <ctx>            print the record if Herdr still has it
 #   herdr-context.sh close   <issue> <ctx>            close the workspace, delete the record
@@ -22,6 +22,8 @@
 # literal issue `select` is the one context that exists before an issue number
 # does — the selector — and its workflow directory is .claude/worktrees/workflow/select/;
 # it is accepted with the context role-sel only.
+# For a numbered issue, `open single|role-<short> --worktree <path>` uses the
+# linked .claude/worktrees/issue-<n>/auto worktree on an issue/<n>-* branch.
 #
 # Records: .claude/worktrees/workflow/issue-<n>/herdr/<ctx>.json
 #          (.claude/worktrees/workflow/select/herdr/role-sel.json for `select`)
@@ -47,13 +49,15 @@ herdr_sh="$script_dir/herdr.sh"
 
 usage() {
   cat >&2 <<'USAGE'
-usage: herdr-context.sh open    <issue> wp-<id>|single|role-<short>
+usage: herdr-context.sh open    <issue> wp-<id>|single|role-<short> [--worktree <path>]
        herdr-context.sh resolve <issue> <ctx>
        herdr-context.sh close   <issue> <ctx>
        herdr-context.sh cleanup <issue>
 
 <issue> is a positive issue number, or the literal `select` for the selection
 role that runs before an issue number exists (context role-sel only).
+--worktree is for single or role-<short> with a numbered issue; <path> must be
+.claude/worktrees/issue-<n>/auto (relative to the repository root or absolute).
 USAGE
   exit 64
 }
@@ -168,9 +172,36 @@ write_record() {
 }
 
 cmd_open() {
-  local ctx="${1:-}" file path branch label id expected actual
-  [[ -n "$ctx" && $# -eq 1 ]] || usage
+  local ctx="${1:-}" file path branch label id expected actual worktree=""
+  [[ -n "$ctx" && ( $# -eq 1 || ( $# -eq 3 && "$2" == --worktree && -n "$3" ) ) ]] || usage
   check_ctx "$ctx"
+  if [[ $# -eq 3 ]]; then
+    [[ "$issue" != select && ( "$ctx" == single || "$ctx" == role-* ) ]] \
+      || fail 64 "--worktree is only valid for single or role-<short> with a numbered issue"
+    worktree="$3"
+    expected="$root/.claude/worktrees/issue-$issue/auto"
+    if [[ "$worktree" != ".claude/worktrees/issue-$issue/auto" ]]; then
+      [[ "$worktree" == /* || "$worktree" =~ ^[A-Za-z]:/ ]] \
+        || fail 2 "--worktree must point to .claude/worktrees/issue-$issue/auto"
+      [[ "$(physical_path "$worktree")" == "$(physical_path "$expected")" ]] \
+        || fail 2 "--worktree must point to .claude/worktrees/issue-$issue/auto"
+    fi
+    [[ -d "$expected" ]] || fail 2 "AUTO worktree $expected does not exist"
+    actual="$(git -C "$expected" rev-parse --show-toplevel 2>/dev/null)" \
+      || fail 2 "AUTO path $expected is not a git worktree"
+    [[ "$(physical_path "$actual")" == "$(physical_path "$expected")" ]] \
+      || fail 2 "AUTO path $expected is not a linked worktree"
+    local git_dirs
+    git_dirs="$(git -C "$expected" rev-parse --git-dir --git-common-dir)"
+    mapfile -t git_dirs <<< "$git_dirs"
+    [[ "${git_dirs[0]}" != "${git_dirs[1]}" ]] \
+      || fail 2 "AUTO path $expected is not a linked worktree"
+    branch="$(git -C "$expected" symbolic-ref --quiet --short HEAD 2>/dev/null)" \
+      || fail 2 "AUTO worktree $expected must be on an issue/$issue-* branch"
+    [[ "$branch" == issue/"$issue"-* ]] \
+      || fail 2 "AUTO worktree $expected must be on an issue/$issue-* branch (found $branch)"
+    worktree="$expected"
+  fi
   file="$(record_of "$ctx")"
   if [[ -f "$file" ]]; then
     id="$(jq -r '.workspaceId' "$file")"
@@ -183,17 +214,22 @@ cmd_open() {
   fi
 
   if [[ "$ctx" == "single" || "$ctx" == role-* ]]; then
-    branch="$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)"
+    path="$root"
+    if [[ -n "$worktree" ]]; then
+      path="$worktree"
+    else
+      branch="$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)"
+    fi
     label="$label_base"
     [[ "$ctx" == "single" ]] || label="$label_base/$ctx"
-    herdr_call workspace create --cwd "$root" --label "$label" --no-focus
+    herdr_call workspace create --cwd "$path" --label "$label" --no-focus
     if [[ $rc -ne 0 ]]; then
       read_error
       fail 1 "workspace create failed: $error_code_text: $error_message_text"
     fi
     printf '%s' "$reply" | jq -e '.type == "workspace_created" and (.workspace.workspace_id | type == "string")' >/dev/null 2>&1 \
       || fail 65 "unexpected reply to \`workspace create\`: $reply"
-    write_record "$ctx" workspace "$root" "$branch" "$label"
+    write_record "$ctx" workspace "$path" "$branch" "$label"
     return 0
   fi
 

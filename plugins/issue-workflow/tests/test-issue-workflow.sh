@@ -3601,6 +3601,104 @@ fi
 rm -rf "$perm_dir"
 unset -f perm_section perm_docs_ok
 
+# Issue #102: AUTO runs in its own issue worktree, resolves implementable planner decisions itself,
+# replans an invalid manifest and repairs a blocked merge by a rebuild, each bounded. Every rule is
+# AUTO-only: the APPROVE wording and the git-safety stops stay asserted next to them.
+i102_skill_text="$(cat "$skills/develop-issue/SKILL.md")"
+i102_need() { # i102_need <file label> <text> <needle...>
+  local label="$1" text="$2"; shift 2
+  local needle
+  for needle in "$@"; do
+    grep -Fq -- "$needle" <<<"$text" || { echo "issue #102: $label must carry '$needle'" >&2; exit 1; }
+  done
+}
+# Step 3: the AUTO worktree replaces the main-tree dirt question; the branch switch stays APPROVE.
+i102_need SKILL.md "$i102_skill_text" \
+  'auto-worktree.sh" ensure <number> issue/<number>-<short-slug> <default base branch>' \
+  'set <number> worktree=auto replans=0 mergeRepairs=0' \
+  'its dirt is never a question or an AUTO gate' \
+  'The following branch switch applies only to `APPROVE`.' \
+  'never ask about main-tree dirt' \
+  'the main tree may be dirty and is never an AUTO gate' \
+  'In `AUTO`, after step 3, append `--worktree <auto>` for `role-merge`, `role-verify` and `role-fix`' \
+  '`role-plan`, `role-wpp` and `role-close` retain their main-repository contexts' \
+  'auto-worktree.sh" remove <number>' \
+  'it removes only a clean AUTO worktree, never with force'
+# Step 2: implementable decisions never block AUTO; only an impossible criterion stops.
+i102_need SKILL.md "$i102_skill_text" \
+  'add `MODE: AUTO` to every `issue-planner` prompt' \
+  '`DECISIONS > 0` does not block AUTO' \
+  'beginning `ACCEPTANCE_UNFULFILLABLE`, stop with `acceptance_unfulfillable`' \
+  '`APPROVE` uses the existing prompt and decision gate.'
+for i102_doc in roles/issue-planner.md agents/issue-planner.md; do
+  i102_need "$i102_doc" "$(cat "$plugin_root/$i102_doc")" \
+    'Optional input: `MODE: AUTO|APPROVE`. `APPROVE`, or no `MODE`, keeps the existing decision and blocking behavior.' \
+    '`BLOCKER: ACCEPTANCE_UNFULFILLABLE: <criterion> - <why impossible>`' \
+    'Use `PLAN_STATUS: BLOCKED` only for such an impossible criterion or unreadable inputs, never for an implementable decision.' \
+    'under `## Technical defaults` in `plan/risks.md`' \
+    'never count them in `DECISIONS`' \
+    '`DECISIONS` counts only choices without evidence that require user input.'
+done
+# Step 3: bounded manifest replan through a fresh work-package planner.
+i102_need SKILL.md "$i102_skill_text" \
+  'add `MODE: AUTO` and `WORKTREE: <auto>` to the `work-package-planner` prompt' \
+  'work-packages.sh waves <number> --worktree <auto>`, never main-tree status' \
+  'The exit-3 and exit-7 responses above apply to `APPROVE`.' \
+  'logs/waves-<r>.err' \
+  '`REPLAN: <r>` and `MANIFEST_ERROR: <absolute path to logs/waves-<r>.err>`' \
+  '`CLAUDE_ISSUE_MAX_REPLANS` (default `2`)' \
+  'record `replans=<r>` in the run summary' \
+  'stop with `replan_budget_exhausted`' \
+  'A replan changes the manifest and specs only, never package work already started.' \
+  'Ownership exit 7 still stops with the script'
+for i102_doc in roles/work-package-planner.md agents/work-package-planner.md; do
+  i102_need "$i102_doc" "$(cat "$plugin_root/$i102_doc")" \
+    'Optional AUTO replan inputs: `REPLAN: <attempt>` and `MANIFEST_ERROR: <absolute path of the saved waves stderr>`.' \
+    'rewrite `packages.ini` and every spec index completely with `Write`; do not patch them.' \
+    'Without AUTO replan, follow the normal run unchanged.'
+done
+# Step 4b: a blocked merge is repaired by a rebuild and a fresh merger, never continued.
+i102_need SKILL.md "$i102_skill_text" \
+  'the issue branch `issue/<number>-<slug>` for wave 1 in `AUTO`' \
+  'The blocked/no-verdict stop and "a merger is never continued and never re-run" instruction above apply to `APPROVE`.' \
+  'For ownership exit 7 (`outOfScopePaths`), stop as `merger_blocked`; do not repair an ownership violation.' \
+  'work-packages.sh" rebuild <number> <base-ref> <branch>...' \
+  'Rebuild replaces the partial integration state; never continue it.' \
+  'open a fresh `role-merge` context with `--worktree <auto>`' \
+  'plus `REPAIR: <r>`' \
+  '`CLAUDE_ISSUE_MAX_MERGE_REPAIRS` (default `2`)' \
+  'record `mergeRepairs=<r>` in the summary' \
+  'stop with `merge_repair_exhausted`' \
+  'A failed rebuild stops with its script error; no partial integration is continued.' \
+  'run step 5 again with the next attempt number in a fresh `acceptance-verifier` context' \
+  'Every repaired integration and every fix ends in a new step-5 attempt with a fresh verifier context.'
+for i102_doc in roles/implementation-merger.md agents/implementation-merger.md; do
+  i102_need "$i102_doc" "$(cat "$plugin_root/$i102_doc")" \
+    'Optional input: `REPAIR: <attempt>`.' \
+    'rebuilt by `work-packages.sh rebuild` from `BASE_REF` and the known package branches' \
+    'Never run `rebuild`, reset, or continue an older integration state yourself.' \
+    'outOfScopePaths'
+done
+# Stop table: the AUTO-specific rows and their precedence over the general (APPROVE) rows.
+i102_need SKILL.md "$i102_skill_text" \
+  'the specific acceptance, replan and repair rows below take precedence over the general planner, package and merger rows; those general rows retain the `APPROVE` behavior' \
+  '| `AUTO` planner reports `ACCEPTANCE_UNFULFILLABLE` (step 2) | `acceptance_unfulfillable` |' \
+  '| `AUTO` manifest still invalid after bounded replans (step 3) | `replan_budget_exhausted` |' \
+  '| `AUTO` merge still blocked or without verdict after bounded rebuilds (step 4b.6) | `merge_repair_exhausted` |'
+# The AUTO completion runs from the AUTO worktree and removes it only when clean, before close.
+i102_need "$auto_doc" "$(cat "$auto_doc")" \
+  '`<auto>` its `.claude/worktrees/issue-<issue>/auto` worktree. Run A0 through A3 from `<auto>`' \
+  'auto-worktree.sh" remove <issue>` from the main repository before A4' \
+  'never by force' \
+  'record `stop <issue> runtime_failure` and stop before close'
+# The APPROVE wording stays: the merger is never re-run there and plan approval stays the user's.
+i102_need SKILL.md "$i102_skill_text" \
+  'a merger is never continued and never re-run' \
+  '`APPROVE` retains the main-tree fixer below.' \
+  '`APPROVE` retains the main-tree context and prompt below.'
+unset -f i102_need
+unset i102_skill_text i102_doc
+
 # ISSUE-101: test fixtures must stay outside the checkout and honor the helper's base selection.
 fx_pat='mktemp[^|]*(plugin''_root|repo''_root)'
 fx_hits="$(grep -rnE "$fx_pat" "$plugin_root/tests/" || true)"

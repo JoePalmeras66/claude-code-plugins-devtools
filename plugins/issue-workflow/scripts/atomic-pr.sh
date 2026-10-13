@@ -56,6 +56,16 @@ pr="${3:-}"
 
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail 2 "not inside a git repository"
 cd "$root"
+
+resolve_main_root() {
+  local common_dir
+  if common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
+    main_root="$(cd "$(dirname "$common_dir")" && pwd -P)"
+  else
+    main_root="$root"
+  fi
+}
+
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=config.sh
 source "$script_dir/config.sh"
@@ -68,7 +78,8 @@ ci_check="${CLAUDE_ISSUE_CI_CHECK:-}"
 # Anything else, a missing report or an inconsistent FULL_GATE fails closed.
 if [[ "$cmd" == verified ]]; then
   [[ -z "$pr" ]] || usage
-  dir=".claude/worktrees/workflow/issue-$issue"
+  resolve_main_root
+  dir="$main_root/.claude/worktrees/workflow/issue-$issue"
   latest_n=""
   if [[ -d "$dir" ]]; then
     latest_n="$(find "$dir" -maxdepth 1 -type f -name 'verification-*.md' 2>/dev/null \
@@ -125,6 +136,12 @@ branch="$(git branch --show-current)"
 
 case "$cmd" in
   prepare)
+    if [[ "$(git rev-parse --git-dir)" != "$(git rev-parse --git-common-dir)" ]]; then
+      resolve_main_root
+      auto_root="$main_root/.claude/worktrees/issue-$issue/auto"
+      [[ "$(pwd -P)" == "$auto_root" ]] \
+        || fail 2 "prepare requires the main or AUTO worktree of issue $issue"
+    fi
     git diff --check || fail 7 "git diff --check failed"
     commit_created=false
     if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then

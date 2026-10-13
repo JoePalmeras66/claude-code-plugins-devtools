@@ -48,6 +48,15 @@ Identifiers: safeguards are `S<n>`; backlog items use the `ISSUE-NNN` domain ID 
 
 Rows S4–S11 and S14 stay in `work-packages.sh`; ISSUE-004 may only replace one of them with a Herdr-native guarantee after an equivalent regression test proves it. ISSUE-004 replaced none of them: `scripts/herdr-context.sh` only opens and closes Herdr workspaces on the worktrees that `work-packages.sh create` made (`tests/test-herdr-context.sh` pins that it never runs a git worktree or branch command and leaves dirty package work untouched). Blocked/approval handling had no current implementation to characterize before the migration (subagents answer permission prompts inside the harness); ISSUE-007 introduced it on Herdr as S18 while keeping S12/S13 intact. ISSUE-006 added the delivery side (`scripts/herdr-agent.sh prompt|wait|observe`, pinned by `tests/test-herdr-prompt.sh`): a blocked agent is never prompted, a stalled or timed-out delivery is never treated as undelivered and never resent until `observe` has proved it from the pane output, and a settled lifecycle state is never treated as a result. ISSUE-008 added the result side as S19 (`scripts/herdr-result.sh collect`, pinned by `tests/test-herdr-result.sh`): what an implementer achieved is read from its report line and its worktree, never from Herdr's agent state or pane text, and the verifier/fixer loop of S12/S13 stays untouched as the only PASS authority. ISSUE-009 cut `develop-issue` over to that path as S20: the implementers no longer run as subagents; every other agent (selector, planner, work-package planner, merger, verifier, fixer) still does.
 
+### AUTO safeguards
+
+| ID | Guarantee | Enforcement | Owner |
+|---|---|---|---|
+| AUTO 1 | `auto-worktree.sh ensure` checks out the AUTO issue branch in `.claude/worktrees/issue-<n>/auto`. Main-tree dirt is never an AUTO question; `remove` is clean-only after confirmed merge. APPROVE keeps its main-tree path. | `scripts/auto-worktree.sh`; `skills/develop-issue/SKILL.md`; `auto-completion.md` | ISSUE-102 |
+| AUTO 2 | `work-packages.sh waves --worktree <auto>` checks AUTO ownership and `finalize` stages the integrated result in the AUTO worktree. Ownership exit 7 still stops. | `scripts/work-packages.sh`; `skills/develop-issue/SKILL.md` | ISSUE-102 |
+| AUTO 3 | A partial AUTO integration is never continued. `work-packages.sh rebuild` recreates it from the wave base and all package branches merged so far; a fresh merger gets `REPAIR`. | `scripts/work-packages.sh`; `skills/develop-issue/SKILL.md` | ISSUE-102 |
+| AUTO 4 | AUTO replans and repairs are bounded by `CLAUDE_ISSUE_MAX_REPLANS` (2) and `CLAUDE_ISSUE_MAX_MERGE_REPAIRS` (2), with distinct stop reasons and a fresh verifier attempt after repair. | `skills/develop-issue/SKILL.md`; `scripts/workflow-summary.sh` | ISSUE-102 |
+
 ## Not mechanically testable
 
 The following safeguards live in orchestrator prose (`skills/develop-issue/SKILL.md`) and are executed by the model, not by a script. They are pinned as string contracts in `tests/test-issue-workflow.sh` (the exact phrases the test greps), which detects accidental deletion or rewording but cannot prove runtime behavior:

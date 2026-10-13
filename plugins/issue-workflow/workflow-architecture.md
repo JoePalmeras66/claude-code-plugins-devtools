@@ -401,6 +401,14 @@ Every failure has one domain, so that a Herdr outage, a dialog, an undelivered p
 
 What Herdr owns after the migration: terminal, pane and agent lifecycle (workspace on a worktree, process start and readiness detection, prompt submission, lifecycle wait, blocked detection, screen reads). What stays in the plugin: eligibility and configuration gates, package ownership, dependency and dirty-tree checks, merge/finalize safety, non-destructive cleanup, bounded continuations and fix attempts, the refusal to auto-answer dialogs or to resend an ambiguous prompt, result collection from evidence, and the verifier as the only PASS authority. Nothing of the former subagent-implementer orchestration remains as a fallback: without Herdr, `develop-issue` stops at step 0 with the probe's diagnostic.
 
+### AUTO script chain
+
+In explicit `mode=AUTO`, `auto-worktree.sh ensure n issue/n-slug <default base branch>` creates `.claude/worktrees/issue-n/auto` and leaves the main working tree alone. The planner receives `MODE: AUTO`; `DECISIONS > 0` does not block, while `ACCEPTANCE_UNFULFILLABLE` stops. The workflow records `worktree=auto` in `workflow-summary.json`.
+
+The AUTO path is `auto-worktree.sh ensure` → `work-packages.sh route n` → `work-packages.sh waves n --worktree <auto>` → package worktrees based on the issue branch → merger → `work-packages.sh finalize` into `<auto>` → fresh `role-verify` in `<auto>` → `atomic-pr.sh` from `<auto>` → clean-only `auto-worktree.sh remove n` after confirmed merge → close from the main repository. Single mode skips packages and uses `herdr-context.sh open n single --worktree <auto>`; merger, verifier and fixer contexts also open with `--worktree <auto>`. APPROVE retains the main-tree chain above.
+
+On invalid AUTO waves, stderr is saved to `logs/waves-<r>.err` and a fresh work-package planner gets `REPLAN` and `MANIFEST_ERROR`, at most `CLAUDE_ISSUE_MAX_REPLANS` (2) times. On an AUTO merger blocked or missing verdict, `work-packages.sh rebuild n <base-ref> <branch>...` recreates integration from every package branch merged so far plus the current wave, and a fresh merger receives `REPAIR`, at most `CLAUDE_ISSUE_MAX_MERGE_REPAIRS` (2) times. A partial integration state is never continued; ownership exit 7 still stops. Summary counters are `replans` and `mergeRepairs`, with stop reasons `replan_budget_exhausted`, `merge_repair_exhausted` and `acceptance_unfulfillable`.
+
 ## 8. Role → runtime: the profile flow
 
 This section replaces the provider-specific surface that ISSUE-012 froze as the baseline of the migration. That surface is gone: the plugin names no provider and no model any more, builds no provider, model or execution-mode arguments, and starts no role as an internal subagent. What is left is one flow, from the logical role to the process that runs it.

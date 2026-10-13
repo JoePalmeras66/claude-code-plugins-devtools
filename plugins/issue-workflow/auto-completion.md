@@ -4,7 +4,7 @@
 
 This document is the single description of the AUTO path that follows an independent `VERIFICATION: PASS` (local full gate) or `VERIFICATION: READY_FOR_CI` (acceptance passed, the full gate is owed by the required PR-CI check, `FULL_GATE: CI_PENDING`): commit and open or reuse the pull request, gate it, merge it, and close the issue. The orchestrator executes these steps itself, directly through the plugin scripts and Herdr roles; it never invokes a workflow skill from this path. The steps run strictly in the order A1 to A4, and each step starts only after the previous one succeeded.
 
-`<issue>` is the issue number, `<pr>` the pull request number recorded in A1, and `<repo>` the main repository path.
+`<issue>` is the issue number, `<pr>` the pull request number recorded in A1, `<repo>` the main repository path, and `<auto>` its `.claude/worktrees/issue-<issue>/auto` worktree. Run A0 through A3 from `<auto>`; the issue branch is checked out there. Script paths still use `${CLAUDE_PLUGIN_ROOT}`.
 
 Phase timings: A2 is the `ciWait` phase, A3 the `merge` phase and A4 the `close` phase. Each step records `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start <phase>` directly before its first command and `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> finish <phase>` only after the step succeeded; a step that ends in a stop leaves its phase running, and the `stop` of the Outcomes section marks it aborted. The APPROVE path of the `atomic-commits-and-open-PR` skill issues the same `ciWait` calls, so the timing schema is identical in both modes. Timing calls are bookkeeping only: they never add polling, waiting or a retry around the gate (the only polling is inside `atomic-pr.sh wait-ci` of A2), and a failed timing call is reported but never changes a step.
 
@@ -55,6 +55,8 @@ The merge passes `--match-head-commit <head>`, so GitHub rejects it when the PR 
 
 Run summary: after a confirmed merge record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> mergeStrategy=<mergeStrategy> mergedAt=<mergedAt>` from the returned JSON, then `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> finish merge`; a rejected or unconfirmed merge leaves `merge` running until the `stop` aborts it.
 
+After a confirmed merge, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/auto-worktree.sh" remove <issue>` from the main repository before A4. It removes the AUTO worktree only when clean, never by force. If removal fails, report it, record `stop <issue> runtime_failure` and stop before close; the confirmed merge remains.
+
 ## A4 close
 
 Run this step only after A3 confirmed the merge. First record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start close`. Resolve the role runtime first: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr.sh" profile resolve issue-close`. Exit 64 is the `Herdr profile capability missing` domain (print the script's hint and stop); exit 3 (`unknown_profile`) and exit 4 (`invalid_profile`, `env_unsupported`, `config_missing`) stop naming the role and the resolver's code. Never guess a runtime and never fall back to a default agent kind or model.
@@ -72,6 +74,7 @@ The role changes state only through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/close-i
 Run summary: record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> closeResult=<status>` with the read status (`CLOSED`, `SKIPPED`, `BLOCKED`, `MISSING` or `MALFORMED`). For a close verdict (`CLOSED`, `SKIPPED` or `BLOCKED`) then record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> finish close`, before `complete` or `stop`; on `MISSING` or `MALFORMED`, and on a runtime or profile refusal, `close` stays running until the `stop` aborts it.
 
 ## Outcomes
+
 
 The close step is started only after a non-empty `mergedAt`; without it the path ends at A3.
 
