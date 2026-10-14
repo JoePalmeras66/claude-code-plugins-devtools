@@ -110,6 +110,7 @@ Herdr is the runtime dependency of `develop-issue`; its prerequisites are checke
 | `CLAUDE_ISSUE_HERDR_TRUST_REPOSITORY` | – | `1` passes `--trust-repository` to `worktree open` |
 | `CLAUDE_ISSUE_HERDR_PERMISSION_MODE` | `acceptEdits` | claude adapter only: the `--permission-mode` of the started `claude` process; a bypass is never passed. The `acceptance-verifier` additionally gets `--chrome` and an allowlist of exactly the claude-in-chrome tools, `Bash(<CLAUDE_ISSUE_VERIFY_CMD>)` and the prefixes of `CLAUDE_ISSUE_VERIFIER_BASH_ALLOW` |
 | `CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS` | `60000` | startup wait of `agent start` (3001–300000) |
+| `CLAUDE_ISSUE_HERDR_SHELL_READY_MS` | `15000` | bound of `agent start`'s retry while the fresh pane's shell is not yet at its prompt (`agent_pane_busy`; 0–300000; 0 disables; otherwise exit 64); when it runs out, `start` fails with exit 6 `shell_not_ready` |
 | `CLAUDE_ISSUE_HERDR_PROMPT_WAIT_MS` | `20000` | lifecycle wait of `agent prompt --wait` (5001–300000) |
 | `CLAUDE_ISSUE_HERDR_WAIT_MS` | `120000` | one `wait` round (1000–300000; one Bash call) |
 | `CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS` | `15000` | grace of `wait` for a missing or pending report of an idle/done agent whose context recorded a report path (0–60000; 0 disables; otherwise exit 64) |
@@ -247,7 +248,7 @@ Diagnostics: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr.sh" probe` answers "is H
 | role runtime resolution | `herdr.sh profile`, `roles.sh profiles`, `herdr-agent.sh start` | 64 (`profile_capability_missing`, `kind_override_removed`), 3 (`unknown_profile`, `no_fallback`), 4 (`invalid_profile`, `env_unsupported`, `config_missing`) |
 | Codex authentication missing | `roles.sh codex-required`, `codex-auth.sh ensure` | 3 (`blocked`: `login_failed`, `login_cancelled`, `still_unauthenticated`, with `! codex login --device-auth`), 4 (`status_error`), 64 (`codex_unavailable`) |
 | provider exhausted | `herdr-agent.sh start`, `prompt`, `wait`, `observe` | 11 (`exhausted`; `herdr-result.sh collect` records it as `evidence.exhausted`) |
-| agent startup failure | `herdr-agent.sh start` | 4 (`agent_name_taken`), 5 (`startup_blocked`, `no_pane`, `stale_context`), 6 (`startup_timeout`) |
+| agent startup failure | `herdr-agent.sh start` | 4 (`agent_name_taken`), 5 (`startup_blocked`, `no_pane`, `stale_context`), 6 (`startup_timeout`, `shell_not_ready`) |
 | agent blocked / interactive | `herdr-agent.sh prompt`, `wait`, `observe`, `answer` | 7 (`blocked`, visible dialog: `unresolved`), 0 (`answer`: `answered_in_pane`, the dialog is gone and the agent works again, nothing sent), 5 (`answer`: `expectation_mismatch` — another dialog visible or the agent not working —, `not_interactive`; a pre-send read refused with `agent_not_idle` → 5 `not_interactive`, nothing sent), 10 (`answer`: `agent_gone`, before or after the keys); a refused re-read after the keys is not a failure (`answer` exit 0, `reread`: `agent_not_idle` → `statusAfter` `working`, or `failed`) |
 | prompt delivery ambiguity | `herdr-agent.sh prompt` | 8 (ambiguous), 9 (duplicate refused) |
 | agent execution failure / exited | `herdr-agent.sh` (`agent_gone`, `exited`), `herdr-result.sh` (as evidence) | 10 |

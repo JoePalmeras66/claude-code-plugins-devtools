@@ -841,6 +841,80 @@ assert_sleeps() {
   [[ "$got" == "${want%$'\n'}" ]] \
     || { echo "$2 must sleep exactly $1 x 0.100 s on the fake clock, got: $(tr '\n' ' ' <"$clock_log")" >&2; exit 1; }
 }
+# Shell readiness: retry only agent_pane_busy, with a fixed 500 ms poll and a bounded budget.
+claude_profiles
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+cp "$fake_dir/scenario" "$fake_dir/scenario.after"
+printf '%s\t%s\t%s\t%s\n' 'agent start *' 0 "$started_a\n" '' >>"$fake_dir/scenario.after"
+scenario 'agent start *' 1 '' '{"error":{"code":"agent_pane_busy","message":"agent target pane pane-a is not an available shell"}}\n'
+cat >"$fake_dir/on-call" <<'HOOK'
+#!/usr/bin/env bash
+[[ "$1 $2" == "agent start" ]] || exit 0
+# The hook runs before the current reply, so switch after three busy replies.
+n="$(jq -sj '[.[] | select(.[0] == "agent" and .[1] == "start")] | length' "$HERDR_FAKE_DIR/calls.jsonl" | tr -d '\r')"
+if [[ $n -gt 3 ]]; then cp "$HERDR_FAKE_DIR/scenario.after" "$HERDR_FAKE_DIR/scenario"; fi
+HOOK
+chmod +x "$fake_dir/on-call"
+CLAUDE_ISSUE_HERDR_SHELL_READY_MS=15000 run_agent_clock start 9 wp-a --role issue-implementer
+rm -f "$fake_dir/on-call" "$fake_dir/scenario.after"
+[[ $rc -eq 0 && "$(count_calls start)" -eq 4 ]] || { echo "a shell ready on the fourth start must succeed, got $rc after $(count_calls start) calls: $err" >&2; exit 1; }
+jq -e '.agentName == "iw9-wp-a" and .agentPaneId == "pane-a" and .argv == ["--agent","issue-workflow:issue-implementer","--permission-mode","acceptEdits"]' "$records/wp-a.json" >/dev/null \
+  || { echo "a successful shell readiness retry must record the agent: $(cat "$records/wp-a.json")" >&2; exit 1; }
+[[ "$(tr -d '\r' <"$clock_log")" == $'0.500\n0.500\n0.500' ]] || { echo "three busy replies must sleep 3 x 0.500 s: $(tr '\n' ' ' <"$clock_log")" >&2; exit 1; }
+
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 1 '' '{"error":{"code":"agent_pane_busy","message":"agent target pane pane-a is not an available shell"}}\n'
+CLAUDE_ISSUE_HERDR_SHELL_READY_MS=1200 run_agent_clock start 9 wp-a --role issue-implementer
+[[ $rc -eq 6 && "$err" == *"shell_not_ready"* && "$err" == *"pane-a"* && -z "$out" && "$(count_calls start)" -eq 4 ]] \
+  || { echo "a busy shell past 1200 ms must exit 6 after four starts, got $rc: $err ($(calls_joined))" >&2; exit 1; }
+jq -e 'has("agentName") | not' "$records/wp-a.json" >/dev/null || { echo "shell_not_ready must leave the record without agent fields" >&2; exit 1; }
+[[ "$(tr -d '\r' <"$clock_log")" == $'0.500\n0.500\n0.200' ]] || { echo "a 1200 ms shell budget must sleep 0.500, 0.500, 0.200 s: $(tr '\n' ' ' <"$clock_log")" >&2; exit 1; }
+
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 1 '' '{"error":{"code":"agent_pane_busy","message":"pane-a is busy"}}\n'
+CLAUDE_ISSUE_HERDR_SHELL_READY_MS=0 run_agent_clock start 9 wp-a --role issue-implementer
+[[ $rc -eq 6 && "$err" == *"shell_not_ready"* && "$(count_calls start)" -eq 1 && ! -s "$clock_log" ]] \
+  || { echo "a zero shell budget must fail without sleeping or retrying, got $rc: $err" >&2; exit 1; }
+
+for error_code in agent_not_ready timeout pane_busy; do
+  live_context
+  scenario 'agent list' 0 "$empty_list\n"
+  scenario 'agent start *' 1 '' "{\"error\":{\"code\":\"$error_code\",\"message\":\"start failed\"}}\n"
+  CLAUDE_ISSUE_HERDR_SHELL_READY_MS=15000 run_agent_clock start 9 wp-a --role issue-implementer
+  case "$error_code" in
+    agent_not_ready) expected_rc=5; expected_reason=startup_blocked ;;
+    timeout) expected_rc=6; expected_reason=startup_timeout ;;
+    pane_busy) expected_rc=1; expected_reason=pane_busy ;;
+  esac
+  [[ $rc -eq $expected_rc && "$err" == *"$expected_reason"* && "$(count_calls start)" -eq 1 && ! -s "$clock_log" ]] \
+    || { echo "$error_code must not retry, got $rc after $(count_calls start) calls: $err" >&2; exit 1; }
+done
+
+for bad in abc -1 300001; do
+  reset_fake
+  CLAUDE_ISSUE_HERDR_SHELL_READY_MS="$bad" run_agent_clock start 9 wp-a --role issue-implementer
+  [[ $rc -eq 64 && "$(ncalls)" -eq 0 && "$err" == *"CLAUDE_ISSUE_HERDR_SHELL_READY_MS"* ]] \
+    || { echo "CLAUDE_ISSUE_HERDR_SHELL_READY_MS=$bad must exit 64 without Herdr calls, got $rc: $err" >&2; exit 1; }
+done
+
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+CLAUDE_ISSUE_HERDR_SHELL_READY_MS=15000 run_agent_clock start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 && "$(count_calls start)" -eq 1 && ! -s "$clock_log" ]] \
+  || { echo "a ready shell must start without sleeping or retrying, got $rc: $err" >&2; exit 1; }
+
+# Restore the busy profile and started agent expected by the wait cases below.
+write_profiles '[profile issue-implementer]' 'kind = claude' "busy = $busy_re"
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent_clock start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 ]] || { echo "restoring the busy profile agent must succeed: $err" >&2; exit 1; }
+
 # a/b. idle and done with a running shell on the screen bottom: the whole round is polled
 # (1 read + 10 polls of 100 ms), the outcome stays working with the real status, nothing is sent.
 for st in idle done; do
