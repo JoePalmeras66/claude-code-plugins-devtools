@@ -9,6 +9,7 @@ set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
+. "$plugin_root/tests/lib/clean-env.sh"
 save_sh="$plugin_root/scripts/select-issue-save.sh"
 select_sh="$plugin_root/scripts/select-issue.sh"
 [[ -x "$save_sh" ]] || { echo "$save_sh must exist and be executable" >&2; exit 1; }

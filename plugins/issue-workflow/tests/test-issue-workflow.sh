@@ -7,6 +7,7 @@ set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
+. "$plugin_root/tests/lib/clean-env.sh"
 cd "$plugin_root"
 agents=agents
 skills=skills
@@ -3763,5 +3764,48 @@ fx_after="$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$fx_repo" status --short --u
   || { echo "ISSUE-101: cannot read final repository status" >&2; exit 1; }
 [[ "$fx_after" == "$fx_before" ]] || { echo "ISSUE-101: Herdr fixture changed repository status" >&2; exit 1; }
 rm -rf "$fx_base" || true
+
+# ISSUE-104: every test loads the shared environment cleanup directly after tmpdir.
+(
+  helper="$plugin_root/tests/lib/clean-env.sh"
+  [[ -f "$helper" && ( -x "$helper" || "$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$plugin_root" ls-files -s -- tests/lib/clean-env.sh)" == '100755 '* ) ]] \
+    || { echo "ISSUE-104: clean-env helper must exist and be executable" >&2; exit 1; }
+  source_line='. "$plugin_root/tests/lib/clean-env.sh"'
+  tmpdir_line='. "$plugin_root/tests/lib/tmpdir.sh"'
+  for test_file in "$plugin_root"/tests/test-*.sh; do
+    source_count="$(grep -cxF "$source_line" "$test_file" || true)"
+    tmpdir_count="$(grep -cxF "$tmpdir_line" "$test_file" || true)"
+    [[ "$source_count" -eq 1 && "$tmpdir_count" -eq 1 ]] \
+      || { echo "ISSUE-104: $(basename "$test_file") must source each helper exactly once" >&2; exit 1; }
+    source_match="$(grep -nxF "$source_line" "$test_file")"
+    tmpdir_match="$(grep -nxF "$tmpdir_line" "$test_file")"
+    [[ "${source_match%%:*}" -eq $(( ${tmpdir_match%%:*} + 1 )) ]] \
+      || { echo "ISSUE-104: $(basename "$test_file") must source clean-env immediately after tmpdir" >&2; exit 1; }
+  done
+
+  expected_allowlist='clean_env_allowlist=(CLAUDE_ISSUE_HERDR_SMOKE CLAUDE_ISSUE_HERDR_SMOKE_CLAUDE CLAUDE_ISSUE_HERDR_SMOKE_KINDS CLAUDE_ISSUE_HERDR_BIN)'
+  [[ "$(grep -cxF "$expected_allowlist" "$helper" || true)" -eq 1 && \
+     "$(grep -Ec '^[[:space:]]*clean_env_allowlist=' "$helper" || true)" -eq 1 ]] \
+    || { echo "ISSUE-104: clean-env allowlist changed" >&2; exit 1; }
+
+  env_state="$(env CLAUDE_ISSUE_MAX_PACKAGE_STEPS=6 CLAUDE_ISSUE_ISSUE104_PROBE=x \
+    CLAUDE_ISSUE_HERDR_SMOKE=1 CLAUDE_ISSUE_HERDR_BIN=/x/herdr \
+    CLAUDE_ISSUE_HERDR_SMOKE_KINDS='a b' CLAUDE_ISSUE_HERDR_SMOKE_CLAUDE=1 OTHER_VAR=keep \
+    bash -c 'set -euo pipefail; . "$1"; for name in CLAUDE_ISSUE_MAX_PACKAGE_STEPS CLAUDE_ISSUE_ISSUE104_PROBE CLAUDE_ISSUE_HERDR_SMOKE CLAUDE_ISSUE_HERDR_BIN CLAUDE_ISSUE_HERDR_SMOKE_KINDS CLAUDE_ISSUE_HERDR_SMOKE_CLAUDE OTHER_VAR; do printf "%s=%s\n" "$name" "${!name-<unset>}"; done' _ "$helper")" \
+    || { echo "ISSUE-104: clean-env helper probe failed" >&2; exit 1; }
+  expected_state=$'CLAUDE_ISSUE_MAX_PACKAGE_STEPS=<unset>\nCLAUDE_ISSUE_ISSUE104_PROBE=<unset>\nCLAUDE_ISSUE_HERDR_SMOKE=1\nCLAUDE_ISSUE_HERDR_BIN=/x/herdr\nCLAUDE_ISSUE_HERDR_SMOKE_KINDS=a b\nCLAUDE_ISSUE_HERDR_SMOKE_CLAUDE=1\nOTHER_VAR=keep'
+  [[ "$env_state" == "$expected_state" ]] || { echo "ISSUE-104: clean-env helper changed the wrong variables" >&2; exit 1; }
+
+  issue104_dir="$(fixture_tmpdir claude-issue104-test)" \
+    || { echo "ISSUE-104: cannot create waves fixture" >&2; exit 1; }
+  trap 'rm -rf "$issue104_dir" || true' EXIT
+  git -c init.defaultBranch=master init -q "$issue104_dir/repo" \
+    || { echo "ISSUE-104: cannot initialize waves fixture" >&2; exit 1; }
+  printf 'mode = parallel\n[a]\ngoal = a\nowns = a.txt\nsteps = 1 2 3 4 5\ntest = true\n[b]\ngoal = b\nowns = b.txt\ntest = true\n' > "$issue104_dir/many-steps.ini"
+  rc=0
+  bash -c 'export CLAUDE_ISSUE_MAX_PACKAGE_STEPS=6; . "$1"; cd "$2"; bash "$3" waves 9 "$4"' \
+    _ "$helper" "$issue104_dir/repo" "$wp_script" "$issue104_dir/many-steps.ini" >/dev/null 2>&1 || rc=$?
+  [[ "$rc" -eq 3 ]] || { echo "ISSUE-104: cleaned waves must reject five steps with exit 3 (got $rc)" >&2; exit 1; }
+)
 
 echo "issue-workflow plugin checks passed"

@@ -8,6 +8,7 @@ set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
+. "$plugin_root/tests/lib/clean-env.sh"
 cd "$plugin_root"
 herdr_sh="$plugin_root/scripts/herdr.sh"
 fake="$plugin_root/tests/fakes/herdr"
@@ -36,7 +37,8 @@ path_without_herdr() {
 }
 base_path="$(path_without_herdr)"
 export HERDR_FAKE_DIR="$fake_dir"
-unset CLAUDE_ISSUE_HERDR_BIN CLAUDE_ISSUE_HERDR_SESSION
+# CLAUDE_ISSUE_HERDR_BIN is allowlisted by clean-env.sh; unset it for the missing-binary and PATH-lookup cases.
+unset CLAUDE_ISSUE_HERDR_BIN
 
 # scenario <pattern> <exit> <stdout> [<stderr>]: appends one tab-separated record to the fake's scenario.
 scenario() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >>"$fake_dir/scenario"; }

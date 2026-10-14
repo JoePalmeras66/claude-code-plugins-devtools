@@ -17,6 +17,7 @@ set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
+. "$plugin_root/tests/lib/clean-env.sh"
 cd "$plugin_root"
 scripts="$plugin_root/scripts"
 ctx_sh="$scripts/herdr-context.sh"
@@ -53,8 +54,7 @@ fake_dir="$tmp/fake"
 mkdir -p "$fake_dir/effects" "$fake_dir/prompts"
 export HERDR_FAKE_DIR="$fake_dir"
 export CLAUDE_ISSUE_HERDR_BIN="$fake"
-unset CLAUDE_ISSUE_HERDR_SESSION CLAUDE_ISSUE_HERDR_AGENT_KIND CLAUDE_ISSUE_HERDR_PERMISSION_MODE \
-  CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS CLAUDE_ISSUE_HERDR_PROMPT_WAIT_MS CLAUDE_ISSUE_HERDR_WAIT_MS CLAUDE_PLUGIN_ROOT CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS
+unset CLAUDE_PLUGIN_ROOT
 # The prompt files below make every wait report-aware (issue #134); a grace of 0 keeps the
 # scenario free of grace polls (no wall-time waits, issue #119).
 export CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS=0

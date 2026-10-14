@@ -9,12 +9,12 @@ set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
+. "$plugin_root/tests/lib/clean-env.sh"
 auth_sh="$plugin_root/scripts/codex-auth.sh"
 [[ -x "$auth_sh" ]] || { echo "$auth_sh must exist and be executable" >&2; exit 1; }
 
 tmp="$(fixture_tmpdir claude-codex-auth-test)"
 trap 'rm -rf "$tmp" || true' EXIT
-unset CLAUDE_ISSUE_CODEX_BIN
 export CODEX_FAKE_DIR="$tmp/fake"
 mkdir -p "$tmp/bin" "$CODEX_FAKE_DIR"
 

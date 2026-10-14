@@ -9,6 +9,7 @@ set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
+. "$plugin_root/tests/lib/clean-env.sh"
 summary_sh="$plugin_root/scripts/workflow-summary.sh"
 atomic_sh="$plugin_root/scripts/atomic-pr.sh"
 [[ -x "$summary_sh" ]] || { echo "$summary_sh must exist and be executable" >&2; exit 1; }
