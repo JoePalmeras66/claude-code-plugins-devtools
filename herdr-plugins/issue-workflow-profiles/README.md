@@ -151,8 +151,15 @@ and recorded as `.backgroundBusy` with the matched pattern), never as `settled`,
 `kind = claude` profile:
 
 ```ini
-busy = [0-9]+ shells?( still running)?
+busy = · [0-9]+ shells? ·|[0-9]+ shells? still running
 ```
+
+This matches only the status-line forms `· 1 shell ·` and `1 shell still running`.
+The old unanchored `[0-9]+ shells?( still running)?` also matched the transcript line
+`Ran 1 shell command`, so every idle agent that recently ran a shell counted as busy.
+Update your own `profiles.ini` with the new pattern.
+An idle/done agent whose pane bottom shows `Background agent "…" didn't finish before the previous
+session ended` settles with reason code `delegate_lost` regardless of `busy`; a final report still wins.
 
 Without `busy` an idle agent with a running background shell settles exactly as before.
 
@@ -314,23 +321,23 @@ delegate_mode  = background
 delegate_args  = --fresh --model gpt-6-astra --effort high
 commit         = orchestrator
 fallback       = implementer-claude
-busy           = [0-9]+ shells?( still running)?
+busy           = · [0-9]+ shells? ·|[0-9]+ shells? still running
 
 [profile implementation-fixer]
 kind           = claude
 delegate_agent = codex:codex-rescue
 delegate_mode  = background
 delegate_args  = --fresh --model gpt-6-astra --effort medium
-busy           = [0-9]+ shells?( still running)?
+busy           = · [0-9]+ shells? ·|[0-9]+ shells? still running
 
 [profile implementer-claude]
 kind   = claude
 commit = self
-busy   = [0-9]+ shells?( still running)?
+busy   = · [0-9]+ shells? ·|[0-9]+ shells? still running
 
 [profile issue-selector]
 kind = claude
-busy = [0-9]+ shells?( still running)?
+busy = · [0-9]+ shells? ·|[0-9]+ shells? still running
 
 [dialog claude]
 approve = enter
@@ -356,7 +363,7 @@ fallback  = implementer-sonnet
 kind  = claude
 model = sonnet
 args  = --model ${model}
-busy  = [0-9]+ shells?( still running)?
+busy  = · [0-9]+ shells? ·|[0-9]+ shells? still running
 
 [dialog codex]
 approve = y enter

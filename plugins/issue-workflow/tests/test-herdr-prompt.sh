@@ -435,7 +435,7 @@ reset_fake
 scenario 'agent get iw9-wp-a' 0 "$(agent_info idle)"
 run_agent wait 9 wp-a
 [[ $rc -eq 0 ]] && out_check '.outcome == "settled" and .status == "idle" and (.reason | test("proves nothing about the work"))' "wait on an idle agent output wrong" || { echo "wait on an idle agent must exit 0, got $rc: $err" >&2; exit 1; }
-[[ "$(calls_joined)" == 'agent get iw9-wp-a|' ]] || { echo "an idle agent needs no agent wait call: $(calls_joined)" >&2; exit 1; }
+[[ "$(calls_joined)" == 'agent get iw9-wp-a|agent read iw9-wp-a --source recent-unwrapped --lines 200|' ]] || { echo "an idle agent needs one soft read and no agent wait call: $(calls_joined)" >&2; exit 1; }
 reset_fake
 scenario 'agent get iw9-wp-a' 0 "$(agent_info blocked)"
 run_agent wait 9 wp-a
@@ -501,7 +501,7 @@ scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
 scenario 'agent wait *' 0 "$(agent_info idle)"
 run_agent wait 9 wp-a
 [[ $rc -eq 0 ]] && out_check '.outcome == "settled" and .status == "idle"' "agent_info wait output wrong" || { echo "an agent_info reply to wait must settle, got $rc: $err" >&2; exit 1; }
-[[ "$(calls_joined)" == 'agent get iw9-wp-a|agent wait iw9-wp-a --timeout 120000|' ]] || { echo "agent_info wait must not re-get: $(calls_joined)" >&2; exit 1; }
+[[ "$(calls_joined)" == 'agent get iw9-wp-a|agent wait iw9-wp-a --timeout 120000|agent read iw9-wp-a --source recent-unwrapped --lines 200|' ]] || { echo "agent_info wait must read once without re-get: $(calls_joined)" >&2; exit 1; }
 reset_fake
 scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
 scenario 'agent wait *' 0 "$(agent_info blocked)"

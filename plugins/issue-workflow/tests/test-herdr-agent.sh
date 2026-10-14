@@ -795,15 +795,15 @@ run_agent start 9 wp-a --role issue-implementer
 reset_fake
 scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a idle)}\n"
 run_agent wait 9 wp-a
-[[ $rc -eq 0 && "$(calls_joined)" == 'agent get iw9-wp-a|' ]] \
-  || { echo "without an exhaustion pattern wait must not read the pane: $rc $(calls_joined)" >&2; exit 1; }
+[[ $rc -eq 0 && "$(calls_joined)" == 'agent get iw9-wp-a|agent read iw9-wp-a --source recent-unwrapped --lines 200|' ]] \
+  || { echo "without an exhaustion pattern wait must make one soft marker read: $rc $(calls_joined)" >&2; exit 1; }
 
 # Background work (issue #69): an agent that ended its turn (idle/done) while a background shell it
 # started still runs has no result yet. The profile's `busy` pattern (Herdr's text, never the
 # script's) on the screen bottom makes wait/prompt/observe report `working`, never `settled`; wait
 # polls within its round. Rounds of 1 s, polls of 100 ms: the poll budget counts sleeps, so the
 # number of calls per round is fixed and asserted instead of wall time.
-busy_re='[0-9]+ shells?( still running)?'
+busy_re='· [0-9]+ shells? ·|[0-9]+ shells? still running'
 write_profiles '[profile issue-implementer]' 'kind = claude' "busy = $busy_re"
 live_context
 scenario 'agent list' 0 "$empty_list\n"
@@ -822,10 +822,12 @@ get_reply() { printf '{"type":"agent_info","agent":{"terminal_id":"t-pane-a","ag
 # once and logs each requested interval to $clock_log, so the round is polled without wall time.
 # run_agent_clock prepends the shim for that one call only and restores PATH afterwards.
 clock_log="$tmp/sleep.log"
+clock_path="$plugin_root/tests/fakes/clock"
+if command -v cygpath >/dev/null 2>&1; then clock_path="$(cygpath -u "$clock_path")"; fi
 run_agent_clock() {
   local saved_path="$PATH"
   : >"$clock_log"
-  PATH="$plugin_root/tests/fakes/clock:$PATH"
+  PATH="$clock_path:$PATH"
   export FAKE_SLEEP_LOG="$clock_log"
   run_agent "$@"
   PATH="$saved_path"
@@ -950,7 +952,7 @@ run_agent prompt 9 wp-a --file "$tmp/prompt.md"
 jq -e '.lastPrompt.outcome == "delivered" and .backgroundBusy.where == "prompt"' "$records/wp-a.json" >/dev/null \
   || { echo "prompt must record the delivery and backgroundBusy: $(cat "$records/wp-a.json")" >&2; exit 1; }
 put_record wp-a 'del(.lastPrompt) | del(.backgroundBusy)'
-# f. a profile without `busy` reads no pane: wait on an idle agent is unchanged (one agent get).
+# f. a profile without `busy` still makes the one soft marker read.
 claude_profiles
 live_context
 scenario 'agent list' 0 "$empty_list\n"
@@ -960,10 +962,114 @@ reset_fake
 scenario 'agent get iw9-wp-a' 0 "$(get_reply idle)"
 scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$shell_text")"
 run_agent_clock wait 9 wp-a --timeout 1000
-[[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.outcome')" == settled && "$(calls_joined)" == 'agent get iw9-wp-a|' ]] \
-  || { echo "without a busy pattern wait must settle without reading the pane: $rc $out $(calls_joined)" >&2; exit 1; }
+[[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.outcome')" == settled && "$(calls_joined)" == 'agent get iw9-wp-a|agent read iw9-wp-a --source recent-unwrapped --lines 200|' ]] \
+  || { echo "without a busy pattern wait must settle after one marker read: $rc $out $(calls_joined)" >&2; exit 1; }
 assert_sleeps 0 "a wait without a busy pattern"
 jq -e 'has("backgroundBusy") | not' "$records/wp-a.json" >/dev/null || { echo "without a busy pattern nothing is recorded" >&2; exit 1; }
+# k. A completed shell command is not the documented busy status line.
+write_profiles '[profile issue-implementer]' 'kind = claude' "busy = $busy_re"
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply idle)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$(printf '  Ran 1 shell command\n❯ prompt\n')")"
+run_agent_clock wait 9 wp-a --timeout 1000
+[[ $rc -eq 0 && "$(count_calls read)" -eq 1 ]] && printf '%s' "$out" | jq -e '.outcome == "settled" and (has("reasonCode") | not)' >/dev/null \
+  || { echo "a completed shell command must settle: $out $err" >&2; exit 1; }
+assert_sleeps 0 "a completed shell command"
+jq -e 'has("backgroundBusy") | not' "$records/wp-a.json" >/dev/null || { echo "a completed shell command must not be busy" >&2; exit 1; }
+
+# l. Each documented live-shell status form works on its own.
+for live_line in '✻ Crunched · 1 shell still running' '⏵⏵ auto mode on · 1 shell · ↓ to manage'; do
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "$(get_reply idle)"
+  scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$live_line")"
+  run_agent_clock wait 9 wp-a --timeout 1000
+  [[ $rc -eq 0 && "$(count_calls read)" -eq 11 ]] && printf '%s' "$out" | jq -e '.outcome == "working" and .status == "idle"' >/dev/null \
+    || { echo "live shell form must keep wait working: $live_line $out $err" >&2; exit 1; }
+  assert_sleeps 10 "live shell form"
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "$(get_reply idle)"
+  scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$live_line")"
+  run_agent observe 9 wp-a
+  [[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.outcome == "working" and .status == "idle"' >/dev/null \
+    || { echo "live shell form must keep observe working: $live_line $out $err" >&2; exit 1; }
+  jq -e '.backgroundBusy.where == "observe"' "$records/wp-a.json" >/dev/null || { echo "live shell form must be recorded" >&2; exit 1; }
+done
+
+# m. Both settled Herdr states recognize straight and typographic apostrophes on the first round.
+for lost_case in 'idle|didn'"'"'t' 'done|didn’t'; do
+  lost_status="${lost_case%%|*}"
+  lost_word="${lost_case#*|}"
+  lost_text="Background agent delegate-1 ${lost_word} finish before the previous session ended"
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "$(get_reply "$lost_status")"
+  scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$lost_text")"
+  run_agent_clock wait 9 wp-a --timeout 1000
+  [[ $rc -eq 0 && "$(count_calls get)" -eq 1 && "$(count_calls read)" -eq 1 ]] && printf '%s' "$out" | jq -e '.outcome == "settled" and .reasonCode == "delegate_lost" and (.reason | startswith("delegate_lost:"))' >/dev/null \
+    || { echo "lost delegate must settle on the first wait round: $out $err" >&2; exit 1; }
+  assert_sleeps 0 "a lost delegate"
+  jq -e '.delegateLost.reason == "delegate_lost" and .delegateLost.where == "wait" and (has("backgroundBusy") | not)' "$records/wp-a.json" >/dev/null \
+    || { echo "lost delegate record wrong: $(cat "$records/wp-a.json")" >&2; exit 1; }
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "$(get_reply "$lost_status")"
+  scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$lost_text")"
+  run_agent observe 9 wp-a
+  [[ $rc -eq 0 && "$(count_calls read)" -eq 1 ]] && printf '%s' "$out" | jq -e '.outcome == "settled" and .reasonCode == "delegate_lost" and (.reason | startswith("delegate_lost:"))' >/dev/null \
+    || { echo "lost delegate observe wrong: $out $err" >&2; exit 1; }
+  jq -e '.delegateLost.where == "observe"' "$records/wp-a.json" >/dev/null || { echo "observe must record the loss" >&2; exit 1; }
+done
+
+# n. The marker wins when a live-shell status also appears in the pane bottom.
+lost_busy_text="$(printf "Background agent delegate-1 didn't finish before the previous session ended\n✻ Crunched · 1 shell still running\n")"
+for verb in wait observe; do
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "$(get_reply idle)"
+  scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$lost_busy_text")"
+  if [[ $verb == wait ]]; then run_agent_clock wait 9 wp-a --timeout 1000; assert_sleeps 0 "marker before busy"; else run_agent observe 9 wp-a; fi
+  [[ $rc -eq 0 && "$(count_calls read)" -eq 1 ]] && printf '%s' "$out" | jq -e '.outcome == "settled" and .reasonCode == "delegate_lost"' >/dev/null \
+    || { echo "marker must beat busy in $verb: $out $err" >&2; exit 1; }
+  jq -e '.delegateLost.reason == "delegate_lost" and (has("backgroundBusy") | not)' "$records/wp-a.json" >/dev/null || { echo "marker must clear busy" >&2; exit 1; }
+done
+
+# o. A working Herdr status stays working and clears any stale loss.
+put_record wp-a '.delegateLost = {reason: "delegate_lost", at: "old", where: "wait", outputFile: "old"}'
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply working)"
+scenario 'agent wait iw9-wp-a *' 1 '' '{"id":"r","error":{"code":"timeout","message":"timed out"}}'
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$lost_busy_text")"
+run_agent_clock wait 9 wp-a --timeout 1000
+[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.outcome == "working" and .status == "working" and (has("reasonCode") | not)' >/dev/null \
+  || { echo "working agent with marker must stay working: $out $err" >&2; exit 1; }
+jq -e 'has("delegateLost") | not' "$records/wp-a.json" >/dev/null || { echo "working status must clear stale loss" >&2; exit 1; }
+
+# p. The marker requires no profile busy pattern; ordinary panes still settle.
+claude_profiles
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer
+for pane in "$lost_busy_text" 'ordinary output'; do
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "$(get_reply idle)"
+  scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$pane")"
+  run_agent_clock wait 9 wp-a --timeout 1000
+  [[ $rc -eq 0 && "$(count_calls read)" -eq 1 ]] && printf '%s' "$out" | jq -e --argjson lost "$([[ $pane == "$lost_busy_text" ]] && echo true || echo false)" '.outcome == "settled" and ((.reasonCode == "delegate_lost") == $lost)' >/dev/null \
+    || { echo "no-busy profile pane result wrong: $out $err" >&2; exit 1; }
+  assert_sleeps 0 "no-busy profile"
+done
+
+# r. A new start drops a loss recorded for the previous agent turn.
+put_record wp-a '.delegateLost = {reason: "delegate_lost", at: "old", where: "wait", outputFile: "old"}'
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 ]] && jq -e 'has("delegateLost") | not' "$records/wp-a.json" >/dev/null \
+  || { echo "start must drop a stale delegate loss: $err $(cat "$records/wp-a.json")" >&2; exit 1; }
+
 # Report-aware wait (issue #134): start stores the REPORT: path of the context's prompt file and
 # the role's status key; an idle/done agent then settles on a final report status line even with a
 # busy screen bottom, stays working with a busy screen and a missing/pending report, and without a
@@ -1018,6 +1124,26 @@ run_agent_clock wait 9 wp-a --timeout 1000
 assert_sleeps 0 "a wait with a final report status"
 jq -e 'has("backgroundBusy") | not' "$records/wp-a.json" >/dev/null \
   || { echo "a final report status must clear backgroundBusy: $(cat "$records/wp-a.json")" >&2; exit 1; }
+# q. A missing report cannot delay the marker; a final report still wins over it.
+rm -f "$report_a"
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply done)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$lost_busy_text")"
+export CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS=1000
+run_agent_clock wait 9 wp-a --timeout 1000
+[[ $rc -eq 0 && "$(count_calls read)" -eq 1 ]] && printf '%s' "$out" | jq -e '.outcome == "settled" and .reasonCode == "delegate_lost"' >/dev/null \
+  || { echo "marker with missing report must settle immediately: $out $err" >&2; exit 1; }
+assert_sleeps 0 "marker with missing report"
+printf 'IMPLEMENTATION_STATUS: READY_FOR_MERGE\n' >"$report_a"
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply done)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$lost_busy_text")"
+run_agent_clock wait 9 wp-a --timeout 1000
+[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.outcome == "settled" and (has("reasonCode") | not) and (.reason | test("IMPLEMENTATION_STATUS: READY_FOR_MERGE"))' >/dev/null \
+  || { echo "final report must win over marker: $out $err" >&2; exit 1; }
+assert_sleeps 0 "final report before marker"
+jq -e 'has("delegateLost") | not' "$records/wp-a.json" >/dev/null || { echo "final report must clear stale loss" >&2; exit 1; }
+unset CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS
 # h/i. done + busy + IN_PROGRESS or missing report -> working, the round is polled as before.
 for state in pending missing; do
   if [[ $state == pending ]]; then printf '## Progress\nIMPLEMENTATION_STATUS: IN_PROGRESS\n' >"$report_a"; else rm -f "$report_a"; fi
@@ -1059,7 +1185,9 @@ scenario 'agent get iw9-wp-a' 0 "$(get_reply done)"
 scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$clean_text")"
 saved_report_path="$PATH"
 : >"$clock_log"
-PATH="$tmp/clock-report:$PATH"
+report_clock_path="$tmp/clock-report"
+if command -v cygpath >/dev/null 2>&1; then report_clock_path="$(cygpath -u "$report_clock_path")"; fi
+PATH="$report_clock_path:$PATH"
 export FAKE_SLEEP_LOG="$clock_log"
 run_agent wait 9 wp-a --timeout 1000
 PATH="$saved_report_path"
@@ -1432,7 +1560,7 @@ claude_profiles
 # ISSUE-018: no provider, model or execution-mode literal anywhere in the script, and no bypass of a
 # runtime's permission or hook-trust check — the gates are confirmed, never worked around.
 for pinned in "$agent_sh" "$plugin_root/scripts/herdr.sh"; do
-  if grep -Eiq '(^|[^a-z])(astra|background)([^a-z]|$)' "$pinned"; then
+  if grep -Eiq '(^|[^a-z])astra([^a-z]|$)|--background|mode[[:space:]]*[:=][[:space:]]*background' "$pinned"; then
     echo "$pinned must not name a provider model or an execution mode; both come from the profile (ISSUE-018)" >&2; exit 1
   fi
   if grep -Fiq 'dangerously' "$pinned"; then

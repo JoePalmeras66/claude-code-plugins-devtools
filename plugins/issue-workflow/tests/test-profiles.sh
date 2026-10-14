@@ -214,15 +214,64 @@ assert_error "resolve issue-selector --fallback" 3 no_fallback
 write_config <<'INI'
 [profile issue-implementer]
 kind = claude
-busy = [0-9]+ shells?( still running)?
+busy = · [0-9]+ shells? ·|[0-9]+ shells? still running
 INI
 run_profiles resolve issue-implementer
 assert_ok "resolve of a profile with busy"
 jq -e '. == {profile: "issue-implementer", kind: "claude", model: null, mode: null, args: [],
              gates: null, commit: "self", delegate: null, fallback: null, exhausted: null,
-             busy: "[0-9]+ shells?( still running)?", fallbackOf: null}' <<<"$out" >/dev/null   || { echo "resolve of a profile with busy is wrong, got: $out" >&2; exit 1; }
+             busy: "· [0-9]+ shells? ·|[0-9]+ shells? still running", fallbackOf: null}' <<<"$out" >/dev/null   || { echo "resolve of a profile with busy is wrong, got: $out" >&2; exit 1; }
 [[ "$(jq -c 'keys_unsorted' <<<"$out")" == '["profile","kind","model","mode","args","gates","commit","delegate","fallback","exhausted","busy","fallbackOf"]' ]]   || { echo "busy must follow exhausted in the key order, got: $out" >&2; exit 1; }
 write_good_config
+
+# Keep every suggested busy ERE aligned with the resolver fixture and the pane
+# forms it is meant to recognize. Mirror profiles.sh's whitespace comment rule.
+trim_doc_busy() {
+  local s="$1"
+  s="${s#"${s%%[![:space:]]*}"}"
+  s="${s%"${s##*[![:space:]]}"}"
+  printf '%s' "$s"
+}
+
+strip_doc_busy_comment() {
+  local s="$1"
+  s="${s%%[[:space:]]#*}"
+  s="${s%%[[:space:]];*}"
+  printf '%s' "$s"
+}
+
+check_documented_busy() {
+  local what="$1" minimum="$2" file="$3" form="$4" line value rc count=0
+  local placeholder_re='^<[^>]*>$'
+  local -a lines=()
+  if [[ "$form" == ini ]]; then
+    mapfile -t lines < <(LC_ALL=C.UTF-8 grep -E '^busy[[:space:]]*=' "$file" || true)
+  else
+    mapfile -t lines < <(LC_ALL=C.UTF-8 grep -oE 'busy[[:space:]]*=[[:space:]]*[^`]*' "$file" || true)
+  fi
+  for line in "${lines[@]}"; do
+    value="$(trim_doc_busy "${line#*=}")"
+    value="$(trim_doc_busy "$(strip_doc_busy_comment "$value")")"
+    [[ "$value" =~ $placeholder_re ]] && continue
+    ((count+=1))
+    [[ "$value" == '· [0-9]+ shells? ·|[0-9]+ shells? still running' ]] \
+      || { echo "$what has an unexpected busy value: $value" >&2; exit 1; }
+    if LC_ALL=C.UTF-8 grep -Eq -- "$value" <<<''; then rc=0; else rc=$?; fi
+    [[ $rc -ne 2 ]] || { echo "$what has an invalid busy ERE: $value" >&2; exit 1; }
+    if LC_ALL=C.UTF-8 grep -Eq -- "$value" <<< '  Ran 1 shell command'; then
+      echo "$what busy value matched shell transcript prose: $value" >&2; exit 1
+    fi
+    LC_ALL=C.UTF-8 grep -Eq -- "$value" <<< '1 shell still running' \
+      || { echo "$what busy value missed the running status: $value" >&2; exit 1; }
+    LC_ALL=C.UTF-8 grep -Eq -- "$value" <<< '· 1 shell ·' \
+      || { echo "$what busy value missed the shell status: $value" >&2; exit 1; }
+  done
+  [[ $count -ge $minimum ]] || { echo "$what must document at least $minimum busy value(s)" >&2; exit 1; }
+}
+
+check_documented_busy 'profile README' 6 "$repo_root/herdr-plugins/issue-workflow-profiles/README.md" ini
+check_documented_busy 'workflow README' 1 "$plugin_root/README.md" suggestion
+check_documented_busy 'setup skill' 1 "$plugin_root/skills/setup/SKILL.md" suggestion
 
 # --- the documented kind = codex alternative ---------------------------------
 # Not the recommendation, but still a valid configuration: ${model} is expanded

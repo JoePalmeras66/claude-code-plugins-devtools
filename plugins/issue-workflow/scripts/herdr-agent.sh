@@ -98,9 +98,9 @@
 # {"outcome": settled|working|blocked|exited|unresolved, "status", "reason"};
 # a Herdr `timeout` is `working` (exit 0), never ambiguous; blocked -> 7,
 # gone -> 10, unknown -> 5. An agent already idle/done/blocked is answered
-# from `agent get` without waiting. `settled` requires idle|done AND no `busy`
-# pattern on the screen bottom (see Busy panes below) — unless the record holds
-# a reportPath/statusKey (see Report status below).
+# from `agent get` without waiting. An idle/done agent settles when a final
+# report exists or its pane shows a lost delegate; otherwise a `busy` match
+# keeps it working (see Report status, Lost delegates and Busy panes below).
 #
 # Report status: when start found a `REPORT:` line in the prompt file, the
 # record holds reportPath and statusKey, and an idle/done agent settles on its
@@ -130,6 +130,12 @@
 # -> `agent wait` for the rest of the round, blocked -> 7) or the round is
 # spent (working). Without a `busy` pattern no pane is read for it.
 #
+# Lost delegates: an idle/done pane showing "Background agent ... didn't finish
+# before the previous session ended" settles with reasonCode delegate_lost.
+# The marker is a script constant, needs no profile key, and wins over `busy`;
+# a final report wins over the marker. wait uses one soft pane read shared with
+# exhaustion and busy checks. The outcome uses the existing exit code 0.
+#
 # observe: `agent get` plus `agent read --source recent-unwrapped --lines <n>`
 # (default 200; `--source visible` when the agent is blocked, as in answer); the full text goes to .claude/worktrees/workflow/issue-<n>/herdr/<ctx>.output.txt.
 # stdout {"outcome", "status", "delivered": true|false|null, "seq",
@@ -141,6 +147,7 @@
 # idle/done with no dialog, and stays ambiguous otherwise. Exit 0, 7 when the
 # agent is blocked or a dialog is visible (outcome blocked|unresolved), 5 on
 # unknown status, 10 gone. observe never sends anything.
+# A lost delegate adds reasonCode and a reason starting with delegate_lost:.
 #
 # answer: the ONLY code path of the plugin that sends keys, and it exists for
 # one purpose: carrying a decision the user has already made (the orchestrator
@@ -231,6 +238,8 @@
 #   lastAnswer {decision, keys, expect, at, statusAfter}
 #   backgroundBusy {at, where, pattern, outputFile} (only while an idle/done
 #                  agent's screen bottom matches the profile's `busy` pattern)
+#   delegateLost {reason, at, where, outputFile} (only while an idle/done
+#                  agent's screen bottom shows the lost-delegate marker)
 #   reportPath, statusKey (only when the prompt file <ctx>.prompt.md held a
 #                  `REPORT:` line at start: the report the role writes and
 #                  the key of its final status line, roles.sh status-key;
@@ -420,7 +429,7 @@ resolve_context() {
 
 load_record_fields() {
   local fields
-  fields="$(printf '%s' "$record" | jq -r '[(.paneId // ""), .workspaceId, (.tabId // ""), (.role // ""), (.agentName // ""), (.agentPaneId // ""), (.agentKind // ""), (.statusKey // ""), (.reportPath // ""), .lastPrompt.seq, (.lastPrompt.outcome // ""), (.lastPrompt.marker // ""), (.profile.exhausted // ""), (.profile.busy // ""), (.profile.profile // ""), has("backgroundBusy"), ((.lastPrompt.seq // 0) + 1), (.startedAt // "")] | @sh')"
+  fields="$(printf '%s' "$record" | jq -r '[(.paneId // ""), .workspaceId, (.tabId // ""), (.role // ""), (.agentName // ""), (.agentPaneId // ""), (.agentKind // ""), (.statusKey // ""), (.reportPath // ""), .lastPrompt.seq, (.lastPrompt.outcome // ""), (.lastPrompt.marker // ""), (.profile.exhausted // ""), (.profile.busy // ""), (.profile.profile // ""), has("backgroundBusy"), ((.lastPrompt.seq // 0) + 1), (.startedAt // ""), has("delegateLost")] | @sh')"
   fields="${fields%$'\r'}"
   eval "set -- $fields"
   record_pane_id="${1:-}" record_workspace_id="${2:-}" record_tab_id="${3:-}" record_role="${4:-}"
@@ -430,6 +439,8 @@ load_record_fields() {
   record_last_seq="${1:-}" record_last_outcome="${2:-}" record_last_marker="${3:-}"
   record_exhausted="${4:-}" record_busy="${5:-}" record_profile_name="${6:-}"
   record_has_busy_state="${7:-false}" record_next_seq="${8:-}" record_started_at="${9:-}"
+  shift 9
+  record_has_delegate_lost="${1:-false}"
   local field
   for field in record_pane_id record_workspace_id record_tab_id record_role record_agent_name record_agent_pane_id record_agent_kind record_status_field record_report_path record_last_seq record_last_outcome record_last_marker record_exhausted record_busy record_profile_name record_next_seq record_started_at; do
     trim_jq_newlines "$field"
@@ -671,7 +682,7 @@ cmd_start() {
     recorded_role="$record_role"
     [[ -z "$recorded_role" || "$recorded_role" == "$role" ]] \
       || fail 5 "role_mismatch: the agent $agent_name of $ctx was started for role $recorded_role, not for $role; close the context or start the other role in its own context"
-    update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: (.agentKind // $kind), adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: (.argv // $ARGS.positional), startedAt: (.startedAt // $now), agentStatus: $status} | del(.startupError) | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
+    update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: (.agentKind // $kind), adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: (.argv // $ARGS.positional), startedAt: (.startedAt // $now), agentStatus: $status} | del(.startupError, .delegateLost) | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
       --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       --arg status "$(printf '%s' "$existing" | jq -r '.agent_status // "unknown"')" "${record_args[@]}" --args -- "${argv[@]}"
     jq -cn --argjson agent "$existing" --argjson record "$record" '{alreadyStarted: true, agent: $agent, record: $record}' | tr -d '\r'
@@ -687,7 +698,7 @@ cmd_start() {
     reply_extract '[if .type == "agent_started" and (.agent.pane_id | type == "string") then "ok" else "bad" end, (.agent | tojson)]' \
       || fail 65 "unexpected reply to \`agent start\`: $reply"
     [[ ${reply_fields[0]} == ok ]] || fail 65 "unexpected reply to \`agent start\`: $reply"
-    update_record '. + {role: $role, agentName: $name, agentPaneId: $agent.pane_id, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: ($agent.agent_status // "unknown")} | del(.startupError) | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
+    update_record '. + {role: $role, agentName: $name, agentPaneId: $agent.pane_id, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: ($agent.agent_status // "unknown")} | del(.startupError, .delegateLost) | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
       --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       --argjson agent "${reply_fields[1]}" "${record_args[@]}" --args -- "${argv[@]}"
     jq -cn --argjson agent "${reply_fields[1]}" --argjson record "$record" \
@@ -696,7 +707,7 @@ cmd_start() {
   fi
   case "$reply_error_code" in
     agent_not_ready)
-      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "blocked", startupError: "agent_not_ready"} | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
+      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "blocked", startupError: "agent_not_ready"} | del(.delegateLost) | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
         --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${record_args[@]}" --args -- "${argv[@]}"
       recorded_name="$agent_name"
       agent_status=blocked
@@ -704,7 +715,7 @@ cmd_start() {
       fail 5 "startup_blocked: $agent_name is waiting at a dialog during startup in pane $pane ($reply_error_message); inspect it with \`herdr agent read $agent_name\` and ask the user before answering"
       ;;
     timeout)
-      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "unknown", startupError: "timeout"} | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
+      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "unknown", startupError: "timeout"} | del(.delegateLost) | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
         --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${record_args[@]}" --args -- "${argv[@]}"
       recorded_name="$agent_name"
       agent_status=unknown
@@ -788,19 +799,23 @@ read_pane_soft() {
   soft_reply="$(bash "$herdr_sh" call agent read "$recorded_name" --source recent-unwrapped --lines "$1" 2>/dev/null)"
   soft_rc=$?
   set -e
+  pane_read_done=1
+  pane_read_failed=1
+  text="" tail=""
   [[ $soft_rc -eq 0 ]] || return 1
   pane_reply_text "$soft_reply" || return 1
   mv "$output_file.tmp" "$output_file"
   text="$(cat "$output_file")"
   tail="$(printf '%s\n' "$text" | tail -n 20)"
-  pane_read_done=1
+  pane_read_failed=0
   return 0
 }
 
 # pane_read_done: 1 once read_pane or read_pane_soft holds a fresh read in
-# $text/$tail for the current agent state, so exhaustion and busy checks share
+# $text/$tail for the current agent state, so exhaustion, lost-delegate and busy checks share
 # one pane read. Every caller that re-resolves the agent resets it to 0.
 pane_read_done=0
+pane_read_failed=0
 
 # check_exhausted <where> [pane-already-read]: exits 11 when the pane tail
 # matches the profile's exhaustion pattern. The caller passes a second argument
@@ -869,6 +884,7 @@ check_busy() {
       return 1
     fi
   fi
+  if [[ "$pane_read_failed" == 1 ]]; then clear_busy; return 1; fi
   bottom="$(printf '%s\n' "$text" | tail -n "$lines")"
   if grep -Eq -- "$pattern" <<<"$bottom"; then
     update_record '.backgroundBusy = {at: $now, where: $where, pattern: $pattern, outputFile: $file}' \
@@ -876,6 +892,45 @@ check_busy() {
     return 0
   fi
   clear_busy
+  return 1
+}
+
+# --- lost delegates --------------------------------------------------------
+delegate_lost_pattern() { printf '%s\n' 'Background agent .*didn.{1,3}t finish before the previous session ended'; }
+
+delegate_lost_reason() {
+  printf "delegate_lost: the agent is %s and its pane shows that a background agent didn't finish before the previous session ended; the delegate is gone and no result will come — collect and continue (evidence still required)" "${agent_status:-unknown}"
+}
+
+clear_delegate_lost() {
+  if [[ "$record_has_delegate_lost" == true ]]; then
+    update_record 'del(.delegateLost)'
+  fi
+}
+
+# check_delegate_lost <where> [pane-already-read]: a failed soft read is not lost.
+check_delegate_lost() {
+  local where="$1" reuse="${2:-}" lines bottom
+  case "${agent_status:-}" in
+    idle | done) ;;
+    *) clear_delegate_lost; return 1 ;;
+  esac
+  lines="${CLAUDE_ISSUE_HERDR_BUSY_LINES:-10}"
+  [[ "$lines" =~ ^[1-9][0-9]*$ ]] || fail 64 "CLAUDE_ISSUE_HERDR_BUSY_LINES must be a positive integer, got '$lines'"
+  if [[ -z "$reuse" && "$pane_read_done" != 1 ]]; then
+    if ! read_pane_soft 200; then
+      clear_delegate_lost
+      return 1
+    fi
+  fi
+  if [[ "$pane_read_failed" == 1 ]]; then clear_delegate_lost; return 1; fi
+  bottom="$(printf '%s\n' "$text" | tail -n "$lines")"
+  if grep -Eq -- "$(delegate_lost_pattern)" <<<"$bottom"; then
+    update_record '.delegateLost = {reason: "delegate_lost", at: $now, where: $where, outputFile: $file}' \
+      --arg now "$(now)" --arg where "$where" --arg file "$output_file"
+    return 0
+  fi
+  clear_delegate_lost
   return 1
 }
 
@@ -1043,16 +1098,25 @@ cmd_prompt() {
 wait_outcome() {
   update_record '.agentStatus = $status' --arg status "$1"
   agent_status="$1"
+  if [[ "$1" != idle && "$1" != done ]]; then clear_delegate_lost; fi
   check_exhausted wait
   case "$1" in
     idle | done)
       check_report
       case "$report_state" in
         final)
+          clear_delegate_lost
           clear_busy
           emit_outcome settled "$1" "$2; the report shows the final status line $report_status_name: $report_value — evidence (report, worktree) still required"
           return 0
           ;;
+      esac
+      if check_delegate_lost wait; then
+        clear_busy
+        emit_outcome settled "$1" "$(delegate_lost_reason)$(report_stale_reason)" '{"reasonCode":"delegate_lost"}'
+        return 0
+      fi
+      case "$report_state" in
         missing | pending)
           if check_busy wait; then
             emit_outcome working "$1" "$(busy_reason)$(report_stale_reason)"
@@ -1220,7 +1284,7 @@ wait_settle() {
   pane_read_done=0
   check_exhausted wait
   # A final report status ends the busy polling at once (wait_outcome settles).
-  while check_report && [[ "$report_state" != final ]] && check_busy wait; do
+  while check_report && [[ "$report_state" != final ]] && ! check_delegate_lost wait && check_busy wait; do
     if ((wait_spent >= wait_ms)); then
       update_record '.agentStatus = $status' --arg status "$agent_status"
       emit_outcome working "$agent_status" "$(busy_reason) (polled ${wait_spent} ms)$(report_stale_reason)"
@@ -1407,7 +1471,7 @@ looks_interactive() {
 }
 
 cmd_observe() {
-  local lines=200 text output_file tail delivered=null seq=null marker interactive=false last_outcome new_outcome outcome
+  local lines=200 text output_file tail delivered=null seq=null marker interactive=false last_outcome new_outcome outcome reason_code="" reason=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --lines)
@@ -1463,15 +1527,21 @@ cmd_observe() {
       idle | done)
         # A detached shell/task still running on the screen bottom: the
         # result is still missing, so never settled (same pane read).
-        if check_busy observe pane-already-read; then outcome=working; else outcome=settled; fi
+        if check_delegate_lost observe pane-already-read; then
+          clear_busy
+          outcome=settled
+          reason_code=delegate_lost
+          reason="$(delegate_lost_reason)"
+        elif check_busy observe pane-already-read; then outcome=working; else outcome=settled; fi
         ;;
       working) outcome=working ;;
       *) outcome=unresolved ;;
     esac
   fi
+  if [[ "$agent_status" != idle && "$agent_status" != done ]]; then clear_delegate_lost; fi
   jq -cn --arg outcome "$outcome" --arg status "$agent_status" --argjson delivered "$delivered" --argjson seq "$seq" \
-    --argjson interactive "$interactive" --arg tail "$tail" --arg file "$output_file" \
-    '{outcome: $outcome, status: $status, delivered: $delivered, seq: $seq, interactive: $interactive, tail: $tail, outputFile: $file}' | tr -d '\r'
+    --argjson interactive "$interactive" --arg tail "$tail" --arg file "$output_file" --arg reason_code "$reason_code" --arg reason "$reason" \
+    '{outcome: $outcome, status: $status, delivered: $delivered, seq: $seq, interactive: $interactive, tail: $tail, outputFile: $file} + (if $reason_code != "" then {reasonCode: $reason_code, reason: $reason} else {} end)' | tr -d '\r'
   case "$outcome" in
     blocked | unresolved)
       if [[ "$agent_status" == blocked || "$interactive" == true ]]; then exit 7; fi
