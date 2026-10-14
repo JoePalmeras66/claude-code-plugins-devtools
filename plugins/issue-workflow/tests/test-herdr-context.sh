@@ -9,6 +9,7 @@ set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
+. "$plugin_root/tests/lib/clean-env.sh"
 cd "$plugin_root"
 ctx_sh="$plugin_root/scripts/herdr-context.sh"
 wp_sh="$plugin_root/scripts/work-packages.sh"
@@ -25,7 +26,6 @@ fake_dir="$tmp/fake"
 mkdir -p "$fake_dir"
 export HERDR_FAKE_DIR="$fake_dir"
 export CLAUDE_ISSUE_HERDR_BIN="$fake"
-unset CLAUDE_ISSUE_HERDR_SESSION CLAUDE_ISSUE_HERDR_TRUST_REPOSITORY
 
 # Temporary repository with two package worktrees created by work-packages.sh (the only place that
 # creates them); the context script must find them there.

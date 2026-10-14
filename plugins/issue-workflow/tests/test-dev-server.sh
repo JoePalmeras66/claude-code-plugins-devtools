@@ -8,6 +8,7 @@ set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
+. "$plugin_root/tests/lib/clean-env.sh"
 dev_sh="$plugin_root/scripts/dev-server.sh"
 [[ -x "$dev_sh" ]] || { echo "$dev_sh must exist and be executable" >&2; exit 1; }
 python_bin="$(command -v python3 || command -v python || true)"
@@ -24,7 +25,6 @@ trap cleanup EXIT
 mkdir -p "$repo"
 git -C "$repo" init -q
 printf '<p id="msg">hello</p>\n' >"$repo/index.html"
-unset CLAUDE_ISSUE_DEV_SERVER_CMD CLAUDE_ISSUE_DEV_SERVER_URL CLAUDE_ISSUE_DEV_SERVER_TIMEOUT_MS
 
 port="$("$python_bin" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 url="http://127.0.0.1:$port/"

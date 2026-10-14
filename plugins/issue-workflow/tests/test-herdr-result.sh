@@ -11,6 +11,7 @@ set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
+. "$plugin_root/tests/lib/clean-env.sh"
 cd "$plugin_root"
 result_sh="$plugin_root/scripts/herdr-result.sh"
 agent_sh="$plugin_root/scripts/herdr-agent.sh"
@@ -57,8 +58,7 @@ fake_dir="$tmp/fake"
 mkdir -p "$fake_dir"
 export HERDR_FAKE_DIR="$fake_dir"
 export CLAUDE_ISSUE_HERDR_BIN="$fake"
-unset CLAUDE_ISSUE_HERDR_SESSION CLAUDE_ISSUE_HERDR_AGENT_KIND CLAUDE_ISSUE_HERDR_PERMISSION_MODE \
-  CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS CLAUDE_PLUGIN_ROOT
+unset CLAUDE_PLUGIN_ROOT
 
 repo="$tmp/repo"
 git -c init.defaultBranch=master init -q "$repo"

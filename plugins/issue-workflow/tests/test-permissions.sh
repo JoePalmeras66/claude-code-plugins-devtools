@@ -11,6 +11,7 @@ set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
+. "$plugin_root/tests/lib/clean-env.sh"
 repo_root="$(cd "$plugin_root/../.." && pwd)"
 perm="$plugin_root/scripts/permissions.sh"
 hooks="$plugin_root/scripts/hooks"

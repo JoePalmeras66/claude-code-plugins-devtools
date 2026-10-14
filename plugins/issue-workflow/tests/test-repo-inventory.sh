@@ -10,6 +10,7 @@ set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
+. "$plugin_root/tests/lib/clean-env.sh"
 inv_sh="$plugin_root/scripts/repo-inventory.sh"
 wp_sh="$plugin_root/scripts/work-packages.sh"
 timing_sh="$plugin_root/tests/timing/planner-timing.sh"
