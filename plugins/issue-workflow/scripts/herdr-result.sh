@@ -13,8 +13,8 @@
 #                           --accept <ERE> [--blocked <ERE>] [--lines <n>]
 #
 # `collect` is the implementer path below; `role` (see cmd_role) reads the
-# result of a non-implementer workflow role from its report file alone and runs
-# no git command.
+# result of a non-implementer workflow role from its report file, checking the
+# optional record's startedAt for freshness, and runs no git command.
 #
 # <ctx> is wp-<id> (package mode: the implementer committed on its package
 # branch inside .claude/worktrees/issue-<n>/wp-<id>) or single (the implementer
@@ -25,7 +25,11 @@
 #
 # Evidence, each part guarded so that a Herdr failure never hides the git
 # evidence:
-#   report    the file of --report: missing -> reportStatus null; its LAST
+#   report    the file of --report: missing or stale -> reportStatus null. A
+#             report is stale only when its mtime (whole epoch seconds) is
+#             strictly before the record's parseable startedAt; an mtime in
+#             the start second is current. Missing or invalid times keep the
+#             report current. For a current report, its LAST
 #             `IMPLEMENTATION_STATUS: <value>` line, where <value> must be one
 #             of READY_FOR_MERGE, READY_FOR_VERIFICATION, BLOCKED (the set of
 #             agents/issue-implementer.md); no such line or another value ->
@@ -52,7 +56,7 @@
 # Decision, in this order (first match wins):
 #   report BLOCKED                                          -> BLOCKED
 #   lastAnswer.decision cancel and the agent is gone        -> BLOCKED
-#   no report file                                          -> MISSING
+#   no report file or a stale report                        -> MISSING
 #   report MALFORMED                                        -> AMBIGUOUS
 #   lastPrompt.outcome pending|ambiguous|unresolved         -> AMBIGUOUS
 #   package mode, record commit orchestrator, report
@@ -75,7 +79,8 @@
 # "role" (the logical workflow role of the record, null when the agent was
 # started before roles existed; diagnostic only, it decides nothing),
 # "evidence": {"commit", "dirty", "untracked", "modified", "commits", "base", "branch",
-# "branchMismatch", "agentStatus", "herdrError", "exhausted" (true when the
+# "branchMismatch", "reportStale", "reportMtime", "startedAt", "agentStatus",
+# "herdrError", "exhausted" (true when the
 # saved pane text matches the `exhausted` pattern of the record's profile,
 # false when it does not, null when the profile declares none — it never
 # changes the status), "outputFile"}, "reasons": [...]},
@@ -112,11 +117,28 @@ fail() {
   exit "$code"
 }
 
+# Set report_stale and report_mtime for a report relative to its agent start.
+report_staleness() {
+  local report_path="$1" started_at="$2" started_epoch mtime
+  report_stale=false
+  report_mtime=""
+  [[ -f "$report_path" && -n "$started_at" ]] || return 0
+  started_epoch="$(jq -nr --arg started "$started_at" '$started | fromdateiso8601' 2>/dev/null | tr -d '\r')" || return 0
+  [[ "$started_epoch" =~ ^-?[0-9]+$ ]] || return 0
+  mtime="$(stat -c %Y -- "$report_path" 2>/dev/null)" || mtime="$(stat -f %m "$report_path" 2>/dev/null)" || return 0
+  mtime="${mtime//$'\r'/}"
+  [[ "$mtime" =~ ^-?[0-9]+$ ]] || return 0
+  report_mtime="$(jq -nr --argjson epoch "$mtime" '$epoch | todateiso8601' 2>/dev/null | tr -d '\r')" || { report_mtime=""; return 0; }
+  [[ -n "$report_mtime" ]] || return 0
+  if (( mtime < started_epoch )); then report_stale=true; fi
+}
+
 # --- role results (ISSUE-017) ---------------------------------------------
 # `role` is the result reader of the non-implementer workflow roles (selector,
 # planner, work-package planner, ...). They own no worktree, so there is no git
-# evidence to weigh: the status comes from the report file the role wrote and
-# from nothing else. This command runs no git command at all, sends nothing to
+# evidence to weigh: the status comes from the report file the role wrote,
+# subject to the record's startedAt freshness check. This command runs no git
+# command at all, sends nothing to
 # a pane and never derives a status from the agent state or the pane text.
 #
 #   herdr-result.sh role <issue|select> <ctx> --report <path> --status-key <KEY>
@@ -127,7 +149,7 @@ fail() {
 #   matches --blocked (default BLOCKED)  -> that value, exit 7
 #   matches --accept                     -> that value, exit 0
 #   anything else, or no such line       -> MALFORMED, exit 3
-#   no report file                       -> MISSING, exit 3
+#   no report file, or a report older than the record's startedAt -> MISSING, exit 3
 # `fields` carries the last value of every `^[A-Z][A-Z_ ]*:` line of the report
 # so the orchestrator reads named values instead of the file. The agent
 # evidence (`agent get`, `agent read`) is best effort and decides nothing: a
@@ -172,10 +194,28 @@ cmd_role() {
   local reasons=()
   role_reason() { reasons+=("$1"); }
 
+  # Read the optional record before the report, but emit its reason after the
+  # report reason to preserve the existing diagnostic order.
+  local agent_status=unstarted herdr_error=null output_file=null record="" record_file agent_name role_value=null started_at="" record_reason=""
+  record_file="$workflow_dir/herdr/$ctx.json"
+  if [[ -f "$record_file" ]]; then
+    record="$(cat "$record_file")"
+    agent_name="$(printf '%s' "$record" | jq -r '.agentName // empty' 2>/dev/null || echo "")"
+    role_value="$(printf '%s' "$record" | jq -c '.role // null' 2>/dev/null | tr -d '\r' || echo null)"
+    started_at="$(printf '%s' "$record" | jq -r '.startedAt | if type == "string" then . else empty end' 2>/dev/null | tr -d '\r' || true)"
+  else
+    agent_name=""
+    record_reason="no context record for $ctx ($record_file); the report is the whole evidence"
+  fi
+
   # --- report evidence (the only decisive input) ---------------------------
   local status="" report_status=null fields='{}' line value prefix
   prefix="$status_key:"
-  if [[ -f "$report" ]]; then
+  report_staleness "$report" "$started_at"
+  if [[ "$report_stale" == true ]]; then
+    status=MISSING
+    role_reason "report $report predates the agent's start at $started_at (mtime $report_mtime); it is the result of a previous attempt and is ignored"
+  elif [[ -f "$report" ]]; then
     line="$(tr -d '\r' <"$report" | awk -v p="$prefix" 'index($0, p) == 1' | tail -n 1 || true)"
     fields="$(tr -d '\r' <"$report" | awk '
       match($0, /^[A-Z][A-Z_ ]*:/) {
@@ -213,16 +253,7 @@ cmd_role() {
   fi
 
   # --- agent evidence (best effort, never decisive) ------------------------
-  local agent_status=unstarted herdr_error=null output_file=null record="" record_file agent_name role_value=null
-  record_file="$workflow_dir/herdr/$ctx.json"
-  if [[ -f "$record_file" ]]; then
-    record="$(cat "$record_file")"
-    agent_name="$(printf '%s' "$record" | jq -r '.agentName // empty' 2>/dev/null || echo "")"
-    role_value="$(printf '%s' "$record" | jq -c '.role // null' 2>/dev/null | tr -d '\r' || echo null)"
-  else
-    agent_name=""
-    role_reason "no context record for $ctx ($record_file); the report is the whole evidence"
-  fi
+  [[ -z "$record_reason" ]] || role_reason "$record_reason"
   herdr_call() {
     set +e
     reply="$(bash "$herdr_sh" call "$@" 2>"$herdr_err_file")"
@@ -285,9 +316,12 @@ cmd_role() {
     --arg status "$status" --argjson reportStatus "$report_status" --arg reportFile "$report" \
     --arg ctx "$ctx" --arg statusKey "$status_key" --argjson role "$role_value" --argjson fields "$fields" \
     --arg agentStatus "$agent_status" --argjson herdrError "$herdr_error" --argjson outputFile "$output_file" \
+    --argjson reportStale "$report_stale" --arg reportMtime "$report_mtime" --arg startedAt "$started_at" \
     --args '{status: $status, reportStatus: $reportStatus, reportFile: $reportFile, ctx: $ctx,
       statusKey: $statusKey, role: $role, fields: $fields,
-      evidence: {agentStatus: $agentStatus, herdrError: $herdrError, outputFile: $outputFile},
+      evidence: {agentStatus: $agentStatus, herdrError: $herdrError, outputFile: $outputFile,
+        reportStale: $reportStale, reportMtime: (if $reportMtime == "" then null else $reportMtime end),
+        startedAt: (if $startedAt == "" then null else $startedAt end)},
       reasons: $ARGS.positional}' -- "${reasons[@]}" | tr -d '\r')"
   result_file="$workflow_dir/herdr/$ctx.result.json"
   mkdir -p "$(dirname "$result_file")"
@@ -356,6 +390,7 @@ jq --version >/dev/null 2>&1 || fail 64 "jq is required by the Herdr scripts of 
 record_file=".claude/worktrees/workflow/issue-$issue/herdr/$ctx.json"
 [[ -f "$record_file" ]] || fail 2 "no context record for issue $issue/$ctx ($record_file); nothing to collect"
 record="$(cat "$record_file")"
+started_at="$(printf '%s' "$record" | jq -r '.startedAt | if type == "string" then . else empty end' 2>/dev/null | tr -d '\r' || true)"
 printf '%s' "$record" | jq -e '(.path | type == "string") and (.branch | type == "string")' >/dev/null 2>&1 \
   || fail 2 "context record $record_file has no path/branch"
 path="$(printf '%s' "$record" | jq -r '.path')"
@@ -372,7 +407,10 @@ reason() { reasons+=("$1"); }
 # MALFORMED, never guessed.
 report_status=null
 report_line=""
-if [[ -f "$report" ]]; then
+report_staleness "$report" "$started_at"
+if [[ "$report_stale" == true ]]; then
+  reason "report $report predates the agent's start at $started_at (mtime $report_mtime); it is the result of a previous attempt and is ignored"
+elif [[ -f "$report" ]]; then
   report_line="$(tr -d '\r' <"$report" | grep -E '^IMPLEMENTATION_STATUS:[[:space:]]*[^[:space:]]' | tail -n 1 || true)"
   if [[ -z "$report_line" ]]; then
     report_status='"MALFORMED"'
@@ -607,10 +645,13 @@ result="$(jq -cn \
   --argjson dirty "$dirty" --argjson untracked "$untracked" --argjson modified "$modified" --argjson commits "$commits" \
   --argjson base "$base_used" --arg branch "$current_branch" --argjson branchMismatch "$branch_mismatch" \
   --arg agentStatus "$agent_status" --argjson herdrError "$herdr_error" --argjson outputFile "$output_file" \
+  --argjson reportStale "$report_stale" --arg reportMtime "$report_mtime" --arg startedAt "$started_at" \
   --argjson role "$role_value" --argjson exhausted "$exhausted_evidence" --arg commitMode "$commit_mode" \
   --args '{status: $status, reportStatus: $reportStatus, reportFile: $reportFile, mode: $mode, role: $role,
     evidence: {commit: $commitMode, dirty: $dirty, untracked: $untracked, modified: $modified, commits: $commits, base: $base,
       branch: $branch, branchMismatch: $branchMismatch, agentStatus: $agentStatus, herdrError: $herdrError,
+      reportStale: $reportStale, reportMtime: (if $reportMtime == "" then null else $reportMtime end),
+      startedAt: (if $startedAt == "" then null else $startedAt end),
       exhausted: $exhausted, outputFile: $outputFile},
     reasons: $ARGS.positional}' -- "${reasons[@]}" | tr -d '\r')"
 result_file=".claude/worktrees/workflow/issue-$issue/herdr/$ctx.result.json"

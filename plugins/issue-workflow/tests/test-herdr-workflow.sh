@@ -631,8 +631,8 @@ git -C "$repo" reset -q --hard "$base_sha"
 # ---------------------------------------------------------------------------------------------
 # (d) Failed agent, issue 12: the agent vanishes while working (wait -> exited 10), collect is
 # MISSING; the continuation closes and reopens the context and starts a fresh agent with
-# CONTINUE: yes (bounded by max_continuations = 2); it vanishes again, so the package ends
-# BLOCKED and the merger refuses it (no commits, exit 5).
+# CONTINUE: yes (bounded by max_continuations = 2). A stale BLOCKED predecessor report must
+# stay MISSING; the agent vanishes again, so the merger refuses the package (no commits, exit 5).
 I=12
 git -C "$repo" switch -q -c issue/12-topic
 wp create 12 HEAD a; expect_rc 0 "create issue 12"
@@ -661,11 +661,20 @@ for n in 1 2; do
   ctx_close a; expect_rc 0 "close before continuation $n"
   status[a]=idle; wait[a]=gone
   render_scenario a
+  if [[ "$n" -eq 1 ]]; then
+    report="$(report_of a)"
+    mkdir -p "${report%/*}"
+    printf '# report\n%s\nBLOCKER: first attempt\n' "$blocked_status" >"$report"
+  fi
   wait_clock_past "$prev_start"
+  if [[ "$n" -eq 1 ]]; then wait_clock_past "$(date -u -r "$report" +%Y-%m-%dT%H:%M:%SZ)"; fi
   ctx_open a; expect_rc 0 "reopen for continuation $n"
   write_prompt a "$base_sha" CONTINUE
   agent_start a; expect_rc 0 "fresh start $n"
   [[ "$(field .alreadyStarted)" == false ]] || { echo "the continuation must start a fresh agent" >&2; exit 1; }
+  collect a --base "$base_sha"; expect_rc 3 "collect after fresh start $n"
+  [[ "$(field .status)" == MISSING && "$(field .evidence.reportStale)" == true ]] || { echo "a fresh continuation must treat the predecessor report as stale: $out" >&2; exit 1; }
+  [[ "$(field .evidence.reportMtime)" != null && "$(field .evidence.startedAt)" != null ]] || { echo "stale report evidence must include mtime and start time: $out" >&2; exit 1; }
   agent_prompt a; expect_rc 0 "prompt continuation $n"
   grep -Fxq 'CONTINUE: yes' "$fake_dir/prompts/iw12-wp-a.txt" || { echo "the continuation prompt must carry CONTINUE: yes" >&2; exit 1; }
   status[a]=working
@@ -675,6 +684,7 @@ for n in 1 2; do
   render_scenario a
   collect a --base "$base_sha"; expect_rc 3 "collect continuation $n"
   [[ "$(field .status)" == MISSING ]] || { echo "still MISSING: $out" >&2; exit 1; }
+  [[ "$(field .evidence.reportStale)" == true ]] || { echo "the predecessor report must remain stale after continuation $n: $out" >&2; exit 1; }
 done
 [[ "$(jq -r '.startedAt' "$repo/.claude/worktrees/workflow/issue-12/herdr/wp-a.json" | tr -d '\r')" != "$first_start" ]] || { echo "the record must belong to the fresh agent" >&2; exit 1; }
 [[ "$(count_calls 'agent start iw12-wp-a')" -eq 3 && "$(count_calls 'agent prompt iw12-wp-a')" -eq 3 ]] || { echo "one start and one prompt per attempt (1 + 2 continuations)" >&2; exit 1; }

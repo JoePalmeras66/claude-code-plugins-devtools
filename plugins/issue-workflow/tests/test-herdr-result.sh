@@ -343,6 +343,42 @@ idle_agent
 collect; expect_status BLOCKED 7
 out_check '.reportStatus == "BLOCKED"' "reportStatus must be BLOCKED"
 
+# A report from before the current agent start cannot block or complete this attempt.
+write_report 'IMPLEMENTATION_STATUS: BLOCKED'
+touch -t 200001010000 "$report"
+idle_agent
+collect; expect_status MISSING 3
+out_check '.reportStatus == null and .evidence.reportStale == true and .evidence.reportMtime != null and .evidence.startedAt != null and (.reasons | any(test("previous attempt")))' "a stale BLOCKED report must be ignored"
+write_report 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
+touch -t 200001010000 "$report"
+idle_agent
+collect; expect_status MISSING 3
+out_check '.reportStatus == null and .evidence.reportStale == true' "a stale READY report must not complete a clean package"
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(agent_info working)"
+scenario 'agent read iw9-wp-a *' 1 '' "$(herdr_error agent_not_idle 'agent is working')"
+collect; expect_status WORKING 8
+out_check '.reportStatus == null and .evidence.reportStale == true and .evidence.herdrError.code == "agent_not_idle"' "a stale READY report with an active agent must be WORKING"
+write_report 'IMPLEMENTATION_STATUS: BLOCKED'
+idle_agent
+collect; expect_status BLOCKED 7
+out_check '.evidence.reportStale == false' "a fresh BLOCKED report must still block"
+write_report 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
+idle_agent
+collect; expect_status READY_FOR_MERGE 0
+out_check '.evidence.reportStale == false' "a fresh READY report must still complete"
+put_record 'del(.startedAt)'
+write_report 'IMPLEMENTATION_STATUS: BLOCKED'
+touch -t 200001010000 "$report"
+idle_agent
+collect; expect_status BLOCKED 7
+out_check '.evidence.reportStale == false and .evidence.startedAt == null' "a report without a record start time must retain its status"
+put_record '.startedAt = "not-a-date"'
+idle_agent
+collect; expect_status BLOCKED 7
+out_check '.evidence.reportStale == false and .evidence.startedAt == "not-a-date"' "an unparsable start time must retain the report status"
+reset_record
+
 # Malformed report: no status line, or an unknown value -> AMBIGUOUS (3), reportStatus MALFORMED.
 write_report '# report' '## Progress' 'Done: everything, all tests pass'
 idle_agent
@@ -579,6 +615,18 @@ run_role
 [[ $rc -eq 7 ]] || { echo "a blocked role status must exit 7, got $rc: $out" >&2; exit 1; }
 out_check '.status == "BLOCKED" and .fields.BLOCKER == "the plan names no files"' "BLOCKED must stay the status"
 
+# A role record start time invalidates a report from an earlier attempt.
+jq -cn '{issue: 9, ctx: "role-wpp", startedAt: "2026-01-01T00:00:00Z"}' >"$records/role-wpp.json"
+touch -t 200001010000 "$role_report"
+run_role
+[[ $rc -eq 3 ]] || { echo "a stale blocked role report must exit 3, got $rc: $out" >&2; exit 1; }
+out_check '.status == "MISSING" and .reportStatus == null and .fields == {} and .evidence.reportStale == true and .evidence.reportMtime != null and .evidence.startedAt != null' "a stale blocked role report must be ignored"
+rm -f "$records/role-wpp.json"
+printf 'WORK PACKAGES: BLOCKED\nBLOCKER: current\n' >"$role_report"
+run_role
+[[ $rc -eq 7 ]] || { echo "a fresh role report without a record must still block, got $rc: $out" >&2; exit 1; }
+out_check '.evidence.reportStale == false and .evidence.startedAt == null and .fields.BLOCKER == "current" and (.reasons[0] | test("role reported")) and (.reasons[1] | test("no context record"))' "a fresh role report without a record must retain its fields and reason order"
+
 # An unexpected value and a missing key line are MALFORMED (exit 3), never guessed.
 reset_fake
 printf 'WORK PACKAGES: almost ready\n' >"$role_report"
@@ -636,6 +684,14 @@ run_collect role 9 role-plan --report "$plan_file" --status-key PLAN_STATUS --ac
 out_check '.status == "READY" and .fields.STEPS == "7" and .fields.FILES == "12"' "the planner result must carry its summary fields"
 out_check '(.fields | keys) == ["DECISIONS","FILES","PLAN","PLAN_STATUS","ROWS","STEPS"]' "the index table and the acceptance list must not leak into the fields (ISSUE-021)"
 [[ "$(tail -n 1 "$plan_file")" == 'PLAN_STATUS: READY' ]] || { echo "the index fixture must end with PLAN_STATUS: READY" >&2; exit 1; }
+
+# A prior attempt's accepted plan is MISSING even though its status line is READY.
+jq -cn '{issue: 9, ctx: "role-plan", startedAt: "2026-01-01T00:00:00Z"}' >"$records/role-plan.json"
+touch -t 200001010000 "$plan_file"
+run_collect role 9 role-plan --report "$plan_file" --status-key PLAN_STATUS --accept 'READY'
+[[ $rc -eq 3 ]] || { echo "a stale ready plan must exit 3, got $rc: $out" >&2; exit 1; }
+out_check '.status == "MISSING" and .reportStatus == null and .fields == {} and .evidence.reportStale == true and .evidence.reportMtime != null and .evidence.startedAt == "2026-01-01T00:00:00Z"' "a stale ready plan must be ignored"
+rm -f "$records/role-plan.json"
 
 # ISSUE-084: the planner classifies the browser need in a BROWSER_REQUIRED summary line; the skill
 # presents fields.BROWSER_REQUIRED with the plan, and PLAN_STATUS stays the accepted status.
