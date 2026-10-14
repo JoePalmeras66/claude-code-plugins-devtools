@@ -133,8 +133,10 @@ Way 1 — execution mode `auto` in the Herdr profile (`profiles.ini` of [`issue-
 kind = claude
 mode = auto
 args = --permission-mode auto
-busy = [0-9]+ shells?( still running)?
+busy = · [0-9]+ shells? ·|[0-9]+ shells? still running
 ```
+
+Use this status-line pattern for `busy`: the old pattern also matched `Ran 1 shell command`.
 
 `mode` is only recorded. The flag reaches the agent through `args`, which come after the adapter's own `--permission-mode`. To change the adapter's mode for every claude role at once, set `CLAUDE_ISSUE_HERDR_PERMISSION_MODE` to `auto` in the `env` block of the project's `.claude/settings.json`; that is the reliable variant.
 
@@ -219,6 +221,8 @@ Herdr
 Herdr sees only a Claude agent. Prerequisites, once per machine: the official Claude Code plugin of Codex (`/plugin marketplace add openai/codex-plugin-cc`, `/plugin install codex@openai-codex`, `/reload-plugins`, `/codex:setup`) in the Claude Code that Herdr starts, and a successful Codex auth preflight (above). Every start, `CONTINUE: yes` and fallback starts included, is a new rescue task with `DELEGATE_ARGS` unchanged: `--fresh` is required, and `--resume`, `--resume-last`, `--background` and `--wait` are refused, because parallel packages must never continue one implicit rescue thread; a continuation rebuilds its state from the spec, `## Progress`, the worktree, `git status` and a path-limited diff. The outer Claude role checks `codex-auth.sh status` (read-only) before the delegate starts, keeps the scope check, the focused tests through `run-quiet.sh`, the report, the status and `COMMIT_MESSAGE`, and a fresh `acceptance-verifier` still decides PASS. Failure domains, each ending the role `BLOCKED` with no fallback to a self-implementation: **delegate missing** (the subagent type is unknown — the blocker names the four setup commands), **codex auth lost** (`BLOCKER: delegate codex auth lost` — re-run the workflow after `! codex login`; the role never logs in itself) and **invalid delegate args** (row S32 of [safeguards.md](safeguards.md)).
 
 `scripts/herdr.sh profile capabilities|resolve <role> [--fallback]|respond <kind> <decision>` is the plugin's only way to that resolver: it discovers the Herdr plugin through `herdr plugin list --json` and runs it with the directory `herdr plugin config-dir issue-workflow.profiles` reports – never a repository path. `bash scripts/roles.sh profiles` resolves every role at once and is the preflight of `develop-issue` (step 0, after the probe, whose `profiles` object reports `{plugin,installed,enabled,root,config,protocol}`). There is **no default profile and no silent fallback**: a missing plugin is exit 64 `profile_capability_missing` with the `herdr plugin link` hint, an unconfigured role exit 3 `unknown_profile`, a configuration that cannot be trusted exit 4 (`invalid_profile`, `env_unsupported`, `config_missing`), and each of them stops the workflow before the first `agent start`. A fallback exists only where the configuration names one: when the pane matches the `exhausted` pattern of the profile an agent was started with, the lifecycle reports outcome `exhausted` with exit 11, sends nothing to the pane, and the orchestrator closes the context, reopens it and starts once more with `herdr-agent.sh start … --fallback`; a second exit 11 ends as `IMPLEMENTATION_STATUS: BLOCKED`, and the run reports which profile actually ran.
+
+For an idle/done agent whose pane bottom matches `Background agent .*didn.{1,3}t finish before the previous session ended`, `wait` and `observe` return `{"outcome":"settled","reasonCode":"delegate_lost","reason":"delegate_lost: ..."}` with exit 0 regardless of `busy`; a final report still wins. The record gets `.delegateLost = {reason: "delegate_lost", at, where, outputFile}`. Every idle/done `wait` makes one soft pane read for this marker check.
 
 Scripts (all under `scripts/`, all run from the main working tree, all reaching Herdr only through `herdr.sh`):
 
