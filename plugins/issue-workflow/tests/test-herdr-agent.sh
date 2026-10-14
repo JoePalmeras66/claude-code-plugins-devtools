@@ -1078,6 +1078,68 @@ CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS=0 run_agent_clock wait 9 wp-a --timeout 1000
 [[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.outcome == "settled"' >/dev/null || { echo "a grace of 0 must settle at once: $out $err" >&2; exit 1; }
 assert_sleeps 0 "a grace of 0"
 unset CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS
+# A final line from an earlier attempt is missing for this agent, including
+# while a busy screen would otherwise keep the agent working.
+export CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS=1000
+started_at="$(record_field wp-a '.startedAt')"
+for stale_status in BLOCKED READY_FOR_MERGE; do
+  printf 'IMPLEMENTATION_STATUS: %s\n' "$stale_status" >"$report_a"
+  touch -t 200001010000 "$report_a"
+  stale_mtime_epoch="$(stat -c %Y -- "$report_a" 2>/dev/null)" || stale_mtime_epoch="$(stat -f %m "$report_a")"
+  stale_mtime_iso="$(printf '%s' "$stale_mtime_epoch" | jq -R 'tonumber | todateiso8601' | tr -d '"\r')"
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "$(get_reply done)"
+  scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$clean_text")"
+  run_agent_clock wait 9 wp-a --timeout 1000
+  [[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e --arg mtime "$stale_mtime_iso" --arg started "$started_at" \
+    '.outcome == "settled" and (.reason | contains("no final report status after the grace of 1000 ms") and contains("predates this agent") and contains("mtime " + $mtime + " < startedAt " + $started) and (contains("the report shows the final status line") | not))' >/dev/null \
+    || { echo "stale $stale_status report must wait through grace: $rc $out $err" >&2; exit 1; }
+  assert_sleeps 10 "a stale $stale_status report"
+done
+printf 'IMPLEMENTATION_STATUS: BLOCKED\n' >"$report_a"
+touch -t 200001010000 "$report_a"
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply done)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$shell_text")"
+run_agent_clock wait 9 wp-a --timeout 1000
+[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e --arg mtime "$stale_mtime_iso" --arg started "$started_at" \
+  '.outcome == "working" and (.reason | contains("predates this agent") and contains("mtime " + $mtime + " < startedAt " + $started))' >/dev/null \
+  || { echo "a stale final report with a busy screen must stay working: $rc $out $err" >&2; exit 1; }
+printf 'IMPLEMENTATION_STATUS: READY_FOR_MERGE\n' >"$report_a"
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply done)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$clean_text")"
+run_agent_clock wait 9 wp-a --timeout 1000
+[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e \
+  '.outcome == "settled" and (.reason | contains("the report shows the final status line IMPLEMENTATION_STATUS: READY_FOR_MERGE") and (contains("predates") | not))' >/dev/null \
+  || { echo "a freshly written final report must settle at once: $rc $out $err" >&2; exit 1; }
+assert_sleeps 0 "a fresh final report"
+put_record wp-a 'del(.startedAt)'
+touch -t 200001010000 "$report_a"
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply done)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$clean_text")"
+run_agent_clock wait 9 wp-a --timeout 1000
+[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.outcome == "settled" and (.reason | contains("the report shows the final status line IMPLEMENTATION_STATUS: READY_FOR_MERGE"))' >/dev/null \
+  || { echo "an old record without startedAt must use the final report: $rc $out $err" >&2; exit 1; }
+assert_sleeps 0 "a final report without startedAt"
+put_record wp-a ".startedAt = \"$started_at\""
+# A fresh start cannot inherit the preceding attempt's final report line.
+printf 'MODE: package\nROLE: issue-implementer\nREPORT: %s\n' "$report_a" >"$records/wp-a.prompt.md"
+live_context
+scenario 'agent list' 0 "$empty_list\n"
+scenario 'agent start *' 0 "$started_a\n"
+run_agent start 9 wp-a --role issue-implementer
+[[ $rc -eq 0 ]] || { echo "a second start with the same report path must succeed: $err" >&2; exit 1; }
+touch -t 200001010000 "$report_a"
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply done)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$clean_text")"
+run_agent_clock wait 9 wp-a --timeout 1000
+[[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.outcome == "settled" and (.reason | contains("no final report status after the grace") and contains("predates this agent") and (contains("the report shows the final status line") | not))' >/dev/null \
+  || { echo "a second start must ignore the first attempt's report: $rc $out $err" >&2; exit 1; }
+assert_sleeps 10 "a second start with a predecessor report"
+unset CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS
 # Default and explicit wait round (issue #134): 120000 ms without the environment, the
 # environment wins over the default, --timeout wins over the environment.
 put_record wp-a 'del(.reportPath, .statusKey)'

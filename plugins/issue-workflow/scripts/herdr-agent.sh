@@ -107,7 +107,9 @@
 # report: a final status line (the last `<statusKey>:` line with a value other
 # than IN_PROGRESS) is `settled` at once, even when the screen bottom still
 # matches the `busy` pattern (the reason names the status line). A missing or
-# pending report with a `busy` match stays `working`. A missing or pending
+# pending report with a `busy` match stays `working`. A report whose mtime is
+# older than the record's startedAt counts as missing; without startedAt the
+# file is treated as before. A missing or pending
 # report without one is re-read every CLAUDE_ISSUE_HERDR_BUSY_POLL_MS for up
 # to CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS (default 15000, 0 disables), outside
 # the round budget: a report that appears within the grace settles in the same
@@ -221,7 +223,8 @@
 #            with gatesEnforcedBy "profile:hooks" means the runtime's own hook
 #            adapter, asserted by the profile),
 #   gates (array: the gate ids of the role, roles.sh gates <role>),
-#   agentName, agentPaneId, agentKind, argv (array), startedAt, agentStatus,
+#   agentName, agentPaneId, agentKind, argv (array), startedAt (a report older
+#                  than this counts as missing; absent means prior behavior), agentStatus,
 #   startupError (only when Herdr reported agent_not_ready or timeout),
 #   lastPrompt {seq, marker, promptFile, sentAt, outcome, herdrResult,
 #               observedAt}
@@ -417,7 +420,7 @@ resolve_context() {
 
 load_record_fields() {
   local fields
-  fields="$(printf '%s' "$record" | jq -r '[(.paneId // ""), .workspaceId, (.tabId // ""), (.role // ""), (.agentName // ""), (.agentPaneId // ""), (.agentKind // ""), (.statusKey // ""), (.reportPath // ""), .lastPrompt.seq, (.lastPrompt.outcome // ""), (.lastPrompt.marker // ""), (.profile.exhausted // ""), (.profile.busy // ""), (.profile.profile // ""), has("backgroundBusy"), ((.lastPrompt.seq // 0) + 1)] | @sh')"
+  fields="$(printf '%s' "$record" | jq -r '[(.paneId // ""), .workspaceId, (.tabId // ""), (.role // ""), (.agentName // ""), (.agentPaneId // ""), (.agentKind // ""), (.statusKey // ""), (.reportPath // ""), .lastPrompt.seq, (.lastPrompt.outcome // ""), (.lastPrompt.marker // ""), (.profile.exhausted // ""), (.profile.busy // ""), (.profile.profile // ""), has("backgroundBusy"), ((.lastPrompt.seq // 0) + 1), (.startedAt // "")] | @sh')"
   fields="${fields%$'\r'}"
   eval "set -- $fields"
   record_pane_id="${1:-}" record_workspace_id="${2:-}" record_tab_id="${3:-}" record_role="${4:-}"
@@ -426,9 +429,9 @@ load_record_fields() {
   if [[ $# -ge 9 ]]; then shift 9; else set --; fi
   record_last_seq="${1:-}" record_last_outcome="${2:-}" record_last_marker="${3:-}"
   record_exhausted="${4:-}" record_busy="${5:-}" record_profile_name="${6:-}"
-  record_has_busy_state="${7:-false}" record_next_seq="${8:-}"
+  record_has_busy_state="${7:-false}" record_next_seq="${8:-}" record_started_at="${9:-}"
   local field
-  for field in record_pane_id record_workspace_id record_tab_id record_role record_agent_name record_agent_pane_id record_agent_kind record_status_field record_report_path record_last_seq record_last_outcome record_last_marker record_exhausted record_busy record_profile_name record_next_seq; do
+  for field in record_pane_id record_workspace_id record_tab_id record_role record_agent_name record_agent_pane_id record_agent_kind record_status_field record_report_path record_last_seq record_last_outcome record_last_marker record_exhausted record_busy record_profile_name record_next_seq record_started_at; do
     trim_jq_newlines "$field"
   done
 }
@@ -1052,7 +1055,7 @@ wait_outcome() {
           ;;
         missing | pending)
           if check_busy wait; then
-            emit_outcome working "$1" "$(busy_reason)"
+            emit_outcome working "$1" "$(busy_reason)$(report_stale_reason)"
             return 0
           fi
           wait_report_grace "$1" "$2"
@@ -1081,20 +1084,59 @@ wait_outcome() {
   esac
 }
 
+# report_staleness <path>: a report written before this agent started is missing.
+# An absent/invalid startedAt or an unreadable mtime preserves prior behavior.
+report_staleness() {
+  local path="$1" mtime
+  report_stale=no
+  report_mtime_iso=""
+  if [[ "${report_cached_started_at+x}" != x || "${report_cached_started_at-}" != "$record_started_at" ]]; then
+    report_cached_started_at="$record_started_at"
+    report_cached_started_epoch=""
+    if [[ -n "$record_started_at" ]]; then
+      report_cached_started_epoch="$(jq -nr --arg started "$record_started_at" '$started | fromdateiso8601' 2>/dev/null)" || report_cached_started_epoch=""
+    fi
+  fi
+  [[ "$report_cached_started_epoch" =~ ^[0-9]+$ ]] || return 0
+  mtime="$(stat -c %Y -- "$path" 2>/dev/null)" || mtime="$(stat -f %m "$path" 2>/dev/null)" || return 0
+  [[ "$mtime" =~ ^[0-9]+$ ]] || return 0
+  if ((mtime < report_cached_started_epoch)); then
+    report_stale=yes
+    if [[ "${report_cached_mtime_epoch:-}" != "$mtime" ]]; then
+      report_cached_mtime_epoch="$mtime"
+      report_cached_mtime_iso="$(jq -nr --argjson epoch "$mtime" '$epoch | todateiso8601')"
+    fi
+    report_mtime_iso="$report_cached_mtime_iso"
+  fi
+}
+
+report_stale_reason() {
+  if [[ "$report_stale" == yes ]]; then
+    printf '; the report %s predates this agent (mtime %s < startedAt %s) and is ignored' "$record_report_path" "$report_mtime_iso" "$record_started_at"
+  fi
+}
+
 # check_report: sets $report_state from the record's reportPath/statusKey —
 # none (no reportPath or statusKey: the record predates them), missing (no
-# file), pending (no `<statusKey>:` line, an empty value or IN_PROGRESS) or
+# file or stale file), pending (no `<statusKey>:` line, an empty value or IN_PROGRESS) or
 # final — and $report_status_name/$report_value (the last such line's value).
 check_report() {
   local path
   report_status_name="$record_status_field"
   path="$record_report_path"
   report_value=""
+  report_stale=no
+  report_mtime_iso=""
   if [[ -z "$path" || -z "$report_status_name" ]]; then
     report_state=none
     return 0
   fi
   if [[ ! -f "$path" ]]; then
+    report_state=missing
+    return 0
+  fi
+  report_staleness "$path"
+  if [[ "$report_stale" == yes ]]; then
     report_state=missing
     return 0
   fi
@@ -1122,7 +1164,7 @@ wait_report_grace() {
     emit_outcome settled "$1" "$2; report status found after ${spent} ms: $report_status_name: $report_value — evidence (report, worktree) still required"
     return 0
   fi
-  emit_outcome settled "$1" "$2; no final report status after the grace of ${report_grace_ms} ms ($report_state) — evidence (report, worktree) still required, this proves nothing about the work"
+  emit_outcome settled "$1" "$2; no final report status after the grace of ${report_grace_ms} ms ($report_state)$(report_stale_reason) — evidence (report, worktree) still required, this proves nothing about the work"
 }
 
 cmd_wait() {
@@ -1181,7 +1223,7 @@ wait_settle() {
   while check_report && [[ "$report_state" != final ]] && check_busy wait; do
     if ((wait_spent >= wait_ms)); then
       update_record '.agentStatus = $status' --arg status "$agent_status"
-      emit_outcome working "$agent_status" "$(busy_reason) (polled ${wait_spent} ms)"
+      emit_outcome working "$agent_status" "$(busy_reason) (polled ${wait_spent} ms)$(report_stale_reason)"
       return 0
     fi
     step=$((wait_ms - wait_spent))
