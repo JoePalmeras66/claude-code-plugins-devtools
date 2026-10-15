@@ -263,7 +263,8 @@ rc=0; bash "$hooks/deny-full-gate.sh" --command "bash \"$win_root/scripts/run-qu
 unset CLAUDE_ISSUE_BUILD_PATTERN CLAUDE_ISSUE_VERIFY_CMD
 adapter="$(sed -n '/^claude_adapter_argv() {/,/^}/p' "$plugin_root/scripts/herdr-agent.sh")"
 grep -Fq "local -a rules=('mcp__claude-in-chrome__*')" <<<"$adapter" || fail "verifier allowlist must start with the chrome tools only"
-[[ "$(grep -c 'rules+=' <<<"$adapter")" == 2 ]] || fail "verifier allowlist must add only the verify command and VERIFIER_BASH_ALLOW"
+[[ "$(grep -c 'rules+=' <<<"$adapter")" == 3 ]] || fail "verifier allowlist must add only the verify command, the parallel verify command and VERIFIER_BASH_ALLOW"
+grep -Fq 'rules+=("Bash($CLAUDE_ISSUE_VERIFY_PARALLEL_CMD)")' <<<"$adapter" || fail "verifier allowlist must add the parallel verify command"
 grep -Fq 'rules+=("Bash($CLAUDE_ISSUE_VERIFY_CMD)")' <<<"$adapter" && grep -Fq 'CLAUDE_ISSUE_VERIFIER_BASH_ALLOW' <<<"$adapter" \
   || fail "verifier allowlist must keep the verify command and CLAUDE_ISSUE_VERIFIER_BASH_ALLOW"
 grep -Eiq 'bypassPermissions|dangerously' <<<"$adapter" && fail "adapter must not pass a bypass"

@@ -3,6 +3,7 @@
 
 - Stack: Bash scripts (no build tool)
 - Complete verification command: `for t in plugins/issue-workflow/tests/test-*.sh; do bash "$t" || exit 1; done`
+- Parallel verification command: `bash plugins/issue-workflow/scripts/parallel-gate.sh plugins/issue-workflow/tests/test-*.sh` (the verifier runs it instead of the complete verification command; serial-only files are marked `# issue-workflow: serial-only`)
 - Focused test command: `bash plugins/issue-workflow/tests/test-herdr-agent.sh`
 - Source roots: plugins herdr-plugins .github (extensions: sh md json toml ini yml)
 - Never read build output: .claude/worktrees

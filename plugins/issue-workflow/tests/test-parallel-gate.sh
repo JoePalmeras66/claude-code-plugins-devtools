@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# Unit test of scripts/parallel-gate.sh (ISSUE-117): the bounded-parallel
+# runner of the complete verification gate. It runs only fixture test files
+# under a fixture_tmpdir (counter and order files prove that every file runs
+# exactly once, that failures are aggregated and that serial-only files run
+# after the parallel group); the repository's real test-*.sh set is only
+# passed to --list, never run. Run from anywhere:
+#   bash plugins/issue-workflow/tests/test-parallel-gate.sh
+set -euo pipefail
+
+plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
+. "$plugin_root/tests/lib/clean-env.sh"
+gate_sh="$plugin_root/scripts/parallel-gate.sh"
+[[ -x "$gate_sh" ]] || { echo "$gate_sh must exist and be executable" >&2; exit 1; }
+
+tmp="$(fixture_tmpdir claude-parallel-gate-test)"
+trap 'rm -rf "$tmp" || true' EXIT
+export PG_FX_STATE="$tmp/state"
+fx="$tmp/fx"
+mkdir -p "$fx" "$PG_FX_STATE"
+
+failures=0
+fail() { printf 'FAIL: %s\n' "$*" >&2; failures=$((failures + 1)); }
+pass() { printf 'ok: %s\n' "$*"; }
+
+# fixture <name> <exit code> [serial]: a test file that counts its runs,
+# records its TMPDIR and appends start/end lines to the shared order file.
+fixture() {
+  local name="$1" code="$2" serial="${3:-}"
+  {
+    printf '#!/usr/bin/env bash\n'
+    [[ $serial == serial ]] && printf '# issue-workflow: serial-only (fixture)\n'
+    cat <<EOF
+echo "run $name" >>"\$PG_FX_STATE/count-$name"
+printf '%s\n' "\$TMPDIR" >"\$PG_FX_STATE/tmpdir-$name"
+echo "start $name" >>"\$PG_FX_STATE/order"
+sleep 1
+echo "fixture $name output line"
+echo "end $name" >>"\$PG_FX_STATE/order"
+exit $code
+EOF
+  } >"$fx/$name.sh"
+}
+
+reset_state() { rm -rf "$PG_FX_STATE"; mkdir -p "$PG_FX_STATE"; }
+runs() { if [[ -f $PG_FX_STATE/count-$1 ]]; then wc -l <"$PG_FX_STATE/count-$1" | tr -d ' '; else echo 0; fi; }
+
+# gate <out-file> <args...>: runs the gate, prints its exit code.
+gate() {
+  local out="$1"
+  shift
+  local rc=0
+  bash "$gate_sh" "$@" >"$out" 2>&1 </dev/null || rc=$?
+  echo "$rc"
+}
+
+fixture pass_a 0
+fixture pass_b 0
+fixture pass_c 0
+fixture broken 3
+fixture serial_one 0 serial
+
+# T1 (A5): two passing parallel files -> exit 0, both PASS, each ran once,
+# each with its own TMPDIR.
+reset_state
+rc="$(gate "$tmp/t1.out" --jobs 2 --log-dir "$tmp/logs1" "$fx/pass_a.sh" "$fx/pass_b.sh")"
+[[ $rc == 0 ]] && pass "T1 exit 0" || fail "T1 exit $rc: $(cat "$tmp/t1.out")"
+grep -qE "^PASS $fx/pass_a.sh exit=0 [0-9]+ms$" "$tmp/t1.out" && grep -qE "^PASS $fx/pass_b.sh exit=0 [0-9]+ms$" "$tmp/t1.out" \
+  && pass "T1 both PASS" || fail "T1 PASS lines: $(cat "$tmp/t1.out")"
+grep -qx 'parallel-gate: files=2 parallel=2 serial=0 failed=0 jobs=2' "$tmp/t1.out" \
+  && pass "T1 summary" || fail "T1 summary: $(cat "$tmp/t1.out")"
+[[ $(runs pass_a) == 1 && $(runs pass_b) == 1 ]] && pass "T1 each ran once" || fail "T1 runs a=$(runs pass_a) b=$(runs pass_b)"
+ta="$(cat "$PG_FX_STATE/tmpdir-pass_a")"; tb="$(cat "$PG_FX_STATE/tmpdir-pass_b")"
+[[ -n $ta && -n $tb && $ta != "$tb" && $ta != "${TMPDIR:-}" ]] && pass "T1 own TMPDIR per worker" || fail "T1 TMPDIRs '$ta' '$tb'"
+[[ -f $tmp/logs1/pass_a.sh.log && -f $tmp/logs1/pass_b.sh.log ]] && grep -q 'fixture pass_a output line' "$tmp/logs1/pass_a.sh.log" \
+  && pass "T1 own log per file" || fail "T1 logs missing"
+# Both started before either ended: the two files really ran concurrently.
+first_end="$(grep -n '^end ' "$PG_FX_STATE/order" | head -1 | cut -d: -f1)"
+last_start="$(grep -n '^start ' "$PG_FX_STATE/order" | tail -1 | cut -d: -f1)"
+(( last_start < first_end )) && pass "T1 ran concurrently" || fail "T1 order: $(tr '\n' ' ' <"$PG_FX_STATE/order")"
+
+# T2 (A4): one failing parallel file -> exit 1, failed=1, the others still ran.
+reset_state
+rc="$(gate "$tmp/t2.out" --jobs 2 --log-dir "$tmp/logs2" "$fx/broken.sh" "$fx/pass_a.sh" "$fx/pass_b.sh" "$fx/pass_c.sh")"
+[[ $rc == 1 ]] && pass "T2 exit 1" || fail "T2 exit $rc: $(cat "$tmp/t2.out")"
+grep -qx "FAIL $fx/broken.sh exit=3 log=$tmp/logs2/broken.sh.log" "$tmp/t2.out" && pass "T2 FAIL line" || fail "T2 FAIL line: $(cat "$tmp/t2.out")"
+grep -q 'fixture broken output line' "$tmp/t2.out" && pass "T2 log tail printed" || fail "T2 no log tail"
+grep -qx 'parallel-gate: files=4 parallel=4 serial=0 failed=1 jobs=2' "$tmp/t2.out" && pass "T2 summary" || fail "T2 summary: $(cat "$tmp/t2.out")"
+[[ $(runs broken) == 1 && $(runs pass_a) == 1 && $(runs pass_b) == 1 && $(runs pass_c) == 1 ]] \
+  && pass "T2 all files still ran once" || fail "T2 runs $(runs broken) $(runs pass_a) $(runs pass_b) $(runs pass_c)"
+
+# T3 (A6): a serial-only file runs exactly once and after every parallel file.
+reset_state
+rc="$(gate "$tmp/t3.out" --log-dir "$tmp/logs3" "$fx/serial_one.sh" "$fx/pass_a.sh" "$fx/pass_b.sh")"
+[[ $rc == 0 ]] && pass "T3 exit 0" || fail "T3 exit $rc: $(cat "$tmp/t3.out")"
+[[ $(runs serial_one) == 1 ]] && pass "T3 serial ran once" || fail "T3 serial runs $(runs serial_one)"
+serial_start="$(grep -n '^start serial_one$' "$PG_FX_STATE/order" | cut -d: -f1)"
+last_par_end="$(grep -n '^end pass_' "$PG_FX_STATE/order" | tail -1 | cut -d: -f1)"
+[[ -n $serial_start && -n $last_par_end ]] && (( serial_start > last_par_end )) \
+  && pass "T3 serial after parallel group" || fail "T3 order: $(tr '\n' ' ' <"$PG_FX_STATE/order")"
+grep -qE '^parallel-gate: files=3 parallel=2 serial=1 failed=0 jobs=[1-9][0-9]*$' "$tmp/t3.out" \
+  && pass "T3 summary (default jobs)" || fail "T3 summary: $(cat "$tmp/t3.out")"
+
+# A5: duplicates run once and are reported; --jobs 1 works.
+reset_state
+rc="$(gate "$tmp/t4.out" --jobs 1 --log-dir "$tmp/logs4" "$fx/pass_a.sh" "$fx/pass_b.sh" "$fx/../fx/pass_a.sh" "$fx/serial_one.sh")"
+[[ $rc == 0 ]] && pass "jobs=1 exit 0" || fail "jobs=1 exit $rc: $(cat "$tmp/t4.out")"
+[[ $(runs pass_a) == 1 && $(runs pass_b) == 1 && $(runs serial_one) == 1 ]] && pass "duplicate runs once" || fail "duplicate runs $(runs pass_a)"
+grep -q "^parallel-gate: duplicate $fx/../fx/pass_a.sh runs once$" "$tmp/t4.out" && pass "duplicate reported" || fail "duplicate not reported: $(cat "$tmp/t4.out")"
+grep -qx 'parallel-gate: files=3 parallel=2 serial=1 failed=0 jobs=1' "$tmp/t4.out" && pass "jobs=1 summary" || fail "jobs=1 summary: $(cat "$tmp/t4.out")"
+[[ $(grep -c '^PASS ' "$tmp/t4.out") == 3 ]] && pass "one result line per file" || fail "result lines: $(cat "$tmp/t4.out")"
+
+# Usage errors exit 64 and run nothing.
+reset_state
+for case_args in "--jobs 0 $fx/pass_a.sh" "--jobs abc $fx/pass_a.sh" "--jobs -2 $fx/pass_a.sh" "$fx/missing.sh $fx/pass_a.sh" "" "--bogus $fx/pass_a.sh" "--jobs"; do
+  # shellcheck disable=SC2086
+  rc="$(gate "$tmp/usage.out" $case_args)"
+  [[ $rc == 64 ]] && pass "usage '$case_args' exit 64" || fail "usage '$case_args' exit $rc: $(cat "$tmp/usage.out")"
+done
+[[ $(runs pass_a) == 0 ]] && pass "usage errors ran nothing" || fail "usage errors ran pass_a"
+
+# --list runs nothing and partitions fixtures.
+reset_state
+rc="$(gate "$tmp/list.out" --list "$fx/pass_a.sh" "$fx/serial_one.sh")"
+[[ $rc == 0 ]] && pass "--list exit 0" || fail "--list exit $rc"
+[[ "$(cat "$tmp/list.out")" == "parallel $fx/pass_a.sh"$'\n'"serial $fx/serial_one.sh" ]] && pass "--list fixtures" || fail "--list: $(cat "$tmp/list.out")"
+[[ $(runs pass_a) == 0 && $(runs serial_one) == 0 ]] && pass "--list ran nothing" || fail "--list ran a file"
+
+# A5/A6: --list of the real test-*.sh set (never run) covers every file, with
+# test-herdr-smoke.sh as the only serial-only file.
+real=("$plugin_root"/tests/test-*.sh)
+rc="$(gate "$tmp/real.out" --list "${real[@]}")"
+[[ $rc == 0 ]] && pass "real --list exit 0" || fail "real --list exit $rc"
+[[ $(wc -l <"$tmp/real.out" | tr -d ' ') == "${#real[@]}" ]] && pass "real --list covers all ${#real[@]} files" || fail "real --list lines: $(cat "$tmp/real.out")"
+[[ "$(grep '^serial ' "$tmp/real.out")" == "serial $plugin_root/tests/test-herdr-smoke.sh" ]] \
+  && pass "real --list: only test-herdr-smoke.sh is serial" || fail "real serial: $(grep '^serial ' "$tmp/real.out" || true)"
+[[ $(grep -c '^parallel ' "$tmp/real.out") == $(( ${#real[@]} - 1 )) ]] && pass "real --list: every other file parallel" || fail "real parallel count"
+for f in "${real[@]}"; do
+  grep -qE "^(parallel|serial) $f$" "$tmp/real.out" || fail "real --list misses $f"
+done
+
+if (( failures > 0 )); then
+  echo "test-parallel-gate: $failures failure(s)" >&2
+  exit 1
+fi
+echo "test-parallel-gate: all passed"

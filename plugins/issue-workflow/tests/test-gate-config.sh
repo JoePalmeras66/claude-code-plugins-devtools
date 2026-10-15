@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# full_gate_command (scripts/config.sh): the optional parallel gate wins when
+# configured, the serial CLAUDE_ISSUE_VERIFY_CMD is the fallback, both empty
+# returns 1, and require_all_config never requires the parallel key.
+set -euo pipefail
+
+plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
+. "$plugin_root/tests/lib/clean-env.sh"
+config_sh="$plugin_root/scripts/config.sh"
+[[ -f "$config_sh" ]] || { echo "$config_sh must exist" >&2; exit 1; }
+
+tmp="$(fixture_tmpdir claude-gate-config-test)"
+trap 'rm -rf "$tmp" || true' EXIT
+
+failures=0
+pass() { printf 'ok - %s\n' "$1"; }
+fail() { printf 'not ok - %s\n' "$1" >&2; failures=$((failures + 1)); }
+
+# run_gate <dir> [VAR=value...] : print "rc=<rc> out=<stdout>" of
+# full_gate_command in a clean subshell started in <dir>.
+run_gate() {
+  local dir="$1"; shift
+  (
+    cd "$dir"
+    unset CLAUDE_ISSUE_VERIFY_CMD CLAUDE_ISSUE_VERIFY_PARALLEL_CMD
+    for assignment in "$@"; do export "$assignment"; done
+    # shellcheck source=/dev/null
+    . "$config_sh"
+    out="$(full_gate_command)" && rc=0 || rc=$?
+    printf 'rc=%s out=%s' "$rc" "$out"
+  )
+}
+
+expect() {
+  local label="$1" want="$2" got="$3"
+  if [[ "$got" == "$want" ]]; then pass "$label"; else fail "$label (want '$want', got '$got')"; fi
+}
+
+# Hide the repository's own .claude/settings.json.
+norepo="$tmp/norepo"
+mkdir -p "$norepo"
+export GIT_DIR=/nonexistent
+
+expect 'parallel set -> parallel command' 'rc=0 out=par gate' \
+  "$(run_gate "$norepo" 'CLAUDE_ISSUE_VERIFY_CMD=serial gate' 'CLAUDE_ISSUE_VERIFY_PARALLEL_CMD=par gate')"
+expect 'parallel unset -> serial fallback' 'rc=0 out=serial gate' \
+  "$(run_gate "$norepo" 'CLAUDE_ISSUE_VERIFY_CMD=serial gate')"
+expect 'parallel empty -> serial fallback' 'rc=0 out=serial gate' \
+  "$(run_gate "$norepo" 'CLAUDE_ISSUE_VERIFY_CMD=serial gate' 'CLAUDE_ISSUE_VERIFY_PARALLEL_CMD=')"
+expect 'both empty -> rc 1' 'rc=1 out=' \
+  "$(run_gate "$norepo" 'CLAUDE_ISSUE_VERIFY_CMD=' 'CLAUDE_ISSUE_VERIFY_PARALLEL_CMD=')"
+expect 'both unset -> rc 1' 'rc=1 out=' "$(run_gate "$norepo")"
+
+# require_all_config: the 7 required keys suffice, the parallel key stays optional.
+required_rc="$(
+  cd "$norepo"
+  . "$config_sh"
+  [[ "${#ISSUE_WORKFLOW_CONFIG_KEYS[@]}" -eq 7 ]] || { echo count; exit 0; }
+  for key in "${ISSUE_WORKFLOW_CONFIG_KEYS[@]}"; do
+    [[ "$key" != CLAUDE_ISSUE_VERIFY_PARALLEL_CMD ]] || { echo listed; exit 0; }
+    export "$key=value"
+  done
+  unset CLAUDE_ISSUE_VERIFY_PARALLEL_CMD
+  ( require_all_config ) 2>/dev/null && echo 0 || echo $?
+)"
+expect 'require_all_config requires only the 7 keys' '0' "$required_rc"
+
+unset GIT_DIR
+
+# Fixture repo whose .claude/settings.json holds the gate commands.
+repo="$tmp/repo"
+mkdir -p "$repo/.claude"
+git -C "$repo" init -q
+cat >"$repo/.claude/settings.json" <<'JSON'
+{
+  "env": {
+    "CLAUDE_ISSUE_VERIFY_CMD": "bash serial.sh",
+    "CLAUDE_ISSUE_VERIFY_PARALLEL_CMD": "bash parallel.sh -n auto"
+  }
+}
+JSON
+expect 'parallel only in settings.json -> read from the file' 'rc=0 out=bash parallel.sh -n auto' \
+  "$(run_gate "$repo")"
+expect 'environment wins over settings.json' 'rc=0 out=env par' \
+  "$(run_gate "$repo" 'CLAUDE_ISSUE_VERIFY_PARALLEL_CMD=env par')"
+
+serial_repo="$tmp/serial-repo"
+mkdir -p "$serial_repo/.claude"
+git -C "$serial_repo" init -q
+cat >"$serial_repo/.claude/settings.json" <<'JSON'
+{
+  "env": {
+    "CLAUDE_ISSUE_VERIFY_CMD": "bash serial.sh",
+    "CLAUDE_ISSUE_VERIFY_PARALLEL_CMD": ""
+  }
+}
+JSON
+expect 'empty parallel in settings.json -> serial fallback' 'rc=0 out=bash serial.sh' \
+  "$(run_gate "$serial_repo")"
+
+if [[ "$failures" -gt 0 ]]; then
+  printf '%s test(s) failed\n' "$failures" >&2
+  exit 1
+fi
+echo 'test-gate-config: all tests passed'

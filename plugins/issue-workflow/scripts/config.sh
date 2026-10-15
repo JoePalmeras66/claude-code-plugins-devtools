@@ -21,7 +21,10 @@
 # Optional keys (same "env" block, never required by require_config):
 #   CLAUDE_ISSUE_VERIFY_PARALLEL_CMD parallel variant of the complete gate; blocked for
 #                                    implementer/fixer like CLAUDE_ISSUE_VERIFY_CMD
-#                                    (scripts/hooks/deny-full-gate.sh); empty = not configured
+#                                    (scripts/hooks/deny-full-gate.sh); empty = not configured.
+#                                    Explicit opt-in, never guessed: in local full-gate mode the
+#                                    verifier runs it instead of CLAUDE_ISSUE_VERIFY_CMD; unset or
+#                                    empty falls back to the serial gate (full_gate_command)
 #   CLAUDE_ISSUE_ID_PREFIX          domain-ID prefix of new issues (github-issue-creator), default ISSUE
 #   CLAUDE_ISSUE_DEV_SERVER_CMD      dev server for browser checks (scripts/dev-server.sh)
 #   CLAUDE_ISSUE_DEV_SERVER_URL      URL that answers once that server is up
@@ -150,4 +153,19 @@ full_gate_mode() {
     echo local
   fi
   return 0
+}
+
+# full_gate_command : print the complete gate command to run locally. The
+# optional CLAUDE_ISSUE_VERIFY_PARALLEL_CMD wins when it is set and non-empty;
+# otherwise the serial CLAUDE_ISSUE_VERIFY_CMD is the fallback. Both are read
+# through load_settings_env. Returns 1 (printing nothing) when both are empty.
+full_gate_command() {
+  load_settings_env CLAUDE_ISSUE_VERIFY_PARALLEL_CMD CLAUDE_ISSUE_VERIFY_CMD || true
+  if [[ -n "${CLAUDE_ISSUE_VERIFY_PARALLEL_CMD:-}" ]]; then
+    printf '%s\n' "$CLAUDE_ISSUE_VERIFY_PARALLEL_CMD"
+  elif [[ -n "${CLAUDE_ISSUE_VERIFY_CMD:-}" ]]; then
+    printf '%s\n' "$CLAUDE_ISSUE_VERIFY_CMD"
+  else
+    return 1
+  fi
 }
