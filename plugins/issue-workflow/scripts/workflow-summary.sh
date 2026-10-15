@@ -53,6 +53,7 @@
 #   commitCreated true|false; pr positive int;
 #   prUrl https://github.com/<owner>/<repo>/pull/<n>; gateResult PASS|FAIL;
 #   fullGate CI_PENDING|PASS|FAIL; fullGateHead 40-hex SHA;
+#   fullGateSource ci|local;
 #   mergeStrategy merge|squash|rebase; mergedAt YYYY-MM-DDTHH:MM:SSZ;
 #   closeResult CLOSED|SKIPPED|BLOCKED|MISSING|MALFORMED.
 # Stop reasons (stop): awaiting_manual_pr awaiting_manual_merge plan_rejected
@@ -62,14 +63,15 @@
 #   verifier_no_verdict acceptance_unfulfillable fix_blocked fix_limit_reached
 #   runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed
 #   merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict
-#   full_gate_missing.
+#   full_gate_missing ci_unavailable.
 #
 # Full gate: verification PASS means the local full gate passed;
 # READY_FOR_CI means only the acceptance phase passed and the full gate is the
 # named PR-CI check. fullGate=PASS is accepted only together with
 # fullGateHead=<sha> in the same set (the PR head the CI check passed on).
 # HEAD drift: a set carrying commit different from the stored fullGateHead and
-# no fullGate resets fullGate PASS to CI_PENDING and fullGateHead to null, so
+# no fullGate resets fullGate PASS to CI_PENDING, fullGateHead to null, and
+# fullGateSource to null, so
 # an old CI result is never reused for another head.
 #
 # Exit codes:
@@ -107,7 +109,7 @@ cd "$root"
 workflow_dir=".claude/worktrees/workflow/issue-$issue"
 summary="$workflow_dir/workflow-summary.json"
 
-stop_reasons=" awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted replan_budget_exhausted work_packages_blocked implementation_blocked merger_blocked merge_repair_exhausted dev_server_failed verification_blocked verifier_no_verdict acceptance_unfulfillable fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict full_gate_missing "
+stop_reasons=" awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted replan_budget_exhausted work_packages_blocked implementation_blocked merger_blocked merge_repair_exhausted dev_server_failed verification_blocked verifier_no_verdict acceptance_unfulfillable fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict full_gate_missing ci_unavailable "
 
 route_reasons=" FILES_WITHIN_LIMIT COMPONENTS_WITHIN_LIMIT NO_RISK_PATH STEP_GROUPS_WITHIN_LIMIT FILES_OVER_LIMIT MULTI_COMPONENT RISK_PATH_CI RISK_PATH_MIGRATION RISK_PATH_SECURITY RISK_PATH_DEPENDENCY SHARED_CONTRACT_CHANGE RISK_PATH_WORKFLOW INDEPENDENT_STEPS UNKNOWN_SIGNAL "
 
@@ -159,7 +161,7 @@ def nowiso: now | floor | todate;
 
 # The schema in its fixed key order; missing keys become null. timings is
 # appended after closeResult only when present.
-order='. as $s | {schema:1,issue,mode,status,stopReason,planApproval,route,worktree,replans,mergeRepairs,routeReasons,inventory,verification,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,mergeStrategy,mergedAt,closeResult} + (if $s.timings then {timings: ($s.timings | tord)} else {} end)'
+order='. as $s | {schema:1,issue,mode,status,stopReason,planApproval,route,worktree,replans,mergeRepairs,routeReasons,inventory,verification,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,fullGateSource,mergeStrategy,mergedAt,closeResult} + (if $s.timings then {timings: ($s.timings | tord)} else {} end)'
 
 error() { printf '{"error":"%s"}\n' "$2"; exit "$1"; }
 
@@ -194,6 +196,7 @@ value_json() {
     gateResult) [[ "$value" =~ ^(PASS|FAIL)$ ]] ;;
     fullGate) [[ "$value" =~ ^(CI_PENDING|PASS|FAIL)$ ]] ;;
     fullGateHead) [[ "$value" =~ ^[0-9a-f]{40}$ ]] ;;
+    fullGateSource) [[ "$value" =~ ^(ci|local)$ ]] ;;
     mergeStrategy) [[ "$value" =~ ^(merge|squash|rebase)$ ]] ;;
     mergedAt) [[ "$value" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ;;
     closeResult) [[ "$value" =~ ^(CLOSED|SKIPPED|BLOCKED|MISSING|MALFORMED)$ ]] ;;
@@ -257,7 +260,7 @@ case "$command_name" in
     # HEAD drift: a new commit without a fresh fullGate invalidates the old one.
     write '. as $old | . + $patch
       | if ($patch | has("commit")) and ($patch | has("fullGate") | not) and $patch.commit != $old.fullGateHead
-        then (if .fullGate == "PASS" then .fullGate = "CI_PENDING" else . end) | .fullGateHead = null
+        then (if .fullGate == "PASS" then .fullGate = "CI_PENDING" else . end) | .fullGateHead = null | .fullGateSource = null
         else . end' --argjson patch "$patch"
     ;;
   stop)

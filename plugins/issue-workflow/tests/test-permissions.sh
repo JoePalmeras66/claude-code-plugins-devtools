@@ -42,7 +42,7 @@ sens="$(bash "$perm" list sensitive)"
 [[ -n "$base" && -n "$sens" ]] || fail "catalogue tiers must not be empty"
 [[ "$(wc -l <<<"$all")" -eq $(( $(wc -l <<<"$base") + $(wc -l <<<"$sens") )) ]] || fail "all = base + sensitive"
 [[ "$(bash "$perm" list all)" == "$all" ]] || fail "catalogue order must be deterministic"
-for id in local-git push-pr merge close issue-create; do
+for id in local-git push-pr merge close issue-create ci-fallback; do
   cut -f1 <<<"$sens" | grep -Fxq "$id" || fail "sensitive id $id missing"
   cut -f1 <<<"$base" | grep -Fxq "$id" && fail "sensitive id $id must not be in the base tier"
 done
@@ -68,6 +68,8 @@ m 'Read(**/.claude/worktrees/workflow/**)' '/home/u/r/.claude/worktrees/issue-1/
 m 'Read(src/*.sh)' 'src/a/b.sh' && fail "Read * must not cross /"
 
 base_rules="$(cut -f3 <<<"$base")"
+[[ "$(wc -l <<<"$base_rules")" -eq 59 ]] || fail "base tier must have 59 rules"
+[[ "$(awk -F'\t' '$1=="ci-workflow-status" && $2=="base" {print $3}' <<<"$base" | wc -l)" -eq 4 ]] || fail "base tier must have four ci-workflow.sh status rules"
 base_matches() { # <command>: 0 when any base rule (plus the focused rule) matches
   local r
   while IFS= read -r r; do m "$r" "$1" && return 0; done <<<"$base_rules"
@@ -86,7 +88,7 @@ calls=(
   'work-packages.sh status 1' 'select-issue-save.sh next' 'select-issue.sh 7' 'outline.sh a.sh'
   'stack-proposals.sh list' 'dev-server.sh stop 1' 'codex-auth.sh status'
   'atomic-pr.sh verified 1' 'atomic-pr.sh wait-ci 1' 'atomic-pr.sh gate 1'
-  'repo-inventory.sh ensure'
+  'repo-inventory.sh ensure' 'ci-workflow.sh status'
 )
 for call in "${calls[@]}"; do
   script="${call%% *}" args="${call#* }"
@@ -100,6 +102,7 @@ for cmd in 'gh issue view 7 --json title' 'gh pr checks 3' 'git status --short' 
   base_matches "$cmd" || fail "base tier must allow: $cmd"
 done
 for cmd in "bash \"$win_root/scripts/atomic-pr.sh\" merge 1" "bash $win_root/scripts/atomic-pr.sh prepare 1" \
+           "bash \"$win_root/scripts/atomic-pr.sh\" local-gate 1" "bash $win_root/scripts/ci-workflow.sh disable" \
            "bash \"$win_root/scripts/close-issue.sh\" 1 2" "bash \"$win_root/scripts/codex-auth.sh\" ensure" \
            'git push origin HEAD' 'git push --delete origin b' 'git branch -D b' 'gh pr merge 3' 'gh issue close 7' \
            'gh issue create --title x' 'git commit -m x' 'git reset --hard' 'git clean -fd' \
@@ -116,10 +119,17 @@ sens_ok merge "bash \"$win_root/scripts/atomic-pr.sh\" merge 1" || fail "merge m
 sens_ok close "bash \"$win_root/scripts/close-issue.sh\" 1 2" || fail "close must allow close-issue.sh"
 sens_ok issue-create 'gh issue create --title x' || fail "issue-create must allow gh issue create"
 sens_ok local-git 'git commit -m x' || fail "local-git must allow git commit"
+sens_ok ci-fallback "bash \"$win_root/scripts/atomic-pr.sh\" local-gate 1" || fail "ci-fallback must allow atomic-pr.sh local-gate"
+sens_ok ci-fallback "bash $dev_root/scripts/ci-workflow.sh disable" || fail "ci-fallback must allow ci-workflow.sh disable"
 for id in local-git push-pr merge close issue-create; do
   for cmd in 'git push origin HEAD' 'gh pr merge 3' 'gh issue close 7' 'git branch -D b'; do
     sens_ok "$id" "$cmd" && fail "$id must never allow: $cmd"
   done
+done
+for cmd in "bash \"$win_root/scripts/ci-workflow.sh\" enable" "bash $dev_root/scripts/ci-workflow.sh enable"; do
+  while IFS= read -r rule; do
+    m "$rule" "$cmd" && fail "catalogue must never allow: $cmd (rule: $rule)"
+  done <<<"$(cut -f3 <<<"$all")"
 done
 
 # --- fresh install: missing .claude/ and file -----------------------------
@@ -194,6 +204,23 @@ out="$(bash "$perm" apply "$exist" --focused "$focus" --sensitive push-pr)"
 jq -e '(.add | length) == 4 and all(.add[]; contains("atomic-pr.sh") and contains("prepare"))' <<<"$out" >/dev/null || fail "--sensitive push-pr must add only push-pr: $out"
 jq -e '.permissions.allow | any(contains("close-issue") or contains("\" merge") or startswith("Bash(gh issue create"))' "$exist" >/dev/null \
   && fail "unselected sensitive ids must not be added"
+fallback_rules="$(awk -F'\t' '$1=="ci-fallback" {print $3}' <<<"$sens")"
+[[ "$(wc -l <<<"$fallback_rules")" -eq 8 ]] || fail "ci-fallback must have eight rules"
+[[ "$(grep -Fc 'atomic-pr.sh" local-gate' <<<"$fallback_rules")" -eq 2 \
+   && "$(grep -Fc 'atomic-pr.sh local-gate' <<<"$fallback_rules")" -eq 2 \
+   && "$(grep -Fc 'ci-workflow.sh" disable' <<<"$fallback_rules")" -eq 2 \
+   && "$(grep -Fc 'ci-workflow.sh disable' <<<"$fallback_rules")" -eq 2 ]] || fail "ci-fallback must contain only local-gate and disable rules"
+fallback="$tmp/fallback/settings.json"
+out="$(bash "$perm" plan "$fallback" --no-base --sensitive ci-fallback)"
+expected_fallback="$(jq -R . <<<"$fallback_rules" | jq -s .)"
+jq -e --argjson expected "$expected_fallback" '(.add | length) == 8 and .add == $expected' <<<"$out" >/dev/null || fail "ci-fallback must add only its eight rules: $out"
+all_sensitive='local-git,push-pr,merge,close,issue-create,ci-fallback'
+out="$(bash "$perm" plan "$tmp/all-sensitive/settings.json" --sensitive "$all_sensitive")"
+while IFS= read -r rule; do
+  for cmd in "bash \"$win_root/scripts/ci-workflow.sh\" enable" "bash $dev_root/scripts/ci-workflow.sh enable"; do
+    m "$rule" "$cmd" && fail "plan with all sensitive ids must never allow: $cmd (rule: $rule)"
+  done
+done < <(jq -r '.add[]' <<<"$out")
 rc=0; bash "$perm" apply "$exist" --sensitive nope >/dev/null 2>&1 || rc=$?; [[ $rc == 64 ]] || fail "unknown sensitive id must exit 64 (got $rc)"
 nb="$tmp/nobase/settings.json"
 out="$(bash "$perm" apply "$nb" --no-base --sensitive merge)"

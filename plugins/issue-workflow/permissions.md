@@ -12,9 +12,10 @@ This file lists every permission the issue-workflow needs, phase by phase. It is
 
 | Tier / id | Rules | Default |
 |---|---|---|
-| `base` | one rule per orchestration script (`workflow-summary.sh`, `herdr-result.sh`, `herdr-context.sh`, `herdr-agent.sh`, `herdr.sh`, `roles.sh`, `work-packages.sh`, `select-issue-save.sh`, `select-issue.sh`, `outline.sh`, `stack-proposals.sh`, `dev-server.sh`, `repo-inventory.sh` — `repo-inventory.sh ensure` only) under the versioned cache root and the `--plugin-dir` root, quoted or unquoted; `codex-auth.sh status`; `atomic-pr.sh verified\|wait-ci\|gate`; `Read(**/.claude/worktrees/workflow/**)`; `gh issue list\|view`, `gh repo view`, `gh pr view\|list\|checks`; `git status\|diff\|log\|rev-parse\|worktree list\|branch --show-current`; `run-quiet.sh` narrowed to the focused-test prefix (`--focused`) | offered as one group, written only after `Add them` |
+| `base` | one rule per orchestration script (`workflow-summary.sh`, `herdr-result.sh`, `herdr-context.sh`, `herdr-agent.sh`, `herdr.sh`, `roles.sh`, `work-packages.sh`, `select-issue-save.sh`, `select-issue.sh`, `outline.sh`, `stack-proposals.sh`, `dev-server.sh`, `repo-inventory.sh` — `repo-inventory.sh ensure` only) under the versioned cache root and the `--plugin-dir` root, quoted or unquoted; `codex-auth.sh status`; `atomic-pr.sh verified\|wait-ci\|gate`; `ci-workflow.sh status`; `Read(**/.claude/worktrees/workflow/**)`; `gh issue list\|view`, `gh repo view`, `gh pr view\|list\|checks`; `git status\|diff\|log\|rev-parse\|worktree list\|branch --show-current`; `run-quiet.sh` narrowed to the focused-test prefix (`--focused`) | offered as one group, written only after `Add them` |
 | `local-git` | `git add`, `git commit`, `git switch`, `git merge` | opt-in |
 | `push-pr` | `atomic-pr.sh prepare` (commit, push, open the PR) | opt-in |
+| `ci-fallback` | `atomic-pr.sh local-gate` (runs the full gate on the PR head), `ci-workflow.sh disable\|enable` (changes workflow state) | opt-in |
 | `merge` | `atomic-pr.sh merge` (merges the PR after its gate) | opt-in |
 | `close` | `close-issue.sh` (closes the issue, deletes the merged branch) | opt-in |
 | `issue-create` | `gh issue create` | opt-in |
@@ -73,6 +74,9 @@ Columns: role, Claude tools (`agents/<role>.md`), concrete command shapes, rule 
 | Role | Claude tools | Command shapes | Rule id + tier | Interactive? | Enforcement point |
 |---|---|---|---|---|---|
 | main session (`atomic-commits-and-open-PR`) | Bash | `atomic-pr.sh verified\|wait-ci\|gate`, `gh pr view\|checks` | `atomic-pr-read`, `gh-read` base | no | permission rule; APPROVE/AUTO gate |
+| same | Bash | `ci-workflow.sh status` | `ci-workflow-status` base | no | reads the configured workflow state |
+| same | Bash | `ci-workflow.sh disable\|enable` | `ci-fallback` opt-in | yes unless opted in | changes the configured workflow state |
+| same | Bash | `atomic-pr.sh local-gate <issue> <pr> <commit>` | `ci-fallback` opt-in | yes unless opted in | runs the full verification command on the PR head and writes evidence |
 | same | Bash | `atomic-pr.sh prepare` (commit + push + PR) | `push-pr` opt-in | yes unless opted in | `atomic-pr.sh verified` precondition |
 | same | Bash | `atomic-pr.sh merge` | `merge` opt-in | yes unless opted in | `atomic-pr.sh gate` (CI on exact head) |
 | `issue-close` / `close-issue` | Bash | `close-issue.sh` (`gh issue close`, branch cleanup after merge) | `close` opt-in | yes unless opted in | script checks the PR is merged |

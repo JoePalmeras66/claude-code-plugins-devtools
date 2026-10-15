@@ -26,13 +26,15 @@
 #       prefix; Read: gitignore-style `*` and `**`), used by the contract tests
 #
 # Base tier: the plugin's orchestration scripts, `codex-auth.sh status`,
-# `atomic-pr.sh verified|wait-ci|gate`, read-only gh/git, Read of
+# `ci-workflow.sh status`, `atomic-pr.sh verified|wait-ci|gate`, read-only gh/git, Read of
 # .claude/worktrees/workflow/, and with --focused the run-quiet.sh rule
 # narrowed to the focused-test prefix. Sensitive ids (only with --sensitive,
-# never by default): local-git, push-pr, merge, close, issue-create.
+# never by default): local-git, push-pr, merge, close, issue-create,
+# ci-fallback (`atomic-pr.sh local-gate`, `ci-workflow.sh disable`).
 # Never provisioned: raw git push, git push --delete, git branch -D,
 # git reset --hard, git clean, gh pr merge, gh issue close, codex-auth.sh
-# ensure, run-quiet.sh with arbitrary commands, any Write/Edit rule.
+# ensure, ci-workflow.sh enable, run-quiet.sh with arbitrary commands,
+# any Write/Edit rule.
 # A rule already in permissions.deny or permissions.ask is never added; legacy
 # broader issue-workflow rules are reported, never removed.
 #
@@ -48,7 +50,7 @@ usage() {
 
 CACHE_ROOT='*.claude/plugins/cache/devtools/issue-workflow/*/scripts/'
 DEV_ROOT='*plugins/issue-workflow/scripts/'
-SENSITIVE_IDS=(local-git push-pr merge close issue-create)
+SENSITIVE_IDS=(local-git push-pr merge close issue-create ci-fallback)
 
 CATALOGUE=()
 add_rule() { CATALOGUE+=("$1"$'\t'"$2"$'\t'"$3"); }
@@ -78,6 +80,7 @@ build_catalogue() {
     script_rules "$s" base "$s.sh"
   done
   sub_rules codex-auth-status base codex-auth.sh status
+  sub_rules ci-workflow-status base ci-workflow.sh status
   for s in verified wait-ci gate; do
     sub_rules atomic-pr-read base atomic-pr.sh "$s"
   done
@@ -93,6 +96,8 @@ build_catalogue() {
   done
   sub_rules push-pr sensitive atomic-pr.sh prepare
   sub_rules merge sensitive atomic-pr.sh merge
+  sub_rules ci-fallback sensitive atomic-pr.sh local-gate
+  sub_rules ci-fallback sensitive ci-workflow.sh disable
   script_rules close sensitive close-issue.sh
   add_rule issue-create sensitive 'Bash(gh issue create*)'
 }

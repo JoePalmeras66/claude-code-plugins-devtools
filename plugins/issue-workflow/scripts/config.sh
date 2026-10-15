@@ -31,8 +31,12 @@
 #                                    unset = remote CI is no authoritative gate, wait-ci does not wait.
 #                                    Also selects the full-gate mode (full_gate_mode): configured =
 #                                    the complete repository gate runs once as this PR-CI check and
-#                                    the verifier skips it (READY_FOR_CI); unset = the verifier keeps
+#                                    the verifier skips it (READY_FOR_CI), unless the
+#                                    CLAUDE_ISSUE_CI_WORKFLOW workflow is disabled (disabled_manually),
+#                                    when the mode is local; unset = the verifier keeps
 #                                    running CLAUDE_ISSUE_VERIFY_CMD locally
+#   CLAUDE_ISSUE_CI_WORKFLOW         workflow file name or id of the CI workflow (e.g. ci.yml);
+#                                    unset = no workflow fallback
 #   CLAUDE_ISSUE_CI_TIMEOUT_SECONDS  positive integer, max seconds wait-ci waits, default 1800
 #   CLAUDE_ISSUE_CI_POLL_SECONDS     positive integer, seconds between wait-ci polls, default 30
 #   CLAUDE_ISSUE_INVENTORY_MAX_PATHS positive integer, most entries of the path index of the
@@ -114,13 +118,34 @@ require_all_config() {
   require_config "${ISSUE_WORKFLOW_CONFIG_KEYS[@]}"
 }
 
-# full_gate_mode : print `ci` when CLAUDE_ISSUE_CI_CHECK (environment, else the
-# project's settings file) is non-empty, otherwise `local`. Never fails and
-# never guesses a check name: unset or empty means the local full gate.
+# ci_workflow_state : print the configured workflow's state when readable.
+# Unset or empty CLAUDE_ISSUE_CI_WORKFLOW makes no gh call; errors and empty
+# responses are silent failures.
+ci_workflow_state() {
+  local workflow state repo
+  load_settings_env CLAUDE_ISSUE_CI_WORKFLOW || true
+  workflow="${CLAUDE_ISSUE_CI_WORKFLOW:-}"
+  [[ -n "$workflow" ]] || return 1
+  repo="${CLAUDE_ISSUE_REPO:-}"
+  [[ -n "$repo" ]] || repo='{owner}/{repo}'
+  state="$(gh api "repos/$repo/actions/workflows/$workflow" --jq .state 2>/dev/null)" || return 1
+  [[ -n "$state" ]] || return 1
+  printf '%s\n' "$state"
+}
+
+# full_gate_mode : print `local` when the CI check is unset or empty, or when
+# its configured workflow is disabled_manually; otherwise print `ci`.
+# Never fails, and does not look up a workflow without a configured check.
 full_gate_mode() {
+  local state
   load_settings_env CLAUDE_ISSUE_CI_CHECK || true
   if [[ -n "${CLAUDE_ISSUE_CI_CHECK:-}" ]]; then
-    echo ci
+    state="$(ci_workflow_state || true)"
+    if [[ "$state" == disabled_manually ]]; then
+      echo local
+    else
+      echo ci
+    fi
   else
     echo local
   fi

@@ -9,6 +9,7 @@
     "CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX": "bash plugins/issue-workflow/tests/test-herdr-agent.sh",
     "CLAUDE_ISSUE_VERIFIER_BASH_ALLOW": "bash plugins/issue-workflow/tests/*;git diff *;git status *;git log *",
     "CLAUDE_ISSUE_CI_CHECK": "",
+    "CLAUDE_ISSUE_CI_WORKFLOW": "ci.yml",
     "CLAUDE_CODE_USE_POWERSHELL_TOOL": "1"
   },
   "enabledPlugins": {

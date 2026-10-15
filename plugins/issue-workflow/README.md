@@ -32,6 +32,8 @@ The skill inspects the repository for evidence (Makefile targets, build files, `
 
 Permissions are merged by `scripts/permissions.sh` and only after approval. The file is updated only when `Add them` was chosen or a high-risk id was selected, and only with the rules that are still missing. The **base** tier covers the plugin's orchestration scripts, read-only `gh`/`git`, Read of `.claude/worktrees/workflow/` and the focused-test `run-quiet.sh` call; it is offered as one group. The high-risk ids `local-git`, `push-pr`, `merge`, `close` and `issue-create` are **opt-in** one by one, and none is preselected. A rule the project already lists in `permissions.deny` or `permissions.ask` is never added, because deny and ask win. Every other key (`env`, `enabledPlugins`, `hooks`, existing `allow`/`ask`/`deny` entries and their order) stays unchanged. A changed file gets a backup `settings.json.bak-<timestamp>` first. A rerun adds no duplicates and writes nothing. Malformed JSON fails closed: exit 65, the file is left byte-identical, and nothing is written.
 
+The `ci-fallback` permission id is also opt-in: it covers `atomic-pr.sh local-gate` and `ci-workflow.sh disable|enable`; `ci-workflow.sh status` belongs to the base tier.
+
 Restart the session afterwards so the `env` block is active. Run `/issue-workflow:setup --reconfigure` to change values. Until a project is configured, every workflow skill, hook and script stops with `issue-workflow is not configured for this project … run /issue-workflow:setup` (exit 64) – nothing is guessed.
 
 | Key | Meaning |
@@ -43,6 +45,8 @@ Restart the session afterwards so the `env` block is active. Run `/issue-workflo
 | `CLAUDE_ISSUE_SOURCE_ROOTS` | directories that hold source, tests, docs, scripts |
 | `CLAUDE_ISSUE_IGNORE_DIRS` | build-output directories agents never read |
 | `CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX` | example of a focused test command |
+| `CLAUDE_ISSUE_CI_CHECK` | optional exact name of the required PR-CI check; when configured, the verifier leaves the full gate to that check |
+| `CLAUDE_ISSUE_CI_WORKFLOW` | optional workflow file name for that check (for example `ci.yml`), used by `ci-workflow.sh status|disable|enable` |
 
 `scripts/stack-proposals.sh <stack>` prints the candidate values the setup skill offers for `gradle`, `maven`, `npm`, `pnpm`, `pytest`, `go`, `cargo` and `dotnet`; other stacks are entered as free text.
 
@@ -54,6 +58,14 @@ With slow test files keep `CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS` low (for exam
 
 When the repository has a required PR-CI check, configure `CLAUDE_ISSUE_CI_CHECK` and use the `ci` mode (`FULL_GATE_MODE: ci`) as the default. Then the full gate runs once in CI instead of locally.
 Local runtimes are platform-specific. For example, this repository's suite takes about 1 min in CI and 30–50 min under Git Bash on Windows, mostly spent on process starts. These numbers are examples, not guarantees. Measure your own machine with `tests/timing/profile-tests.sh` (see [Test](#test)) and do not transfer numbers across platforms.
+
+#### CI unavailable (spending limit)
+
+When every failed job of `CLAUDE_ISSUE_CI_CHECK` carries a refused-start annotation, `atomic-pr.sh wait-ci` returns `exit 5` with `"result":"ci_unavailable"` and `cause` `billing_refused` or `workflow_disabled`. A refused-start annotation matches `job was not started because .*(spending limit|payments have failed)` case-insensitively. The check-run id comes from the rollup `detailsUrl`; annotations are read through `gh api repos/<repo>/check-runs/<id>/annotations`. An unparseable id, a `StatusContext`, or a `gh` error is not treated as a refusal, so the gate fails closed.
+
+`ci-workflow.sh status|disable|enable` uses `CLAUDE_ISSUE_CI_WORKFLOW` to inspect or change the workflow; `ci-workflow.sh disable` and `enable` run `gh workflow disable|enable <CLAUDE_ISSUE_CI_WORKFLOW>` and print the new state. An unset key exits 3 without a `gh` call or state change; a `gh` failure exits 7 with state unchanged. After a verified refusal, `atomic-pr.sh local-gate <issue> <pr> <commit>` runs the configured full verification command locally on the PR head and writes `<main repo>/.claude/worktrees/workflow/issue-<n>/full-gate-<commit>.json` with `issue`, `pr`, `commit`, `command`, `exitCode`, `result` (`PASS` or `FAIL`), `startedAt`, `finishedAt`, and `log`; the log is `logs/local-gate-<commit>.log`.
+
+An empty check list passes `atomic-pr.sh gate` only when the workflow is `disabled_manually` and passing evidence exists for the head commit. Gate output includes `fullGateSource` (`ci` or `local`) and `evidence`; the fallback reports `fullGateSource=local`, also recorded in the summary. Explicit `mode=AUTO` follows `wait-ci` exit 5 → `ci-workflow.sh disable` → `atomic-pr.sh local-gate` → `atomic-pr.sh gate`. Any failure in that chain stops with reason `ci_unavailable` and never merges or closes the issue.
 
 Prerequisites: `gh` authenticated for the repository, a remote named `origin`, Git Bash or another bash with POSIX awk (the pre-existing scripts avoid `jq`), and for `develop-issue` the runtime dependency Herdr plus `jq`, and for issues with UI criteria, once per machine, the Claude in Chrome extension installed in Chrome, signed in with the same account and with its site access for the dev server's host (e.g. `localhost`) set to always allow, plus a `kind = claude` profile for `acceptance-verifier` (the verifier checks those criteria in a real browser and reports `VERIFICATION: BLOCKED` with `BLOCKER: browser automation unavailable` without it; when the planner returned `BROWSER_REQUIRED: no` but a criterion needs a rendered UI, it reports `BLOCKER: planner classified BROWSER_REQUIRED: no but criterion <id> needs a rendered UI`, which takes precedence over `no dev server for browser verification`) (see [Herdr runtime](#herdr-runtime); `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr.sh" probe` is the diagnostic).
 

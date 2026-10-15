@@ -337,6 +337,21 @@ fi
 for doc in "$auto_doc" "$skill" "$atomic_skill"; do
   grep -Fq -- 'ci_wait_failed' "$doc" || { echo "$doc must name the stop reason ci_wait_failed (S33, ISSUE-036)" >&2; exit 1; }
 done
+# Issue #189: the fallback contract is documented where each part is used.
+for doc in "$auto_doc" "$skill" "$atomic_skill" README.md workflow-architecture.md; do
+  for phrase in ci_unavailable local-gate 'fullGateSource=local' 'full-gate-<commit>.json' 'exit 5'; do
+    grep -Fq -- "$phrase" "$doc" || { echo "$doc must contain '$phrase' (issue #189)" >&2; exit 1; }
+  done
+done
+for doc in "$skill" README.md workflow-architecture.md "$skills/setup/SKILL.md" "$scripts/config.sh"; do
+  grep -Fq -- 'CLAUDE_ISSUE_CI_WORKFLOW' "$doc" || { echo "$doc must name CLAUDE_ISSUE_CI_WORKFLOW (issue #189)" >&2; exit 1; }
+done
+for doc in "$skill" README.md workflow-architecture.md "$skills/setup/SKILL.md"; do
+  grep -Fq -- 'ci-workflow.sh disable' "$doc" || { echo "$doc must describe ci-workflow.sh disable (issue #189)" >&2; exit 1; }
+done
+for phrase in ci_unavailable local-gate; do
+  grep -Fq -- "$phrase" "$skills/setup/SKILL.md" || { echo "$skills/setup/SKILL.md must contain '$phrase' (issue #189)" >&2; exit 1; }
+done
 # [S33] ISSUE-036: the three optional CI keys are documented in config.sh, the README and setup,
 # stay optional (not part of ISSUE_WORKFLOW_CONFIG_KEYS), and setup never guesses the check name.
 for ci_key in CLAUDE_ISSUE_CI_CHECK CLAUDE_ISSUE_CI_TIMEOUT_SECONDS CLAUDE_ISSUE_CI_POLL_SECONDS; do
@@ -2438,6 +2453,14 @@ case "\$1 \$2" in
     printf '{"mergeCommitAllowed":true,"squashMergeAllowed":false,"rebaseMergeAllowed":false}\n' ;;
   "pr merge")
     printf '%s\n' "\$*" >"\$d/merged-\$3" ;;
+  "api repos/owner/repo/actions/workflows/ci.yml")
+    [[ -f "\$d/wf-state" ]] || exit 1
+    cat "\$d/wf-state" ;;
+  "api repos/owner/repo/check-runs/"*)
+    id="\${2#repos/owner/repo/check-runs/}"
+    id="\${id%/annotations}"
+    [[ "\$2" == "repos/owner/repo/check-runs/\$id/annotations" && -f "\$d/ann-\$id.json" ]] || exit 1
+    cat "\$d/ann-\$id.json" ;;
   *)
     echo "unexpected gh invocation: \$*" >&2
     exit 99 ;;
@@ -2460,7 +2483,7 @@ EOF
 chmod +x "$ci_mock_dir/git"
 [[ ! -e "$ci_mock_dir/.claude/settings.json" ]] || { echo "the CI mock root must not carry .claude/settings.json" >&2; exit 1; }
 
-# ci_env <VAR=value...> <command...>: runs with all three CI keys unset unless set explicitly.
+# ci_env <VAR=value...> <command...>: runs with all CI keys unset unless set explicitly.
 # The clock shim is on PATH only for this call (never globally) and logs to $ci_sleep_log;
 # ci_real_clock=1 leaves it off so the real `sleep` runs.
 ci_sleep_log="$ci_mock_dir/sleeps-none"
@@ -2468,7 +2491,7 @@ ci_real_clock=0
 ci_env() {
   local ci_clock="$plugin_root/tests/fakes/clock:"
   [[ "$ci_real_clock" == 1 ]] && ci_clock=""
-  env -u CLAUDE_ISSUE_CI_CHECK -u CLAUDE_ISSUE_CI_TIMEOUT_SECONDS -u CLAUDE_ISSUE_CI_POLL_SECONDS \
+  env -u CLAUDE_ISSUE_CI_CHECK -u CLAUDE_ISSUE_CI_WORKFLOW -u CLAUDE_ISSUE_CI_TIMEOUT_SECONDS -u CLAUDE_ISSUE_CI_POLL_SECONDS \
     PATH="$ci_clock$ci_mock_dir:$PATH" FAKE_SLEEP_LOG="$ci_sleep_log" \
     CLAUDE_ISSUE_REPO=owner/repo CLAUDE_ISSUE_BASE_BRANCH=master "$@"
 }
@@ -2565,6 +2588,41 @@ rm -f "$ci_mock_dir/gh-calls"
 ci_out="$(ci_env bash "$scripts/atomic-pr.sh" wait-ci 79 10 "$ci_sha")" && ci_rc=0 || ci_rc=$?
 [[ "$ci_rc" -eq 3 && "$ci_out" == '{"result":"not_configured","ciCheck":null}' && ! -s "$ci_mock_dir/gh-calls" ]] \
   || { echo "wait-ci without CLAUDE_ISSUE_CI_CHECK must exit 3 not_configured without gh calls, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
+# Issue #189: only annotations proving every failed job was refused make CI unavailable.
+ci_refused='[{"message":"Job was not started because the spending limit was reached"}]'
+printf '%s\n' "$ci_refused" >"$ci_mock_dir/ann-501.json"
+printf '%s\n' '[{"message":"Job was not started because payments have failed"}]' >"$ci_mock_dir/ann-502.json"
+ci_failed_501='{"__typename":"CheckRun","name":"required","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/owner/repo/actions/runs/50/job/501"}'
+ci_failed_502='{"__typename":"CheckRun","name":"required","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/owner/repo/actions/runs/50/job/502"}'
+ci_failed_real='{"__typename":"CheckRun","name":"required","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/owner/repo/actions/runs/50/job/503"}'
+printf '%s\n' '[{"message":"Tests failed"}]' >"$ci_mock_dir/ann-503.json"
+ci_snap 34 1 "$ci_sha" "[$ci_failed_501,$ci_failed_502]"
+ci_out="$(ci_wait 34 "$ci_sha" 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 5 && "$ci_out" == *'"result":"ci_unavailable"'* && "$ci_out" == *'"cause":"billing_refused"'* ]] \
+  || { echo "wait-ci with only refused failed jobs must exit 5 billing_refused, got $ci_rc '$ci_out' (issue #189)" >&2; exit 1; }
+ci_snap 35 1 "$ci_sha" "[$ci_failed_501,$ci_failed_real]"
+ci_out="$(ci_wait 35 "$ci_sha" 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 && "$ci_out" == *'"result":"failure"'* ]] \
+  || { echo "wait-ci with a genuine failed job must exit 7 failure, got $ci_rc '$ci_out' (issue #189)" >&2; exit 1; }
+ci_snap 36 1 "$ci_sha" '[{"__typename":"CheckRun","name":"required","status":"COMPLETED","conclusion":"FAILURE"}]'
+ci_out="$(ci_wait 36 "$ci_sha" 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 && "$ci_out" == *'"result":"failure"'* ]] \
+  || { echo "wait-ci without a check-run detailsUrl must exit 7 failure, got $ci_rc '$ci_out' (issue #189)" >&2; exit 1; }
+ci_snap 37 1 "$ci_sha" '[{"__typename":"CheckRun","name":"required","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/owner/repo/actions/runs/50/job/504"}]'
+ci_out="$(ci_wait 37 "$ci_sha" 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 && "$ci_out" == *'"result":"failure"'* ]] \
+  || { echo "wait-ci with an annotation gh error must exit 7 failure, got $ci_rc '$ci_out' (issue #189)" >&2; exit 1; }
+ci_snap 38 1 "$ci_sha" '[{"__typename":"StatusContext","context":"required","state":"FAILURE"}]'
+ci_out="$(ci_wait 38 "$ci_sha" 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 && "$ci_out" == *'"result":"failure"'* ]] \
+  || { echo "wait-ci with a failed StatusContext must exit 7 failure, got $ci_rc '$ci_out' (issue #189)" >&2; exit 1; }
+printf '%s\n' disabled_manually >"$ci_mock_dir/wf-state"
+rm -f "$ci_mock_dir/gh-calls"
+ci_out="$(ci_env CLAUDE_ISSUE_CI_CHECK=required CLAUDE_ISSUE_CI_WORKFLOW=ci.yml bash "$scripts/atomic-pr.sh" wait-ci 79 39 "$ci_sha" 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 5 && "$ci_out" == *'"result":"ci_unavailable"'* && "$ci_out" == *'"cause":"workflow_disabled"'* ]] \
+  && ! grep -q '^pr view ' "$ci_mock_dir/gh-calls" \
+  || { echo "wait-ci with a disabled workflow must exit 5 before pr view, got $ci_rc '$ci_out' (issue #189)" >&2; exit 1; }
+rm -f "$ci_mock_dir/wf-state"
 # (h) invalid timeout or poll interval: usage exit 64.
 for ci_bad in 0 abc; do
   ci_env CLAUDE_ISSUE_CI_CHECK=required CLAUDE_ISSUE_CI_TIMEOUT_SECONDS="$ci_bad" \
@@ -2609,6 +2667,66 @@ mkdir -p "$ci_mock_dir/.claude"
 printf '{"env":{"CLAUDE_ISSUE_CI_CHECK":"required"}}\n' >"$ci_mock_dir/.claude/settings.json"
 [[ "$(fg_mode)" == ci ]] || { echo "full_gate_mode must read CLAUDE_ISSUE_CI_CHECK from the settings file (issue #80)" >&2; exit 1; }
 rm -f "$ci_mock_dir/.claude/settings.json"
+# Issue #189: the workflow state changes full-gate mode only when the check is configured.
+printf '%s\n' disabled_manually >"$ci_mock_dir/wf-state"
+[[ "$(fg_mode CLAUDE_ISSUE_CI_CHECK=required CLAUDE_ISSUE_CI_WORKFLOW=ci.yml)" == local ]] \
+  || { echo "full_gate_mode with a disabled workflow must print local (issue #189)" >&2; exit 1; }
+printf '%s\n' active >"$ci_mock_dir/wf-state"
+[[ "$(fg_mode CLAUDE_ISSUE_CI_CHECK=required CLAUDE_ISSUE_CI_WORKFLOW=ci.yml)" == ci ]] \
+  || { echo "full_gate_mode with an active workflow must print ci (issue #189)" >&2; exit 1; }
+rm -f "$ci_mock_dir/wf-state"
+[[ "$(fg_mode CLAUDE_ISSUE_CI_CHECK=required CLAUDE_ISSUE_CI_WORKFLOW=ci.yml)" == ci ]] \
+  || { echo "full_gate_mode with a workflow gh error must print ci (issue #189)" >&2; exit 1; }
+rm -f "$ci_mock_dir/gh-calls"
+[[ "$(fg_mode CLAUDE_ISSUE_CI_WORKFLOW=ci.yml)" == local && ! -s "$ci_mock_dir/gh-calls" ]] \
+  || { echo "full_gate_mode without a check must not call the workflow API (issue #189)" >&2; exit 1; }
+# Disabled-workflow gate accepts only exact, passing local evidence and refused failures.
+fg_dir="$ci_mock_dir/.claude/worktrees/workflow/issue-79"
+mkdir -p "$fg_dir"
+ci_evidence="$fg_dir/full-gate-$ci_sha.json"
+ci_other_evidence="$fg_dir/full-gate-$ci_other_sha.json"
+ci_evidence_write() {
+  printf '{"issue":79,"pr":%s,"commit":"%s","command":"true","exitCode":%s,"result":"%s","startedAt":"2026-01-01T00:00:00Z","finishedAt":"2026-01-01T00:00:01Z","log":"logs/local-gate.log"}\n' \
+    "$1" "$2" "$3" "$4" >"$5"
+}
+ci_fallback_gate() { ci_env CLAUDE_ISSUE_CI_CHECK=required CLAUDE_ISSUE_CI_WORKFLOW=ci.yml bash "$scripts/atomic-pr.sh" "$@"; }
+printf '%s\n' disabled_manually >"$ci_mock_dir/wf-state"
+ci_evidence_write 40 "$ci_sha" 0 PASS "$ci_evidence"
+ci_gate_fixture 40 "$ci_sha" '[]'
+ci_out="$(ci_fallback_gate gate 79 40 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 0 && "$ci_out" == *'"ready":true'* && "$ci_out" == *'"fullGateSource":"local"'* && "$ci_out" == *'"evidence":"'*'/.claude/worktrees/workflow/issue-79/full-gate-'"$ci_sha"'.json"'* ]] \
+  || { echo "gate with empty checks and passing local evidence must be ready, got $ci_rc '$ci_out' (issue #189)" >&2; exit 1; }
+ci_evidence_write 41 "$ci_sha" 0 PASS "$ci_evidence"
+ci_gate_fixture 41 "$ci_sha" "[$ci_failed_501,$ci_failed_502]"
+ci_out="$(ci_fallback_gate gate 79 41 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 0 && "$ci_out" == *'"ready":true'* && "$ci_out" == *'"fullGateSource":"local"'* ]] \
+  || { echo "gate with only refused failed jobs and local evidence must pass, got $ci_rc '$ci_out' (issue #189)" >&2; exit 1; }
+ci_evidence_write 42 "$ci_other_sha" 0 PASS "$ci_other_evidence"
+rm -f "$ci_evidence"
+ci_gate_fixture 42 "$ci_sha" '[]'
+ci_out="$(ci_fallback_gate gate 79 42 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 ]] || { echo "gate with evidence for another SHA must exit 7, got $ci_rc (issue #189)" >&2; exit 1; }
+ci_evidence_write 43 "$ci_sha" 1 FAIL "$ci_evidence"
+ci_gate_fixture 43 "$ci_sha" '[]'
+ci_out="$(ci_fallback_gate gate 79 43 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 ]] || { echo "gate with failing evidence must exit 7, got $ci_rc (issue #189)" >&2; exit 1; }
+rm -f "$ci_mock_dir/merged-43" "$ci_mock_dir/repo-view"
+ci_fallback_gate merge 79 43 >/dev/null 2>&1 && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 && ! -e "$ci_mock_dir/merged-43" && ! -e "$ci_mock_dir/repo-view" ]] \
+  || { echo "merge with failing evidence must stop before pr merge, got $ci_rc (issue #189)" >&2; exit 1; }
+ci_evidence_write 44 "$ci_sha" 0 PASS "$ci_evidence"
+ci_gate_fixture 44 "$ci_sha" '[]'
+printf '%s\n' active >"$ci_mock_dir/wf-state"
+ci_out="$(ci_fallback_gate gate 79 44 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 ]] || { echo "gate with active workflow and empty checks must exit 7, got $ci_rc (issue #189)" >&2; exit 1; }
+rm -f "$ci_mock_dir/wf-state"
+ci_out="$(ci_fallback_gate gate 79 44 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 ]] || { echo "gate with unreadable workflow state and empty checks must exit 7, got $ci_rc (issue #189)" >&2; exit 1; }
+printf '%s\n' disabled_manually >"$ci_mock_dir/wf-state"
+ci_gate_fixture 45 "$ci_sha" "[$ci_failed_501,$ci_failed_real]"
+ci_evidence_write 45 "$ci_sha" 0 PASS "$ci_evidence"
+ci_out="$(ci_fallback_gate gate 79 45 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 ]] || { echo "gate with a genuine failed check must exit 7, got $ci_rc (issue #189)" >&2; exit 1; }
 # Issue #80: atomic-pr.sh verified classifies the highest-numbered verification report without any
 # gh call: PASS + FULL_GATE: PASS, or READY_FOR_CI + FULL_GATE: CI_PENDING with a configured check,
 # exit 0; READY_FOR_CI without the check exit 7 full_gate_missing; anything else exit 7 not_verified.

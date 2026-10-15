@@ -59,7 +59,7 @@ same_bytes() {
 
 field() { jq -c ".$2" "$(file_of "$1")" | tr -d '\r'; }
 
-keys='["schema","issue","mode","status","stopReason","planApproval","route","worktree","replans","mergeRepairs","routeReasons","inventory","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","mergeStrategy","mergedAt","closeResult"]'
+keys='["schema","issue","mode","status","stopReason","planApproval","route","worktree","replans","mergeRepairs","routeReasons","inventory","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","fullGateSource","mergeStrategy","mergedAt","closeResult"]'
 
 assert_keys() {
   local got
@@ -101,7 +101,7 @@ expect 3 start 5 approve
 # start writes exactly the schema keys in order, all null but the header.
 expect 0 start 5 APPROVE
 assert_keys 5
-[[ "$(jq -c . "$(file_of 5)" | tr -d '\r')" == '{"schema":1,"issue":5,"mode":"APPROVE","status":"running","stopReason":null,"planApproval":null,"route":null,"worktree":null,"replans":null,"mergeRepairs":null,"routeReasons":null,"inventory":null,"verification":null,"commit":null,"commitCreated":null,"pr":null,"prUrl":null,"gateResult":null,"fullGate":null,"fullGateHead":null,"mergeStrategy":null,"mergedAt":null,"closeResult":null}' ]] \
+[[ "$(jq -c . "$(file_of 5)" | tr -d '\r')" == '{"schema":1,"issue":5,"mode":"APPROVE","status":"running","stopReason":null,"planApproval":null,"route":null,"worktree":null,"replans":null,"mergeRepairs":null,"routeReasons":null,"inventory":null,"verification":null,"commit":null,"commitCreated":null,"pr":null,"prUrl":null,"gateResult":null,"fullGate":null,"fullGateHead":null,"fullGateSource":null,"mergeStrategy":null,"mergedAt":null,"closeResult":null}' ]] \
   || fail "fresh summary wrong: $(cat "$(file_of 5)")"
 [[ "$out" == "$(jq -c . "$(file_of 5)" | tr -d '\r')" ]] || fail "start must print the summary as one compact line"
 [[ "$(tail -c 1 "$(file_of 5)" | od -An -c | tr -d ' ')" == '\n' ]] || fail "summary must end with a newline"
@@ -146,6 +146,10 @@ for v in CI_PENDING FAIL; do expect 0 set 5 fullGate=$v; done
 expect 0 set 5 fullGate=PASS fullGateHead=$sha_a
 [[ "$(jq -c '[.fullGate,.fullGateHead]' "$(file_of 5)" | tr -d '\r')" == "[\"PASS\",\"$sha_a\"]" ]] || fail "fullGate PASS must be stored with its head"
 expect 0 set 5 fullGateHead=$sha_a
+for v in local ci; do
+  expect 0 set 5 fullGateSource=$v
+  [[ "$(field 5 fullGateSource)" == "\"$v\"" ]] || fail "fullGateSource $v must be stored as a string"
+done
 for v in merge squash rebase; do expect 0 set 5 mergeStrategy=$v; done
 for v in CLOSED SKIPPED BLOCKED MISSING MALFORMED; do expect 0 set 5 closeResult=$v; done
 expect 0 set 5 commit=$sha_a pr=12 prUrl=$url_a mergedAt=2026-10-06T12:34:56Z
@@ -153,11 +157,13 @@ expect 0 set 5 commit=$sha_a pr=12 prUrl=$url_a mergedAt=2026-10-06T12:34:56Z
 [[ "$(field 5 commit)" == "\"$sha_a\"" ]] || fail "commit not stored"
 for v in AUTO APPROVE; do expect 0 ensure 5 $v; done
 [[ "$(field 5 commit)" == "\"$sha_a\"" ]] || fail "ensure must keep every other value"
-for r in awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted replan_budget_exhausted work_packages_blocked implementation_blocked merger_blocked merge_repair_exhausted dev_server_failed verification_blocked verifier_no_verdict acceptance_unfulfillable fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict full_gate_missing; do
+for r in awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted replan_budget_exhausted work_packages_blocked implementation_blocked merger_blocked merge_repair_exhausted dev_server_failed verification_blocked verifier_no_verdict acceptance_unfulfillable fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict full_gate_missing ci_unavailable; do
   expect 0 stop 5 $r
   [[ "$(field 5 stopReason)" == "\"$r\"" && "$(field 5 status)" == '"stopped"' ]] || fail "stop $r not recorded"
 done
 assert_keys 5
+expect 0 stop 5 ci_unavailable
+[[ "$(field 5 status)" == '"stopped"' && "$(field 5 stopReason)" == '"ci_unavailable"' ]] || fail "ci_unavailable must stop the issue"
 
 # Invalid values, null, unknown or protected keys and free text: exit 3, file byte-identical.
 cp "$(file_of 5)" "$tmp/before"
@@ -166,7 +172,7 @@ for bad in \
   commitCreated=yes commitCreated=1 pr=0 pr=-1 pr=1.5 pr=x prUrl=https://example.com/a/b/pull/1 \
   prUrl=http://github.com/a/b/pull/1 gateResult=SKIP mergeStrategy=fast mergedAt=2026-10-06 \
   mergedAt=2026-10-06T12:34:56+02:00 closeResult=OPEN status=completed stopReason=gate_failed \
-  schema=2 issue=6 mode=AUTO foo=bar noequals   verification=ready_for_ci fullGate=pass fullGate=SKIPPED fullGate=null fullGate=PASS   fullGateHead=abc fullGateHead=${sha_a^^} fullGateHead=null "fullGateHead=$sha_a token=x" \
+  schema=2 issue=6 mode=AUTO foo=bar noequals   verification=ready_for_ci fullGate=pass fullGate=SKIPPED fullGate=null fullGate=PASS   fullGateHead=abc fullGateHead=${sha_a^^} fullGateHead=null "fullGateHead=$sha_a token=x" fullGateSource=LOCAL fullGateSource=remote \
   "verification=PASS please" "planApproval=manual token=abc" "closeResult=ghp_abcdefghijklmnop" \
   "commit=$sha_a"$'\n'"diff --git a/x b/x" "verification=PASS"$'\n' "prUrl=$url_a?token=x" \
   route=single route=packages route=single_fast_path route= route=null "route=SINGLE_FAST_PATH please" \
@@ -226,7 +232,7 @@ ls -A "$repo/.claude/worktrees/workflow/issue-8" | grep -q '^\.workflow-summary'
 # tj <issue> <jq filter>: one compact value of the summary.
 tj() { jq -c "$2" "$(file_of "$1")" | tr -d '\r'; }
 
-timed_keys='["schema","issue","mode","status","stopReason","planApproval","route","worktree","replans","mergeRepairs","routeReasons","inventory","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","mergeStrategy","mergedAt","closeResult","timings"]'
+timed_keys='["schema","issue","mode","status","stopReason","planApproval","route","worktree","replans","mergeRepairs","routeReasons","inventory","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","fullGateSource","mergeStrategy","mergedAt","closeResult","timings"]'
 timing_keys='["schema","abortedPhase","preflight","selection","planning","packagePlanning","implementation","integration","acceptanceVerification","fix","ciWait","merge","close","total"]'
 phase_keys='["state","startedAt","finishedAt","durationMs"]'
 multi_keys='["state","startedAt","finishedAt","durationMs","attempts"]'
@@ -613,15 +619,15 @@ atomic_ci 0 prepare 66
 commit_a="$(local_head)"
 pr_head="$commit_a"
 atomic_ci 0 wait-ci 66 12 "$commit_a"
-expect 0 set 73 commit=$commit_a commitCreated=true pr=12 prUrl=$url_a fullGate=PASS fullGateHead=$commit_a
+expect 0 set 73 commit=$commit_a commitCreated=true pr=12 prUrl=$url_a fullGate=PASS fullGateHead=$commit_a fullGateSource=ci
 expect 0 set 73 commit=$commit_a commitCreated=false
-[[ "$(jq -c '[.fullGate,.fullGateHead]' "$(file_of 73)" | tr -d '\r')" == "[\"PASS\",\"$commit_a\"]" ]] || fail "(j) the same head must keep the full gate"
+[[ "$(jq -c '[.fullGate,.fullGateHead,.fullGateSource]' "$(file_of 73)" | tr -d '\r')" == "[\"PASS\",\"$commit_a\",\"ci\"]" ]] || fail "(j) the same head must keep the full gate"
 new_head j2
 atomic_ci 0 prepare 66
 commit_b="$(local_head)"
 [[ "$commit_b" != "$commit_a" ]] || fail "(j) prepare must create a new head"
 expect 0 set 73 commit=$commit_b commitCreated=true
-[[ "$(jq -c '[.commit,.fullGate,.fullGateHead]' "$(file_of 73)" | tr -d '\r')" == "[\"$commit_b\",\"CI_PENDING\",null]" ]] \
+[[ "$(jq -c '[.commit,.fullGate,.fullGateHead,.fullGateSource]' "$(file_of 73)" | tr -d '\r')" == "[\"$commit_b\",\"CI_PENDING\",null,null]" ]] \
   || fail "(j) a new head must reset the full gate: $(cat "$(file_of 73)")"
 : >"$tmp/gh-calls"
 atomic_ci 7 wait-ci 66 12 "$commit_b"

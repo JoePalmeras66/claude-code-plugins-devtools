@@ -7,13 +7,17 @@ usage:
   atomic-pr.sh verified <issue-number>
   atomic-pr.sh prepare <issue-number>
   atomic-pr.sh wait-ci <issue-number> <pr-number> <expected-head-sha>
+  atomic-pr.sh local-gate <issue-number> <pr-number> <commit-sha>
   atomic-pr.sh gate <issue-number> <pr-number>
   atomic-pr.sh merge <issue-number> <pr-number>
 
 CI keys (environment, else .claude/settings.json "env"):
   CLAUDE_ISSUE_CI_CHECK            exact name of the authoritative CI check; empty = not configured
+  CLAUDE_ISSUE_CI_WORKFLOW         workflow file name or id; disabled_manually enables local evidence
   CLAUDE_ISSUE_CI_TIMEOUT_SECONDS  wait-ci deadline, default 1800
   CLAUDE_ISSUE_CI_POLL_SECONDS     wait-ci poll interval, default 30
+
+wait-ci exit 5: ci_unavailable (workflow_disabled or billing_refused).
 EOF
   exit 64
 }
@@ -47,7 +51,35 @@ def ci_state($check):
 def ci_entries($check):
   ci_matching($check)
   | map({name:(.name // .context // ""), status:(.status // .state // ""), conclusion:(.conclusion // ""), state:ci_entry_state});
+def ci_gate_failure:
+  ci_entry_state == "failure"
+  and ((.status // "") != "COMPLETED"
+    or ((.conclusion // "") | IN("SUCCESS","NEUTRAL","SKIPPED") | not));
 '
+
+# Every failed entry must be a check run with a refused-start annotation.
+# wait-ci additionally requires the named check among the failed entries.
+ci_refused_entries() {
+  local snapshot="$1" require_named="$2" entries entry kind url id annotations
+  entries="$(jq -c --arg check "$ci_check" --argjson requireNamed "$require_named" "$ci_jq_defs"'
+    [(.statusCheckRollup // [])[]?
+      | select(if $requireNamed then ci_entry_state == "failure" else ci_gate_failure end)
+      | {name:(.name // .context // ""), kind:(.__typename // ""), url:(.detailsUrl // "")}]
+    | select(length > 0 and (($requireNamed | not) or any(.[]; .name == $check)))
+    | .[]' <<<"$snapshot")" || return 1
+  [[ -n "$entries" ]] || return 1
+  while IFS= read -r entry; do
+    kind="$(jq -r '.kind' <<<"$entry")"
+    url="$(jq -r '.url' <<<"$entry")"
+    [[ "$kind" == CheckRun && "$url" =~ /actions/runs/[0-9]+/job/([0-9]+)([/?#]|$) ]] || return 1
+    id="${BASH_REMATCH[1]}"
+    annotations="$(gh api "repos/$repo/check-runs/$id/annotations" 2>/dev/null)" || return 1
+    jq -e 'any(.[]?; (.message // "") | test("job was not started because .*(spending limit|payments have failed)"; "i"))' \
+      <<<"$annotations" >/dev/null 2>&1 || return 1
+  done <<<"$entries"
+}
+
+ci_refused_only() { ci_refused_entries "$1" true; }
 
 cmd="${1:-}"
 issue="${2:-}"
@@ -184,6 +216,13 @@ EOF
     start="$SECONDS"
     slept=0
     polls=0
+    workflow_state="$(ci_workflow_state || true)"
+    if [[ "$workflow_state" == disabled_manually ]]; then
+      jq -cn --argjson pr "$pr" --arg check "$ci_check" --arg expected "$expected" \
+        '{pr:$pr,ciCheck:$check,expectedHead:$expected,head:null,result:"ci_unavailable",
+          cause:"workflow_disabled",state:null,polls:0,elapsedSeconds:0,checks:[]}'
+      exit 5
+    fi
     while :; do
       snap="$(gh pr view "$pr" --repo "$repo" --json headRefOid,statusCheckRollup)" \
         || fail 7 "gh pr view $pr failed; CI state unknown"
@@ -195,26 +234,110 @@ EOF
       if [[ "$head" != "$expected" ]]; then
         if [[ "$polls" -eq 1 ]]; then result=head_mismatch; else result=head_changed; fi
       elif [[ "$state" == success ]]; then result=success
-      elif [[ "$state" == failure ]]; then result=failure
+      elif [[ "$state" == failure ]]; then
+        result=failure
+        if ci_refused_only "$snap"; then result=ci_unavailable; fi
       elif (( elapsed + ci_poll > ci_timeout )); then result=timeout
       else
         sleep "$ci_poll"
         slept=$((slept + ci_poll))
         continue
       fi
-      jq -c --argjson pr "$pr" --arg check "$ci_check" --arg expected "$expected" --arg result "$result" \
+      cause=""
+      [[ "$result" == ci_unavailable ]] && cause=billing_refused
+      jq -c --argjson pr "$pr" --arg check "$ci_check" --arg expected "$expected" --arg result "$result" --arg cause "$cause" \
         --arg state "$state" --argjson polls "$polls" --argjson elapsed "$elapsed" "$ci_jq_defs"'
         {pr:$pr,ciCheck:$check,expectedHead:$expected,head:(.headRefOid // null),result:$result,state:$state,
-         polls:$polls,elapsedSeconds:$elapsed,checks:ci_entries($check)}' <<<"$snap"
+         cause:(if $cause == "" then null else $cause end),polls:$polls,elapsedSeconds:$elapsed,checks:ci_entries($check)}' <<<"$snap"
       [[ "$result" == success ]] && exit 0
+      [[ "$result" == ci_unavailable ]] && exit 5
       [[ "$result" == timeout ]] && echo "atomic-pr.sh: CI check '$ci_check' not finished after ${ci_timeout}s" >&2
       exit 7
     done
     ;;
 
+  local-gate)
+    commit="${4:-}"
+    [[ "$pr" =~ ^[1-9][0-9]*$ && "$commit" =~ ^[0-9a-fA-F]{40}$ ]] || usage
+    require_config CLAUDE_ISSUE_VERIFY_CMD
+    remote_info="$(gh pr view "$pr" --repo "$repo" --json headRefOid)" \
+      || fail 7 "gh pr view $pr failed; PR head unknown"
+    remote_head="$(jq -r '.headRefOid // ""' <<<"$remote_info")"
+    if [[ "$remote_head" != "$commit" ]]; then
+      jq -cn --argjson pr "$pr" --arg commit "$commit" --arg head "$remote_head" \
+        '{pr:$pr,commit:$commit,head:$head,result:"head_mismatch"}'
+      exit 7
+    fi
+    local_head="$(git rev-parse HEAD)" || fail 7 "cannot resolve local HEAD"
+    local_head="${local_head//$'\r'/}"
+    if [[ "$local_head" != "$commit" ]]; then
+      jq -cn --argjson pr "$pr" --arg commit "$commit" --arg head "$local_head" \
+        '{pr:$pr,commit:$commit,head:$head,result:"local_head_mismatch"}'
+      exit 7
+    fi
+    if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+      jq -cn --argjson pr "$pr" --arg commit "$commit" \
+        '{pr:$pr,commit:$commit,result:"dirty_worktree"}'
+      exit 7
+    fi
+    resolve_main_root
+    evidence_dir="$main_root/.claude/worktrees/workflow/issue-$issue"
+    log="$evidence_dir/logs/local-gate-$commit.log"
+    evidence="$evidence_dir/full-gate-$commit.json"
+    mkdir -p "$evidence_dir/logs"
+    started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    verify_exit=0
+    bash -c "$CLAUDE_ISSUE_VERIFY_CMD" >"$log" 2>&1 || verify_exit=$?
+    finished_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    final_head="$(git rev-parse HEAD)" || fail 7 "cannot resolve local HEAD after verification"
+    final_head="${final_head//$'\r'/}"
+    if [[ "$final_head" != "$commit" ]]; then
+      jq -cn --argjson pr "$pr" --arg commit "$commit" --arg head "$final_head" \
+        '{pr:$pr,commit:$commit,head:$head,result:"head_changed"}'
+      exit 7
+    fi
+    gate_result=FAIL
+    [[ "$verify_exit" -eq 0 ]] && gate_result=PASS
+    evidence_tmp="$(mktemp "$evidence_dir/.full-gate-$commit.XXXXXXXX")"
+    trap 'rm -f "$evidence_tmp"' EXIT
+    jq -cn --argjson issue "$issue" --argjson pr "$pr" --arg commit "$commit" \
+      --arg command "$CLAUDE_ISSUE_VERIFY_CMD" --argjson exitCode "$verify_exit" \
+      --arg result "$gate_result" --arg startedAt "$started_at" --arg finishedAt "$finished_at" \
+      --arg log "$log" \
+      '{issue:$issue,pr:$pr,commit:$commit,command:$command,exitCode:$exitCode,
+        result:$result,startedAt:$startedAt,finishedAt:$finishedAt,log:$log}' >"$evidence_tmp"
+    mv -f "$evidence_tmp" "$evidence"
+    trap - EXIT
+    jq -c . "$evidence"
+    [[ "$verify_exit" -eq 0 ]] && exit 0
+    exit 7
+    ;;
+
   gate)
     [[ "$pr" =~ ^[1-9][0-9]*$ ]] || usage
     info="$(gh pr view "$pr" --repo "$repo" --json number,state,isDraft,mergeable,mergeStateStatus,headRefName,baseRefName,headRefOid,statusCheckRollup,reviews,url)"
+    workflow_state="$(ci_workflow_state || true)"
+    local_mode=false
+    evidence=""
+    refused_failed=false
+    if [[ "$workflow_state" == disabled_manually ]]; then
+      resolve_main_root
+      evidence_head="$(jq -r '.headRefOid // ""' <<<"$info")"
+      evidence_file="$main_root/.claude/worktrees/workflow/issue-$issue/full-gate-$evidence_head.json"
+      local_head="$(git rev-parse HEAD)" || fail 2 "cannot resolve local HEAD"
+      local_head="${local_head//$'\r'/}"
+      if [[ "$evidence_head" =~ ^[0-9a-fA-F]{40}$ && "$evidence_head" == "$local_head" && -r "$evidence_file" ]] \
+        && jq -e --arg commit "$evidence_head" --argjson issue "$issue" --argjson pr "$pr" \
+          '.commit == $commit and .issue == $issue and .pr == $pr and .exitCode == 0 and .result == "PASS"' \
+          "$evidence_file" >/dev/null 2>&1; then
+        local_mode=true
+        evidence="$evidence_file"
+        failed_count="$(jq "$ci_jq_defs"'[(.statusCheckRollup // [])[]? | select(ci_gate_failure)] | length' <<<"$info")"
+        if [[ "$failed_count" -eq 0 ]] || ci_refused_entries "$info" false; then
+          refused_failed=true
+        fi
+      fi
+    fi
     # With a configured CI check the PR head must be the local HEAD and the named check must
     # have succeeded on it; other green checks never substitute. Without it: unchanged.
     expected_head=""
@@ -223,23 +346,35 @@ EOF
       expected_head="${expected_head//$'\r'/}"
     fi
     # An empty check list means GitHub has not registered CI yet; it must never pass the gate.
-    jq -e --arg branch "$branch" --arg base "$base" --arg check "$ci_check" --arg expected "$expected_head" "$ci_jq_defs"'
-      (($check == "") or ((.headRefOid // "") == $expected and ci_state($check) == "success"))
+    jq -e --arg branch "$branch" --arg base "$base" --arg check "$ci_check" --arg expected "$expected_head" \
+      --argjson localMode "$local_mode" --argjson refusedFailed "$refused_failed" "$ci_jq_defs"'
+      ($localMode or ($check == "") or ((.headRefOid // "") == $expected and ci_state($check) == "success"))
       and .state == "OPEN"
       and (.isDraft == false)
       and (.mergeable == "MERGEABLE")
       and (.headRefName == $branch)
       and (.baseRefName == $base)
-      and ((.statusCheckRollup // []) | length > 0)
-      and ([.statusCheckRollup[]?
-        | select((.status // "") != "COMPLETED" or ((.conclusion // "") | IN("SUCCESS","NEUTRAL","SKIPPED") | not))
-      ] | length == 0)
+      and ($localMode or ((.statusCheckRollup // []) | length > 0))
+      and (if $localMode then
+        $refusedFailed and ([.statusCheckRollup[]?
+          | select(((.status // "") != "COMPLETED" or ((.conclusion // "") | IN("SUCCESS","NEUTRAL","SKIPPED") | not))
+            and ci_entry_state != "failure")
+        ] | length == 0)
+      else
+        ([.statusCheckRollup[]?
+          | select((.status // "") != "COMPLETED" or ((.conclusion // "") | IN("SUCCESS","NEUTRAL","SKIPPED") | not))
+        ] | length == 0)
+      end)
       and ([.reviews[]? | select(.state == "CHANGES_REQUESTED")] | length == 0)
     ' <<<"$info" >/dev/null || {
-      jq -c --arg check "$ci_check" --arg expected "$expected_head" "$ci_jq_defs"'{pr:.number,url,state,isDraft,mergeable,mergeStateStatus,head:(.headRefOid // null),headRef:.headRefName,base:.baseRefName,expectedHead:(if $expected == "" then null else $expected end),ciCheck:(if $check == "" then null else $check end),ciState:(if $check == "" then null else ci_state($check) end),checks:[.statusCheckRollup[]? | {name:(.name // .context // ""),status:(.status // ""),conclusion:(.conclusion // "")}],blockingReviews:[.reviews[]? | select(.state == "CHANGES_REQUESTED") | {author:(.author.login // ""),state}]}' <<<"$info"
+      jq -c --arg check "$ci_check" --arg expected "$expected_head" --argjson localMode "$local_mode" \
+        --arg evidence "$evidence" "$ci_jq_defs"'{pr:.number,url,state,isDraft,mergeable,mergeStateStatus,head:(.headRefOid // null),headRef:.headRefName,base:.baseRefName,expectedHead:(if $expected == "" then null else $expected end),ciCheck:(if $check == "" then null else $check end),ciState:(if $check == "" then null else ci_state($check) end),checks:[.statusCheckRollup[]? | {name:(.name // .context // ""),status:(.status // ""),conclusion:(.conclusion // "")}],blockingReviews:[.reviews[]? | select(.state == "CHANGES_REQUESTED") | {author:(.author.login // ""),state}],fullGateSource:(if $localMode then "local" elif $check != "" then "ci" else null end),evidence:(if $evidence == "" then null else $evidence end)}' <<<"$info"
       exit 7
     }
-    jq -c '{ready:true,pr:.number,url,mergeStateStatus,head:(.headRefOid // null)}' <<<"$info"
+    jq -c --arg check "$ci_check" --argjson localMode "$local_mode" --arg evidence "$evidence" \
+      '{ready:true,pr:.number,url,mergeStateStatus,head:(.headRefOid // null),
+        fullGateSource:(if $localMode then "local" elif $check != "" then "ci" else null end),
+        evidence:(if $evidence == "" then null else $evidence end)}' <<<"$info"
     ;;
 
   merge)

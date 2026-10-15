@@ -251,4 +251,165 @@ rm -rf "$integration"
 run_from "$repo" bash "$packages_sh" rebuild "$issue" "$base" "issue/$issue-wp-alpha"
 expect_rc 0 'deleted integration worktree rebuild'
 
+# Step 15: CI workflow state transitions and failures use a dedicated gh fixture.
+ci_sh="$plugin_root/scripts/ci-workflow.sh"
+ci_bin="$tmp/ci-bin"
+mkdir -p "$ci_bin"
+cat >"$ci_bin/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$GH_CALL_LOG"
+case "$1 $2" in
+  'repo view') printf 'fixture/repo\n' ;;
+  'api repos/fixture/repo/actions/workflows/ci.yml')
+    [[ "${GH_FAIL_ACTION:-}" != api ]] || exit 1
+    cat "$GH_STATE_FILE" ;;
+  'workflow disable'|'workflow enable')
+    [[ "${GH_FAIL_ACTION:-}" != "$2" ]] || exit 1
+    if [[ "$2" == disable ]]; then printf 'disabled_manually\n' >"$GH_STATE_FILE"
+    else printf 'active\n' >"$GH_STATE_FILE"; fi ;;
+  *) echo "unexpected gh call: $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$ci_bin/gh"
+ci_state="$tmp/ci-state"
+ci_calls="$tmp/ci-calls"
+run_ci() {
+  run_from "$repo" env PATH="$ci_bin:$PATH" GH_STATE_FILE="$ci_state" GH_CALL_LOG="$ci_calls" \
+    CLAUDE_ISSUE_REPO=fixture/repo CLAUDE_ISSUE_CI_WORKFLOW=ci.yml "$@" bash "$ci_sh" "$ci_action"
+}
+printf 'active\n' >"$ci_state"
+: >"$ci_calls"
+ci_action=disable
+run_ci
+expect_rc 0 'CI disable'
+expect_text "$out" '"state":"disabled_manually"' 'CI disable'
+expect_text "$out" '"action":"disabled"' 'CI disable'
+[[ "$(cat "$ci_state")" == disabled_manually ]] || fail 'CI disable did not update state'
+[[ "$(cat "$ci_calls")" == $'api repos/fixture/repo/actions/workflows/ci.yml --jq .state\nworkflow disable ci.yml --repo fixture/repo\napi repos/fixture/repo/actions/workflows/ci.yml --jq .state' ]] \
+  || fail 'CI disable gh calls differ'
+
+: >"$ci_calls"
+run_ci
+expect_rc 0 'CI already disabled'
+expect_text "$out" '"action":"none"' 'CI already disabled'
+[[ "$(cat "$ci_calls")" == 'api repos/fixture/repo/actions/workflows/ci.yml --jq .state' ]] \
+  || fail 'CI already disabled made a write call'
+
+: >"$ci_calls"
+run_from "$repo" env -u CLAUDE_ISSUE_CI_WORKFLOW PATH="$ci_bin:$PATH" \
+  GH_STATE_FILE="$ci_state" GH_CALL_LOG="$ci_calls" CLAUDE_ISSUE_REPO=fixture/repo \
+  bash "$ci_sh" disable
+expect_rc 3 'CI workflow not configured'
+expect_text "$out" '"result":"not_configured"' 'CI workflow not configured'
+[[ ! -s "$ci_calls" && "$(cat "$ci_state")" == disabled_manually ]] \
+  || fail 'unconfigured CI called gh or changed state'
+
+printf 'active\n' >"$ci_state"
+: >"$ci_calls"
+run_ci GH_FAIL_ACTION=disable
+expect_rc 7 'CI disable failure'
+expect_text "$out" '"result":"gh_failed"' 'CI disable failure'
+[[ "$(cat "$ci_state")" == active ]] || fail 'failed CI disable changed state'
+expect_text "$(cat "$ci_calls")" 'workflow disable ci.yml --repo fixture/repo' 'failed CI disable call'
+
+: >"$ci_calls"
+ci_action=status
+run_ci
+expect_rc 0 'CI status'
+expect_text "$out" '"state":"active"' 'CI status'
+[[ "$(cat "$ci_calls")" == 'api repos/fixture/repo/actions/workflows/ci.yml --jq .state' ]] \
+  || fail 'CI status made an unexpected gh call'
+: >"$ci_calls"
+run_ci GH_FAIL_ACTION=api
+expect_rc 7 'CI status failure'
+expect_text "$out" '"result":"gh_failed"' 'CI status failure'
+[[ "$(cat "$ci_state")" == active ]] || fail 'failed CI status changed state'
+
+printf 'disabled_manually\n' >"$ci_state"
+: >"$ci_calls"
+ci_action=enable
+run_ci
+expect_rc 0 'CI enable'
+expect_text "$out" '"state":"active"' 'CI enable'
+expect_text "$out" '"action":"enabled"' 'CI enable'
+[[ "$(cat "$ci_state")" == active ]] || fail 'CI enable did not update state'
+[[ "$(cat "$ci_calls")" == $'api repos/fixture/repo/actions/workflows/ci.yml --jq .state\nworkflow enable ci.yml --repo fixture/repo\napi repos/fixture/repo/actions/workflows/ci.yml --jq .state' ]] \
+  || fail 'CI enable gh calls differ'
+
+printf 'disabled_manually\n' >"$ci_state"
+: >"$ci_calls"
+run_ci GH_FAIL_ACTION=enable
+expect_rc 7 'CI enable failure'
+expect_text "$out" '"result":"gh_failed"' 'CI enable failure'
+[[ "$(cat "$ci_state")" == disabled_manually ]] || fail 'failed CI enable changed state'
+expect_text "$(cat "$ci_calls")" 'workflow enable ci.yml --repo fixture/repo' 'failed CI enable call'
+
+# Step 16: local gate records verification against the exact PR and local HEAD.
+issue=11
+new_repo local-gate
+git -C "$repo" switch -q "issue/$issue-demo"
+printf 'gate\n' >"$repo/gate.txt"
+git -C "$repo" add gate.txt
+git -C "$repo" commit -qm gate
+gate_commit="$(git -C "$repo" rev-parse HEAD)"
+gate_evidence="$repo/.claude/worktrees/workflow/issue-$issue/full-gate-$gate_commit.json"
+gate_bin="$tmp/gate-bin"
+mkdir -p "$gate_bin"
+cat >"$gate_bin/gh" <<'EOF'
+#!/usr/bin/env bash
+[[ "$1 $2 $4 $5 $6" == 'pr view --repo fixture/repo --json' && "$7" == headRefOid ]] \
+  || { echo "unexpected gh call: $*" >&2; exit 1; }
+printf '{"headRefOid":"%s"}\n' "$GH_PR_HEAD"
+EOF
+chmod +x "$gate_bin/gh"
+run_gate() {
+  run_from "$repo" env PATH="$gate_bin:$PATH" GH_PR_HEAD="$gate_remote" \
+    CLAUDE_ISSUE_REPO=fixture/repo CLAUDE_ISSUE_BASE_BRANCH=main \
+    CLAUDE_ISSUE_VERIFY_CMD="$gate_command" VERIFY_MARKER="$gate_marker" \
+    bash "$atomic_sh" local-gate "$issue" 42 "$gate_expected"
+}
+gate_expected="$gate_commit"
+gate_remote="$gate_commit"
+gate_marker="$tmp/gate-marker"
+gate_command=true
+run_gate
+expect_rc 0 'local gate PASS'
+[[ -f "$gate_evidence" ]] || fail 'local gate PASS evidence missing'
+jq -e --arg sha "$gate_commit" --arg log "$repo/.claude/worktrees/workflow/issue-$issue/logs/local-gate-$gate_commit.log" \
+  '.issue == 11 and .pr == 42 and .commit == $sha and .command == "true" and .exitCode == 0 and .result == "PASS" and .log == $log and (.startedAt | length > 0) and (.finishedAt | length > 0)' \
+  "$gate_evidence" >/dev/null || fail 'local gate PASS evidence differs'
+
+gate_command='exit 3'
+run_gate
+expect_rc 7 'local gate verification failure'
+jq -e --arg sha "$gate_commit" \
+  '.commit == $sha and .exitCode == 3 and .result == "FAIL"' "$gate_evidence" >/dev/null \
+  || fail 'local gate FAIL evidence differs'
+
+rm "$gate_evidence"
+rm -f "$gate_marker"
+gate_remote="$base"
+gate_command='touch "$VERIFY_MARKER"'
+run_gate
+expect_rc 7 'local gate PR head mismatch'
+expect_text "$out" 'head_mismatch' 'local gate PR head mismatch'
+[[ ! -e "$gate_evidence" && ! -e "$gate_marker" ]] || fail 'PR head mismatch ran verification or wrote evidence'
+
+gate_remote="$base"
+gate_expected="$base"
+gate_command='touch "$VERIFY_MARKER"'
+run_gate
+expect_rc 7 'local gate local HEAD mismatch'
+expect_text "$out" 'local_head_mismatch' 'local gate local HEAD mismatch'
+[[ ! -e "$repo/.claude/worktrees/workflow/issue-$issue/full-gate-$base.json" && ! -e "$gate_marker" ]] \
+  || fail 'local HEAD mismatch ran verification or wrote evidence'
+
+gate_remote="$gate_commit"
+gate_expected="$gate_commit"
+gate_command='git rev-parse HEAD > "$VERIFY_MARKER"'
+run_gate
+expect_rc 0 'local gate verifies exact commit'
+[[ "$(cat "$gate_marker")" == "$gate_commit" ]] || fail 'local gate verified a different commit'
+[[ -f "$gate_evidence" ]] || fail 'exact-commit verification evidence missing'
+
 echo 'auto recovery checks passed'
