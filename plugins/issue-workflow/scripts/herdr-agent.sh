@@ -250,6 +250,10 @@
 #                                         adapter only (default acceptEdits)
 #   CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS   startup timeout, 3001..300000
 #                                         (default 60000; --timeout wins)
+#   CLAUDE_ISSUE_HERDR_SHELL_READY_MS     bound of start retries while Herdr
+#                                         answers agent_pane_busy, 0..300000
+#                                         (default 15000; 0 disables retries;
+#                                         retry every 500 ms)
 #   CLAUDE_ISSUE_HERDR_PROMPT_WAIT_MS     lifecycle wait of `prompt`,
 #                                         5001..300000 (default 20000;
 #                                         --wait-timeout wins)
@@ -283,12 +287,14 @@
 # 5 stale context, no_pane, startup_blocked (agent_not_ready: the agent
 # exists but waits at a startup dialog; inspect it with `herdr agent read
 # <name>`), agent_mismatch, role_mismatch, busy, unresolved,
-# expectation_mismatch, not_interactive; 6 startup_timeout; 7 blocked (or still blocked after an
+# expectation_mismatch, not_interactive; 6 startup_timeout, shell_not_ready
+# (the pane's shell did not reach its prompt within CLAUDE_ISSUE_HERDR_SHELL_READY_MS);
+# 7 blocked (or still blocked after an
 # answer); 8 ambiguous delivery; 9 duplicate_prompt; 10 agent_gone/exited;
 # 65 unexpected reply shape;
 # 1/64/65/70 pass through from herdr.sh. startup_blocked and startup_timeout
 # still write the agent fields so cleanup and inspection can find the agent;
-# any other failed start leaves the record without agent fields.
+# shell_not_ready and any other failed start leave the record without agent fields.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -578,6 +584,8 @@ cmd_start() {
     esac
   done
   validate_timeout "$timeout_ms"
+  local shell_ready_ms="${CLAUDE_ISSUE_HERDR_SHELL_READY_MS:-15000}"
+  validate_ms CLAUDE_ISSUE_HERDR_SHELL_READY_MS "$shell_ready_ms" 0 300000
   [[ "$agent_name" =~ ^[a-z][a-z0-9_-]{0,31}$ ]] \
     || fail 64 "agent name '$agent_name' must match [a-z][a-z0-9_-]{0,31}; use a shorter package id"
   # The role is decided before anything is called or written: an unknown role
@@ -693,7 +701,15 @@ cmd_start() {
   if [[ ${#argv[@]} -gt 0 ]]; then
     start_args+=(-- "${argv[@]}")
   fi
+  local spent=0 step shell_ready_poll_ms=500
   herdr_call "${start_args[@]}"
+  while [[ $rc -eq 1 && "$reply_error_code" == agent_pane_busy ]] && ((spent < shell_ready_ms)); do
+    step=$((shell_ready_ms - spent))
+    ((step <= shell_ready_poll_ms)) || step=$shell_ready_poll_ms
+    sleep "$(printf '%d.%03d' $((step / 1000)) $((step % 1000)))"
+    spent=$((spent + step))
+    herdr_call "${start_args[@]}"
+  done
   if [[ $rc -eq 0 ]]; then
     reply_extract '[if .type == "agent_started" and (.agent.pane_id | type == "string") then "ok" else "bad" end, (.agent | tojson)]' \
       || fail 65 "unexpected reply to \`agent start\`: $reply"
@@ -721,6 +737,9 @@ cmd_start() {
       agent_status=unknown
       check_exhausted startup
       fail 6 "startup_timeout: Herdr did not detect a ready $kind agent in pane $pane within ${timeout_ms} ms ($reply_error_message); inspect the pane with \`herdr agent read $agent_name\` or \`herdr pane read $pane\` before starting again"
+      ;;
+    agent_pane_busy)
+      fail 6 "shell_not_ready: the shell of pane $pane did not reach its interactive prompt within ${shell_ready_ms} ms (Herdr: agent_pane_busy: $reply_error_message); inspect it with \`herdr pane read $pane\`, then close and reopen the context before starting again"
       ;;
     *)
       fail 1 "agent start of $agent_name in pane $pane failed: $reply_error_code: $reply_error_message"
