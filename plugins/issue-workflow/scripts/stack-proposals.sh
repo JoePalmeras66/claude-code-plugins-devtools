@@ -6,13 +6,52 @@
 #
 #   stack-proposals.sh list            prints the known stack ids, one per line
 #   stack-proposals.sh <stack>         prints KEY=value lines for every config key
+#   stack-proposals.sh parallel <stack> [<repo dir>]
+#                                      prints the optional line
+#                                      CLAUDE_ISSUE_VERIFY_PARALLEL_CMD=<command>
+#                                      only when the repository (default .)
+#                                      shows evidence for it, else nothing.
+#                                      Only pytest has a proposal, `python -m
+#                                      pytest -n auto`, when pytest-xdist is
+#                                      declared in pyproject.toml, setup.cfg,
+#                                      setup.py, tox.ini, Pipfile, poetry.lock
+#                                      or requirements*.txt. Never guessed.
 #
 # Exit code: 0; 64 on usage errors or an unknown stack.
 set -u
 
-[[ $# -eq 1 ]] || { echo "usage: stack-proposals.sh list | <stack>" >&2; exit 64; }
+usage() { echo "usage: stack-proposals.sh list | <stack> | parallel <stack> [<repo dir>]" >&2; exit 64; }
 
 stacks=(gradle maven npm pnpm pytest go cargo dotnet)
+
+known_stack() { # <stack>
+  local s
+  for s in "${stacks[@]}"; do [[ "$1" == "$s" ]] && return 0; done
+  return 1
+}
+
+has_xdist() { # <dir>: 0 when a dependency file in <dir> declares pytest-xdist
+  local f
+  shopt -s nullglob
+  for f in "$1"/pyproject.toml "$1"/setup.cfg "$1"/setup.py "$1"/tox.ini \
+           "$1"/Pipfile "$1"/poetry.lock "$1"/requirements*.txt; do
+    [[ -f "$f" ]] && grep -qiE 'pytest[-_]xdist' "$f" && return 0
+  done
+  return 1
+}
+
+if [[ $# -ge 1 && "$1" == "parallel" ]]; then
+  [[ $# -eq 2 || $# -eq 3 ]] || usage
+  known_stack "$2" || { echo "unknown stack '$2'; known: ${stacks[*]}" >&2; exit 64; }
+  dir="${3:-.}"
+  [[ -d "$dir" ]] || { echo "not a directory: $dir" >&2; exit 64; }
+  if [[ "$2" == "pytest" ]] && has_xdist "$dir"; then
+    printf 'CLAUDE_ISSUE_VERIFY_PARALLEL_CMD=%s\n' 'python -m pytest -n auto'
+  fi
+  exit 0
+fi
+
+[[ $# -eq 1 ]] || usage
 
 if [[ "$1" == "list" ]]; then
   printf '%s\n' "${stacks[@]}"

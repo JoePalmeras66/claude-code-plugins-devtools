@@ -29,8 +29,9 @@ The configuration contract (all seven keys are required; `"${CLAUDE_PLUGIN_ROOT}
 | `CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX` | one example of a focused test command (single class, file or test) |
 | `CLAUDE_ISSUE_CI_CHECK` | optional exact name of the required PR-CI check |
 | `CLAUDE_ISSUE_CI_WORKFLOW` | optional workflow file name (for example `ci.yml`) used by `ci-workflow.sh status|disable|enable` for the named check |
+| `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` | optional parallel full gate: in local mode the verifier runs it instead of `CLAUDE_ISSUE_VERIFY_CMD` (exactly once, through `run-quiet.sh`; a failure is `FULL_GATE: FAIL`, never retried serially); unset (`None`, the default) keeps the serial gate |
 
-The two CI rows are optional; the seven preceding keys remain the required configuration contract.
+The two CI rows and the parallel row are optional; the seven preceding keys remain the required configuration contract.
 
 ## 1. Current state
 
@@ -47,7 +48,7 @@ This is evidence for the options you offer, never a decision. Do not read source
 
 `AskUserQuestion` with one question: "Which build/test stack does this project use?" Offer at most four options: the stacks from `stack-proposals.sh list` whose evidence was found (put the strongest match first and mark it `(Recommended)` only when its build file exists), padded with the most common remaining stacks; the user can always answer `Other` with a free-text stack name. For `Other`, or a stack that `stack-proposals.sh` does not know, continue without proposals and ask for every value in round 2 as free text.
 
-If a known stack was chosen, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/stack-proposals.sh" <stack>` and keep its `KEY=value` lines as the proposals.
+If a known stack was chosen, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/stack-proposals.sh" <stack>` and keep its `KEY=value` lines as the proposals. Then, as evidence for the parallel full gate of question 8, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/stack-proposals.sh" parallel <stack> .` (read-only); keep its `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD=<command>` line as the parallel proposal only when it prints one (for `pytest` only when pytest-xdist is declared). No line means no proposal.
 
 ## 4. Ask (round 2: the facts)
 
@@ -66,17 +67,21 @@ Unattended verification (optional keys, asked in one more `AskUserQuestion` call
 6. "Commands the verifier may run without asking?" → `CLAUDE_ISSUE_VERIFIER_BASH_ALLOW`: `;`-separated permission prefixes for the focused tests and other read-only checks, e.g. `npx vitest run *;git diff *;git status *`; propose the focused test syntax with its test selector replaced by `*`. The complete verification command is always allowed and needs no entry.
 7. "Name of the required CI check AUTO waits for?" → `CLAUDE_ISSUE_CI_CHECK`: the exact name of the GitHub check that `atomic-pr.sh wait-ci` waits for on the PR's exact HEAD before `gate` and `merge` in `mode=AUTO`. Offer the job names found in the `.github/workflows/*.yml` evidence of step 2 as options, plus `None` and `Other`; they are evidence only — the user must pick or type the name, the plugin never guesses a check name and never picks one on its own. `None` leaves `CLAUDE_ISSUE_CI_CHECK` unset (remote CI is then no authoritative gate, `wait-ci` does not wait and the verifier keeps running the full gate locally). A configured check switches the workflow to progressive verification: the verifier runs only the acceptance and focused checks and ends with `VERIFICATION: READY_FOR_CI` (`WORKFLOW_RESULT: READY_FOR_CI`), and the full gate runs once as this required PR-CI check; only its pass on the exact PR head is `FULL_GATE: PASS` and `WORKFLOW_RESULT: PASS`. So the named check must actually run the complete verification command. Only when a check name was given, ask in the same call for the optional `CLAUDE_ISSUE_CI_TIMEOUT_SECONDS` (positive integer, default 1800) and `CLAUDE_ISSUE_CI_POLL_SECONDS` (positive integer, default 30), offering the defaults; a key the user leaves at its default is not written. None of the three keys is required, and none is part of the seven.
 
+8. "Parallel full gate?" → `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD`: an optional parallel variant of the complete verification command, which the verifier runs in local mode instead of `CLAUDE_ISSUE_VERIFY_CMD`. Offer the parallel proposal of step 3 only when `stack-proposals.sh parallel` printed one (for example `python -m pytest -n auto`, with the note that it needs pytest-xdist and a parallel-safe suite), `None` (the default: keeps the serial gate) and `Other`. The key is optional, never written without an answer and never guessed: without an explicit command the serial gate stays.
+
    In question 7, also ask for `CLAUDE_ISSUE_CI_WORKFLOW`, the workflow file name for the chosen check (for example `ci.yml`); offer the matching `.github/workflows/*.yml` file as evidence, plus `None` and `Other`, and let the user pick or type it. Write it to `env` only when provided; `None` removes an existing value. It is optional, but `ci-workflow.sh status|disable|enable` exits 3 without it, so the `ci_unavailable` fallback cannot continue. Explain that `ci-workflow.sh disable` and `atomic-pr.sh local-gate` require the opt-in `ci-fallback` permission.
 
 ## 5. Confirm
 
-Show the seven resulting values in a table and ask one `AskUserQuestion`: "Write this configuration?" with the options `Write it`, `Change a value` (then ask which one and loop back), and `Cancel`. Nothing is written before `Write it`.
+Show the seven resulting values, plus `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` when the user gave one (otherwise `None`, serial gate), in a table and ask one `AskUserQuestion`: "Write this configuration?" with the options `Write it`, `Change a value` (then ask which one and loop back), and `Cancel`. Nothing is written before `Write it`.
 
 ## 6. Write
 
 1. `.claude/settings.json`: create the directory and file if missing. Merge, never overwrite other keys: keep every existing top-level key and every existing `env` entry, including Claude Code keys such as `CLAUDE_CODE_USE_POWERSHELL_TOOL` (never add, change or remove it), set or replace the seven `CLAUDE_ISSUE_*` entries and the optional keys of step 4 that have a value (remove an optional key the user set to `None`; `CLAUDE_ISSUE_CI_CHECK`, `CLAUDE_ISSUE_CI_TIMEOUT_SECONDS` and `CLAUDE_ISSUE_CI_POLL_SECONDS` are written into `env` only when the user gave them). Escape backslashes and double quotes in the JSON strings (`\[` becomes `"\\["`). Keep two-space indentation. Read the file back and validate it with `python -c 'import json,sys; json.load(open(sys.argv[1]))' .claude/settings.json` or, when Python is unavailable, `node -e "JSON.parse(require('fs').readFileSync('.claude/settings.json','utf8'))"`; if neither exists, re-read the file with `Read` and check it visually.
 
    Apply the same optional-key rule to `CLAUDE_ISSUE_CI_WORKFLOW`: write the selected workflow file name into `env`, or remove the key when the user chose `None`.
+
+   Apply it to `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` as well: write the command the user gave into `env`, or remove the key when the user chose `None`; never write it without an answer. When `CLAUDE_ISSUE_BUILD_PATTERN` does not match the parallel command (test with `grep -Eq`), extend the pattern with the command's first word, so that the command runs through `run-quiet.sh` like the complete verification command.
 2. `.gitignore`: append the line `.claude/worktrees/` when it is missing (it covers the workflow artifacts under `.claude/worktrees/workflow/` and the package worktrees) (exact-line match with `grep -Fxq`). Do not touch other lines.
 3. `CLAUDE.md`: insert or replace the block between the markers `<!-- issue-workflow:verification -->` and `<!-- /issue-workflow:verification -->`; when the markers are missing, append the block at the end of the file (create `CLAUDE.md` when it does not exist). The block:
 
@@ -89,6 +94,7 @@ Show the seven resulting values in a table and ask one `AskUserQuestion`: "Write
    - Focused test command: `<CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX>`
    - Source roots: <CLAUDE_ISSUE_SOURCE_ROOTS> (extensions: <CLAUDE_ISSUE_SOURCE_EXT>)
    - Never read build output: <CLAUDE_ISSUE_IGNORE_DIRS>
+   - Parallel verification command: `<CLAUDE_ISSUE_VERIFY_PARALLEL_CMD>` (only when set; the verifier runs it instead of the complete verification command)
    - Dev server for browser verification: `<CLAUDE_ISSUE_DEV_SERVER_CMD>` at `<CLAUDE_ISSUE_DEV_SERVER_URL>` (only when set; started and stopped by `scripts/dev-server.sh`)
    - Workflow skills: `/issue-workflow:develop-issue [next|issue-number] [mode=APPROVE|mode=AUTO]`, `/issue-workflow:atomic-commits-and-open-PR <issue-number> [mode=APPROVE|mode=AUTO]`, `/issue-workflow:close-issue [issue-number] [pr-number]`, `/issue-workflow:github-issue-creator <to-do>`; runtime artifacts live under `.claude/worktrees/workflow/issue-<number>/` and worktrees under `.claude/worktrees/issue-<number>/` (both git-ignored).
    <!-- /issue-workflow:verification -->

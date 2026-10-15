@@ -266,6 +266,23 @@ for known_role in acceptance-verifier issue-implementer implementation-fixer; do
   start_call | jq -e --arg role "$known_role" '.[10:] == ["--agent",("issue-workflow:" + $role),"--permission-mode","acceptEdits"]
     + (if $role == "acceptance-verifier" then ["--chrome","--allowedTools","mcp__claude-in-chrome__*","Bash(make verify)","Bash(npx vitest run *)","Bash(git diff *)"] else [] end)' >/dev/null     || { echo "the allowlist of $known_role is wrong: $(start_call)" >&2; exit 1; }
 done
+# A configured parallel gate (CLAUDE_ISSUE_VERIFY_PARALLEL_CMD) joins the verifier's allowlist right
+# after the complete verification command, so the unattended verifier can run it without a prompt;
+# implementer and fixer get neither gate rule (S35, issue #117).
+for known_role in acceptance-verifier issue-implementer implementation-fixer; do
+  live_context
+  scenario 'agent list' 0 "$empty_list
+"
+  scenario 'agent start *' 0 "$started_a
+"
+  CLAUDE_ISSUE_VERIFY_CMD='make verify' CLAUDE_ISSUE_VERIFY_PARALLEL_CMD='make verify-parallel'     CLAUDE_ISSUE_VERIFIER_BASH_ALLOW='git diff *' run_agent start 9 wp-a --role "$known_role"
+  [[ $rc -eq 0 ]] || { echo "role $known_role must start with the parallel gate configured: $err" >&2; exit 1; }
+  start_call | jq -e --arg role "$known_role" '.[10:] == ["--agent",("issue-workflow:" + $role),"--permission-mode","acceptEdits"]
+    + (if $role == "acceptance-verifier" then ["--chrome","--allowedTools","mcp__claude-in-chrome__*","Bash(make verify)","Bash(make verify-parallel)","Bash(git diff *)"] else [] end)' >/dev/null     || { echo "the parallel-gate allowlist of $known_role is wrong: $(start_call)" >&2; exit 1; }
+  if [[ "$known_role" != acceptance-verifier ]]; then
+    start_call | jq -e 'index("Bash(make verify)") == null and index("Bash(make verify-parallel)") == null' >/dev/null       || { echo "$known_role must get neither gate rule: $(start_call)" >&2; exit 1; }
+  fi
+done
 # Package + fixer + verifier (ISSUE-062): the three test-running roles of one issue start on kind
 # claude with the complete gate configured. Implementer and fixer carry no-full-gate, enforced by the
 # claude adapter; the verifier carries no gate and is the only one whose argv allows the complete

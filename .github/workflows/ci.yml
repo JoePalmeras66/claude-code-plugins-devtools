@@ -23,6 +23,16 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-auto-worktree.sh
       - name: AUTO recovery tests (AUTO chain, invalid manifest, merge conflict, rebuild, atomic-pr in a temp git repo; jq required)
         run: bash plugins/issue-workflow/tests/test-auto-recovery.sh
+      - name: Full-gate configuration tests (gate variables, parallel command opt-in; jq required)
+        run: bash plugins/issue-workflow/tests/test-gate-config.sh
+      - name: Parallel full gate tests (parallel-gate.sh, serial-only marker; temp dir)
+        run: bash plugins/issue-workflow/tests/test-parallel-gate.sh
+      - name: Stack proposal tests (stack-proposals.sh parallel proposals; temp dir)
+        run: bash plugins/issue-workflow/tests/test-stack-proposals.sh
+      - name: Gate timing tests (gate-timing.sh; temp dir)
+        run: bash plugins/issue-workflow/tests/test-gate-timing.sh
+      - name: Parallel full gate documentation tests (verifier, setup, README)
+        run: bash plugins/issue-workflow/tests/test-gate-docs.sh
 
   herdr-discover:
     runs-on: ubuntu-latest

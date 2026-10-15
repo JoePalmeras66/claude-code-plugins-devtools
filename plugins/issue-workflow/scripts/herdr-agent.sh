@@ -527,15 +527,17 @@ claude_adapter_argv() {
   # The verifier runs unattended: --chrome connects the claude-in-chrome server
   # in the fresh process, and the allowlist names exactly what an attempt
   # needs — that one browser server, the project's complete verification
-  # command and the command prefixes of CLAUDE_ISSUE_VERIFIER_BASH_ALLOW (`;`
-  # separated, written by /issue-workflow:setup). It is no bypass: every other
+  # command, its parallel variant CLAUDE_ISSUE_VERIFY_PARALLEL_CMD when one is
+  # configured, and the command prefixes of CLAUDE_ISSUE_VERIFIER_BASH_ALLOW
+  # (`;` separated, written by /issue-workflow:setup). It is no bypass: every other
   # tool and command keeps the permission mode above, and the browser
   # extension keeps its own site access.
   [[ "$role" == acceptance-verifier ]] || return 0
   local rule
   local -a rules=('mcp__claude-in-chrome__*')
-  load_settings_env CLAUDE_ISSUE_VERIFY_CMD CLAUDE_ISSUE_VERIFIER_BASH_ALLOW
+  load_settings_env CLAUDE_ISSUE_VERIFY_CMD CLAUDE_ISSUE_VERIFY_PARALLEL_CMD CLAUDE_ISSUE_VERIFIER_BASH_ALLOW
   [[ -z "${CLAUDE_ISSUE_VERIFY_CMD:-}" ]] || rules+=("Bash($CLAUDE_ISSUE_VERIFY_CMD)")
+  [[ -z "${CLAUDE_ISSUE_VERIFY_PARALLEL_CMD:-}" ]] || rules+=("Bash($CLAUDE_ISSUE_VERIFY_PARALLEL_CMD)")
   while IFS= read -r -d ';' rule; do
     rule="${rule#"${rule%%[![:space:]]*}"}"
     rule="${rule%"${rule##*[![:space:]]}"}"

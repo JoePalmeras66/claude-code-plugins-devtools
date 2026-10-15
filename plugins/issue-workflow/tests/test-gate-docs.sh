@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Contract and documentation pins of the parallel full gate (issue #117): the
+# acceptance-verifier runs CLAUDE_ISSUE_VERIFY_PARALLEL_CMD in local mode instead
+# of the complete verification command (exactly once, through run-quiet.sh, no
+# serial retry on failure, serial fallback when unset), the setup skill asks for
+# the optional key, the README documents parallel-gate.sh and gate-timing.sh,
+# and the wave-1 scripts keep the literal rules the contract depends on.
+set -euo pipefail
+
+plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
+. "$plugin_root/tests/lib/clean-env.sh"
+
+failures=0
+pass() { printf 'ok - %s\n' "$1"; }
+fail() { printf 'not ok - %s\n' "$1" >&2; failures=$((failures + 1)); }
+
+# has <file> <label> <fixed string> : the file contains the string literally.
+has() {
+  local file="$1" label="$2" needle="$3"
+  if [[ -f "$file" ]] && grep -Fq -- "$needle" "$file"; then
+    pass "$label"
+  else
+    fail "$label: $(basename "$file") lacks: $needle"
+  fi
+}
+
+# step4 <file> : print phase 2 step 4 of a verifier contract (up to step 5).
+step4() {
+  awk '/^4\. Only when every phase-1 result is `PASS`/ { on = 1 } /^5\. / { on = 0 } on' "$1"
+}
+
+for verifier in "$plugin_root/roles/acceptance-verifier.md" "$plugin_root/agents/acceptance-verifier.md"; do
+  name="${verifier#"$plugin_root/"}"
+  body="$(step4 "$verifier")"
+  [[ -n "$body" ]] && pass "$name: phase 2 step 4 found" || fail "$name: phase 2 step 4 found"
+  for needle in \
+    'This is local mode' \
+    'when `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` is configured' \
+    'run that parallel verification command instead of the complete verification command, still exactly once and through `run-quiet.sh`' \
+    'A failing parallel gate is `FULL_GATE: FAIL`' \
+    'never retried serially' \
+    'Fallback: otherwise run the complete verification command' \
+    '`commands.md` records which of the two ran' \
+    'In ci mode (`FULL_GATE_MODE: ci`) never run the complete verification command nor `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD`' \
+    '`FULL_GATE: CI_PENDING` and `VERIFICATION: READY_FOR_CI`'; do
+    if grep -Fq -- "$needle" <<<"$body"; then
+      pass "$name step 4: $needle"
+    else
+      fail "$name step 4 lacks: $needle"
+    fi
+  done
+done
+
+if out="$(bash "$plugin_root/scripts/roles.sh" check-sync 2>&1)"; then
+  pass 'roles.sh check-sync passes'
+else
+  fail "roles.sh check-sync passes: $out"
+fi
+
+skill="$plugin_root/skills/setup/SKILL.md"
+has "$skill" 'setup: key table lists the optional parallel key' '| `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` | optional parallel full gate'
+has "$skill" 'setup: evidence runs stack-proposals.sh parallel' 'stack-proposals.sh" parallel <stack> .`'
+has "$skill" 'setup: asks "Parallel full gate?"' '"Parallel full gate?" → `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD`'
+has "$skill" 'setup: None is the default' '`None` (the default: keeps the serial gate)'
+has "$skill" 'setup: proposal needs pytest-xdist' 'it needs pytest-xdist and a parallel-safe suite'
+has "$skill" 'setup: never written without an answer, never guessed' 'never written without an answer and never guessed'
+has "$skill" 'setup: confirm table shows the parallel key' 'plus `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` when the user gave one'
+has "$skill" 'setup: write removes the key on None' 'Apply it to `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` as well'
+has "$skill" 'setup: build pattern extended for the parallel command' 'When `CLAUDE_ISSUE_BUILD_PATTERN` does not match the parallel command'
+has "$skill" 'setup: CLAUDE.md line' '- Parallel verification command: `<CLAUDE_ISSUE_VERIFY_PARALLEL_CMD>` (only when set; the verifier runs it instead of the complete verification command)'
+
+readme="$plugin_root/README.md"
+has "$readme" 'README: config row' '| `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` | optional, opt-in parallel full gate'
+has "$readme" 'README: names parallel-gate.sh usage' 'scripts/parallel-gate.sh [--jobs N] [--log-dir DIR] [--list] <test file>...'
+has "$readme" 'README: names the serial-only marker' '# issue-workflow: serial-only'
+has "$readme" 'README: names gate-timing.sh' 'tests/timing/gate-timing.sh [--serial-cmd CMD] [--parallel-cmd CMD] [--json OUT]'
+has "$readme" 'README: numbers tracked in #191' 'The measured numbers are tracked in #191'
+has "$readme" 'README: CI job layout unchanged' 'The CI job layout below (ISSUE-034) is unchanged by the parallel gate'
+has "$readme" 'README: Test lists test-gate-docs.sh' 'bash plugins/issue-workflow/tests/test-gate-docs.sh'
+
+# Read-only pins of wave-1 scripts this contract depends on.
+agent_sh="$plugin_root/scripts/herdr-agent.sh"
+# shellcheck disable=SC2016
+has "$agent_sh" 'herdr-agent.sh: VERIFY_CMD allow rule' '[[ -z "${CLAUDE_ISSUE_VERIFY_CMD:-}" ]] || rules+=("Bash($CLAUDE_ISSUE_VERIFY_CMD)")'
+# shellcheck disable=SC2016
+has "$agent_sh" 'herdr-agent.sh: VERIFY_PARALLEL_CMD allow rule' '[[ -z "${CLAUDE_ISSUE_VERIFY_PARALLEL_CMD:-}" ]] || rules+=("Bash($CLAUDE_ISSUE_VERIFY_PARALLEL_CMD)")'
+has "$plugin_root/scripts/hooks/deny-full-gate.sh" 'deny-full-gate.sh: loops over both gate variables' 'for gate_var in CLAUDE_ISSUE_VERIFY_CMD CLAUDE_ISSUE_VERIFY_PARALLEL_CMD; do'
+has "$plugin_root/scripts/parallel-gate.sh" 'parallel-gate.sh: serial-only marker' '# issue-workflow: serial-only'
+
+if [[ "$failures" -gt 0 ]]; then
+  printf '%s test(s) failed\n' "$failures" >&2
+  exit 1
+fi
+echo 'test-gate-docs: all tests passed'

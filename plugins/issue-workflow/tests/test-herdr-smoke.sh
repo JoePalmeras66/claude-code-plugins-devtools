@@ -23,6 +23,7 @@
 # runs it without a Herdr. Run locally:
 #   CLAUDE_ISSUE_HERDR_SMOKE=1 CLAUDE_ISSUE_HERDR_BIN=~/.herdr/packages/standalone/current/herdr.exe \
 #     bash plugins/issue-workflow/tests/test-herdr-smoke.sh
+# issue-workflow: serial-only (drives a real Herdr server)
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
