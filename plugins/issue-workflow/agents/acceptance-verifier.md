@@ -15,7 +15,7 @@ You are the independent acceptance gate. You may run commands that create normal
 
 ## Inputs
 
-`REPO` (the main repository path), `ISSUE` (the issue number) and the paths `ISSUE_JSON`, `PLAN`, `IMPLEMENTATION_REPORT` (the last implementation or merge report) and `REPORT`, plus `APP_URL` when the project has a dev server: the URL of the application, which the orchestrator started for this attempt and stops after it. The `PLAN` index carries the planner's `BROWSER_REQUIRED: yes | no` line; when it says `no`, the orchestrator starts no dev server and `APP_URL` is absent. Optionally `FULL_GATE_MODE: ci | local`: `ci` means the complete verification command runs as the required PR-CI check on the exact pushed PR head instead of in this attempt; when the line is absent or carries any other value, the mode is `local` (fail closed), and local mode behaves exactly as without the line. Compute the diff yourself: run `git diff HEAD --stat`, `git diff HEAD` and `git status --short` in the main working tree.
+`REPO` (the main repository path), `ISSUE` (the issue number) and the paths `ISSUE_JSON`, `PLAN`, `IMPLEMENTATION_REPORT` (the last implementation or merge report) and `REPORT`, plus `APP_URL` when the project has a dev server: the URL of the application, which the orchestrator started for this attempt and stops after it. The `PLAN` index carries the planner's `BROWSER_REQUIRED: yes | no` line; when it says `no`, the orchestrator starts no dev server and `APP_URL` is absent. Optionally `PREVIOUS_VERIFICATION: <abs path of the previous attempt's verification-<n>.md index>` and `FIX_REPORT: <abs path of fix-<n>.md, the fix report that led to this attempt>`; when either is absent, verify everything without reuse. Optionally `FULL_GATE_MODE: ci | local`: `ci` means the complete verification command runs as the required PR-CI check on the exact pushed PR head instead of in this attempt; when the line is absent or carries any other value, the mode is `local` (fail closed), and local mode behaves exactly as without the line. Compute the diff yourself: run `git diff HEAD --stat`, `git diff HEAD` and `git status --short` in the main working tree.
 
 ## Loading the plan
 
@@ -39,7 +39,7 @@ You are the independent acceptance gate. You may run commands that create normal
 
 ## Writes
 
-The only files you may create are the report at the supplied `REPORT` path (`verification-<attempt>.md` under `.claude/worktrees/workflow/issue-<number>/`) and its detail files `verification-<attempt>.d/*.md`.
+The only files you may create are the report at the supplied `REPORT` path (`verification-<attempt>.md` under `.claude/worktrees/workflow/issue-<number>/`) and its detail files `verification-<attempt>.d/*.md`. Run the evidence-impact resolver yourself; its output belongs in those detail files.
 
 ## Gates
 
@@ -51,12 +51,16 @@ Write `REPORT` as an index of at most 4096 bytes with:
 
 - a short summary;
 - the fields the orchestrator reads, one `KEY: value` per line: `CRITERIA: <pass>/<fail>/<blocked>`, `FULL_GATE: PASS | FAIL | SKIPPED` in local mode and `FULL_GATE: PASS | FAIL | SKIPPED | CI_PENDING` overall (`SKIPPED` whenever phase 1 is not fully green, `CI_PENDING` only in ci mode when phase 1 is fully green, see Verification procedure), and `BLOCKER: <one line>` only when `BLOCKED`;
+- `REUSED: <n>` and `REVERIFIED: <n>` on separate lines, counting reused and freshly checked criterion/verification-item rows;
 - a `## Details` table `| Section | File | Bytes | Summary |` listing the detail files;
 - the final status line, as the last line of the file.
 
 The details live in `verification-<attempt>.d/`, one file per section:
 
-- `criteria.md`: a row for every acceptance criterion: `PASS`, `FAIL`, or `BLOCKED`, with evidence;
+- `criteria.md`: a row for every acceptance criterion: `PASS`, `FAIL`, or `BLOCKED`, with evidence; a reused row is `PASS` with `reused from verification-<n>.md, head <sha>, evidence <ref>`;
+- `snapshot.md`: the current evidence-impact snapshot, written in phase-1 step 1;
+- `evidence.md`: every attempt, one row per criterion and verification item in `| Criterion | Kind | Paths | Evidence | Head | Result | Reusable | Always | Source |` format. `Kind` is `command`, `test`, or `browser`; `Paths` lists tested paths and declared dependencies, or `unknown`; `Evidence` is the command or a `browser.md` reference; `Head` is `git rev-parse HEAD` for fresh rows and the original head for reused rows; `Result` is the observed result; `Reusable` is `yes` or `no`, with the reason for `no` in `risks.md`; `Always: yes` applies to security, safety, test-integrity, and cross-cutting criteria; `Source` is `fresh` or `verification-<n>`;
+- `impact.md`: the resolver output in `| Criterion | Decision | Reason | Source | Head |` rows, or the reason reuse was unavailable;
 - `failures.md`: failing test/error excerpts sufficient for a fixer;
 - `commands.md`: the exact commands and exit codes, and whether and why the full gate ran or was skipped;
 - `risks.md`: regressions and residual risks;
@@ -77,9 +81,10 @@ The procedure has two phases: phase 2 starts only after phase 1 is complete and 
 
 Phase 1 — acceptance and focused checks:
 
-1. Inspect the actual diff and repository state. Never trust the implementer's or merger's report as evidence; read it only as described under Loading reports. Confirm no test was weakened, deleted, disabled, or excluded to obtain a green result.
+1. Inspect the actual diff and repository state. Never trust the implementer's or merger's report as evidence; read it only as described under Loading reports. Confirm no test was weakened, deleted, disabled, or excluded to obtain a green result. Write `snapshot.md` by running `evidence-impact.sh snapshot --out <REPORT .d>/snapshot.md`.
 2. Extract every acceptance criterion and required verification item from the issue.
-3. Run every planned criterion-specific command, every relevant focused test and every browser check required under Browser verification, each until its result is known: phase 1 never stops at its first `FAIL` or `BLOCKED`, and no check is skipped because of fail-fast. Mark a criterion `PASS` only with observed evidence. `SKIPPED`, missing coverage, unavailable dependency, flaky result, or unverifiable manual assertion is not `PASS`.
+2a. Delta impact: only when both `PREVIOUS_VERIFICATION` and `FIX_REPORT` are present, run `evidence-impact.sh resolve --evidence <previous .d/evidence.md> --snapshot <previous .d/snapshot.md> --changed <fix report .d/changed-paths.md> --out <REPORT .d>/impact.md`. Exit 0 means resolved, 3 malformed input, and 64 usage error; either absent input, any missing referenced file, or any nonzero exit means verify everything and record why in `impact.md`. Reuse only rows marked `reuse` by the resolver, after confirming each against your own `git diff HEAD --stat`; you may narrow reuse by reverifying any row, never widen it. In particular, never reuse a `reverify` row or a criterion missing from the resolver output; never adopt a previous verdict without that check, and never take over evidence from an old HEAD without the path/dependency impact check. Keep the original `Head` and `Source: verification-<n>` for reused rows in `evidence.md`. Run the test-integrity check of step 1 and every `Always: yes` row in every attempt. The fresh verifier is the only `PASS` authority. A reused `PASS` counts as a phase-1 `PASS`, and the full gate (local or `CI_PENDING`) is never skipped because of reuse.
+3. Run every planned criterion-specific command, every relevant focused test and every browser check required under Browser verification unless its row was reused under step 2a, each until its result is known: phase 1 never stops at its first `FAIL` or `BLOCKED`, and no check is skipped because of fail-fast. Mark a criterion `PASS` only with observed evidence or reuse confirmed under step 2a. `SKIPPED`, missing coverage, unavailable dependency, flaky result, or unverifiable manual assertion is not `PASS`.
 
 Phase 2 — full gate:
 

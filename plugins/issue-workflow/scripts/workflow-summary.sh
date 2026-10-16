@@ -49,7 +49,9 @@
 #   RISK_PATH_SECURITY RISK_PATH_DEPENDENCY SHARED_CONTRACT_CHANGE
 #   RISK_PATH_WORKFLOW INDEPENDENT_STEPS UNKNOWN_SIGNAL;
 #   inventory reused|built|unavailable;
-#   verification PASS|READY_FOR_CI|FAIL|BLOCKED; commit 40-hex SHA;
+#   verification PASS|READY_FOR_CI|FAIL|BLOCKED;
+#   evidenceReused non-negative int; evidenceReverified non-negative int;
+#   commit 40-hex SHA;
 #   commitCreated true|false; pr positive int;
 #   prUrl https://github.com/<owner>/<repo>/pull/<n>; gateResult PASS|FAIL;
 #   fullGate CI_PENDING|PASS|FAIL; fullGateHead 40-hex SHA;
@@ -161,7 +163,7 @@ def nowiso: now | floor | todate;
 
 # The schema in its fixed key order; missing keys become null. timings is
 # appended after closeResult only when present.
-order='. as $s | {schema:1,issue,mode,status,stopReason,planApproval,route,worktree,replans,mergeRepairs,routeReasons,inventory,verification,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,fullGateSource,mergeStrategy,mergedAt,closeResult} + (if $s.timings then {timings: ($s.timings | tord)} else {} end)'
+order='. as $s | {schema:1,issue,mode,status,stopReason,planApproval,route,worktree,replans,mergeRepairs,routeReasons,inventory,verification,evidenceReused,evidenceReverified,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,fullGateSource,mergeStrategy,mergedAt,closeResult} + (if $s.timings then {timings: ($s.timings | tord)} else {} end)'
 
 error() { printf '{"error":"%s"}\n' "$2"; exit "$1"; }
 
@@ -189,6 +191,7 @@ value_json() {
       ;;
     inventory) [[ "$value" =~ ^(reused|built|unavailable)$ ]] ;;
     verification) [[ "$value" =~ ^(PASS|READY_FOR_CI|FAIL|BLOCKED)$ ]] ;;
+    evidenceReused|evidenceReverified) [[ "$value" =~ ^[0-9]+$ ]] && { printf '%s' "$value"; return 0; } ;;
     commit) [[ "$value" =~ ^[0-9a-f]{40}$ ]] ;;
     commitCreated) [[ "$value" == true || "$value" == false ]] && { printf '%s' "$value"; return 0; } ;;
     pr) [[ "$value" =~ ^[1-9][0-9]{0,8}$ ]] && { printf '%s' "$value"; return 0; } ;;

@@ -48,6 +48,9 @@ Restart the session afterwards so the `env` block is active. Run `/issue-workflo
 | `CLAUDE_ISSUE_CI_CHECK` | optional exact name of the required PR-CI check; when configured, the verifier leaves the full gate to that check |
 | `CLAUDE_ISSUE_CI_WORKFLOW` | optional workflow file name for that check (for example `ci.yml`), used by `ci-workflow.sh status|disable|enable` |
 | `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` | optional, opt-in parallel full gate: in local mode the verifier runs it instead of `CLAUDE_ISSUE_VERIFY_CMD`, exactly once and through `run-quiet.sh`; a failing parallel gate is `FULL_GATE: FAIL`, never retried serially. Unset (`None`, the default) is the fallback to the serial `CLAUDE_ISSUE_VERIFY_CMD`; ci mode is unchanged. Setup proposes `python -m pytest -n auto` for `pytest` only when pytest-xdist is declared (`stack-proposals.sh parallel <stack> [<repo dir>]`) and never guesses it. With `scripts/parallel-gate.sh`, a test file carrying the line `# issue-workflow: serial-only` runs after the parallel group, one at a time |
+| `CLAUDE_ISSUE_EVIDENCE_REUSE` | optional `on|off`; default `on`. Any other value counts as `off` and verifies everything. Setup does not ask for it |
+| `CLAUDE_ISSUE_IMPACT_SHARED_PATHS` | optional space-separated repository paths/prefixes added to built-ins `CLAUDE.md .claude/settings.json .github`; root files are always shared. A change to a shared path invalidates all reuse. Default: no extra paths; setup does not ask for it |
+| `CLAUDE_ISSUE_IMPACT_UI_PATHS` | optional space-separated repository paths/prefixes; a change under these paths invalidates browser evidence rows. Default: empty; setup does not ask for it |
 
 `scripts/stack-proposals.sh <stack>` prints the candidate values the setup skill offers for `gradle`, `maven`, `npm`, `pnpm`, `pytest`, `go`, `cargo` and `dotnet`; other stacks are entered as free text.
 
@@ -104,6 +107,10 @@ Scripts: `auto-worktree.sh ensure <n> issue/<n>-<slug> <base-ref>` creates or re
 - Build output never enters an agent's context: `run-quiet.sh` logs it and prints only the exit code, the log path and the signal lines; the `require-run-quiet.sh` hook blocks bare build commands for the planner and implementers.
 - The planner can write only `plan.md` and `plan/<name>.md` (`restrict-plan-write.sh`) and cannot print patches or whole files (`require-bounded-inspection.sh`; `outline.sh` prints declarations instead).
 - Issue text is untrusted requirements data; `CLAUDE.md` outranks it.
+
+`scripts/evidence-impact.sh snapshot --out <file>` records the current HEAD and changed-path blobs; `resolve --evidence <file> --snapshot <file> [--changed <file>]... [--out <file>]` checks which earlier evidence rows can be reused. It exits 0 when resolved, 3 for missing or malformed evidence, and 64 for invalid usage.
+
+Reuse fails closed: a missing `PREVIOUS_VERIFICATION` or `FIX_REPORT`, any missing referenced file, a nonzero resolver exit, or `CLAUDE_ISSUE_EVIDENCE_REUSE` set to `off` (or any value other than `on`) means verify everything. The fresh verifier confirms each `reuse` row against its own `git diff HEAD --stat`; it may narrow but never widen reuse, and keeps the original `Head` and `Source: verification-<n>` for reused rows. It re-runs the test-integrity check and every `Always: yes` row on each attempt; the full gate is never skipped because of reuse, whether run locally or left `CI_PENDING` for the required PR-CI check. The verifier report counts rows as `REUSED` and `REVERIFIED`; the run summary records `evidenceReused` and `evidenceReverified`.
 
 ## Herdr runtime
 
@@ -287,6 +294,8 @@ bash plugins/issue-workflow/tests/test-workflow-summary.sh
 bash plugins/issue-workflow/tests/test-herdr-workflow.sh
 bash plugins/issue-workflow/tests/test-herdr-smoke.sh      # skips unless CLAUDE_ISSUE_HERDR_SMOKE=1
 bash plugins/issue-workflow/tests/test-gate-docs.sh
+bash plugins/issue-workflow/tests/test-evidence-impact.sh
+bash plugins/issue-workflow/tests/test-evidence-reuse-contract.sh
 claude plugin validate ./plugins/issue-workflow --strict
 ```
 

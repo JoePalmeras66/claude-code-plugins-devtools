@@ -45,6 +45,7 @@ flowchart LR
         C2["select-issue.sh"]
         C3["work-packages.sh<br/>waves · create · merge · finalize · cleanup · status"]
         C4["run-quiet.sh"]
+        C12["evidence-impact.sh<br/>snapshot · resolve"]
         C5["outline.sh"]
         C6["close-issue.sh"]
         C7["atomic-pr.sh<br/>prepare · gate · merge"]
@@ -97,6 +98,7 @@ flowchart LR
     A5 -- merge-k.md --> P1
     A5 -- finalize --> P3
     A6 -- verification-k.md --> P1
+    A6 --> C12 --> P1
     A7 -- fix-k.md --> P1
     C3 -- worktrees --> P2
     S2 -- profile resolve --> C7
@@ -209,6 +211,9 @@ sequenceDiagram
         O->>H: herdr-result.sh role n role-fix --status-key FIX_STATUS --accept READY_FOR_REVERIFICATION
         H-->>O: exit 0 (7 BLOCKED, 3 MISSING|MALFORMED → stop, no continuation) → context close
         O->>H: context open n role-verify again → fresh verifier, verification-(k+1).md
+        H->>VER: PREVIOUS_VERIFICATION (previous verifier report), FIX_REPORT (fixer report with fix-k.d/changed-paths.md)
+        VER->>VER: evidence-impact.sh resolve on previous evidence.md and snapshot.md plus changed-paths.md → confirm reuse rows against git diff HEAD --stat
+        Note over O,VER: Re-run test-integrity and Always: yes rows; final full gate remains mandatory (local or CI_PENDING)
         H-->>O: VERIFICATION: … → context close
     end
     O->>U: WORKFLOW_RESULT: PASS (local) or WORKFLOW_RESULT: READY_FOR_CI (ci) (diff --stat, report paths – nothing pushed or closed)
@@ -221,6 +226,8 @@ sequenceDiagram
         Note over O,U: any fallback failure stops before merge or close with ci_unavailable
     end
 ```
+
+On re-verification after a fix, `develop-issue` passes `PREVIOUS_VERIFICATION` (the previous verifier report) and `FIX_REPORT` (the fixer report) to the fresh `acceptance-verifier`. The fixer's `.d/changed-paths.md` lists one ``- `<path>` `` line per changed repository path. The verifier runs `evidence-impact.sh resolve` and reuses only rows it confirms against its own `git diff HEAD --stat`; the final full gate remains mandatory.
 
 Progressive verification (ISSUE-080): the orchestrator decides once per run with `config.sh` `full_gate_mode` where the full gate runs and passes `FULL_GATE_MODE: ci|local` to every verifier attempt. `local` (`CLAUDE_ISSUE_CI_CHECK` unset, the fail-closed default and today's behaviour) keeps phase 2 inside the verifier: `FULL_GATE: PASS` and `VERIFICATION: PASS`. `ci` (`CLAUDE_ISSUE_CI_CHECK` configured) runs phase 1 only and ends with `FULL_GATE: CI_PENDING` and `VERIFICATION: READY_FOR_CI`, which is no PASS: the run reports `WORKFLOW_RESULT: READY_FOR_CI`, the full gate runs exactly once as the named required PR-CI check, and only `atomic-pr.sh wait-ci` observing that check green on the exact pushed PR head turns it into `FULL_GATE: PASS` and `WORKFLOW_RESULT: PASS`. `atomic-pr.sh verified` accepts `PASS` with `FULL_GATE: PASS`, or `READY_FOR_CI` with `FULL_GATE: CI_PENDING` and a configured check; everything else is exit 7 (`not_verified`, `full_gate_missing`). `workflow-summary.json` records `fullGate` (`CI_PENDING|PASS|FAIL`) and `fullGateHead`; under `READY_FOR_CI`, `complete` refuses unless `fullGate` is `PASS` and `fullGateHead` equals the recorded `commit`.
 
@@ -359,11 +366,13 @@ Work-package specs and role reports follow the plan's shape (section 6c): a smal
 
 | Report index | Fields | Status line | Detail files |
 |---|---|---|---|
-| `verification-<n>.md` | `CRITERIA`, `FULL_GATE` (`SKIPPED` on fail-fast: any phase-1 FAIL or BLOCKED skips the complete verification command; `CI_PENDING` in `FULL_GATE_MODE: ci` when phase 1 is fully green, the full gate is owed by the required PR-CI check), `BLOCKER` | `VERIFICATION:` | `verification-<n>.d/criteria.md` (evidence per criterion), `failures.md`, `commands.md`, `risks.md` |
+| `verification-<n>.md` | `CRITERIA`, `FULL_GATE` (`SKIPPED` on fail-fast: any phase-1 FAIL or BLOCKED skips the complete verification command; `CI_PENDING` in `FULL_GATE_MODE: ci` when phase 1 is fully green, the full gate is owed by the required PR-CI check), `BLOCKER`, `REUSED`, `REVERIFIED` | `VERIFICATION:` | `verification-<n>.d/criteria.md` (evidence per criterion), `snapshot.md`, `evidence.md`, `impact.md`, `failures.md`, `commands.md`, `risks.md` |
 | `full-gate-<commit>.json` | `issue`, `pr`, `commit`, `command`, `exitCode`, `result` (`PASS` or `FAIL`), `startedAt`, `finishedAt`, `log` | local full-gate evidence for the exact PR head | `logs/local-gate-<commit>.log` |
 | `fix-<n>.md` | `CHANGED_PATHS`, `ROOT_CAUSE`, `BLOCKER` | `FIX_STATUS:` | `fix-<n>.d/root-causes.md`, `changed-paths.md`, `commands.md` |
 | `merge-<k>.md` | `MERGED`, `CONFLICTS`, `INTEGRATION_FIXES`, `BLOCKER` | `MERGE_STATUS:` | `merge-<k>.d/conflicts.md`, `commands.md`, `integration-fixes.md`, `leftovers.md` |
 | `reports/wp-<id>.md`, `reports/single.md` | `CHANGED_PATHS`, `COMMITS`, `CROSS_PACKAGE_NEEDS: yes\|no`, `UNOWNED_PATHS: yes\|no`, `BLOCKER`; plus `## Progress` (the `CONTINUE: yes` checkpoint) and the `Focused test command` line the merger needs | `IMPLEMENTATION_STATUS:` | `reports/wp-<id>.d/` (or `reports/single.d/`) `changed-paths.md`, `commands.md`, `cross-package-needs.md`, `unowned-paths.md`, `residual-risks.md` |
+
+`verification-<n>.d/snapshot.md` records the current HEAD and changed-path blob snapshot; `evidence.md` lists each criterion and verification item with its paths, evidence, head, result, reuse eligibility, always flag and source; `impact.md` records resolver decisions or why reuse was unavailable. The fixer writes exactly one ``- `<repository-relative path>` `` line per changed path in `fix-<n>.d/changed-paths.md`, and nothing else.
 
 `herdr-result.sh role` and `collect` read the status line and the fields only from the index. A detail file may contain lines that look like `KEY: value` (a quoted `VERIFICATION: FAIL`, a copied `CRITERIA:` line); they are never read as fields, because the parser never opens `<report>.d/`, and the index table rows start with `|`.
 
