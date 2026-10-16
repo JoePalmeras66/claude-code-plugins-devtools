@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+# Run a validated markdown task table and collect one evidence file per task.
+set -u
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$script_dir/config.sh"
+
+usage() { echo 'usage: verify-tasks.sh classify --tasks FILE | run --tasks FILE --out-dir DIR [--jobs N] | aggregate --tasks FILE --out-dir DIR' >&2; exit 64; }
+bad_table() { printf 'verify-tasks: malformed tasks: %s\n' "$1" >&2; exit 3; }
+trim() { local v="$1"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; printf '%s' "$v"; }
+now_ms() {
+  if [[ -n ${EPOCHREALTIME:-} ]]; then
+    local t="${EPOCHREALTIME/[.,]/}"
+    printf '%s\n' "$(( 10#$t / 1000 ))"
+  else
+    printf '%s000\n' "$(date +%s)"
+  fi
+}
+
+[[ $# -gt 0 ]] || usage
+action="$1"; shift
+case "$action" in classify|run|aggregate) ;; *) usage ;; esac
+tasks_file='' out_dir='' requested_jobs=''
+while (( $# )); do
+  case "$1" in
+    --tasks) (( $# >= 2 )) && [[ -n $2 ]] || usage; tasks_file="$2"; shift 2 ;;
+    --out-dir) [[ $action != classify ]] && (( $# >= 2 )) && [[ -n $2 ]] || usage; out_dir="$2"; shift 2 ;;
+    --jobs) [[ $action == run ]] && (( $# >= 2 )) || usage; requested_jobs="$2"; shift 2 ;;
+    *) usage ;;
+  esac
+done
+[[ -n $tasks_file && -r $tasks_file ]] || usage
+[[ $action == classify || -n $out_dir ]] || usage
+[[ -z $requested_jobs || $requested_jobs =~ ^[1-9][0-9]*$ ]] || usage
+configured_jobs="$(verify_task_jobs)" || usage
+jobs_n="$configured_jobs"
+if [[ -n $requested_jobs ]] && (( 10#$requested_jobs < 10#$configured_jobs )); then jobs_n="$requested_jobs"; fi
+parallel_on=true
+verify_task_parallel_enabled || parallel_on=false
+
+declare -a ids=() criteria=() kinds=() commands=() depends=() mutates=() groups=() reasons=() topo=()
+declare -A index=() edges=()
+state=header
+while IFS= read -r line || [[ -n $line ]]; do
+  line="${line%$'\r'}"
+  [[ -n $(trim "$line") ]] || continue
+  [[ $line == *'|'* ]] || { [[ $state == rows ]] && continue; bad_table 'expected table'; }
+  [[ $line == '|'* && $line == *'|' ]] || bad_table 'table boundary'
+  bars="${line//[^|]/}"
+  [[ ${#bars} == 7 ]] || bad_table 'column count'
+  IFS='|' read -r -a cells <<< "$line"
+  declare -a fields=()
+  for col in 1 2 3 4 5 6; do fields+=("$(trim "${cells[$col]:-}")"); done
+  case "$state" in
+    header)
+      [[ ${fields[*]} == 'Id Criterion Kind Command Depends Mutates' ]] || bad_table 'header'
+      state=separator ;;
+    separator)
+      for value in "${fields[@]}"; do [[ $value =~ ^:?-+:?$ ]] || bad_table 'separator'; done
+      state=rows ;;
+    rows)
+      id="${fields[0]}"
+      [[ $id =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && -z ${index[$id]+x} ]] || bad_table 'id'
+      [[ -n ${fields[1]} && -n ${fields[3]} ]] || bad_table 'empty field'
+      case "${fields[2]}" in command|test|static|browser|subagent) ;; *) bad_table 'kind' ;; esac
+      [[ ${fields[5]} == yes || ${fields[5]} == no ]] || bad_table 'mutates'
+      [[ ${fields[4]} == - || ${fields[4]} =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*(,[A-Za-z0-9][A-Za-z0-9_.-]*)*$ ]] || bad_table 'depends'
+      index[$id]="${#ids[@]}"
+      ids+=("$id"); criteria+=("${fields[1]}"); kinds+=("${fields[2]}")
+      commands+=("${fields[3]}"); depends+=("${fields[4]}"); mutates+=("${fields[5]}") ;;
+  esac
+done < "$tasks_file"
+[[ $state == rows ]] || bad_table 'incomplete table'
+
+# Validate every edge and obtain a stable topological order before any command runs.
+declare -a done_node=()
+for i in "${!ids[@]}"; do
+  [[ ${depends[$i]} == - ]] && continue
+  IFS=, read -r -a deps <<< "${depends[$i]}"
+  for dep in "${deps[@]}"; do
+    [[ -n ${index[$dep]+x} ]] || bad_table "unknown dependency $dep"
+    edges["$dep"]=1
+  done
+done
+for (( picked=0; picked<${#ids[@]}; picked++ )); do
+  found=''
+  for i in "${!ids[@]}"; do
+    [[ -z ${done_node[$i]:-} ]] || continue
+    ready=true
+    if [[ ${depends[$i]} != - ]]; then
+      IFS=, read -r -a deps <<< "${depends[$i]}"
+      for dep in "${deps[@]}"; do [[ -n ${done_node[${index[$dep]}]:-} ]] || ready=false; done
+    fi
+    if [[ $ready == true ]]; then found="$i"; break; fi
+  done
+  [[ -n $found ]] || bad_table 'dependency cycle'
+  done_node[$found]=1; topo+=("$found")
+done
+
+mutation_re='(^|[[:space:];&|])((git[[:space:]]+(commit|push|checkout|switch|merge|rebase|reset|restore|stash|tag|branch|worktree|cherry-pick|am|apply|clean|rm|mv|add))|(gh[[:space:]]+(pr|issue|release|repo))|(([^[:space:];&|]*/)?(atomic-pr\.sh|close-issue\.sh|work-packages\.sh|auto-worktree\.sh|ci-workflow\.sh|dev-server\.sh|herdr)))([[:space:];&|]|$)'
+for i in "${!ids[@]}"; do
+  reason=''
+  if [[ $parallel_on == false || $jobs_n == 1 ]]; then reason=disabled
+  elif [[ ${depends[$i]} != - || -n ${edges[${ids[$i]}]:-} ]]; then reason=depends
+  elif [[ ${mutates[$i]} == yes ]]; then reason=mutates
+  elif [[ ${kinds[$i]} == browser || ${kinds[$i]} == subagent ]]; then reason=kind
+  elif [[ ${commands[$i]} =~ $mutation_re ]]; then reason=mutating-command
+  else
+    # A direct script path may opt out of parallel execution.
+    read -r first rest <<< "${commands[$i]}"
+    if [[ $first == bash ]]; then read -r first rest <<< "$rest"; fi
+    if [[ -f $first ]] && grep -q '^# issue-workflow: serial-only' "$first"; then reason=serial-only; fi
+  fi
+  reasons[$i]="$reason"
+  if [[ -n $reason ]]; then groups[$i]=serial; else groups[$i]=parallel; fi
+done
+
+if [[ $action == classify ]]; then
+  for i in "${!ids[@]}"; do
+    if [[ ${groups[$i]} == parallel ]]; then printf 'parallel %s\n' "${ids[$i]}"
+    else printf 'serial %s reason=%s\n' "${ids[$i]}" "${reasons[$i]}"; fi
+  done
+  exit 0
+fi
+
+# Exactly one table row is accepted. The optional Reason line is informational.
+read_evidence() {
+  local file="$1" expected="$2" line n=0
+  evidence_result='' evidence_ms=''
+  [[ -r $file ]] || return 1
+  while IFS= read -r line || [[ -n $line ]]; do
+    line="${line%$'\r'}"
+    [[ $line == '|'* ]] || continue
+    bars="${line//[^|]/}"
+    [[ ${#bars} == 10 ]] || return 1
+    IFS='|' read -r -a cells <<< "$line"
+    declare -a f=()
+    for col in 1 2 3 4 5 6 7 8 9; do f+=("$(trim "${cells[$col]:-}")"); done
+    case "$n" in
+      0) [[ ${f[*]} == 'Id Criterion Kind Command Exit Ms Result Group Log' ]] || return 1 ;;
+      1) for value in "${f[@]}"; do [[ $value =~ ^:?-+:?$ ]] || return 1; done ;;
+      2)
+        local task_index="${index[$expected]}"
+        [[ ${f[0]} == "$expected" && ${f[1]} == "${criteria[$task_index]}" && ${f[2]} == "${kinds[$task_index]}" && ${f[3]} == "${commands[$task_index]}" ]] || return 1
+        [[ ${f[5]} =~ ^[0-9]+$ && -n ${f[8]} ]] || return 1
+        [[ ${f[6]} == PASS || ${f[6]} == FAIL || ${f[6]} == BLOCKED ]] || return 1
+        [[ ${f[7]} == "${groups[$task_index]}" ]] || return 1
+        case "${f[6]}" in
+          PASS) [[ ${f[4]} == 0 ]] || return 1 ;;
+          FAIL) [[ ${f[4]} =~ ^[0-9]+$ && ${f[4]} != 0 ]] || return 1 ;;
+          BLOCKED) [[ ${f[4]} == - ]] || return 1 ;;
+        esac
+        evidence_result="${f[6]}"; evidence_ms="${f[5]}" ;;
+      *) return 1 ;;
+    esac
+    n=$((n + 1))
+  done < "$file"
+  [[ $n == 3 ]]
+}
+
+write_evidence() {
+  local i="$1" result="$2" code="$3" ms="$4" reason="${5:-}" file tmp
+  file="$out_dir/tasks/${ids[$i]}.md"
+  tmp="$(mktemp "$out_dir/tasks/.${ids[$i]}.XXXXXX")" || return 1
+  {
+    printf '| Id | Criterion | Kind | Command | Exit | Ms | Result | Group | Log |\n'
+    printf '|---|---|---|---|---|---|---|---|---|\n'
+    printf '| %s | %s | %s | %s | %s | %s | %s | %s | %s |\n' \
+      "${ids[$i]}" "${criteria[$i]}" "${kinds[$i]}" "${commands[$i]}" "$code" "$ms" "$result" "${groups[$i]}" "$out_dir/logs/${ids[$i]}.log"
+    [[ -z $reason ]] || printf 'Reason: %s\n' "$reason"
+  } > "$tmp"
+  mv -f "$tmp" "$file"
+}
+
+aggregate() {
+  local i result pass=0 fail=0 blocked=0 verdict tmp
+  mkdir -p "$out_dir" || return 3
+  tmp="$(mktemp "$out_dir/.aggregate.XXXXXX")" || return 3
+  {
+    printf '| Id | Result | Evidence |\n|---|---|---|\n'
+    for i in "${!ids[@]}"; do
+      result=BLOCKED
+      if read_evidence "$out_dir/tasks/${ids[$i]}.md" "${ids[$i]}"; then result="$evidence_result"; fi
+      case "$result" in PASS) pass=$((pass+1));; FAIL) fail=$((fail+1));; BLOCKED) blocked=$((blocked+1));; esac
+      printf '| %s | %s | %s |\n' "${ids[$i]}" "$result" "$out_dir/tasks/${ids[$i]}.md"
+    done
+    verdict=PASS
+    (( blocked == 0 )) || verdict=BLOCKED
+    (( fail == 0 )) || verdict=FAIL
+    (( ${#ids[@]} > 0 )) || verdict=BLOCKED
+    printf 'TASKS_VERDICT: %s\nTASKS: %s/%s/%s\n' "$verdict" "$pass" "$fail" "$blocked"
+  } > "$tmp"
+  mv -f "$tmp" "$out_dir/aggregate.md"
+  case "$verdict" in PASS) return 0;; FAIL) return 1;; BLOCKED) return 7;; esac
+}
+
+if [[ $action == aggregate ]]; then aggregate; exit $?; fi
+
+mkdir -p "$out_dir/tasks" "$out_dir/logs" || exit 3
+tmp_base="${TMPDIR:-${TEMP:-/tmp}}"
+if [[ $tmp_base == *\\* || $tmp_base == [A-Za-z]:* ]] && command -v cygpath >/dev/null 2>&1; then tmp_base="$(cygpath -u "$tmp_base")"; fi
+work="$(mktemp -d "$tmp_base/verify-tasks.XXXXXX")" || exit 3
+cleanup() { local pids; pids="$(jobs -pr)"; [[ -z $pids ]] || kill $pids 2>/dev/null || true; rm -rf "$work"; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+run_one() {
+  local i="$1" start rc ms result
+  mkdir -p "$work/tmp/${ids[$i]}"
+  start="$(now_ms)"
+  TMPDIR="$work/tmp/${ids[$i]}" bash -c "${commands[$i]}" >"$out_dir/logs/${ids[$i]}.log" 2>&1 </dev/null
+  rc=$?
+  ms=$(( $(now_ms) - start ))
+  result=PASS; (( rc == 0 )) || result=FAIL
+  write_evidence "$i" "$result" "$rc" "$ms"
+}
+
+parallel_count=0; serial_count=0
+for i in "${!ids[@]}"; do
+  [[ ${groups[$i]} == parallel ]] || continue
+  parallel_count=$((parallel_count+1))
+  while (( $(jobs -pr | wc -l) >= jobs_n )); do wait -n 2>/dev/null || true; done
+  run_one "$i" &
+done
+wait
+
+for i in "${topo[@]}"; do
+  [[ ${groups[$i]} == serial ]] || continue
+  serial_count=$((serial_count+1))
+  blocked_by=''
+  if [[ ${depends[$i]} != - ]]; then
+    IFS=, read -r -a deps <<< "${depends[$i]}"
+    for dep in "${deps[@]}"; do
+      if ! read_evidence "$out_dir/tasks/$dep.md" "$dep" || [[ $evidence_result != PASS ]]; then blocked_by="$dep"; break; fi
+    done
+  fi
+  if [[ -n $blocked_by ]]; then
+    : > "$out_dir/logs/${ids[$i]}.log"
+    write_evidence "$i" BLOCKED - 0 "dependency $blocked_by"
+  elif [[ ${kinds[$i]} == browser || ${kinds[$i]} == subagent ]]; then
+    if ! read_evidence "$out_dir/tasks/${ids[$i]}.md" "${ids[$i]}"; then
+      : > "$out_dir/logs/${ids[$i]}.log"
+      write_evidence "$i" BLOCKED - 0 'external verifier required'
+    fi
+  else
+    run_one "$i"
+  fi
+done
+
+failed=0; blocked=0
+for i in "${!ids[@]}"; do
+  if read_evidence "$out_dir/tasks/${ids[$i]}.md" "${ids[$i]}"; then
+    result="$evidence_result"; ms="$evidence_ms"
+  else result=BLOCKED; ms=0; fi
+  [[ $result != FAIL ]] || failed=$((failed+1))
+  [[ $result != BLOCKED ]] || blocked=$((blocked+1))
+  printf '%s %s group=%s %sms\n' "$result" "${ids[$i]}" "${groups[$i]}" "$ms"
+done
+aggregate; rc=$?
+printf 'verify-tasks: tasks=%s parallel=%s serial=%s failed=%s blocked=%s jobs=%s\n' \
+  "${#ids[@]}" "$parallel_count" "$serial_count" "$failed" "$blocked" "$jobs_n"
+exit "$rc"

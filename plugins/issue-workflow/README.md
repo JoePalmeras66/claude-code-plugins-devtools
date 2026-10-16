@@ -48,6 +48,8 @@ Restart the session afterwards so the `env` block is active. Run `/issue-workflo
 | `CLAUDE_ISSUE_CI_CHECK` | optional exact name of the required PR-CI check; when configured, the verifier leaves the full gate to that check |
 | `CLAUDE_ISSUE_CI_WORKFLOW` | optional workflow file name for that check (for example `ci.yml`), used by `ci-workflow.sh status|disable|enable` |
 | `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` | optional, opt-in parallel full gate: in local mode the verifier runs it instead of `CLAUDE_ISSUE_VERIFY_CMD`, exactly once and through `run-quiet.sh`; a failing parallel gate is `FULL_GATE: FAIL`, never retried serially. Unset (`None`, the default) is the fallback to the serial `CLAUDE_ISSUE_VERIFY_CMD`; ci mode is unchanged. Setup proposes `python -m pytest -n auto` for `pytest` only when pytest-xdist is declared (`stack-proposals.sh parallel <stack> [<repo dir>]`) and never guesses it. With `scripts/parallel-gate.sh`, a test file carrying the line `# issue-workflow: serial-only` runs after the parallel group, one at a time |
+| `CLAUDE_ISSUE_VERIFY_TASK_PARALLEL` | optional `on|off`; default `on`. `off` or any invalid value runs all verification tasks serially (maximum concurrency 1) for projects that are not parallel-safe |
+| `CLAUDE_ISSUE_VERIFY_TASK_JOBS` | optional maximum concurrent independent verification tasks; default `4` |
 | `CLAUDE_ISSUE_EVIDENCE_REUSE` | optional `on|off`; default `on`. Any other value counts as `off` and verifies everything. Setup does not ask for it |
 | `CLAUDE_ISSUE_IMPACT_SHARED_PATHS` | optional space-separated repository paths/prefixes added to built-ins `CLAUDE.md .claude/settings.json .github`; root files are always shared. A change to a shared path invalidates all reuse. Default: no extra paths; setup does not ask for it |
 | `CLAUDE_ISSUE_IMPACT_UI_PATHS` | optional space-separated repository paths/prefixes; a change under these paths invalidates browser evidence rows. Default: empty; setup does not ask for it |
@@ -111,6 +113,8 @@ Scripts: `auto-worktree.sh ensure <n> issue/<n>-<slug> <base-ref>` creates or re
 `scripts/evidence-impact.sh snapshot --out <file>` records the current HEAD and changed-path blobs; `resolve --evidence <file> --snapshot <file> [--changed <file>]... [--out <file>]` checks which earlier evidence rows can be reused. It exits 0 when resolved, 3 for missing or malformed evidence, and 64 for invalid usage.
 
 Reuse fails closed: a missing `PREVIOUS_VERIFICATION` or `FIX_REPORT`, any missing referenced file, a nonzero resolver exit, or `CLAUDE_ISSUE_EVIDENCE_REUSE` set to `off` (or any value other than `on`) means verify everything. The fresh verifier confirms each `reuse` row against its own `git diff HEAD --stat`; it may narrow but never widen reuse, and keeps the original `Head` and `Source: verification-<n>` for reused rows. It re-runs the test-integrity check and every `Always: yes` row on each attempt; the full gate is never skipped because of reuse, whether run locally or left `CI_PENDING` for the required PR-CI check. The verifier report counts rows as `REUSED` and `REVERIFIED`; the run summary records `evidenceReused` and `evidenceReverified`.
+
+Parallel verification tasks: the acceptance-verifier classifies its verification tasks with `verify-tasks.sh` (`classify --tasks <f>`, `run --tasks <f> --out-dir <d> [--jobs N]`, `aggregate --tasks <f> --out-dir <d>`). Independent tasks run in parallel up to the job limit. Browser tasks, the complete verification gate, tasks that read or change Git state, and tasks marked serial-only always run serially. Aggregation writes `aggregate.md` with precedence FAIL > BLOCKED > PASS. The verifier remains the single PASS authority: only its central verdict sets PASS, never an individual task.
 
 ## Herdr runtime
 
@@ -296,6 +300,9 @@ bash plugins/issue-workflow/tests/test-herdr-smoke.sh      # skips unless CLAUDE
 bash plugins/issue-workflow/tests/test-gate-docs.sh
 bash plugins/issue-workflow/tests/test-evidence-impact.sh
 bash plugins/issue-workflow/tests/test-evidence-reuse-contract.sh
+bash plugins/issue-workflow/tests/test-verify-tasks.sh
+bash plugins/issue-workflow/tests/test-verify-tasks-contract.sh
+bash plugins/issue-workflow/tests/test-verify-tasks-timing.sh
 claude plugin validate ./plugins/issue-workflow --strict
 ```
 
@@ -308,5 +315,7 @@ Planner wall-clock is measured with `tests/timing/planner-timing.sh` (same kind 
 Parallel full gate: `bash plugins/issue-workflow/scripts/parallel-gate.sh [--jobs N] [--log-dir DIR] [--list] <test file>...` runs independent test files with at most N concurrent workers (default: the CPU count, else 4), each exactly once with its own `TMPDIR` and its complete output in `<log-dir>/<basename>.log`. A file containing the line `# issue-workflow: serial-only` belongs to the serial-only group, which runs afterwards one file at a time. It aggregates the results in argument order as `PASS <file> exit=0 <ms>ms` or `FAIL <file> exit=<n> log=<path>` (plus the last 10 log lines), then `parallel-gate: files=<n> parallel=<p> serial=<s> failed=<f> jobs=<N>`; `--list` prints the partition and runs nothing. Exit 0 when every file passes, 1 when any fails (all files still run), 64 on usage errors. It is meant to run as one command under `run-quiet.sh`, for example as the project's `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD`.
 
 Gate wall-clock is compared with `tests/timing/gate-timing.sh` (tooling outside the glob, not run by CI): `bash plugins/issue-workflow/tests/timing/gate-timing.sh [--serial-cmd CMD] [--parallel-cmd CMD] [--json OUT]` runs the serial gate once and the parallel gate once (defaults: `CLAUDE_ISSUE_VERIFY_CMD` and `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD`) and prints one JSON line `{"platform":…,"serial":{"ms":N,"exit":N},"parallel":{"ms":N,"exit":N}}`; exit 0 both passed, 1 either failed, 64 usage error or missing command. The measured numbers are tracked in #191. The CI job layout below (ISSUE-034) is unchanged by the parallel gate.
+
+Verification task wall-clock is measured with `tests/timing/verify-tasks-timing.sh` (tooling outside the `tests/test-*.sh` glob, not run by CI).
 
 CI (`.github/workflows/ci.yml`) runs these checks as independent parallel jobs: one job each for the contract test, the smoke test, the profiles, Codex auth, dev server and workflow-summary tests, the manifest validation and the executable-bit/LF hygiene check, plus a `herdr` matrix with exactly one `tests/test-herdr*.sh` per job (discovered from the glob by `herdr-discover`, smoke test excluded, `fail-fast: false` so every case reports). No job waits for another except the matrix for its discovery job. The aggregate job `required` runs with `if: always()` after all of them and fails through `.github/scripts/ci-required.sh` when any upstream job failed, was cancelled or skipped; it is the single check that branch protection should require. Locally the complete command stays `for t in plugins/issue-workflow/tests/test-*.sh; do bash "$t" || exit 1; done`.

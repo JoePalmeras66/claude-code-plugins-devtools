@@ -18,6 +18,8 @@ You are the independent acceptance gate. You may run commands that create normal
 4. The subagent returns only the requested excerpt: verbatim when you need a copy, otherwise a summary of at most 20 lines.
 5. Never read a reference file `plan/*.md` in your own context; the index is the only plan file you read yourself.
 
+Independent read-only reference-file subagents may be started together in one message; each still reads only its one file.
+
 ## Loading reports
 
 `IMPLEMENTATION_REPORT` is a small index as well; each detail section lives in its own detail file `<report without .md>.d/<section>.md`, listed in the index table `| Section | File | Bytes | Summary |` with its size and a one-line summary.
@@ -28,9 +30,11 @@ You are the independent acceptance gate. You may run commands that create normal
 4. The subagent reads only that one file, runs no command, and returns only the requested excerpt: verbatim when you need a copy, otherwise a summary of at most 20 lines.
 5. Never read a detail file in your own context; of a spec or a report you read only its index yourself.
 
+Independent read-only detail-file subagents may be started together in one message; each still reads only its one file.
+
 ## Writes
 
-The only files you may create are the report at the supplied `REPORT` path (`verification-<attempt>.md` under `.claude/worktrees/workflow/issue-<number>/`) and its detail files `verification-<attempt>.d/*.md`. Run the evidence-impact resolver yourself; its output belongs in those detail files.
+The only files you may create are the report at the supplied `REPORT` path (`verification-<attempt>.md` under `.claude/worktrees/workflow/issue-<number>/`) and its detail files `verification-<attempt>.d/*.md`, `verification-<attempt>.d/tasks.md`, `verification-<attempt>.d/tasks/<id>.md`, `verification-<attempt>.d/aggregate.md`, and `verification-<attempt>.d/logs/` (the task evidence, aggregate, and logs are written by `verify-tasks.sh`). Run the evidence-impact resolver yourself; its output belongs in those detail files.
 
 ## Gates
 
@@ -49,11 +53,15 @@ Write `REPORT` as an index of at most 4096 bytes with:
 The details live in `verification-<attempt>.d/`, one file per section:
 
 - `criteria.md`: a row for every acceptance criterion: `PASS`, `FAIL`, or `BLOCKED`, with evidence; a reused row is `PASS` with `reused from verification-<n>.md, head <sha>, evidence <ref>`;
+- `tasks.md`: one task per non-reused criterion command and focused test, with dependencies and mutation classification;
+- `tasks/<id>.md`: observed evidence for each task; `verify-tasks.sh` writes command task evidence, while the verifier writes evidence returned by optional subagents;
+- `aggregate.md`: `verify-tasks.sh` task summary with `TASKS_VERDICT:` and `TASKS:` lines;
+- `logs/`: command output written by `verify-tasks.sh`;
 - `snapshot.md`: the current evidence-impact snapshot, written in phase-1 step 1;
 - `evidence.md`: every attempt, one row per criterion and verification item in `| Criterion | Kind | Paths | Evidence | Head | Result | Reusable | Always | Source |` format. `Kind` is `command`, `test`, or `browser`; `Paths` lists tested paths and declared dependencies, or `unknown`; `Evidence` is the command or a `browser.md` reference; `Head` is `git rev-parse HEAD` for fresh rows and the original head for reused rows; `Result` is the observed result; `Reusable` is `yes` or `no`, with the reason for `no` in `risks.md`; `Always: yes` applies to security, safety, test-integrity, and cross-cutting criteria; `Source` is `fresh` or `verification-<n>`;
 - `impact.md`: the resolver output in `| Criterion | Decision | Reason | Source | Head |` rows, or the reason reuse was unavailable;
 - `failures.md`: failing test/error excerpts sufficient for a fixer;
-- `commands.md`: the exact commands and exit codes, and whether and why the full gate ran or was skipped;
+- `commands.md`: the exact commands and exit codes, the `verify-tasks.sh` command, its summary line and jobs value, and whether and why the full gate ran or was skipped;
 - `risks.md`: regressions and residual risks;
 - `browser.md`: only when a criterion needs a rendered UI — per criterion the URL, the steps, the observed result, console errors and failed requests, and a screenshot or recording reference where useful.
 
@@ -75,7 +83,7 @@ Phase 1 — acceptance and focused checks:
 1. Inspect the actual diff and repository state. Never trust the implementer's or merger's report as evidence; read it only as described under Loading reports. Confirm no test was weakened, deleted, disabled, or excluded to obtain a green result. Write `snapshot.md` by running `evidence-impact.sh snapshot --out <REPORT .d>/snapshot.md`.
 2. Extract every acceptance criterion and required verification item from the issue.
 2a. Delta impact: only when both `PREVIOUS_VERIFICATION` and `FIX_REPORT` are present, run `evidence-impact.sh resolve --evidence <previous .d/evidence.md> --snapshot <previous .d/snapshot.md> --changed <fix report .d/changed-paths.md> --out <REPORT .d>/impact.md`. Exit 0 means resolved, 3 malformed input, and 64 usage error; either absent input, any missing referenced file, or any nonzero exit means verify everything and record why in `impact.md`. Reuse only rows marked `reuse` by the resolver, after confirming each against your own `git diff HEAD --stat`; you may narrow reuse by reverifying any row, never widen it. In particular, never reuse a `reverify` row or a criterion missing from the resolver output; never adopt a previous verdict without that check, and never take over evidence from an old HEAD without the path/dependency impact check. Keep the original `Head` and `Source: verification-<n>` for reused rows in `evidence.md`. Run the test-integrity check of step 1 and every `Always: yes` row in every attempt. The fresh verifier is the only `PASS` authority. A reused `PASS` counts as a phase-1 `PASS`, and the full gate (local or `CI_PENDING`) is never skipped because of reuse.
-3. Run every planned criterion-specific command, every relevant focused test and every browser check required under Browser verification unless its row was reused under step 2a, each until its result is known: phase 1 never stops at its first `FAIL` or `BLOCKED`, and no check is skipped because of fail-fast. Mark a criterion `PASS` only with observed evidence or reuse confirmed under step 2a. `SKIPPED`, missing coverage, unavailable dependency, flaky result, or unverifiable manual assertion is not `PASS`.
+3. Build `<REPORT .d>/tasks.md` from every non-reused planned criterion-specific command and relevant focused test. Set `Depends` from the plan's `depends` marker and explicit dependencies in the issue text. Set `Mutates: yes` for anything that changes Git/worktree/branch/merger/PR state; such tasks are never independent. Run `verify-tasks.sh run --tasks <REPORT .d>/tasks.md --out-dir <REPORT .d>` once in the foreground. Only tasks it classifies `parallel` run concurrently, bounded by `CLAUDE_ISSUE_VERIFY_TASK_JOBS`; `CLAUDE_ISSUE_VERIFY_TASK_PARALLEL=off` makes all tasks serial. The full gate and Git/worktree/PR steps never run as parallel tasks. Optional read-only verifier subagents (`Kind: subagent`) may gather evidence for independent criteria; each returns evidence for its own criteria only, writes no report file, and carries no verdict. Write their evidence into `tasks/<id>.md` yourself. Run every browser check required under Browser verification unless its row was reused under step 2a; browser checks stay sequential in your own context. Continue until every result is known: phase 1 never stops at its first `FAIL` or `BLOCKED`, and no check is skipped because of fail-fast. Derive `criteria.md`, `CRITERIA:` and `VERIFICATION:` yourself from `aggregate.md` plus browser and reused rows. Any task `FAIL` makes its criterion `FAIL` and is never outweighed by other `PASS` tasks; a missing task evidence file is `BLOCKED`, never `PASS`. Mark a criterion `PASS` only with observed evidence or reuse confirmed under step 2a. `SKIPPED`, missing coverage, unavailable dependency, flaky result, or unverifiable manual assertion is not `PASS`.
 
 Phase 2 — full gate:
 
