@@ -58,6 +58,10 @@
 #                                            ci|migration|security|dependency|contract|workflow,
 #                                            case-insensitive glob, * crosses /; unset or empty =
 #                                            built-in defaults, a set value replaces them entirely
+#   CLAUDE_ISSUE_EVIDENCE_REUSE              on|off, default on; any other value disables reuse
+#   CLAUDE_ISSUE_IMPACT_SHARED_PATHS         space-separated repository paths/prefixes added to
+#                                            CLAUDE.md .claude/settings.json .github
+#   CLAUDE_ISSUE_IMPACT_UI_PATHS             space-separated shared UI paths/prefixes, default empty
 
 ISSUE_WORKFLOW_CONFIG_KEYS=(
   CLAUDE_ISSUE_VERIFY_CMD
@@ -168,4 +172,20 @@ full_gate_command() {
   else
     return 1
   fi
+}
+
+# Only an explicit "on" or an unset value permits evidence reuse.
+evidence_reuse_enabled() {
+  load_settings_env CLAUDE_ISSUE_EVIDENCE_REUSE || true
+  [[ "${CLAUDE_ISSUE_EVIDENCE_REUSE-on}" == on ]]
+}
+
+impact_shared_paths() {
+  load_settings_env CLAUDE_ISSUE_IMPACT_SHARED_PATHS || true
+  printf '%s\n' "${CLAUDE_ISSUE_IMPACT_SHARED_PATHS:-} CLAUDE.md .claude/settings.json .github"
+}
+
+impact_ui_paths() {
+  load_settings_env CLAUDE_ISSUE_IMPACT_UI_PATHS || true
+  printf '%s\n' "${CLAUDE_ISSUE_IMPACT_UI_PATHS:-}"
 }

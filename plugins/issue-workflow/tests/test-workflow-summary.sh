@@ -59,7 +59,7 @@ same_bytes() {
 
 field() { jq -c ".$2" "$(file_of "$1")" | tr -d '\r'; }
 
-keys='["schema","issue","mode","status","stopReason","planApproval","route","worktree","replans","mergeRepairs","routeReasons","inventory","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","fullGateSource","mergeStrategy","mergedAt","closeResult"]'
+keys='["schema","issue","mode","status","stopReason","planApproval","route","worktree","replans","mergeRepairs","routeReasons","inventory","verification","evidenceReused","evidenceReverified","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","fullGateSource","mergeStrategy","mergedAt","closeResult"]'
 
 assert_keys() {
   local got
@@ -101,7 +101,7 @@ expect 3 start 5 approve
 # start writes exactly the schema keys in order, all null but the header.
 expect 0 start 5 APPROVE
 assert_keys 5
-[[ "$(jq -c . "$(file_of 5)" | tr -d '\r')" == '{"schema":1,"issue":5,"mode":"APPROVE","status":"running","stopReason":null,"planApproval":null,"route":null,"worktree":null,"replans":null,"mergeRepairs":null,"routeReasons":null,"inventory":null,"verification":null,"commit":null,"commitCreated":null,"pr":null,"prUrl":null,"gateResult":null,"fullGate":null,"fullGateHead":null,"fullGateSource":null,"mergeStrategy":null,"mergedAt":null,"closeResult":null}' ]] \
+[[ "$(jq -c . "$(file_of 5)" | tr -d '\r')" == '{"schema":1,"issue":5,"mode":"APPROVE","status":"running","stopReason":null,"planApproval":null,"route":null,"worktree":null,"replans":null,"mergeRepairs":null,"routeReasons":null,"inventory":null,"verification":null,"evidenceReused":null,"evidenceReverified":null,"commit":null,"commitCreated":null,"pr":null,"prUrl":null,"gateResult":null,"fullGate":null,"fullGateHead":null,"fullGateSource":null,"mergeStrategy":null,"mergedAt":null,"closeResult":null}' ]] \
   || fail "fresh summary wrong: $(cat "$(file_of 5)")"
 [[ "$out" == "$(jq -c . "$(file_of 5)" | tr -d '\r')" ]] || fail "start must print the summary as one compact line"
 [[ "$(tail -c 1 "$(file_of 5)" | od -An -c | tr -d ' ')" == '\n' ]] || fail "summary must end with a newline"
@@ -139,6 +139,12 @@ assert_keys 5
 [[ "$(jq -c '[.routeReasons[0],.inventory]' "$(file_of 5)" | tr -d '\r')" == '["FILES_WITHIN_LIMIT","reused"]' ]] \
   || fail "inventory must be stored as a string right after routeReasons"
 for v in PASS READY_FOR_CI FAIL BLOCKED; do expect 0 set 5 verification=$v; done
+expect 0 set 5 evidenceReused=0 evidenceReverified=3
+jq -e '.evidenceReused | type == "number"' "$(file_of 5)" >/dev/null || fail "evidenceReused must be a JSON number"
+jq -e '.evidenceReverified | type == "number"' "$(file_of 5)" >/dev/null || fail "evidenceReverified must be a JSON number"
+[[ "$(field 5 evidenceReused)" == 0 && "$(field 5 evidenceReverified)" == 3 ]] || fail "evidence counts not stored"
+expect 0 set 5 evidenceReused=12
+[[ "$(field 5 evidenceReused)" == 12 && "$(field 5 evidenceReverified)" == 3 ]] || fail "evidenceReused must overwrite its previous value"
 for v in true false; do expect 0 set 5 commitCreated=$v; done
 [[ "$(field 5 commitCreated)" == false ]] || fail "commitCreated must be a JSON bool"
 for v in PASS FAIL; do expect 0 set 5 gateResult=$v; done
@@ -177,6 +183,7 @@ for bad in \
   "commit=$sha_a"$'\n'"diff --git a/x b/x" "verification=PASS"$'\n' "prUrl=$url_a?token=x" \
   route=single route=packages route=single_fast_path route= route=null "route=SINGLE_FAST_PATH please" \
   worktree=foo replans=10 replans=-1 replans=x mergeRepairs=10 \
+  evidenceReused=-1 evidenceReused=x evidenceReused= evidenceReverified=-1 evidenceReverified=x evidenceReverified= \
   inventory=bogus inventory=Reused inventory= inventory=null "inventory=reused please" \
   routeReasons= routeReasons=BOGUS routeReasons=files_over_limit "routeReasons=FILES_OVER_LIMIT,,MULTI_COMPONENT" \
   routeReasons=FILES_OVER_LIMIT, routeReasons=,FILES_OVER_LIMIT "routeReasons=FILES_OVER_LIMIT,FILES_OVER_LIMIT" \
@@ -232,7 +239,7 @@ ls -A "$repo/.claude/worktrees/workflow/issue-8" | grep -q '^\.workflow-summary'
 # tj <issue> <jq filter>: one compact value of the summary.
 tj() { jq -c "$2" "$(file_of "$1")" | tr -d '\r'; }
 
-timed_keys='["schema","issue","mode","status","stopReason","planApproval","route","worktree","replans","mergeRepairs","routeReasons","inventory","verification","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","fullGateSource","mergeStrategy","mergedAt","closeResult","timings"]'
+timed_keys='["schema","issue","mode","status","stopReason","planApproval","route","worktree","replans","mergeRepairs","routeReasons","inventory","verification","evidenceReused","evidenceReverified","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","fullGateSource","mergeStrategy","mergedAt","closeResult","timings"]'
 timing_keys='["schema","abortedPhase","preflight","selection","planning","packagePlanning","implementation","integration","acceptanceVerification","fix","ciWait","merge","close","total"]'
 phase_keys='["state","startedAt","finishedAt","durationMs"]'
 multi_keys='["state","startedAt","finishedAt","durationMs","attempts"]'

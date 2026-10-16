@@ -33,6 +33,10 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-gate-timing.sh
       - name: Parallel full gate documentation tests (verifier, setup, README)
         run: bash plugins/issue-workflow/tests/test-gate-docs.sh
+      - name: Evidence impact tests (evidence-impact.sh delta classification in a temp git repo; jq required)
+        run: bash plugins/issue-workflow/tests/test-evidence-impact.sh
+      - name: Evidence reuse contract tests (verifier/fixer reuse contract and simulated fix-loop E2E; jq required)
+        run: bash plugins/issue-workflow/tests/test-evidence-reuse-contract.sh
 
   herdr-discover:
     runs-on: ubuntu-latest
