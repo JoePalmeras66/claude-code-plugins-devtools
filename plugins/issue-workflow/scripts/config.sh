@@ -59,6 +59,10 @@
 #                                            case-insensitive glob, * crosses /; unset or empty =
 #                                            built-in defaults, a set value replaces them entirely
 #   CLAUDE_ISSUE_EVIDENCE_REUSE              on|off, default on; any other value disables reuse
+#   CLAUDE_ISSUE_VERIFY_TASK_PARALLEL        on|off, default on; any other value disables parallel
+#                                            verification tasks (fail closed to serial)
+#   CLAUDE_ISSUE_VERIFY_TASK_JOBS            positive integer upper bound of concurrent verification
+#                                            tasks, default 4; 1 = serial; invalid = usage error, never unbounded
 #   CLAUDE_ISSUE_IMPACT_SHARED_PATHS         space-separated repository paths/prefixes added to
 #                                            CLAUDE.md .claude/settings.json .github
 #   CLAUDE_ISSUE_IMPACT_UI_PATHS             space-separated shared UI paths/prefixes, default empty
@@ -178,6 +182,21 @@ full_gate_command() {
 evidence_reuse_enabled() {
   load_settings_env CLAUDE_ISSUE_EVIDENCE_REUSE || true
   [[ "${CLAUDE_ISSUE_EVIDENCE_REUSE-on}" == on ]]
+}
+
+# Only "on" or an unset or empty value permits parallel verification tasks.
+verify_task_parallel_enabled() {
+  load_settings_env CLAUDE_ISSUE_VERIFY_TASK_PARALLEL || true
+  [[ "${CLAUDE_ISSUE_VERIFY_TASK_PARALLEL:-on}" == on ]]
+}
+
+# Print the positive upper bound of concurrent verification tasks.
+verify_task_jobs() {
+  local value
+  load_settings_env CLAUDE_ISSUE_VERIFY_TASK_JOBS || true
+  value="${CLAUDE_ISSUE_VERIFY_TASK_JOBS:-4}"
+  [[ "$value" =~ ^[1-9][0-9]*$ ]] || return 1
+  printf '%s\n' "$value"
 }
 
 impact_shared_paths() {

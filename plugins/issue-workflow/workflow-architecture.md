@@ -46,6 +46,7 @@ flowchart LR
         C3["work-packages.sh<br/>waves · create · merge · finalize · cleanup · status"]
         C4["run-quiet.sh"]
         C12["evidence-impact.sh<br/>snapshot · resolve"]
+        C13["verify-tasks.sh<br/>classify · run · aggregate"]
         C5["outline.sh"]
         C6["close-issue.sh"]
         C7["atomic-pr.sh<br/>prepare · gate · merge"]
@@ -99,6 +100,7 @@ flowchart LR
     A5 -- finalize --> P3
     A6 -- verification-k.md --> P1
     A6 --> C12 --> P1
+    A6 --> C13 --> P1
     A7 -- fix-k.md --> P1
     C3 -- worktrees --> P2
     S2 -- profile resolve --> C7
@@ -202,6 +204,7 @@ sequenceDiagram
     O->>H: 5. context open n role-verify → agent start --role acceptance-verifier → prompt → wait
     H->>VER: REPO, ISSUE, ISSUE_JSON, PLAN, IMPLEMENTATION_REPORT, REPORT verification-1.md, FULL_GATE_MODE ci|local (config.sh full_gate_mode)
     VER->>VER: phase 1: git diff HEAD · acceptance, focused and browser checks to completion → phase 2 (FULL_GATE_MODE local only): complete verification command exactly once, only when every phase-1 result is PASS, else FULL_GATE: SKIPPED; FULL_GATE_MODE ci: no local full gate, FULL_GATE: CI_PENDING
+    Note over VER: verify-tasks.sh runs independent tasks in parallel → aggregate.md → central verdict; browser, full gate and Git state tasks run serially
     VER->>VER: writes verification-1.md with VERIFICATION as its last line
     O->>H: herdr-result.sh role n role-verify --status-key VERIFICATION --accept 'PASS|READY_FOR_CI|FAIL'
     H-->>O: exit 0 PASS|READY_FOR_CI|FAIL (7 BLOCKED → stop; 3 MISSING|MALFORMED or an exited agent → runtime failure, never FAIL) → context close

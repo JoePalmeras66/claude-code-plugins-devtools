@@ -2,6 +2,7 @@
 # full_gate_command (scripts/config.sh): the optional parallel gate wins when
 # configured, the serial CLAUDE_ISSUE_VERIFY_CMD is the fallback, both empty
 # returns 1, and require_all_config never requires the parallel key.
+# verify_task_parallel_enabled and verify_task_jobs read their optional settings.
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -98,6 +99,67 @@ cat >"$serial_repo/.claude/settings.json" <<'JSON'
 JSON
 expect 'empty parallel in settings.json -> serial fallback' 'rc=0 out=bash serial.sh' \
   "$(run_gate "$serial_repo")"
+
+# run_verify_task <dir> <helper> [VAR=value...] : print "rc=<rc> out=<stdout>"
+# from a clean subshell started in <dir>.
+run_verify_task() {
+  local dir="$1" helper="$2"; shift 2
+  (
+    cd "$dir"
+    unset CLAUDE_ISSUE_VERIFY_TASK_PARALLEL CLAUDE_ISSUE_VERIFY_TASK_JOBS
+    for assignment in "$@"; do export "$assignment"; done
+    # shellcheck source=/dev/null
+    . "$config_sh"
+    out="$("$helper")" && rc=0 || rc=$?
+    printf 'rc=%s out=%s' "$rc" "$out"
+  )
+}
+
+verify_repo="$tmp/verify-repo"
+mkdir -p "$verify_repo/.claude"
+git -C "$verify_repo" init -q
+cat >"$verify_repo/.claude/settings.json" <<'JSON'
+{"env": {}}
+JSON
+
+expect 'task parallel unset -> enabled' 'rc=0 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_parallel_enabled)"
+expect 'task parallel empty -> enabled' 'rc=0 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_parallel_enabled 'CLAUDE_ISSUE_VERIFY_TASK_PARALLEL=')"
+expect 'task parallel on -> enabled' 'rc=0 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_parallel_enabled 'CLAUDE_ISSUE_VERIFY_TASK_PARALLEL=on')"
+expect 'task parallel off -> disabled' 'rc=1 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_parallel_enabled 'CLAUDE_ISSUE_VERIFY_TASK_PARALLEL=off')"
+expect 'task parallel yes -> disabled' 'rc=1 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_parallel_enabled 'CLAUDE_ISSUE_VERIFY_TASK_PARALLEL=yes')"
+
+expect 'task jobs unset -> default 4' 'rc=0 out=4' \
+  "$(run_verify_task "$verify_repo" verify_task_jobs)"
+expect 'task jobs empty -> default 4' 'rc=0 out=4' \
+  "$(run_verify_task "$verify_repo" verify_task_jobs 'CLAUDE_ISSUE_VERIFY_TASK_JOBS=')"
+expect 'task jobs 3 -> 3' 'rc=0 out=3' \
+  "$(run_verify_task "$verify_repo" verify_task_jobs 'CLAUDE_ISSUE_VERIFY_TASK_JOBS=3')"
+expect 'task jobs 1 -> serial' 'rc=0 out=1' \
+  "$(run_verify_task "$verify_repo" verify_task_jobs 'CLAUDE_ISSUE_VERIFY_TASK_JOBS=1')"
+expect 'task jobs 0 -> invalid' 'rc=1 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_jobs 'CLAUDE_ISSUE_VERIFY_TASK_JOBS=0')"
+expect 'task jobs -1 -> invalid' 'rc=1 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_jobs 'CLAUDE_ISSUE_VERIFY_TASK_JOBS=-1')"
+expect 'task jobs abc -> invalid' 'rc=1 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_jobs 'CLAUDE_ISSUE_VERIFY_TASK_JOBS=abc')"
+
+cat >"$verify_repo/.claude/settings.json" <<'JSON'
+{
+  "env": {
+    "CLAUDE_ISSUE_VERIFY_TASK_JOBS": "2",
+    "CLAUDE_ISSUE_VERIFY_TASK_PARALLEL": "off"
+  }
+}
+JSON
+expect 'task jobs from settings.json -> 2' 'rc=0 out=2' \
+  "$(run_verify_task "$verify_repo" verify_task_jobs)"
+expect 'task parallel from settings.json -> disabled' 'rc=1 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_parallel_enabled)"
 
 if [[ "$failures" -gt 0 ]]; then
   printf '%s test(s) failed\n' "$failures" >&2
