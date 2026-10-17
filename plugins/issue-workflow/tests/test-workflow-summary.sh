@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests of scripts/workflow-summary.sh (the schema-1 audit summary of one
+# Tests of scripts/workflow-summary.sh (the schema-2 audit summary of one
 # issue-workflow run) and of the audit fields that scripts/atomic-pr.sh adds
 # to its prepare/merge output. A throw-away git repository with a bare origin
 # and a fake `gh` (written into the temp dir, first on the PATH) replace
@@ -12,6 +12,7 @@ plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/clean-env.sh"
 summary_sh="$plugin_root/scripts/workflow-summary.sh"
 atomic_sh="$plugin_root/scripts/atomic-pr.sh"
+taxonomy="$plugin_root/failure-taxonomy.json"
 [[ -x "$summary_sh" ]] || { echo "$summary_sh must exist and be executable" >&2; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo "test-workflow-summary.sh: jq is required" >&2; exit 1; }
 
@@ -37,7 +38,10 @@ expect() {
   local want="$1"
   shift
   run "$@"
-  [[ $rc -eq $want ]] || fail "'$*' must exit $want, got $rc (out: $out; err: $(cat "$tmp/err"))"
+  if [[ $rc -ne $want ]]; then
+    local f="$(file_of "${2:-0}")"
+    fail "'$*' must exit $want, got $rc (out: $out; err: $(cat "$tmp/err"); summary: $(if [[ -f "$f" ]]; then jq -c . "$f" | tr -d '\r'; else printf 'absent'; fi))"
+  fi
 }
 
 file_of() { printf '%s/.claude/worktrees/workflow/issue-%s/workflow-summary.json' "$repo" "$1"; }
@@ -59,7 +63,7 @@ same_bytes() {
 
 field() { jq -c ".$2" "$(file_of "$1")" | tr -d '\r'; }
 
-keys='["schema","issue","mode","status","stopReason","planApproval","route","worktree","replans","mergeRepairs","routeReasons","inventory","verification","evidenceReused","evidenceReverified","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","fullGateSource","mergeStrategy","mergedAt","closeResult"]'
+keys='["schema","issue","mode","status","stopReason","failureClass","finalOutcome","recoveryCount","acceptanceUnfulfillable","planApproval","route","worktree","replans","mergeRepairs","routeReasons","inventory","verification","evidenceReused","evidenceReverified","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","fullGateSource","mergeStrategy","mergedAt","closeResult"]'
 
 assert_keys() {
   local got
@@ -101,7 +105,7 @@ expect 3 start 5 approve
 # start writes exactly the schema keys in order, all null but the header.
 expect 0 start 5 APPROVE
 assert_keys 5
-[[ "$(jq -c . "$(file_of 5)" | tr -d '\r')" == '{"schema":1,"issue":5,"mode":"APPROVE","status":"running","stopReason":null,"planApproval":null,"route":null,"worktree":null,"replans":null,"mergeRepairs":null,"routeReasons":null,"inventory":null,"verification":null,"evidenceReused":null,"evidenceReverified":null,"commit":null,"commitCreated":null,"pr":null,"prUrl":null,"gateResult":null,"fullGate":null,"fullGateHead":null,"fullGateSource":null,"mergeStrategy":null,"mergedAt":null,"closeResult":null}' ]] \
+[[ "$(jq -c . "$(file_of 5)" | tr -d '\r')" == '{"schema":2,"issue":5,"mode":"APPROVE","status":"running","stopReason":null,"failureClass":null,"finalOutcome":null,"recoveryCount":0,"acceptanceUnfulfillable":null,"planApproval":null,"route":null,"worktree":null,"replans":null,"mergeRepairs":null,"routeReasons":null,"inventory":null,"verification":null,"evidenceReused":null,"evidenceReverified":null,"commit":null,"commitCreated":null,"pr":null,"prUrl":null,"gateResult":null,"fullGate":null,"fullGateHead":null,"fullGateSource":null,"mergeStrategy":null,"mergedAt":null,"closeResult":null}' ]] \
   || fail "fresh summary wrong: $(cat "$(file_of 5)")"
 [[ "$out" == "$(jq -c . "$(file_of 5)" | tr -d '\r')" ]] || fail "start must print the summary as one compact line"
 [[ "$(tail -c 1 "$(file_of 5)" | od -An -c | tr -d ' ')" == '\n' ]] || fail "summary must end with a newline"
@@ -163,9 +167,11 @@ expect 0 set 5 commit=$sha_a pr=12 prUrl=$url_a mergedAt=2026-10-06T12:34:56Z
 [[ "$(field 5 commit)" == "\"$sha_a\"" ]] || fail "commit not stored"
 for v in AUTO APPROVE; do expect 0 ensure 5 $v; done
 [[ "$(field 5 commit)" == "\"$sha_a\"" ]] || fail "ensure must keep every other value"
-for r in awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted replan_budget_exhausted work_packages_blocked implementation_blocked merger_blocked merge_repair_exhausted dev_server_failed verification_blocked verifier_no_verdict acceptance_unfulfillable fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict full_gate_missing ci_unavailable; do
+for r in $(jq -r '.stopReasons | keys_unsorted[]' "$taxonomy" | tr -d '\r'); do
+  [[ "$r" == acceptance_unfulfillable ]] && continue
   expect 0 stop 5 $r
   [[ "$(field 5 stopReason)" == "\"$r\"" && "$(field 5 status)" == '"stopped"' ]] || fail "stop $r not recorded"
+  jq -e --arg code "$r" --slurpfile tax "$taxonomy" '.failureClass == $tax[0].stopReasons[$code] and .finalOutcome == $tax[0].classes[.failureClass].finalOutcome' "$(file_of 5)" >/dev/null || fail "stop $r class/outcome wrong"
 done
 assert_keys 5
 expect 0 stop 5 ci_unavailable
@@ -214,6 +220,116 @@ for bad in auto "AUTO token=x"; do
 done
 assert_clean 5
 
+# Taxonomy lookup needs no summary and has no write side effects.
+expect 0 classify 99 gate_failed
+[[ "$out" == '{"code":"gate_failed","kind":"stopReason","class":"CI_DEFECT"}' ]] || fail "stop classification wrong: $out"
+expect 0 classify 99 timeout
+[[ "$out" == '{"code":"timeout","kind":"technicalSignal","class":"STALLED"}' ]] || fail "signal classification wrong: $out"
+expect 3 classify 99 arbitrary_text
+[[ "$out" == '{"error":"invalid_value"}' && ! -e "$(file_of 99)" ]] || fail "unknown classification must not write"
+
+# AUTO cannot hand off a USER_DECISION; only the dedicated command can mark
+# an acceptance criterion unfulfillable.
+expect 0 start 80 AUTO
+cp "$(file_of 80)" "$tmp/before"
+expect 3 stop 80 awaiting_manual_pr
+[[ "$out" == '{"error":"user_decision_in_auto"}' ]] || fail "AUTO user decision error wrong: $out"
+same_bytes "$(file_of 80)" "$tmp/before" || fail "AUTO user decision changed the file"
+expect 3 stop 80 acceptance_unfulfillable
+[[ "$out" == '{"error":"criterion_required"}' ]] || fail "criterion_required error wrong: $out"
+same_bytes "$(file_of 80)" "$tmp/before" || fail "criterion_required changed the file"
+expect 0 recover 80 AUTO_RECOVERABLE
+expect 0 recover 80 STALLED
+[[ "$(field 80 recoveryCount)" == 2 && "$(field 80 status)" == '"running"' && "$(field 80 failureClass)" == null && "$(field 80 finalOutcome)" == null ]] || fail "recover changed fields beyond count"
+cp "$(file_of 80)" "$tmp/before"
+for bad in USER_DECISION CI_DEFECT bogus "STALLED token=x"; do
+  expect 3 recover 80 "$bad"
+  [[ "$out" == '{"error":"invalid_value"}' ]] || fail "bad recovery class error wrong: $out"
+  same_bytes "$(file_of 80)" "$tmp/before" || fail "bad recover changed file"
+done
+expect 0 stop 80 gate_failed
+[[ "$(jq -c '[.failureClass,.finalOutcome]' "$(file_of 80)" | tr -d '\r')" == '["CI_DEFECT","technical-failed"]' ]] || fail "technical outcome wrong"
+cp "$(file_of 80)" "$tmp/before"
+expect 3 recover 80 STALLED
+[[ "$out" == '{"error":"invalid_transition"}' ]] || fail "stopped recovery error wrong: $out"
+same_bytes "$(file_of 80)" "$tmp/before" || fail "stopped recovery changed file"
+expect 0 start 80 AUTO
+jq '.recoveryCount = 99' "$(file_of 80)" >"$tmp/cap"
+cp "$tmp/cap" "$(file_of 80)"
+expect 3 recover 80 STALLED
+[[ "$out" == '{"error":"invalid_value"}' ]] || fail "recovery cap error wrong: $out"
+same_bytes "$(file_of 80)" "$tmp/cap" || fail "recovery cap changed file"
+
+# Only the criterion ID is derived from untrusted issue text. Evidence must
+# resolve to a file inside the issue workflow directory.
+expect 0 start 84 AUTO
+issue84="$(dirname "$(file_of 84)")"
+cat >"$issue84/issue.json" <<'EOF'
+{"body":"## Acceptance criteria\n- [ ] First criterion with ghp_secret\n- [x] Second criterion\n### Notes\n- [ ] Not a criterion"}
+EOF
+mkdir -p "$issue84/evidence"
+printf 'PASS\n' >"$issue84/evidence/proof.txt"
+cp "$(file_of 84)" "$tmp/before"
+for bad in AC-x AC-01 'AC-1 token=x'; do
+  expect 3 unfulfillable 84 "$bad" reason=not_verifiable evidence=evidence/proof.txt detectedBy=issue-planner attempts=1
+  [[ "$out" == '{"error":"invalid_value"}' ]] || fail "bad criterion format error wrong: $out"
+  same_bytes "$(file_of 84)" "$tmp/before" || fail "bad criterion changed file"
+done
+for bad in AC-0 AC-1000 AC-99999999999999999999; do
+  expect 3 unfulfillable 84 "$bad" reason=not_verifiable evidence=evidence/proof.txt detectedBy=issue-planner attempts=1
+  [[ "$out" == '{"error":"unknown_criterion"}' ]] || fail "unknown criterion error wrong: $out"
+  same_bytes "$(file_of 84)" "$tmp/before" || fail "unknown criterion changed file"
+done
+expect 3 unfulfillable 84 AC-3 reason=not_verifiable evidence=evidence/proof.txt detectedBy=issue-planner attempts=1
+[[ "$out" == '{"error":"unknown_criterion"}' ]] || fail "unknown criterion error wrong: $out"
+same_bytes "$(file_of 84)" "$tmp/before" || fail "unknown criterion changed file"
+for bad in 'reason=timeout evidence=evidence/proof.txt detectedBy=issue-planner attempts=1' \
+  'reason=not_verifiable evidence=../proof.txt detectedBy=issue-planner attempts=1' \
+  'reason=not_verifiable evidence=evidence/missing.txt detectedBy=issue-planner attempts=1' \
+  'reason=not_verifiable evidence=evidence/proof.txt detectedBy=unknown attempts=1' \
+  'reason=not_verifiable evidence=evidence/proof.txt detectedBy=issue-planner attempts=0' \
+  'reason=not_verifiable evidence=evidence/proof.txt detectedBy=issue-planner' \
+  'reason=not_verifiable reason=not_verifiable evidence=evidence/proof.txt detectedBy=issue-planner'; do
+  # shellcheck disable=SC2086
+  expect 3 unfulfillable 84 AC-1 $bad
+  [[ "$out" == '{"error":"invalid_value"}' ]] || fail "bad unfulfillable input error wrong: $out"
+  same_bytes "$(file_of 84)" "$tmp/before" || fail "bad unfulfillable input changed file"
+done
+expect 0 unfulfillable 84 AC-2 attempts=2 detectedBy=acceptance-verifier evidence=evidence/proof.txt reason=not_verifiable
+jq -e '.status == "stopped" and .stopReason == "acceptance_unfulfillable" and .failureClass == "ACCEPTANCE_UNFULFILLABLE" and .finalOutcome == "acceptance-unfulfillable" and .acceptanceUnfulfillable == {criterion:"AC-2",reason:"not_verifiable",evidence:"evidence/proof.txt",detectedBy:"acceptance-verifier",attempts:2}' "$(file_of 84)" >/dev/null || fail "unfulfillable record wrong"
+! grep -q 'ghp_secret' "$(file_of 84)" || fail "criterion text leaked into summary"
+assert_clean 84
+
+# Schema 1 remains readable, show never migrates, and each write path upgrades
+# while preserving the old audit values.
+for spec in '81 running set' '82 stopped ensure' '83 completed timing'; do
+  read -r n old_status action <<<"$spec"
+  old_reason=null
+  [[ "$old_status" != stopped ]] || old_reason='"gate_failed"'
+  mkdir -p "$(dirname "$(file_of "$n")")"
+  cat >"$(file_of "$n")" <<EOF
+{"schema":1,"issue":$n,"mode":"APPROVE","status":"$old_status","stopReason":$old_reason,"planApproval":"manual","replans":4,"inventory":"built"}
+EOF
+  cp "$(file_of "$n")" "$tmp/before"
+  expect 0 show "$n"
+  same_bytes "$(file_of "$n")" "$tmp/before" || fail "show migrated schema 1"
+  case "$action" in
+    set) expect 0 set "$n" planApproval=manual ;;
+    ensure) expect 0 ensure "$n" APPROVE ;;
+    timing) expect 0 timing "$n" skip packagePlanning ;;
+  esac
+  jq -e --arg status "$old_status" '.schema == 2 and .status == $status and .recoveryCount == 0 and .acceptanceUnfulfillable == null and .planApproval == "manual" and .replans == 4 and .inventory == "built" and .failureClass == (if $status == "stopped" then "CI_DEFECT" else null end) and .finalOutcome == (if $status == "stopped" then "technical-failed" elif $status == "completed" then "completed" else null end)' "$(file_of "$n")" >/dev/null || fail "schema 1 $old_status migration wrong"
+  [[ "$(field "$n" stopReason)" == "$(jq -c .stopReason "$tmp/before" | tr -d '\r')" ]] || fail "migration changed old stop reason"
+done
+expect 0 start 85 AUTO
+jq '.schema = 3' "$(file_of 85)" >"$tmp/schema3"
+cp "$tmp/schema3" "$(file_of 85)"
+expect 3 show 85
+[[ "$out" == '{"error":"invalid_summary"}' ]] || fail "schema 3 show error wrong: $out"
+expect 3 set 85 verification=PASS
+[[ "$out" == '{"error":"invalid_summary"}' ]] || fail "schema 3 set error wrong: $out"
+same_bytes "$(file_of 85)" "$tmp/schema3" || fail "schema 3 refusal changed file"
+
 # Idempotency: repeating start/set/stop/ensure gives identical bytes.
 expect 0 start 8 AUTO
 h1="$(digest "$(file_of 8)")"
@@ -239,7 +355,7 @@ ls -A "$repo/.claude/worktrees/workflow/issue-8" | grep -q '^\.workflow-summary'
 # tj <issue> <jq filter>: one compact value of the summary.
 tj() { jq -c "$2" "$(file_of "$1")" | tr -d '\r'; }
 
-timed_keys='["schema","issue","mode","status","stopReason","planApproval","route","worktree","replans","mergeRepairs","routeReasons","inventory","verification","evidenceReused","evidenceReverified","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","fullGateSource","mergeStrategy","mergedAt","closeResult","timings"]'
+timed_keys='["schema","issue","mode","status","stopReason","failureClass","finalOutcome","recoveryCount","acceptanceUnfulfillable","planApproval","route","worktree","replans","mergeRepairs","routeReasons","inventory","verification","evidenceReused","evidenceReverified","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","fullGateSource","mergeStrategy","mergedAt","closeResult","timings"]'
 timing_keys='["schema","abortedPhase","preflight","selection","planning","packagePlanning","implementation","integration","acceptanceVerification","fix","ciWait","merge","close","total"]'
 phase_keys='["state","startedAt","finishedAt","durationMs"]'
 multi_keys='["state","startedAt","finishedAt","durationMs","attempts"]'
@@ -590,6 +706,7 @@ grep -q "^pr merge 12 .*--match-head-commit $commit_h" "$tmp/gh-calls" || fail "
 expect 0 set 71 mergeStrategy="$(jq -r .mergeStrategy <<<"$out" | tr -d '\r')" mergedAt="$(jq -r .mergedAt <<<"$out" | tr -d '\r')"
 expect 0 set 71 closeResult=CLOSED
 expect 0 complete 71
+[[ "$(field 71 finalOutcome)" == '"completed"' && "$(field 71 failureClass)" == null ]] || fail "complete outcome wrong"
 [[ "$(jq -c '[.status,.stopReason,.verification,.commit,.fullGate,.fullGateHead,.gateResult,.mergeStrategy,.closeResult]' "$(file_of 71)" | tr -d '\r')" \
   == "[\"completed\",null,\"READY_FOR_CI\",\"$commit_h\",\"PASS\",\"$commit_h\",\"PASS\",\"merge\",\"CLOSED\"]" ]] \
   || fail "(h) final summary wrong: $(cat "$(file_of 71)")"

@@ -76,8 +76,9 @@ Run summary: record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" se
 
 ## Outcomes
 
-
 The close step is started only after a non-empty `mergedAt`; without it the path ends at A3.
+
+In AUTO, every "human intervention required" outcome below is a classified, non-interactive stop. Its failure class comes from `failure-taxonomy.json` under the interaction rules of `auto-contract.md`; the orchestrator never prompts the user on this path.
 
 - `ISSUE_CLOSE: CLOSED` (exit 0): the AUTO path is complete. Report the PR, the merge result and the close result.
 - `ISSUE_CLOSE: SKIPPED` (exit 0 with status `SKIPPED`): human intervention required; the issue stays open.
@@ -88,6 +89,22 @@ The close step is started only after a non-empty `mergedAt`; without it the path
 Never close the issue, delete a branch or comment on the issue through an alternate path. Never report autonomous completion unless the PR is demonstrably merged and the `issue-close` role finished with `ISSUE_CLOSE: CLOSED`.
 
 Run summary of each outcome, written to `.claude/worktrees/workflow/issue-<issue>/workflow-summary.json` through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh"`: after `CLOSED` run `complete <issue>`; every human-intervention outcome runs `stop <issue> <reason>` with exactly one reason code — failed prepare `prepare_failed`, failed CI wait `ci_wait_failed`, unavailable CI or failed fallback `ci_unavailable`, missing full gate (`wait-ci` exit 3 after `READY_FOR_CI`, or `verified` exit 7 `full_gate_missing`) `full_gate_missing`, failed gate `gate_failed`, rejected merge `merge_failed`, missing `mergedAt` `merge_unconfirmed`, `SKIPPED` `close_skipped`, `BLOCKED` `close_blocked`, exit 3 of the close report `close_no_verdict`, an unresolved runtime or profile refusal `runtime_failure`. The summary is an audit index only: it is never read for a decision, a failed summary write is reported but never changes a gate, a verdict or the outcome, and no cleanup deletes it.
+
+| Outcome | Reason |
+|---|---|
+| Prepare fails | `prepare_failed` |
+| CI wait fails | `ci_wait_failed` |
+| CI is unavailable or its fallback fails | `ci_unavailable` |
+| Required full gate is missing | `full_gate_missing` |
+| Gate fails | `gate_failed` |
+| Merge is rejected | `merge_failed` |
+| Merge has no confirmed `mergedAt` | `merge_unconfirmed` |
+| Close is skipped | `close_skipped` |
+| Close is blocked | `close_blocked` |
+| Close report has no verdict | `close_no_verdict` |
+| Runtime or profile cannot be resolved | `runtime_failure` |
+
+No stop on this path is `ACCEPTANCE_UNFULFILLABLE`. CI failure and review changes are `CI_DEFECT`; merge conflict is `IMPLEMENTATION_DEFECT`; close failure is `AUTO_TECHNICAL_FAILED`. These technical signals use the same taxonomy as the stop reasons.
 
 ## APPROVE is unaffected
 

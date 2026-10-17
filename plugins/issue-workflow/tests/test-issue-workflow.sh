@@ -1195,7 +1195,7 @@ for needle in \
   'INVENTORY: <' \
   'inventory=<state>' \
   'inventory=unavailable' \
-  'never a stop and never a user question' \
+  'never a stop and never a question to the user' \
   'never read into this context and never deleted by a cleanup' \
   ; do
   grep -Fq -- "$needle" <<<"$s36_step2" || { echo "develop-issue step 2 must state '$needle' ([S36], ISSUE-065)" >&2; exit 1; }
@@ -1490,6 +1490,7 @@ for code in 4 5 6 7; do grep -Eq "fail $code " "$scripts/work-packages.sh" || { 
 grep -Fq 'Nothing of the former subagent-implementer orchestration remains as a fallback' "$arch" || { echo "$arch must state that no fallback runtime remains" >&2; exit 1; }
 grep -Fq 'the verifier as the only PASS authority' "$arch" || { echo "$arch must keep the verifier as the PASS authority" >&2; exit 1; }
 
+# [S37] AUTO interaction and failure-class regression coverage lives in test-auto-contract.sh and test-failure-taxonomy.sh.
 # Safeguard matrix: every safeguard row S<n> of safeguards.md is anchored by a [S<n>] marker in this
 # test and vice versa, so the matrix, the tests and the migration ownership cannot drift apart.
 matrix=safeguards.md

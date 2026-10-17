@@ -1,0 +1,142 @@
+{
+  "schema": 1,
+  "classes": {
+    "ACCEPTANCE_UNFULFILLABLE": {
+      "terminal": true,
+      "finalOutcome": "acceptance-unfulfillable",
+      "modes": [
+        "APPROVE",
+        "AUTO"
+      ]
+    },
+    "AUTO_PRECONDITION_FAILED": {
+      "terminal": true,
+      "finalOutcome": "precondition-failed",
+      "modes": [
+        "APPROVE",
+        "AUTO"
+      ]
+    },
+    "AUTO_RECOVERABLE": {
+      "terminal": false,
+      "finalOutcome": null,
+      "modes": [
+        "APPROVE",
+        "AUTO"
+      ]
+    },
+    "AUTO_TECHNICAL_FAILED": {
+      "terminal": true,
+      "finalOutcome": "technical-failed",
+      "modes": [
+        "APPROVE",
+        "AUTO"
+      ]
+    },
+    "IMPLEMENTATION_DEFECT": {
+      "terminal": true,
+      "finalOutcome": "technical-failed",
+      "modes": [
+        "APPROVE",
+        "AUTO"
+      ]
+    },
+    "VERIFICATION_DEFECT": {
+      "terminal": true,
+      "finalOutcome": "technical-failed",
+      "modes": [
+        "APPROVE",
+        "AUTO"
+      ]
+    },
+    "CI_DEFECT": {
+      "terminal": true,
+      "finalOutcome": "technical-failed",
+      "modes": [
+        "APPROVE",
+        "AUTO"
+      ]
+    },
+    "RUNTIME_TRANSIENT": {
+      "terminal": true,
+      "finalOutcome": "technical-failed",
+      "modes": [
+        "APPROVE",
+        "AUTO"
+      ]
+    },
+    "STALLED": {
+      "terminal": true,
+      "finalOutcome": "technical-failed",
+      "modes": [
+        "APPROVE",
+        "AUTO"
+      ]
+    },
+    "USER_DECISION": {
+      "terminal": true,
+      "finalOutcome": "handed-off",
+      "modes": [
+        "APPROVE"
+      ]
+    }
+  },
+  "stopReasons": {
+    "awaiting_manual_pr": "USER_DECISION",
+    "awaiting_manual_merge": "USER_DECISION",
+    "plan_rejected": "USER_DECISION",
+    "user_cancelled": "USER_DECISION",
+    "acceptance_unfulfillable": "ACCEPTANCE_UNFULFILLABLE",
+    "full_gate_missing": "AUTO_PRECONDITION_FAILED",
+    "invalid_configuration": "AUTO_PRECONDITION_FAILED",
+    "plan_blocked": "AUTO_TECHNICAL_FAILED",
+    "planner_budget_exhausted": "AUTO_TECHNICAL_FAILED",
+    "work_packages_blocked": "AUTO_TECHNICAL_FAILED",
+    "replan_budget_exhausted": "AUTO_TECHNICAL_FAILED",
+    "prepare_failed": "AUTO_TECHNICAL_FAILED",
+    "merge_failed": "AUTO_TECHNICAL_FAILED",
+    "merge_unconfirmed": "AUTO_TECHNICAL_FAILED",
+    "close_skipped": "AUTO_TECHNICAL_FAILED",
+    "close_blocked": "AUTO_TECHNICAL_FAILED",
+    "close_no_verdict": "AUTO_TECHNICAL_FAILED",
+    "runtime_dialog": "AUTO_TECHNICAL_FAILED",
+    "implementation_blocked": "IMPLEMENTATION_DEFECT",
+    "merger_blocked": "IMPLEMENTATION_DEFECT",
+    "merge_repair_exhausted": "IMPLEMENTATION_DEFECT",
+    "fix_blocked": "IMPLEMENTATION_DEFECT",
+    "fix_limit_reached": "IMPLEMENTATION_DEFECT",
+    "dev_server_failed": "VERIFICATION_DEFECT",
+    "verification_blocked": "VERIFICATION_DEFECT",
+    "gate_failed": "CI_DEFECT",
+    "ci_wait_failed": "CI_DEFECT",
+    "ci_unavailable": "CI_DEFECT",
+    "runtime_failure": "RUNTIME_TRANSIENT",
+    "verifier_no_verdict": "RUNTIME_TRANSIENT",
+    "stalled": "STALLED"
+  },
+  "recoverClasses": [
+    "AUTO_RECOVERABLE",
+    "STALLED"
+  ],
+  "technicalSignals": {
+    "runtime_missing": "RUNTIME_TRANSIENT",
+    "provider_outage": "RUNTIME_TRANSIENT",
+    "timeout": "STALLED",
+    "wait_budget_exceeded": "STALLED",
+    "stall_budget_exceeded": "STALLED",
+    "ci_failure": "CI_DEFECT",
+    "review_changes": "CI_DEFECT",
+    "merge_conflict": "IMPLEMENTATION_DEFECT",
+    "close_failure": "AUTO_TECHNICAL_FAILED"
+  },
+  "unfulfillableReasons": [
+    "contradicts_criterion",
+    "contradicts_repository_constraint",
+    "requires_unavailable_capability",
+    "not_verifiable"
+  ],
+  "detectedBy": [
+    "issue-planner",
+    "acceptance-verifier"
+  ]
+}

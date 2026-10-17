@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
+. "$plugin_root/tests/lib/clean-env.sh"
+tmp="$(fixture_tmpdir auto-contract-test)"
+trap 'rm -rf "$tmp" || true' EXIT
+
+failures=0
+pass() { printf 'ok - %s\n' "$1"; }
+fail() { printf 'not ok - %s\n' "$1" >&2; failures=$((failures + 1)); }
+require() {
+  command -v "$1" >/dev/null 2>&1 || { printf 'test-auto-contract: %s required\n' "$1" >&2; exit 1; }
+}
+require jq
+
+skill="$plugin_root/skills/develop-issue/SKILL.md"
+completion="$plugin_root/auto-completion.md"
+contract="$plugin_root/auto-contract.md"
+taxonomy="$plugin_root/failure-taxonomy.json"
+
+# Print every forbidden question and every malformed scope, with its line number.
+ask_violations() {
+  local file="$1" allow_acceptance=0 require_acceptance=0
+  case "$file" in
+    */skills/develop-issue/SKILL.md) allow_acceptance=1; require_acceptance=1 ;;
+    */auto-contract.md) allow_acceptance=1 ;;
+  esac
+  tr -d '\r' <"$file" | awk -v allow="$allow_acceptance" -v required="$require_acceptance" '
+    /<!--[[:space:]]*ask-scope: (approve-only|acceptance-unfulfillable)[[:space:]]*-->/ {
+      if (scope != "") print NR ": nested ask-scope: " $0
+      if (scope == "") {
+        scope = $0
+        if ($0 ~ /ask-scope: acceptance-unfulfillable/) {
+          count++
+          if (!allow || (required && count > 1)) print NR ": disallowed acceptance-unfulfillable scope"
+        }
+      }
+      next
+    }
+    /<!--[[:space:]]*\/ask-scope[[:space:]]*-->/ {
+      if (scope == "") print NR ": stray ask-scope close"
+      else scope = ""
+      next
+    }
+    /AskUserQuestion|[Aa]sk the user|user question/ {
+      if (scope == "") print NR ": " $0
+    }
+    END {
+      if (scope != "") print NR ": unclosed ask-scope"
+      if (required && count != 1) print "acceptance-unfulfillable scope count: " count " (expected 1)"
+    }
+  '
+}
+
+docs=("$skill" "$completion" "$contract" "$plugin_root"/roles/*.md "$plugin_root"/agents/*.md)
+for file in "${docs[@]}"; do
+  if [[ ! -f "$file" ]]; then fail "missing document: $file"; continue; fi
+  violations="$(ask_violations "$file")"
+  if [[ -z "$violations" ]]; then pass "ask scopes: ${file#"$plugin_root/"}"
+  else fail "ask scopes: ${file#"$plugin_root/"}: $violations"; fi
+done
+
+mkdir -p "$tmp/skills/develop-issue"
+copy="$tmp/skills/develop-issue/SKILL.md"
+tr -d '\r' <"$skill" >"$copy"
+printf '\nAskUserQuestion outside scope\n' >>"$copy"
+[[ "$(ask_violations "$copy")" == *'AskUserQuestion outside scope'* ]] && pass 'outside question detected' || fail 'outside question undetected'
+tr -d '\r' <"$skill" >"$copy"
+printf '\n<!-- ask-scope: acceptance-unfulfillable -->\n<!-- /ask-scope -->\n' >>"$copy"
+[[ "$(ask_violations "$copy")" == *'disallowed acceptance-unfulfillable scope'* ]] && pass 'second acceptance scope detected' || fail 'second acceptance scope undetected'
+tr -d '\r' <"$skill" >"$copy"
+printf '\n<!-- ask-scope: approve-only -->\n' >>"$copy"
+[[ "$(ask_violations "$copy")" == *'unclosed ask-scope'* ]] && pass 'unclosed scope detected' || fail 'unclosed scope undetected'
+
+# Extract only the named stop tables, plus the backticked reason codes in
+# auto-completion's Outcomes run-summary paragraph.
+tr -d '\r' <"$skill" | awk '
+  /^\| Stop \| Reason \|$/ { table=1; next }
+  table && /^\|/ { if (match($0, /\| `[a-z][a-z0-9_]*` \|$/)) {
+      code=substr($0, RSTART+3, RLENGTH-6); print code
+    }; next }
+  table { exit }
+' >"$tmp/skill-codes"
+tr -d '\r' <"$completion" | awk '
+  /^\| Outcome \| Reason \|$/ { table=1; next }
+  table && /^\|/ { if (match($0, /\| `[a-z][a-z0-9_]*` \|$/)) {
+      code=substr($0, RSTART+3, RLENGTH-6); print code
+    }; next }
+  table { table=0 }
+  /^Run summary of each outcome,/ { summary=1 }
+  summary {
+    line=substr($0, index($0, "reason code"))
+    while (match(line, /`[a-z][a-z0-9_]*`/)) {
+      code=substr(line, RSTART+1, RLENGTH-2)
+      if (code != "verified") print code # verified is the A0 command, not a stop reason
+      line=substr(line, RSTART+RLENGTH)
+    }
+    if ($0 ~ /The summary is an audit index only/) summary=0
+  }
+' >"$tmp/completion-codes"
+jq -r '.stopReasons | keys[]' "$taxonomy" | tr -d '\r' >"$tmp/taxonomy-codes"
+for source in skill completion; do
+  if [[ ! -s "$tmp/$source-codes" ]]; then fail "$source stop extraction is empty"; continue; fi
+  unknown="$(grep -Fxv -f "$tmp/taxonomy-codes" "$tmp/$source-codes" || true)"
+  if [[ -z "$unknown" ]]; then pass "$source stop codes belong to taxonomy"
+  else fail "$source stop codes absent from taxonomy: $unknown"; fi
+done
+for code in invalid_configuration runtime_dialog stalled; do
+  if grep -Fxq "$code" "$tmp/skill-codes"; then pass "SKILL stop row: $code"
+  else fail "SKILL stop row missing: $code"; fi
+done
+
+tr -d '\r' <"$contract" | awk -F '|' '
+  NF == 5 && $2 ~ /^ `[a-z][a-z0-9_]*` $/ && $3 ~ /^ `[A-Z][A-Z_]*` $/ {
+    code=$2; class=$3
+    gsub(/^[ `]+|[ `]+$/, "", code)
+    gsub(/^[ `]+|[ `]+$/, "", class)
+    print code "\t" class
+  }
+' >"$tmp/contract-rows"
+jq -r '.stopReasons | to_entries[] | [.key, .value] | @tsv' "$taxonomy" | tr -d '\r' >"$tmp/taxonomy-rows"
+sort "$tmp/contract-rows" >"$tmp/contract-sorted"
+sort "$tmp/taxonomy-rows" >"$tmp/taxonomy-sorted"
+duplicates="$(cut -f1 "$tmp/contract-rows" | sort | uniq -d)"
+if [[ -z "$duplicates" ]]; then pass 'contract stop codes are unique'
+else fail "contract duplicate stop codes: $duplicates"; fi
+if [[ "$(wc -l <"$tmp/contract-rows")" -eq 31 ]] &&
+   [[ "$(wc -l <"$tmp/taxonomy-rows")" -eq 31 ]] &&
+   cmp -s "$tmp/contract-sorted" "$tmp/taxonomy-sorted"; then
+  pass 'contract has exactly the 31 taxonomy codes and classes'
+else
+  fail 'contract stop codes or classes differ from the 31 taxonomy entries'
+fi
+
+for file in "$plugin_root/roles/issue-planner.md" "$plugin_root/agents/issue-planner.md"; do
+  body="$(tr -d '\r' <"$file")"
+  for pin in 'AC-<k>' 'unfulfillableReasons'; do
+    if [[ "$body" == *"$pin"* ]]; then pass "${file#"$plugin_root/"}: $pin"
+    else fail "${file#"$plugin_root/"} lacks $pin"; fi
+  done
+done
+skill_body="$(tr -d '\r' <"$skill")"
+for pin in \
+  'workflow-summary.sh" unfulfillable <number>' \
+  'recover <number> STALLED' \
+  'CLAUDE_ISSUE_MAX_STALL_RESTARTS' \
+  'Ask with AskUserQuestion, offering exactly `approve`, `reject`, `cancel`, `inspect` and `done in pane`' \
+  'In `APPROVE` mode, obtain explicit user approval exactly as before.'; do
+  if [[ "$skill_body" == *"$pin"* ]]; then pass "SKILL pin: $pin"
+  else fail "SKILL lacks: $pin"; fi
+done
+
+if (( failures > 0 )); then
+  printf '%s test(s) failed\n' "$failures" >&2
+  exit 1
+fi
+echo 'test-auto-contract: all tests passed'
