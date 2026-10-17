@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "minRuns": 3,
+  "medianPct": 25,
+  "p95Pct": 50,
+  "minDeltaMs": 60000,
+  "fixLoopTargetPct": 40,
+  "counts": {
+    "roleFullGateRuns": 0,
+    "unnecessaryFullGateRuns": 0,
+    "devServerStartsNonUi": 0
+  },
+  "metrics": {}
+}

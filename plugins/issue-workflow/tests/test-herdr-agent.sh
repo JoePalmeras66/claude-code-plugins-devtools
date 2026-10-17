@@ -1374,6 +1374,38 @@ for wait_case in "default|120000" "env|5000" "flag|7000"; do
   [[ $rc -eq 0 && "$(calls_joined)" == *"agent wait iw9-wp-a --timeout ${wait_case#*|}|"* ]] \
     || { echo "wait (${wait_case%%|*}) must call agent wait with --timeout ${wait_case#*|}, got $rc: $(calls_joined) $err" >&2; exit 1; }
 done
+# Wait round metrics: an absent summary stays absent, while an existing one
+# counts each completed round without changing the caller-visible result.
+summary="$repo/.claude/worktrees/workflow/issue-9/workflow-summary.json"
+[[ ! -e "$summary" ]] || { echo "wait metric case needs an absent summary" >&2; exit 1; }
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply working)"
+scenario 'agent wait iw9-wp-a *' 0 "$(get_reply idle)"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$clean_text")"
+run_agent wait 9 wp-a --timeout 1000
+[[ $rc -eq 0 && -z "$err" && ! -e "$summary" ]] \
+  || { echo "wait without a summary must keep its exit, stderr, and absent summary: $rc $err" >&2; exit 1; }
+printf '%s' "$out" | jq -e '.outcome == "settled" and .status == "idle"' >/dev/null \
+  || { echo "wait without a summary must keep its settled stdout: $out" >&2; exit 1; }
+wait_no_summary_out="$out"
+(cd "$repo" && bash "$plugin_root/scripts/workflow-summary.sh" start 9 AUTO) >/dev/null
+for round in 1 2; do
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "$(get_reply working)"
+  if [[ $round -eq 1 ]]; then wait_metric_status=idle; else wait_metric_status=blocked; fi
+  scenario 'agent wait iw9-wp-a *' 0 "$(get_reply "$wait_metric_status")"
+  scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$clean_text")"
+  run_agent wait 9 wp-a --timeout 1000
+  if [[ $round -eq 1 ]]; then
+    [[ $rc -eq 0 && -z "$err" && "$out" == "$wait_no_summary_out" ]] \
+      || { echo "settled wait with a summary changed its result: $rc $err $out" >&2; exit 1; }
+  else
+    [[ $rc -eq 7 && -z "$err" ]] && printf '%s' "$out" | jq -e '.outcome == "blocked" and .status == "blocked"' >/dev/null \
+      || { echo "blocked wait with a summary changed its result: $rc $err $out" >&2; exit 1; }
+  fi
+done
+jq -e '.metrics.schema == 1 and .metrics.waitRounds == 2' "$summary" >/dev/null \
+  || { echo "two wait rounds must increment metrics.waitRounds to 2" >&2; exit 1; }
 unset CLAUDE_ISSUE_HERDR_BUSY_POLL_MS
 [[ ":$PATH:" != *":$plugin_root/tests/fakes/clock:"* && -z "${FAKE_SLEEP_LOG:-}" ]] \
   || { echo "the fake clock must not leak out of the busy-poll block: PATH=$PATH" >&2; exit 1; }

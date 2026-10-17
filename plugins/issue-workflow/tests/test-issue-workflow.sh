@@ -439,6 +439,22 @@ bash -n "$scripts/workflow-summary.sh"
 # [S34] Phase timings (ISSUE-083): the call sites record each phase with `workflow-summary.sh timing`
 # and the docs name the `timings` block.
 grep -Fq 'workflow-summary.sh" timing' "$skills/develop-issue/SKILL.md" || { echo "develop-issue must call workflow-summary.sh timing ([S34], ISSUE-083)" >&2; exit 1; }
+s123_step5="$(sed -n '/^## 5\./,/^## 6\./p' "$skill")"
+for needle in \
+  'After an exit 0 or exit 7 verdict with `fields`' \
+  'fields.FULL_GATE' \
+  'fields.CRITERIA' \
+  'metric <number> add fullGateRuns' \
+  'metric <number> add fullGateFailures' \
+  'metric <number> add focusedTestRuns <fields.REVERIFIED>' \
+  'metric <number> set criteriaPassed <pass>' \
+  'metric <number> set criteriaTotal <pass+fail+blocked>' \
+  'Never increment `roleFullGateRuns`' \
+  'These metric calls are bookkeeping only' \
+  'a non-zero exit never changes a gate' \
+  ; do
+  grep -Fq -- "$needle" <<<"$s123_step5" || { echo "develop-issue step 5 must state '$needle' (ISSUE-123)" >&2; exit 1; }
+done
 for phase in preflight selection planning packagePlanning implementation integration acceptanceVerification fix; do
   grep -Fq -- "timing <number> start $phase" "$skills/develop-issue/SKILL.md" || { echo "develop-issue must start the $phase timing ([S34], ISSUE-083)" >&2; exit 1; }
   grep -Fq -- "timing <number> finish $phase" "$skills/develop-issue/SKILL.md" || { echo "develop-issue must finish the $phase timing ([S34], ISSUE-083)" >&2; exit 1; }
@@ -1213,6 +1229,14 @@ done
 grep -Fq -- '--compare' tests/timing/planner-timing.sh || { echo "tests/timing/planner-timing.sh must name --compare ([S36], ISSUE-065)" >&2; exit 1; }
 for needle in '## Protocol' '## Results' 'planner-timing.sh --compare' 'pending' 'follow-up issue'; do
   grep -Fq -- "$needle" timing/planner.md || { echo "timing/planner.md must state '$needle' ([S36], ISSUE-065)" >&2; exit 1; }
+done
+# ISSUE-123: the benchmark tool and protocol stay available for fixture and real-run comparisons.
+[[ -f tests/timing/workflow-benchmark.sh ]] || { echo "tests/timing/workflow-benchmark.sh must exist (ISSUE-123)" >&2; exit 1; }
+for needle in report compare trend; do
+  grep -Fq -- "$needle" tests/timing/workflow-benchmark.sh || { echo "tests/timing/workflow-benchmark.sh must name '$needle' (ISSUE-123)" >&2; exit 1; }
+done
+for needle in '## Protocol' '## Scenarios' '## Budget' '## Results'; do
+  grep -Fq -- "$needle" timing/benchmark.md || { echo "timing/benchmark.md must state '$needle' (ISSUE-123)" >&2; exit 1; }
 done
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/issue-planner.md must stay in sync with its contract ([S36], ISSUE-065)" >&2; exit 1; }
 # ISSUE-021: the plan readers load the index first and each needed reference file in its own subagent.

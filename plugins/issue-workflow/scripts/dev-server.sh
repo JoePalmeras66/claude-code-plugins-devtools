@@ -17,6 +17,8 @@
 #
 # State lives in .claude/worktrees/workflow/issue-<n>/: dev-server.pid (the process) and
 # dev-server.log (its output). Every command prints one JSON line.
+# A successful start increments metrics.devServerStarts when the issue's
+# workflow-summary.json already exists; it never creates a summary.
 #
 # Exit codes:
 #   0   start: the URL answers {"state":"running","url","pid","log",
@@ -157,6 +159,9 @@ cmd_start() {
   deadline=$(( $(date +%s) * 1000 + timeout_ms ))
   while :; do
     if curl -s -o /dev/null --max-time 2 "$url"; then
+      if [[ -f "$workflow_dir/workflow-summary.json" ]]; then
+        bash "$script_dir/workflow-summary.sh" metric "$issue" add devServerStarts >/dev/null 2>&1 || true
+      fi
       json state running url "$url" pid "$pid" log "$log_file" classification "$classification"
       return 0
     fi
