@@ -1,0 +1,32 @@
+# Execution order for open GitHub issues
+
+Snapshot: 2026-10-17. Source of truth: [open issues](https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues?q=is%3Aissue+is%3Aopen). Goal: minimize **end-to-end workflow wall-clock time** without loss of acceptance coverage, correctness, or required security/CI gates.
+
+This is a **dependency-aware execution queue**, not a blanket reclassification of existing P0/P1 priorities. Items in one wave may run in parallel **only when their actual dependencies, resource ownership and integration gates allow it**. The order within a wave is a suggested tie-breaker. Re-evaluate after every issue closure or significant benchmark.
+
+## Recommended execution waves
+
+| Wave | GitHub issues (ordered tie-breaker) | Critical outcome / release gate |
+| --- | --- | --- |
+| 0 — Baseline and active epics | [#123](../issues/123) (ISSUE-067); track [#116](../issues/116) (ISSUE-060), [#96](../issues/96) (ISSUE-042), [#201](../issues/201) (ISSUE-113), [#206](../issues/206) (ISSUE-118) | Establish reproducible median/p95, critical-path, token and CI baseline first. Epics are coordination only; **do not block** child work merely because the epic is open. |
+| 1 — Runtime safety and instrumentation | [#149](../issues/149) (082) → [#150](../issues/150) (083) → [#151](../issues/151) (084); [#202](../issues/202) (114) after #150/#151 | Fencing, resumable ledger and precise queue/barrier/agent waiting measurements before changing async scheduling. #202 depends on existing #155 (040, closed) but should align with the new ledger. |
+| 2 — Immediate reliability and observed latency | [#152](../issues/152) (085), [#153](../issues/153) (086), [#156](../issues/156) (089), [#204](../issues/204) (116), [#154](../issues/154) (087) | Safe liveness and bounded recovery; replace detached verifier polling where supported; optimize redundant Herdr observations only after #202 metrics. #156 requires #150–#152. #154 requires #153. |
+| 3 — Stack-neutral verification foundations | [#167](../issues/167) (092) → [#168](../issues/168) (093) → [#169](../issues/169) (094) → [#207](../issues/207) (119); [#170](../issues/170) (095) → [#171](../issues/171) (096) | Generic capability/test inventory, deterministic impact domains, multi-stack fixtures. #207 requires #169; #171 requires #169 and #170. |
+| 4 — Selective first-pass verification | [#208](../issues/208) (120) → [#209](../issues/209) (121) → [#210](../issues/210) (122) → [#211](../issues/211) (123) | Highest direct repeat-run reduction: focused first pass and risk-aware local gates, **full required PR CI on exact HEAD remains mandatory**. #211 starts only after #207–#210, #123 and #171. Shadow compare before any opt-in rollout. |
+| 5 — Package critical path | [#203](../issues/203) (115) → [#205](../issues/205) (117) | Pilot dependency-aware releases only after #202, #150/#151 and existing work-package contracts; deploy only after measured E2E improvement. #205 also needs #204 and #123. |
+| 6 — Auto end-to-end closure | [#100](../issues/100) (044) → [#101](../issues/101) (045) → [#103](../issues/103) (047) → [#104](../issues/104) (048) → [#105](../issues/105) (049) → [#106](../issues/106) (050); [#176](../issues/176) (100) after #100 | Run this chain concurrently with waves 2–5 where possible; preserve its **explicit dependency graph** (#103 also requires closed ISSUE-046, #105 requires #104, #106 requires #100–#105). Browser preflight is a prerequisite for browser E2E. |
+| 7 — Token and authoring overhead | [#107](../issues/107) (051) → [#108](../issues/108) (052) → [#109](../issues/109) (053) → [#110](../issues/110) (054) → [#112](../issues/112) (056) → [#113](../issues/113) (057) → [#131](../issues/131) (068); [#111](../issues/111) (055), [#114](../issues/114) (058), [#115](../issues/115) (059) | Streamline discovery, progressive disclosure, preload/token costs; don't weaken agent/skill evaluations. #113 needs #109, #110, #112; #131 needs #108, #110, #112. |
+| 8 — Authoring governance | [#138](../issues/138) (073) → [#139](../issues/139) (074) → [#140](../issues/140) (075) → [#141](../issues/141) (076) / [#142](../issues/142) (077) → [#143](../issues/143) (078) / [#144](../issues/144) (079) → [#146](../issues/146) (081); [#145](../issues/145) (080) | Enforce governance once rules, linting and integration are ready. Respect #146 dependency on #113, #115, #143–#145. |
+| 9 — Portability closure and guardrails | [#172](../issues/172) (097), [#173](../issues/173) (098) → [#174](../issues/174) (099) | #172 needs #168/#169; #173 also needs #171. #174 requires #171–#173. Keep these parallel to later performance waves wherever possible. |
+| 10 — Targeted follow-up / low-risk fixes | [#191](../issues/191) (107), [#164](../issues/164) (091), [#197](../issues/197) (110), [#198](../issues/198) (111), [#196](../issues/196) (109), [#195](../issues/195) (108), [#199](../issues/199) (112) | Pull forward individual blockers or high-value fixes opportunistically. #191 measures serial vs parallel full gate; #164 documents planner baseline; #197 bounds timing relative to baseline. |
+
+## Queue policy
+
+1. **Ready before rank**: start only if all *open* predecessors are done; closed predecessor issues are existing contracts, not new tasks. Epic references are coordination, not implementation blockers.
+2. **Critical-path first**: within the ready set, prioritize work unlocking the most downstream issues or reducing recurring verifier/CI/agent wall-clock time. Allow safe parallel execution across independent tracks.
+3. **Measure rather than assume**: record end-to-end median/p95, critical path, queue/barrier idle time, test coverage, false negatives, full-gate count, Herdr calls/waits, and preload tokens as applicable.
+4. **Fail closed**: unchanged acceptance and always-security checks, Git ownership, attempt fencing, independent acceptance verifier, exact-HEAD required CI, and fallback from experimental scheduling/selection.
+5. **No duplicate scope**: reuse existing parallel task runner, evidence-impact reuse, benchmark harness and multi-stack fixtures.
+6. **Keep fresh**: when issues close/open or measured bottlenecks change, regenerate the queue based on live GitHub status and documented depends_on edges; never treat this snapshot as permanent.
+
+Note: GitHub's default Issues listing is not an execution scheduler. This document defines the recommended order; issue numbers and original priorities remain unchanged.
