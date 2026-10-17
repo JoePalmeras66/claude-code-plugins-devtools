@@ -7,7 +7,7 @@
 | Class | Terminal | `finalOutcome` | AUTO handling |
 |---|---|---|---|
 | `ACCEPTANCE_UNFULFILLABLE` | yes | `acceptance-unfulfillable` | Validated criterion record and terminal choice below |
-| `AUTO_PRECONDITION_FAILED` | yes | `precondition-failed` | Stop for an invalid configuration or missing full gate |
+| `AUTO_PRECONDITION_FAILED` | yes | `precondition-failed` | Stop when capability preflight fails, configuration is invalid, or the full gate is missing |
 | `AUTO_RECOVERABLE` | no | `null` | Record a bounded recovery; never stop under this class |
 | `AUTO_TECHNICAL_FAILED` | yes | `technical-failed` | Stop with the specific technical reason |
 | `IMPLEMENTATION_DEFECT` | yes | `technical-failed` | Stop or perform the bounded repair specified by the workflow |
@@ -43,6 +43,7 @@ Every stop code has exactly one class. The producer column identifies the workfl
 | `plan_blocked` | `AUTO_TECHNICAL_FAILED` | develop-issue step 2 |
 | `plan_rejected` | `USER_DECISION` | develop-issue step 2 |
 | `planner_budget_exhausted` | `AUTO_TECHNICAL_FAILED` | develop-issue step 2 |
+| `preflight_failed` | `AUTO_PRECONDITION_FAILED` | develop-issue steps 0 and 3, via `auto-preflight.sh` |
 | `prepare_failed` | `AUTO_TECHNICAL_FAILED` | auto-completion step A1 |
 | `replan_budget_exhausted` | `AUTO_TECHNICAL_FAILED` | develop-issue step 3 |
 | `runtime_dialog` | `AUTO_TECHNICAL_FAILED` | develop-issue step 4c |
@@ -52,6 +53,12 @@ Every stop code has exactly one class. The producer column identifies the workfl
 | `verification_blocked` | `VERIFICATION_DEFECT` | develop-issue step 5 |
 | `verifier_no_verdict` | `RUNTIME_TRANSIENT` | develop-issue step 5 |
 | `work_packages_blocked` | `AUTO_TECHNICAL_FAILED` | develop-issue step 3 |
+
+## Capability preflight
+
+In AUTO, `auto-preflight.sh global` runs in develop-issue step 0 before selection. After the plan gate auto-approves the plan, `auto-preflight.sh issue <number>` runs in step 3 before `auto-worktree.sh ensure`, the first repository or worktree change. Each stage must return PASS (exit 0) before the workflow makes the repository or worktree change it guards. Exit 7 is `AUTO_PRECONDITION_FAILED`; its JSON `failed` field names the failure codes. Exit 64 is a usage error. The script is read-only and writes no file.
+
+AUTO never runs a login or setup command and never asks a question to resolve a failed preflight. The user fixes prerequisites interactively outside AUTO and reruns. Neither stage bypasses rulesets, hooks or permissions. Browser verification is required only when the plan requires it. The merge strategy is fixed before work starts.
 
 ## Recovery and stalls
 

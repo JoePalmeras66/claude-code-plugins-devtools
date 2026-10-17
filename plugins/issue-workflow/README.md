@@ -53,6 +53,8 @@ Restart the session afterwards so the `env` block is active. Run `/issue-workflo
 | `CLAUDE_ISSUE_EVIDENCE_REUSE` | optional `on|off`; default `on`. Any other value counts as `off` and verifies everything. Setup does not ask for it |
 | `CLAUDE_ISSUE_IMPACT_SHARED_PATHS` | optional space-separated repository paths/prefixes added to built-ins `CLAUDE.md .claude/settings.json .github`; root files are always shared. A change to a shared path invalidates all reuse. Default: no extra paths; setup does not ask for it |
 | `CLAUDE_ISSUE_IMPACT_UI_PATHS` | optional space-separated repository paths/prefixes; a change under these paths invalidates browser evidence rows. Default: empty; setup does not ask for it |
+| `CLAUDE_ISSUE_CLAUDE_BIN` | optional Claude CLI executable for AUTO capability preflight; default `claude` on `PATH` |
+| `CLAUDE_ISSUE_CLAUDE_CONFIG` | optional path to the Claude configuration file read by AUTO capability preflight to verify repository trust; default `${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json` |
 
 `scripts/stack-proposals.sh <stack>` prints the candidate values the setup skill offers for `gradle`, `maven`, `npm`, `pnpm`, `pytest`, `go`, `cargo` and `dotnet`; other stacks are entered as free text.
 
@@ -76,6 +78,8 @@ An empty check list passes `atomic-pr.sh gate` only when the workflow is `disabl
 Prerequisites: `gh` authenticated for the repository, a remote named `origin`, Git Bash or another bash with POSIX awk (the pre-existing scripts avoid `jq`), and for `develop-issue` the runtime dependency Herdr plus `jq`, and for issues with UI criteria, once per machine, the Claude in Chrome extension installed in Chrome, signed in with the same account and with its site access for the dev server's host (e.g. `localhost`) set to always allow, plus a `kind = claude` profile for `acceptance-verifier` (the verifier checks those criteria in a real browser and reports `VERIFICATION: BLOCKED` with `BLOCKER: browser automation unavailable` without it; when the planner returned `BROWSER_REQUIRED: no` but a criterion needs a rendered UI, it reports `BLOCKER: planner classified BROWSER_REQUIRED: no but criterion <id> needs a rendered UI`, which takes precedence over `no dev server for browser verification`) (see [Herdr runtime](#herdr-runtime); `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr.sh" probe` is the diagnostic).
 
 ## Use
+
+AUTO requires the user to complete interactive logins and setup for `gh`, Codex, Claude and any required runtime beforehand. Its read-only, non-interactive, fail-closed capability preflight checks that they are ready; it never logs in.
 
 | Command | What happens |
 |---|---|
@@ -270,6 +274,7 @@ Diagnostics: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr.sh" probe` answers "is H
 | workflow / configuration / policy rejection | `config.sh`, `work-packages.sh`, usage of every `herdr-*.sh` | 64 (config, usage), 2 (precondition), 3 (invalid manifest), 7 (main tree changes) |
 | Herdr unavailable / runtime failure | `herdr.sh` | 64 (binary or jq missing), 1 (Herdr error), 65 (malformed reply), 70 (unexpected exit), 2 (CLI syntax) |
 | role runtime resolution | `herdr.sh profile`, `roles.sh profiles`, `herdr-agent.sh start` | 64 (`profile_capability_missing`, `kind_override_removed`), 3 (`unknown_profile`, `no_fallback`), 4 (`invalid_profile`, `env_unsupported`, `config_missing`) |
+| AUTO capability preflight | `auto-preflight.sh global`, `auto-preflight.sh issue <n>` | 7 (`AUTO_PRECONDITION_FAILED`: `config_missing`, `worktree_unignored`, `binary_missing`, `herdr_unavailable`, `profile_capability_missing`, `profile_unknown`, `profile_invalid`, `fallback_missing`, `fallback_invalid`, `gates_unenforceable`, `adapter_drift`, `hook_missing`, `runtime_login_missing`, `runtime_login_unverifiable`, `repository_untrusted`, `worktree_unavailable`, `gh_unauthenticated`, `gh_permission_insufficient`, `ci_check_unconfigured`, `ci_workflow_unreadable`, `branch_rules_unreadable`, `human_approval_required`, `merge_queue_required`, `merge_strategy_ambiguous`, `browser_verifier_unavailable`, `dev_server_unconfigured`); 64 (usage) |
 | Codex authentication missing | `roles.sh codex-required`, `codex-auth.sh ensure` | 3 (`blocked`: `login_failed`, `login_cancelled`, `still_unauthenticated`, with `! codex login --device-auth`), 4 (`status_error`), 64 (`codex_unavailable`) |
 | provider exhausted | `herdr-agent.sh start`, `prompt`, `wait`, `observe` | 11 (`exhausted`; `herdr-result.sh collect` records it as `evidence.exhausted`) |
 | agent startup failure | `herdr-agent.sh start` | 4 (`agent_name_taken`), 5 (`startup_blocked`, `no_pane`, `stale_context`), 6 (`startup_timeout`, `shell_not_ready`) |

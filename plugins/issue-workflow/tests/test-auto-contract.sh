@@ -107,7 +107,7 @@ for source in skill completion; do
   if [[ -z "$unknown" ]]; then pass "$source stop codes belong to taxonomy"
   else fail "$source stop codes absent from taxonomy: $unknown"; fi
 done
-for code in invalid_configuration runtime_dialog stalled; do
+for code in invalid_configuration preflight_failed runtime_dialog stalled; do
   if grep -Fxq "$code" "$tmp/skill-codes"; then pass "SKILL stop row: $code"
   else fail "SKILL stop row missing: $code"; fi
 done
@@ -126,13 +126,19 @@ sort "$tmp/taxonomy-rows" >"$tmp/taxonomy-sorted"
 duplicates="$(cut -f1 "$tmp/contract-rows" | sort | uniq -d)"
 if [[ -z "$duplicates" ]]; then pass 'contract stop codes are unique'
 else fail "contract duplicate stop codes: $duplicates"; fi
-if [[ "$(wc -l <"$tmp/contract-rows")" -eq 31 ]] &&
-   [[ "$(wc -l <"$tmp/taxonomy-rows")" -eq 31 ]] &&
+if [[ "$(wc -l <"$tmp/contract-rows")" -eq 32 ]] &&
+   [[ "$(wc -l <"$tmp/taxonomy-rows")" -eq 32 ]] &&
    cmp -s "$tmp/contract-sorted" "$tmp/taxonomy-sorted"; then
-  pass 'contract has exactly the 31 taxonomy codes and classes'
+  pass 'contract has exactly the 32 taxonomy codes and classes'
 else
-  fail 'contract stop codes or classes differ from the 31 taxonomy entries'
+  fail 'contract stop codes or classes differ from the 32 taxonomy entries'
 fi
+
+contract_body="$(tr -d '\r' <"$contract")"
+for pin in 'preflight_failed' '| `preflight_failed` | `AUTO_PRECONDITION_FAILED` | develop-issue steps 0 and 3, via `auto-preflight.sh` |'; do
+  if [[ "$contract_body" == *"$pin"* ]]; then pass "contract pin: $pin"
+  else fail "contract lacks: $pin"; fi
+done
 
 for file in "$plugin_root/roles/issue-planner.md" "$plugin_root/agents/issue-planner.md"; do
   body="$(tr -d '\r' <"$file")"
@@ -146,6 +152,9 @@ for pin in \
   'workflow-summary.sh" unfulfillable <number>' \
   'recover <number> STALLED' \
   'CLAUDE_ISSUE_MAX_STALL_RESTARTS' \
+  'auto-preflight.sh" global' \
+  'auto-preflight.sh" issue <number>' \
+  '| `AUTO` capability preflight fails after selection (step 3) | `preflight_failed` |' \
   'Ask with AskUserQuestion, offering exactly `approve`, `reject`, `cancel`, `inspect` and `done in pane`' \
   'In `APPROVE` mode, obtain explicit user approval exactly as before.'; do
   if [[ "$skill_body" == *"$pin"* ]]; then pass "SKILL pin: $pin"

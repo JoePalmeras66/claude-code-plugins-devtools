@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Scenario-driven stand-in for gh. Records joined argv in calls.log, then uses
+# the first matching <glob>TAB<exit>TAB<stdout>TAB<stderr> scenario record.
+set -euo pipefail
+
+if [[ -z "${GH_FAKE_DIR:-}" || ! -d "$GH_FAKE_DIR" ]]; then
+  echo 'fake gh: GH_FAKE_DIR must point at an existing directory' >&2
+  exit 70
+fi
+
+joined="$*"
+printf '%s\n' "$joined" >>"$GH_FAKE_DIR/calls.log"
+scenario="$GH_FAKE_DIR/scenario"
+if [[ -f "$scenario" ]]; then
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -n "$line" && "$line" != \#* ]] || continue
+    # Split manually to preserve empty stdout and stderr fields.
+    line="$line"$'\t\t\t'
+    pattern="${line%%$'\t'*}"; line="${line#*$'\t'}"
+    status="${line%%$'\t'*}"; line="${line#*$'\t'}"
+    out="${line%%$'\t'*}"; line="${line#*$'\t'}"
+    err="${line%%$'\t'*}"
+    # shellcheck disable=SC2053 -- scenario patterns are globs.
+    if [[ "$joined" == $pattern ]]; then
+      [[ -z "$out" ]] || printf '%b' "$out"
+      [[ -z "$err" ]] || printf '%b' "$err" >&2
+      exit "${status:-0}"
+    fi
+  done <"$scenario"
+fi
+
+printf 'fake gh: no scenario record matches: %s\n' "$joined" >&2
+exit 1

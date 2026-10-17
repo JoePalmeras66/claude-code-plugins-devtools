@@ -27,6 +27,10 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-failure-taxonomy.sh
       - name: AUTO interaction contract test (AskUserQuestion scope, stop codes vs failure taxonomy)
         run: bash plugins/issue-workflow/tests/test-auto-contract.sh
+      - name: AUTO capability preflight tests (auto-preflight.sh global/issue in a temp git repo; jq required)
+        run: bash plugins/issue-workflow/tests/test-auto-preflight.sh
+      - name: AUTO capability preflight GitHub tests (auto-preflight.sh and merge-strategy.sh against the fake gh; jq required)
+        run: bash plugins/issue-workflow/tests/test-auto-preflight-github.sh
       - name: Full-gate configuration tests (gate variables, parallel command opt-in; jq required)
         run: bash plugins/issue-workflow/tests/test-gate-config.sh
       - name: Parallel full gate tests (parallel-gate.sh, serial-only marker; temp dir)
