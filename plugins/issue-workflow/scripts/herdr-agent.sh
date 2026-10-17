@@ -101,6 +101,9 @@
 # from `agent get` without waiting. An idle/done agent settles when a final
 # report exists or its pane shows a lost delegate; otherwise a `busy` match
 # keeps it working (see Report status, Lost delegates and Busy panes below).
+# After each completed round, an existing issue workflow summary gains one
+# metrics.waitRounds count; absent summaries are left absent. This best-effort
+# bookkeeping does not change the wait outcome, output, or exit status.
 #
 # Report status: when start found a `REPORT:` line in the prompt file, the
 # record holds reportPath and statusKey, and an idle/done agent settles on its
@@ -1252,6 +1255,12 @@ wait_report_grace() {
   emit_outcome settled "$1" "$2; no final report status after the grace of ${report_grace_ms} ms ($report_state)$(report_stale_reason) — evidence (report, worktree) still required, this proves nothing about the work"
 }
 
+record_wait_round() {
+  if [[ -f "$workflow_dir/workflow-summary.json" ]]; then
+    bash "$script_dir/workflow-summary.sh" metric "$issue" add waitRounds >/dev/null 2>&1 || true
+  fi
+}
+
 cmd_wait() {
   local wait_ms="${CLAUDE_ISSUE_HERDR_WAIT_MS:-120000}" status
   while [[ $# -gt 0 ]]; do
@@ -1275,6 +1284,7 @@ cmd_wait() {
   validate_ms CLAUDE_ISSUE_HERDR_REPORT_GRACE_MS "$report_grace_ms" 0 60000
   wait_spent=0
   resolve_agent
+  trap 'record_wait_round' EXIT
   case "$agent_status" in
     idle | done | blocked)
       wait_settle "$agent_status" "the agent is already $agent_status"

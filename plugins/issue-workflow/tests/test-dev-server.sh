@@ -10,6 +10,7 @@ plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
 . "$plugin_root/tests/lib/clean-env.sh"
 dev_sh="$plugin_root/scripts/dev-server.sh"
+summary_sh="$plugin_root/scripts/workflow-summary.sh"
 [[ -x "$dev_sh" ]] || { echo "$dev_sh must exist and be executable" >&2; exit 1; }
 python_bin="$(command -v python3 || command -v python || true)"
 [[ -n "$python_bin" ]] || { echo "test-dev-server.sh: skipped, no python on the PATH"; exit 0; }
@@ -66,6 +67,8 @@ JSON
 run start 7
 [[ $rc -eq 0 ]] || { echo "start must succeed once the URL answers, got $rc: $out $err" >&2; exit 1; }
 [[ "$out" == '{"state":"running","url":"'"$url"'",'* ]] || { echo "start must report running with the URL: $out" >&2; exit 1; }
+summary="$repo/.claude/worktrees/workflow/issue-7/workflow-summary.json"
+[[ ! -e "$summary" ]] || { echo "a successful start without a summary must not create one" >&2; exit 1; }
 curl -s --max-time 5 "$url" | grep -Fq 'id="msg"' || { echo "the started server must serve the page" >&2; exit 1; }
 pid="$(cat "$repo/.claude/worktrees/workflow/issue-7/dev-server.pid")"
 [[ -n "$pid" ]] || { echo "start must record the pid" >&2; exit 1; }
@@ -111,6 +114,7 @@ marker="$tmp/started.marker"
 mock_cmd="sh -c 'touch \"$marker\"; exec \"$python_bin\" -m http.server $port --bind 127.0.0.1'"
 mkdir -p "$(dirname "$plan")"
 run stop 7
+(cd "$repo" && bash "$summary_sh" start 7 APPROVE >/dev/null)
 
 # (a) `no`: exit 4 not_required, the mock is never called, no pid file.
 rm -f "$marker"
@@ -119,6 +123,14 @@ CLAUDE_ISSUE_DEV_SERVER_CMD="$mock_cmd" CLAUDE_ISSUE_DEV_SERVER_URL="$url" run s
 [[ $rc -eq 4 && "$out" == '{"state":"not_required","classification":"no"}' ]] || { echo "BROWSER_REQUIRED: no must be exit 4 not_required, got $rc: $out $err" >&2; exit 1; }
 [[ ! -e "$marker" ]] || { echo "BROWSER_REQUIRED: no must not start the dev server" >&2; exit 1; }
 [[ ! -e "$pid_path" ]] || { echo "BROWSER_REQUIRED: no must not record a pid" >&2; exit 1; }
+jq -e '(.metrics.devServerStarts // 0) == 0' "$summary" >/dev/null || { echo "not_required must not count a dev server start" >&2; exit 1; }
+
+# An unconfigured start also leaves an existing summary's count untouched.
+mv "$repo/.claude/settings.json" "$tmp/settings.json"
+run start 7
+[[ $rc -eq 3 && "$out" == '{"state":"unconfigured"}' ]] || { echo "an unconfigured start must exit 3, got $rc: $out $err" >&2; exit 1; }
+jq -e '(.metrics.devServerStarts // 0) == 0' "$summary" >/dev/null || { echo "unconfigured must not count a dev server start" >&2; exit 1; }
+mv "$tmp/settings.json" "$repo/.claude/settings.json"
 
 # (b) `yes`: the unchanged start, the mock runs, stop ends it.
 rm -f "$marker"
@@ -127,6 +139,7 @@ CLAUDE_ISSUE_DEV_SERVER_CMD="$mock_cmd" CLAUDE_ISSUE_DEV_SERVER_URL="$url" run s
 [[ $rc -eq 0 && "$out" == '{"state":"running","url":"'"$url"'",'*'"classification":"yes"}' ]] || { echo "BROWSER_REQUIRED: yes must start with classification yes, got $rc: $out $err" >&2; exit 1; }
 [[ -e "$marker" ]] || { echo "BROWSER_REQUIRED: yes must call the dev server command" >&2; exit 1; }
 [[ -s "$pid_path" ]] || { echo "BROWSER_REQUIRED: yes must record the pid" >&2; exit 1; }
+jq -e '.metrics.devServerStarts == 1' "$summary" >/dev/null || { echo "a successful start with a summary must count once" >&2; exit 1; }
 run stop 7
 [[ $rc -eq 0 && "$out" == '{"state":"stopped"}' && ! -e "$pid_path" ]] || { echo "stop after a yes start must report stopped: $rc $out" >&2; exit 1; }
 

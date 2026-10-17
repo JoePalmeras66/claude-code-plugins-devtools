@@ -1,0 +1,2582 @@
+{
+  "S1-single-no-browser": [
+    {
+      "schema": 2,
+      "issue": 1201,
+      "mode": "AUTO",
+      "status": "completed",
+      "stopReason": null,
+      "failureClass": null,
+      "finalOutcome": "completed",
+      "recoveryCount": 0,
+      "acceptanceUnfulfillable": null,
+      "planApproval": "auto-approved",
+      "route": "SINGLE_FAST_PATH",
+      "worktree": "auto",
+      "replans": 0,
+      "mergeRepairs": 0,
+      "routeReasons": [
+        "FILES_WITHIN_LIMIT",
+        "COMPONENTS_WITHIN_LIMIT",
+        "NO_RISK_PATH",
+        "STEP_GROUPS_WITHIN_LIMIT"
+      ],
+      "inventory": "built",
+      "verification": "PASS",
+      "evidenceReused": 0,
+      "evidenceReverified": 2,
+      "commit": "00000000000000000000000000000000000004b1",
+      "commitCreated": true,
+      "pr": 4201,
+      "prUrl": "https://github.com/example/issue-workflow/pull/4201",
+      "gateResult": "PASS",
+      "fullGate": "PASS",
+      "fullGateHead": "00000000000000000000000000000000000004b1",
+      "fullGateSource": "local",
+      "mergeStrategy": "squash",
+      "mergedAt": "2026-09-01T08:28:33Z",
+      "closeResult": "CLOSED",
+      "timings": {
+        "schema": 1,
+        "abortedPhase": null,
+        "preflight": {
+          "state": "finished",
+          "startedAt": "2026-09-01T08:00:00Z",
+          "finishedAt": "2026-09-01T08:00:23Z",
+          "durationMs": 23000
+        },
+        "selection": {
+          "state": "finished",
+          "startedAt": "2026-09-01T08:00:23Z",
+          "finishedAt": "2026-09-01T08:00:56Z",
+          "durationMs": 33000
+        },
+        "planning": {
+          "state": "finished",
+          "startedAt": "2026-09-01T08:00:56Z",
+          "finishedAt": "2026-09-01T08:07:06Z",
+          "durationMs": 370000
+        },
+        "packagePlanning": {
+          "state": "finished",
+          "startedAt": "2026-09-01T08:07:06Z",
+          "finishedAt": "2026-09-01T08:07:07Z",
+          "durationMs": 1000
+        },
+        "implementation": {
+          "state": "finished",
+          "startedAt": "2026-09-01T08:07:07Z",
+          "finishedAt": "2026-09-01T08:20:35Z",
+          "durationMs": 808000
+        },
+        "integration": {
+          "state": "finished",
+          "startedAt": "2026-09-01T08:20:35Z",
+          "finishedAt": "2026-09-01T08:20:36Z",
+          "durationMs": 1000
+        },
+        "acceptanceVerification": {
+          "state": "finished",
+          "startedAt": "2026-09-01T08:20:36Z",
+          "finishedAt": "2026-09-01T08:27:15Z",
+          "durationMs": 399000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-01T08:20:36Z",
+              "finishedAt": "2026-09-01T08:27:15Z",
+              "durationMs": 399000
+            }
+          ]
+        },
+        "fix": {
+          "state": "finished",
+          "startedAt": "2026-09-01T08:27:15Z",
+          "finishedAt": "2026-09-01T08:27:16Z",
+          "durationMs": 1000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-01T08:27:15Z",
+              "finishedAt": "2026-09-01T08:27:16Z",
+              "durationMs": 1000
+            }
+          ]
+        },
+        "ciWait": {
+          "state": "finished",
+          "startedAt": "2026-09-01T08:27:16Z",
+          "finishedAt": "2026-09-01T08:27:17Z",
+          "durationMs": 1000
+        },
+        "merge": {
+          "state": "finished",
+          "startedAt": "2026-09-01T08:27:17Z",
+          "finishedAt": "2026-09-01T08:28:33Z",
+          "durationMs": 76000
+        },
+        "close": {
+          "state": "finished",
+          "startedAt": "2026-09-01T08:28:33Z",
+          "finishedAt": "2026-09-01T08:28:52Z",
+          "durationMs": 19000
+        },
+        "total": {
+          "state": "finished",
+          "startedAt": "2026-09-01T08:00:00Z",
+          "finishedAt": "2026-09-01T08:28:52Z",
+          "durationMs": 1732000
+        }
+      },
+      "metrics": {
+        "schema": 1,
+        "waitRounds": 0,
+        "devServerStarts": 1,
+        "fullGateRuns": 2,
+        "fullGateFailures": 0,
+        "roleFullGateRuns": 1,
+        "focusedTestRuns": 1,
+        "criteriaPassed": 4,
+        "criteriaTotal": 4
+      }
+    },
+    {
+      "schema": 2,
+      "issue": 1202,
+      "mode": "AUTO",
+      "status": "completed",
+      "stopReason": null,
+      "failureClass": null,
+      "finalOutcome": "completed",
+      "recoveryCount": 0,
+      "acceptanceUnfulfillable": null,
+      "planApproval": "auto-approved",
+      "route": "SINGLE_FAST_PATH",
+      "worktree": "auto",
+      "replans": 0,
+      "mergeRepairs": 0,
+      "routeReasons": [
+        "FILES_WITHIN_LIMIT",
+        "COMPONENTS_WITHIN_LIMIT",
+        "NO_RISK_PATH",
+        "STEP_GROUPS_WITHIN_LIMIT"
+      ],
+      "inventory": "built",
+      "verification": "PASS",
+      "evidenceReused": 0,
+      "evidenceReverified": 2,
+      "commit": "00000000000000000000000000000000000004b2",
+      "commitCreated": true,
+      "pr": 4202,
+      "prUrl": "https://github.com/example/issue-workflow/pull/4202",
+      "gateResult": "PASS",
+      "fullGate": "PASS",
+      "fullGateHead": "00000000000000000000000000000000000004b2",
+      "fullGateSource": "local",
+      "mergeStrategy": "squash",
+      "mergedAt": "2026-09-02T08:30:03Z",
+      "closeResult": "CLOSED",
+      "timings": {
+        "schema": 1,
+        "abortedPhase": null,
+        "preflight": {
+          "state": "finished",
+          "startedAt": "2026-09-02T08:00:00Z",
+          "finishedAt": "2026-09-02T08:00:24Z",
+          "durationMs": 24000
+        },
+        "selection": {
+          "state": "finished",
+          "startedAt": "2026-09-02T08:00:24Z",
+          "finishedAt": "2026-09-02T08:00:59Z",
+          "durationMs": 35000
+        },
+        "planning": {
+          "state": "finished",
+          "startedAt": "2026-09-02T08:00:59Z",
+          "finishedAt": "2026-09-02T08:07:29Z",
+          "durationMs": 390000
+        },
+        "packagePlanning": {
+          "state": "finished",
+          "startedAt": "2026-09-02T08:07:29Z",
+          "finishedAt": "2026-09-02T08:07:30Z",
+          "durationMs": 1000
+        },
+        "implementation": {
+          "state": "finished",
+          "startedAt": "2026-09-02T08:07:30Z",
+          "finishedAt": "2026-09-02T08:21:40Z",
+          "durationMs": 850000
+        },
+        "integration": {
+          "state": "finished",
+          "startedAt": "2026-09-02T08:21:40Z",
+          "finishedAt": "2026-09-02T08:21:41Z",
+          "durationMs": 1000
+        },
+        "acceptanceVerification": {
+          "state": "finished",
+          "startedAt": "2026-09-02T08:21:41Z",
+          "finishedAt": "2026-09-02T08:28:41Z",
+          "durationMs": 420000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-02T08:21:41Z",
+              "finishedAt": "2026-09-02T08:28:41Z",
+              "durationMs": 420000
+            }
+          ]
+        },
+        "fix": {
+          "state": "finished",
+          "startedAt": "2026-09-02T08:28:41Z",
+          "finishedAt": "2026-09-02T08:28:42Z",
+          "durationMs": 1000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-02T08:28:41Z",
+              "finishedAt": "2026-09-02T08:28:42Z",
+              "durationMs": 1000
+            }
+          ]
+        },
+        "ciWait": {
+          "state": "finished",
+          "startedAt": "2026-09-02T08:28:42Z",
+          "finishedAt": "2026-09-02T08:28:43Z",
+          "durationMs": 1000
+        },
+        "merge": {
+          "state": "finished",
+          "startedAt": "2026-09-02T08:28:43Z",
+          "finishedAt": "2026-09-02T08:30:03Z",
+          "durationMs": 80000
+        },
+        "close": {
+          "state": "finished",
+          "startedAt": "2026-09-02T08:30:03Z",
+          "finishedAt": "2026-09-02T08:30:23Z",
+          "durationMs": 20000
+        },
+        "total": {
+          "state": "finished",
+          "startedAt": "2026-09-02T08:00:00Z",
+          "finishedAt": "2026-09-02T08:30:23Z",
+          "durationMs": 1823000
+        }
+      },
+      "metrics": {
+        "schema": 1,
+        "waitRounds": 0,
+        "devServerStarts": 1,
+        "fullGateRuns": 2,
+        "fullGateFailures": 0,
+        "roleFullGateRuns": 1,
+        "focusedTestRuns": 1,
+        "criteriaPassed": 4,
+        "criteriaTotal": 4
+      }
+    },
+    {
+      "schema": 2,
+      "issue": 1203,
+      "mode": "AUTO",
+      "status": "completed",
+      "stopReason": null,
+      "failureClass": null,
+      "finalOutcome": "completed",
+      "recoveryCount": 0,
+      "acceptanceUnfulfillable": null,
+      "planApproval": "auto-approved",
+      "route": "SINGLE_FAST_PATH",
+      "worktree": "auto",
+      "replans": 0,
+      "mergeRepairs": 0,
+      "routeReasons": [
+        "FILES_WITHIN_LIMIT",
+        "COMPONENTS_WITHIN_LIMIT",
+        "NO_RISK_PATH",
+        "STEP_GROUPS_WITHIN_LIMIT"
+      ],
+      "inventory": "built",
+      "verification": "PASS",
+      "evidenceReused": 0,
+      "evidenceReverified": 2,
+      "commit": "00000000000000000000000000000000000004b3",
+      "commitCreated": true,
+      "pr": 4203,
+      "prUrl": "https://github.com/example/issue-workflow/pull/4203",
+      "gateResult": "PASS",
+      "fullGate": "PASS",
+      "fullGateHead": "00000000000000000000000000000000000004b3",
+      "fullGateSource": "local",
+      "mergeStrategy": "squash",
+      "mergedAt": "2026-09-03T08:31:33Z",
+      "closeResult": "CLOSED",
+      "timings": {
+        "schema": 1,
+        "abortedPhase": null,
+        "preflight": {
+          "state": "finished",
+          "startedAt": "2026-09-03T08:00:00Z",
+          "finishedAt": "2026-09-03T08:00:25Z",
+          "durationMs": 25000
+        },
+        "selection": {
+          "state": "finished",
+          "startedAt": "2026-09-03T08:00:25Z",
+          "finishedAt": "2026-09-03T08:01:02Z",
+          "durationMs": 37000
+        },
+        "planning": {
+          "state": "finished",
+          "startedAt": "2026-09-03T08:01:02Z",
+          "finishedAt": "2026-09-03T08:07:52Z",
+          "durationMs": 410000
+        },
+        "packagePlanning": {
+          "state": "finished",
+          "startedAt": "2026-09-03T08:07:52Z",
+          "finishedAt": "2026-09-03T08:07:53Z",
+          "durationMs": 1000
+        },
+        "implementation": {
+          "state": "finished",
+          "startedAt": "2026-09-03T08:07:53Z",
+          "finishedAt": "2026-09-03T08:22:45Z",
+          "durationMs": 892000
+        },
+        "integration": {
+          "state": "finished",
+          "startedAt": "2026-09-03T08:22:45Z",
+          "finishedAt": "2026-09-03T08:22:46Z",
+          "durationMs": 1000
+        },
+        "acceptanceVerification": {
+          "state": "finished",
+          "startedAt": "2026-09-03T08:22:46Z",
+          "finishedAt": "2026-09-03T08:30:07Z",
+          "durationMs": 441000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-03T08:22:46Z",
+              "finishedAt": "2026-09-03T08:30:07Z",
+              "durationMs": 441000
+            }
+          ]
+        },
+        "fix": {
+          "state": "finished",
+          "startedAt": "2026-09-03T08:30:07Z",
+          "finishedAt": "2026-09-03T08:30:08Z",
+          "durationMs": 1000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-03T08:30:07Z",
+              "finishedAt": "2026-09-03T08:30:08Z",
+              "durationMs": 1000
+            }
+          ]
+        },
+        "ciWait": {
+          "state": "finished",
+          "startedAt": "2026-09-03T08:30:08Z",
+          "finishedAt": "2026-09-03T08:30:09Z",
+          "durationMs": 1000
+        },
+        "merge": {
+          "state": "finished",
+          "startedAt": "2026-09-03T08:30:09Z",
+          "finishedAt": "2026-09-03T08:31:33Z",
+          "durationMs": 84000
+        },
+        "close": {
+          "state": "finished",
+          "startedAt": "2026-09-03T08:31:33Z",
+          "finishedAt": "2026-09-03T08:31:54Z",
+          "durationMs": 21000
+        },
+        "total": {
+          "state": "finished",
+          "startedAt": "2026-09-03T08:00:00Z",
+          "finishedAt": "2026-09-03T08:31:54Z",
+          "durationMs": 1914000
+        }
+      },
+      "metrics": {
+        "schema": 1,
+        "waitRounds": 0,
+        "devServerStarts": 1,
+        "fullGateRuns": 2,
+        "fullGateFailures": 0,
+        "roleFullGateRuns": 1,
+        "focusedTestRuns": 1,
+        "criteriaPassed": 4,
+        "criteriaTotal": 4
+      }
+    }
+  ],
+  "S2-multi-package": [
+    {
+      "schema": 2,
+      "issue": 1204,
+      "mode": "AUTO",
+      "status": "completed",
+      "stopReason": null,
+      "failureClass": null,
+      "finalOutcome": "completed",
+      "recoveryCount": 0,
+      "acceptanceUnfulfillable": null,
+      "planApproval": "auto-approved",
+      "route": "WORK_PACKAGE_PLANNER",
+      "worktree": "auto",
+      "replans": 0,
+      "mergeRepairs": 0,
+      "routeReasons": [
+        "MULTI_COMPONENT",
+        "INDEPENDENT_STEPS"
+      ],
+      "inventory": "built",
+      "verification": "PASS",
+      "evidenceReused": 0,
+      "evidenceReverified": 2,
+      "commit": "00000000000000000000000000000000000004b4",
+      "commitCreated": true,
+      "pr": 4204,
+      "prUrl": "https://github.com/example/issue-workflow/pull/4204",
+      "gateResult": "PASS",
+      "fullGate": "PASS",
+      "fullGateHead": "00000000000000000000000000000000000004b4",
+      "fullGateSource": "local",
+      "mergeStrategy": "squash",
+      "mergedAt": "2026-09-04T08:48:10Z",
+      "closeResult": "CLOSED",
+      "timings": {
+        "schema": 1,
+        "abortedPhase": null,
+        "preflight": {
+          "state": "finished",
+          "startedAt": "2026-09-04T08:00:00Z",
+          "finishedAt": "2026-09-04T08:00:33Z",
+          "durationMs": 33000
+        },
+        "selection": {
+          "state": "finished",
+          "startedAt": "2026-09-04T08:00:33Z",
+          "finishedAt": "2026-09-04T08:01:25Z",
+          "durationMs": 52000
+        },
+        "planning": {
+          "state": "finished",
+          "startedAt": "2026-09-04T08:01:25Z",
+          "finishedAt": "2026-09-04T08:09:39Z",
+          "durationMs": 494000
+        },
+        "packagePlanning": {
+          "state": "finished",
+          "startedAt": "2026-09-04T08:09:39Z",
+          "finishedAt": "2026-09-04T08:13:27Z",
+          "durationMs": 228000
+        },
+        "implementation": {
+          "state": "finished",
+          "startedAt": "2026-09-04T08:13:27Z",
+          "finishedAt": "2026-09-04T08:33:15Z",
+          "durationMs": 1188000
+        },
+        "integration": {
+          "state": "finished",
+          "startedAt": "2026-09-04T08:33:15Z",
+          "finishedAt": "2026-09-04T08:37:41Z",
+          "durationMs": 266000
+        },
+        "acceptanceVerification": {
+          "state": "finished",
+          "startedAt": "2026-09-04T08:37:41Z",
+          "finishedAt": "2026-09-04T08:46:33Z",
+          "durationMs": 532000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-04T08:37:41Z",
+              "finishedAt": "2026-09-04T08:46:33Z",
+              "durationMs": 532000
+            }
+          ]
+        },
+        "fix": {
+          "state": "finished",
+          "startedAt": "2026-09-04T08:46:33Z",
+          "finishedAt": "2026-09-04T08:46:34Z",
+          "durationMs": 1000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-04T08:46:33Z",
+              "finishedAt": "2026-09-04T08:46:34Z",
+              "durationMs": 1000
+            }
+          ]
+        },
+        "ciWait": {
+          "state": "finished",
+          "startedAt": "2026-09-04T08:46:34Z",
+          "finishedAt": "2026-09-04T08:46:35Z",
+          "durationMs": 1000
+        },
+        "merge": {
+          "state": "finished",
+          "startedAt": "2026-09-04T08:46:35Z",
+          "finishedAt": "2026-09-04T08:48:10Z",
+          "durationMs": 95000
+        },
+        "close": {
+          "state": "finished",
+          "startedAt": "2026-09-04T08:48:10Z",
+          "finishedAt": "2026-09-04T08:48:34Z",
+          "durationMs": 24000
+        },
+        "total": {
+          "state": "finished",
+          "startedAt": "2026-09-04T08:00:00Z",
+          "finishedAt": "2026-09-04T08:48:34Z",
+          "durationMs": 2914000
+        }
+      },
+      "metrics": {
+        "schema": 1,
+        "waitRounds": 0,
+        "devServerStarts": 1,
+        "fullGateRuns": 2,
+        "fullGateFailures": 0,
+        "roleFullGateRuns": 1,
+        "focusedTestRuns": 1,
+        "criteriaPassed": 5,
+        "criteriaTotal": 5
+      }
+    },
+    {
+      "schema": 2,
+      "issue": 1205,
+      "mode": "AUTO",
+      "status": "completed",
+      "stopReason": null,
+      "failureClass": null,
+      "finalOutcome": "completed",
+      "recoveryCount": 0,
+      "acceptanceUnfulfillable": null,
+      "planApproval": "auto-approved",
+      "route": "WORK_PACKAGE_PLANNER",
+      "worktree": "auto",
+      "replans": 0,
+      "mergeRepairs": 0,
+      "routeReasons": [
+        "MULTI_COMPONENT",
+        "INDEPENDENT_STEPS"
+      ],
+      "inventory": "built",
+      "verification": "PASS",
+      "evidenceReused": 0,
+      "evidenceReverified": 2,
+      "commit": "00000000000000000000000000000000000004b5",
+      "commitCreated": true,
+      "pr": 4205,
+      "prUrl": "https://github.com/example/issue-workflow/pull/4205",
+      "gateResult": "PASS",
+      "fullGate": "PASS",
+      "fullGateHead": "00000000000000000000000000000000000004b5",
+      "fullGateSource": "local",
+      "mergeStrategy": "squash",
+      "mergedAt": "2026-09-05T08:50:42Z",
+      "closeResult": "CLOSED",
+      "timings": {
+        "schema": 1,
+        "abortedPhase": null,
+        "preflight": {
+          "state": "finished",
+          "startedAt": "2026-09-05T08:00:00Z",
+          "finishedAt": "2026-09-05T08:00:35Z",
+          "durationMs": 35000
+        },
+        "selection": {
+          "state": "finished",
+          "startedAt": "2026-09-05T08:00:35Z",
+          "finishedAt": "2026-09-05T08:01:30Z",
+          "durationMs": 55000
+        },
+        "planning": {
+          "state": "finished",
+          "startedAt": "2026-09-05T08:01:30Z",
+          "finishedAt": "2026-09-05T08:10:10Z",
+          "durationMs": 520000
+        },
+        "packagePlanning": {
+          "state": "finished",
+          "startedAt": "2026-09-05T08:10:10Z",
+          "finishedAt": "2026-09-05T08:14:10Z",
+          "durationMs": 240000
+        },
+        "implementation": {
+          "state": "finished",
+          "startedAt": "2026-09-05T08:14:10Z",
+          "finishedAt": "2026-09-05T08:35:00Z",
+          "durationMs": 1250000
+        },
+        "integration": {
+          "state": "finished",
+          "startedAt": "2026-09-05T08:35:00Z",
+          "finishedAt": "2026-09-05T08:39:40Z",
+          "durationMs": 280000
+        },
+        "acceptanceVerification": {
+          "state": "finished",
+          "startedAt": "2026-09-05T08:39:40Z",
+          "finishedAt": "2026-09-05T08:49:00Z",
+          "durationMs": 560000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-05T08:39:40Z",
+              "finishedAt": "2026-09-05T08:49:00Z",
+              "durationMs": 560000
+            }
+          ]
+        },
+        "fix": {
+          "state": "finished",
+          "startedAt": "2026-09-05T08:49:00Z",
+          "finishedAt": "2026-09-05T08:49:01Z",
+          "durationMs": 1000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-05T08:49:00Z",
+              "finishedAt": "2026-09-05T08:49:01Z",
+              "durationMs": 1000
+            }
+          ]
+        },
+        "ciWait": {
+          "state": "finished",
+          "startedAt": "2026-09-05T08:49:01Z",
+          "finishedAt": "2026-09-05T08:49:02Z",
+          "durationMs": 1000
+        },
+        "merge": {
+          "state": "finished",
+          "startedAt": "2026-09-05T08:49:02Z",
+          "finishedAt": "2026-09-05T08:50:42Z",
+          "durationMs": 100000
+        },
+        "close": {
+          "state": "finished",
+          "startedAt": "2026-09-05T08:50:42Z",
+          "finishedAt": "2026-09-05T08:51:07Z",
+          "durationMs": 25000
+        },
+        "total": {
+          "state": "finished",
+          "startedAt": "2026-09-05T08:00:00Z",
+          "finishedAt": "2026-09-05T08:51:07Z",
+          "durationMs": 3067000
+        }
+      },
+      "metrics": {
+        "schema": 1,
+        "waitRounds": 0,
+        "devServerStarts": 1,
+        "fullGateRuns": 2,
+        "fullGateFailures": 0,
+        "roleFullGateRuns": 1,
+        "focusedTestRuns": 1,
+        "criteriaPassed": 5,
+        "criteriaTotal": 5
+      }
+    },
+    {
+      "schema": 2,
+      "issue": 1206,
+      "mode": "AUTO",
+      "status": "completed",
+      "stopReason": null,
+      "failureClass": null,
+      "finalOutcome": "completed",
+      "recoveryCount": 0,
+      "acceptanceUnfulfillable": null,
+      "planApproval": "auto-approved",
+      "route": "WORK_PACKAGE_PLANNER",
+      "worktree": "auto",
+      "replans": 0,
+      "mergeRepairs": 0,
+      "routeReasons": [
+        "MULTI_COMPONENT",
+        "INDEPENDENT_STEPS"
+      ],
+      "inventory": "built",
+      "verification": "PASS",
+      "evidenceReused": 0,
+      "evidenceReverified": 2,
+      "commit": "00000000000000000000000000000000000004b6",
+      "commitCreated": true,
+      "pr": 4206,
+      "prUrl": "https://github.com/example/issue-workflow/pull/4206",
+      "gateResult": "PASS",
+      "fullGate": "PASS",
+      "fullGateHead": "00000000000000000000000000000000000004b6",
+      "fullGateSource": "local",
+      "mergeStrategy": "squash",
+      "mergedAt": "2026-09-06T08:53:14Z",
+      "closeResult": "CLOSED",
+      "timings": {
+        "schema": 1,
+        "abortedPhase": null,
+        "preflight": {
+          "state": "finished",
+          "startedAt": "2026-09-06T08:00:00Z",
+          "finishedAt": "2026-09-06T08:00:37Z",
+          "durationMs": 37000
+        },
+        "selection": {
+          "state": "finished",
+          "startedAt": "2026-09-06T08:00:37Z",
+          "finishedAt": "2026-09-06T08:01:35Z",
+          "durationMs": 58000
+        },
+        "planning": {
+          "state": "finished",
+          "startedAt": "2026-09-06T08:01:35Z",
+          "finishedAt": "2026-09-06T08:10:41Z",
+          "durationMs": 546000
+        },
+        "packagePlanning": {
+          "state": "finished",
+          "startedAt": "2026-09-06T08:10:41Z",
+          "finishedAt": "2026-09-06T08:14:53Z",
+          "durationMs": 252000
+        },
+        "implementation": {
+          "state": "finished",
+          "startedAt": "2026-09-06T08:14:53Z",
+          "finishedAt": "2026-09-06T08:36:45Z",
+          "durationMs": 1312000
+        },
+        "integration": {
+          "state": "finished",
+          "startedAt": "2026-09-06T08:36:45Z",
+          "finishedAt": "2026-09-06T08:41:39Z",
+          "durationMs": 294000
+        },
+        "acceptanceVerification": {
+          "state": "finished",
+          "startedAt": "2026-09-06T08:41:39Z",
+          "finishedAt": "2026-09-06T08:51:27Z",
+          "durationMs": 588000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-06T08:41:39Z",
+              "finishedAt": "2026-09-06T08:51:27Z",
+              "durationMs": 588000
+            }
+          ]
+        },
+        "fix": {
+          "state": "finished",
+          "startedAt": "2026-09-06T08:51:27Z",
+          "finishedAt": "2026-09-06T08:51:28Z",
+          "durationMs": 1000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-06T08:51:27Z",
+              "finishedAt": "2026-09-06T08:51:28Z",
+              "durationMs": 1000
+            }
+          ]
+        },
+        "ciWait": {
+          "state": "finished",
+          "startedAt": "2026-09-06T08:51:28Z",
+          "finishedAt": "2026-09-06T08:51:29Z",
+          "durationMs": 1000
+        },
+        "merge": {
+          "state": "finished",
+          "startedAt": "2026-09-06T08:51:29Z",
+          "finishedAt": "2026-09-06T08:53:14Z",
+          "durationMs": 105000
+        },
+        "close": {
+          "state": "finished",
+          "startedAt": "2026-09-06T08:53:14Z",
+          "finishedAt": "2026-09-06T08:53:40Z",
+          "durationMs": 26000
+        },
+        "total": {
+          "state": "finished",
+          "startedAt": "2026-09-06T08:00:00Z",
+          "finishedAt": "2026-09-06T08:53:40Z",
+          "durationMs": 3220000
+        }
+      },
+      "metrics": {
+        "schema": 1,
+        "waitRounds": 0,
+        "devServerStarts": 1,
+        "fullGateRuns": 2,
+        "fullGateFailures": 0,
+        "roleFullGateRuns": 1,
+        "focusedTestRuns": 1,
+        "criteriaPassed": 5,
+        "criteriaTotal": 5
+      }
+    }
+  ],
+  "S3-browser": [
+    {
+      "schema": 2,
+      "issue": 1207,
+      "mode": "AUTO",
+      "status": "completed",
+      "stopReason": null,
+      "failureClass": null,
+      "finalOutcome": "completed",
+      "recoveryCount": 0,
+      "acceptanceUnfulfillable": null,
+      "planApproval": "auto-approved",
+      "route": "WORK_PACKAGE_PLANNER",
+      "worktree": "auto",
+      "replans": 0,
+      "mergeRepairs": 0,
+      "routeReasons": [
+        "MULTI_COMPONENT",
+        "INDEPENDENT_STEPS"
+      ],
+      "inventory": "built",
+      "verification": "PASS",
+      "evidenceReused": 0,
+      "evidenceReverified": 2,
+      "commit": "00000000000000000000000000000000000004b7",
+      "commitCreated": true,
+      "pr": 4207,
+      "prUrl": "https://github.com/example/issue-workflow/pull/4207",
+      "gateResult": "PASS",
+      "fullGate": "PASS",
+      "fullGateHead": "00000000000000000000000000000000000004b7",
+      "fullGateSource": "local",
+      "mergeStrategy": "squash",
+      "mergedAt": "2026-09-07T08:51:10Z",
+      "closeResult": "CLOSED",
+      "timings": {
+        "schema": 1,
+        "abortedPhase": null,
+        "preflight": {
+          "state": "finished",
+          "startedAt": "2026-09-07T08:00:00Z",
+          "finishedAt": "2026-09-07T08:00:38Z",
+          "durationMs": 38000
+        },
+        "selection": {
+          "state": "finished",
+          "startedAt": "2026-09-07T08:00:38Z",
+          "finishedAt": "2026-09-07T08:01:35Z",
+          "durationMs": 57000
+        },
+        "planning": {
+          "state": "finished",
+          "startedAt": "2026-09-07T08:01:35Z",
+          "finishedAt": "2026-09-07T08:09:11Z",
+          "durationMs": 456000
+        },
+        "packagePlanning": {
+          "state": "finished",
+          "startedAt": "2026-09-07T08:09:11Z",
+          "finishedAt": "2026-09-07T08:11:43Z",
+          "durationMs": 152000
+        },
+        "implementation": {
+          "state": "finished",
+          "startedAt": "2026-09-07T08:11:43Z",
+          "finishedAt": "2026-09-07T08:34:41Z",
+          "durationMs": 1378000
+        },
+        "integration": {
+          "state": "finished",
+          "startedAt": "2026-09-07T08:34:41Z",
+          "finishedAt": "2026-09-07T08:39:35Z",
+          "durationMs": 294000
+        },
+        "acceptanceVerification": {
+          "state": "finished",
+          "startedAt": "2026-09-07T08:39:35Z",
+          "finishedAt": "2026-09-07T08:49:24Z",
+          "durationMs": 589000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-07T08:39:35Z",
+              "finishedAt": "2026-09-07T08:49:24Z",
+              "durationMs": 589000
+            }
+          ]
+        },
+        "fix": {
+          "state": "finished",
+          "startedAt": "2026-09-07T08:49:24Z",
+          "finishedAt": "2026-09-07T08:49:25Z",
+          "durationMs": 1000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-07T08:49:24Z",
+              "finishedAt": "2026-09-07T08:49:25Z",
+              "durationMs": 1000
+            }
+          ]
+        },
+        "ciWait": {
+          "state": "finished",
+          "startedAt": "2026-09-07T08:49:25Z",
+          "finishedAt": "2026-09-07T08:49:26Z",
+          "durationMs": 1000
+        },
+        "merge": {
+          "state": "finished",
+          "startedAt": "2026-09-07T08:49:26Z",
+          "finishedAt": "2026-09-07T08:51:10Z",
+          "durationMs": 104000
+        },
+        "close": {
+          "state": "finished",
+          "startedAt": "2026-09-07T08:51:10Z",
+          "finishedAt": "2026-09-07T08:51:38Z",
+          "durationMs": 28000
+        },
+        "total": {
+          "state": "finished",
+          "startedAt": "2026-09-07T08:00:00Z",
+          "finishedAt": "2026-09-07T08:51:38Z",
+          "durationMs": 3098000
+        }
+      },
+      "metrics": {
+        "schema": 1,
+        "waitRounds": 0,
+        "devServerStarts": 1,
+        "fullGateRuns": 2,
+        "fullGateFailures": 0,
+        "roleFullGateRuns": 1,
+        "focusedTestRuns": 1,
+        "criteriaPassed": 5,
+        "criteriaTotal": 5
+      }
+    },
+    {
+      "schema": 2,
+      "issue": 1208,
+      "mode": "AUTO",
+      "status": "completed",
+      "stopReason": null,
+      "failureClass": null,
+      "finalOutcome": "completed",
+      "recoveryCount": 0,
+      "acceptanceUnfulfillable": null,
+      "planApproval": "auto-approved",
+      "route": "WORK_PACKAGE_PLANNER",
+      "worktree": "auto",
+      "replans": 0,
+      "mergeRepairs": 0,
+      "routeReasons": [
+        "MULTI_COMPONENT",
+        "INDEPENDENT_STEPS"
+      ],
+      "inventory": "built",
+      "verification": "PASS",
+      "evidenceReused": 0,
+      "evidenceReverified": 2,
+      "commit": "00000000000000000000000000000000000004b8",
+      "commitCreated": true,
+      "pr": 4208,
+      "prUrl": "https://github.com/example/issue-workflow/pull/4208",
+      "gateResult": "PASS",
+      "fullGate": "PASS",
+      "fullGateHead": "00000000000000000000000000000000000004b8",
+      "fullGateSource": "local",
+      "mergeStrategy": "squash",
+      "mergedAt": "2026-09-08T08:53:52Z",
+      "closeResult": "CLOSED",
+      "timings": {
+        "schema": 1,
+        "abortedPhase": null,
+        "preflight": {
+          "state": "finished",
+          "startedAt": "2026-09-08T08:00:00Z",
+          "finishedAt": "2026-09-08T08:00:40Z",
+          "durationMs": 40000
+        },
+        "selection": {
+          "state": "finished",
+          "startedAt": "2026-09-08T08:00:40Z",
+          "finishedAt": "2026-09-08T08:01:40Z",
+          "durationMs": 60000
+        },
+        "planning": {
+          "state": "finished",
+          "startedAt": "2026-09-08T08:01:40Z",
+          "finishedAt": "2026-09-08T08:09:40Z",
+          "durationMs": 480000
+        },
+        "packagePlanning": {
+          "state": "finished",
+          "startedAt": "2026-09-08T08:09:40Z",
+          "finishedAt": "2026-09-08T08:12:20Z",
+          "durationMs": 160000
+        },
+        "implementation": {
+          "state": "finished",
+          "startedAt": "2026-09-08T08:12:20Z",
+          "finishedAt": "2026-09-08T08:36:30Z",
+          "durationMs": 1450000
+        },
+        "integration": {
+          "state": "finished",
+          "startedAt": "2026-09-08T08:36:30Z",
+          "finishedAt": "2026-09-08T08:41:40Z",
+          "durationMs": 310000
+        },
+        "acceptanceVerification": {
+          "state": "finished",
+          "startedAt": "2026-09-08T08:41:40Z",
+          "finishedAt": "2026-09-08T08:52:00Z",
+          "durationMs": 620000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-08T08:41:40Z",
+              "finishedAt": "2026-09-08T08:52:00Z",
+              "durationMs": 620000
+            }
+          ]
+        },
+        "fix": {
+          "state": "finished",
+          "startedAt": "2026-09-08T08:52:00Z",
+          "finishedAt": "2026-09-08T08:52:01Z",
+          "durationMs": 1000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-08T08:52:00Z",
+              "finishedAt": "2026-09-08T08:52:01Z",
+              "durationMs": 1000
+            }
+          ]
+        },
+        "ciWait": {
+          "state": "finished",
+          "startedAt": "2026-09-08T08:52:01Z",
+          "finishedAt": "2026-09-08T08:52:02Z",
+          "durationMs": 1000
+        },
+        "merge": {
+          "state": "finished",
+          "startedAt": "2026-09-08T08:52:02Z",
+          "finishedAt": "2026-09-08T08:53:52Z",
+          "durationMs": 110000
+        },
+        "close": {
+          "state": "finished",
+          "startedAt": "2026-09-08T08:53:52Z",
+          "finishedAt": "2026-09-08T08:54:22Z",
+          "durationMs": 30000
+        },
+        "total": {
+          "state": "finished",
+          "startedAt": "2026-09-08T08:00:00Z",
+          "finishedAt": "2026-09-08T08:54:22Z",
+          "durationMs": 3262000
+        }
+      },
+      "metrics": {
+        "schema": 1,
+        "waitRounds": 0,
+        "devServerStarts": 1,
+        "fullGateRuns": 2,
+        "fullGateFailures": 0,
+        "roleFullGateRuns": 1,
+        "focusedTestRuns": 1,
+        "criteriaPassed": 5,
+        "criteriaTotal": 5
+      }
+    },
+    {
+      "schema": 2,
+      "issue": 1209,
+      "mode": "AUTO",
+      "status": "completed",
+      "stopReason": null,
+      "failureClass": null,
+      "finalOutcome": "completed",
+      "recoveryCount": 0,
+      "acceptanceUnfulfillable": null,
+      "planApproval": "auto-approved",
+      "route": "WORK_PACKAGE_PLANNER",
+      "worktree": "auto",
+      "replans": 0,
+      "mergeRepairs": 0,
+      "routeReasons": [
+        "MULTI_COMPONENT",
+        "INDEPENDENT_STEPS"
+      ],
+      "inventory": "built",
+      "verification": "PASS",
+      "evidenceReused": 0,
+      "evidenceReverified": 2,
+      "commit": "00000000000000000000000000000000000004b9",
+      "commitCreated": true,
+      "pr": 4209,
+      "prUrl": "https://github.com/example/issue-workflow/pull/4209",
+      "gateResult": "PASS",
+      "fullGate": "PASS",
+      "fullGateHead": "00000000000000000000000000000000000004b9",
+      "fullGateSource": "local",
+      "mergeStrategy": "squash",
+      "mergedAt": "2026-09-09T08:56:34Z",
+      "closeResult": "CLOSED",
+      "timings": {
+        "schema": 1,
+        "abortedPhase": null,
+        "preflight": {
+          "state": "finished",
+          "startedAt": "2026-09-09T08:00:00Z",
+          "finishedAt": "2026-09-09T08:00:42Z",
+          "durationMs": 42000
+        },
+        "selection": {
+          "state": "finished",
+          "startedAt": "2026-09-09T08:00:42Z",
+          "finishedAt": "2026-09-09T08:01:45Z",
+          "durationMs": 63000
+        },
+        "planning": {
+          "state": "finished",
+          "startedAt": "2026-09-09T08:01:45Z",
+          "finishedAt": "2026-09-09T08:10:09Z",
+          "durationMs": 504000
+        },
+        "packagePlanning": {
+          "state": "finished",
+          "startedAt": "2026-09-09T08:10:09Z",
+          "finishedAt": "2026-09-09T08:12:57Z",
+          "durationMs": 168000
+        },
+        "implementation": {
+          "state": "finished",
+          "startedAt": "2026-09-09T08:12:57Z",
+          "finishedAt": "2026-09-09T08:38:19Z",
+          "durationMs": 1522000
+        },
+        "integration": {
+          "state": "finished",
+          "startedAt": "2026-09-09T08:38:19Z",
+          "finishedAt": "2026-09-09T08:43:45Z",
+          "durationMs": 326000
+        },
+        "acceptanceVerification": {
+          "state": "finished",
+          "startedAt": "2026-09-09T08:43:45Z",
+          "finishedAt": "2026-09-09T08:54:36Z",
+          "durationMs": 651000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-09T08:43:45Z",
+              "finishedAt": "2026-09-09T08:54:36Z",
+              "durationMs": 651000
+            }
+          ]
+        },
+        "fix": {
+          "state": "finished",
+          "startedAt": "2026-09-09T08:54:36Z",
+          "finishedAt": "2026-09-09T08:54:37Z",
+          "durationMs": 1000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-09T08:54:36Z",
+              "finishedAt": "2026-09-09T08:54:37Z",
+              "durationMs": 1000
+            }
+          ]
+        },
+        "ciWait": {
+          "state": "finished",
+          "startedAt": "2026-09-09T08:54:37Z",
+          "finishedAt": "2026-09-09T08:54:38Z",
+          "durationMs": 1000
+        },
+        "merge": {
+          "state": "finished",
+          "startedAt": "2026-09-09T08:54:38Z",
+          "finishedAt": "2026-09-09T08:56:34Z",
+          "durationMs": 116000
+        },
+        "close": {
+          "state": "finished",
+          "startedAt": "2026-09-09T08:56:34Z",
+          "finishedAt": "2026-09-09T08:57:06Z",
+          "durationMs": 32000
+        },
+        "total": {
+          "state": "finished",
+          "startedAt": "2026-09-09T08:00:00Z",
+          "finishedAt": "2026-09-09T08:57:06Z",
+          "durationMs": 3426000
+        }
+      },
+      "metrics": {
+        "schema": 1,
+        "waitRounds": 0,
+        "devServerStarts": 1,
+        "fullGateRuns": 2,
+        "fullGateFailures": 0,
+        "roleFullGateRuns": 1,
+        "focusedTestRuns": 1,
+        "criteriaPassed": 5,
+        "criteriaTotal": 5
+      }
+    }
+  ],
+  "S4-fix-loop": [
+    {
+      "schema": 2,
+      "issue": 1210,
+      "mode": "AUTO",
+      "status": "completed",
+      "stopReason": null,
+      "failureClass": null,
+      "finalOutcome": "completed",
+      "recoveryCount": 0,
+      "acceptanceUnfulfillable": null,
+      "planApproval": "auto-approved",
+      "route": "WORK_PACKAGE_PLANNER",
+      "worktree": "auto",
+      "replans": 1,
+      "mergeRepairs": 0,
+      "routeReasons": [
+        "MULTI_COMPONENT",
+        "INDEPENDENT_STEPS"
+      ],
+      "inventory": "built",
+      "verification": "PASS",
+      "evidenceReused": 0,
+      "evidenceReverified": 2,
+      "commit": "00000000000000000000000000000000000004ba",
+      "commitCreated": true,
+      "pr": 4210,
+      "prUrl": "https://github.com/example/issue-workflow/pull/4210",
+      "gateResult": "PASS",
+      "fullGate": "PASS",
+      "fullGateHead": "00000000000000000000000000000000000004ba",
+      "fullGateSource": "local",
+      "mergeStrategy": "squash",
+      "mergedAt": "2026-09-10T09:08:25Z",
+      "closeResult": "CLOSED",
+      "timings": {
+        "schema": 1,
+        "abortedPhase": null,
+        "preflight": {
+          "state": "finished",
+          "startedAt": "2026-09-10T08:00:00Z",
+          "finishedAt": "2026-09-10T08:00:38Z",
+          "durationMs": 38000
+        },
+        "selection": {
+          "state": "finished",
+          "startedAt": "2026-09-10T08:00:38Z",
+          "finishedAt": "2026-09-10T08:01:35Z",
+          "durationMs": 57000
+        },
+        "planning": {
+          "state": "finished",
+          "startedAt": "2026-09-10T08:01:35Z",
+          "finishedAt": "2026-09-10T08:09:11Z",
+          "durationMs": 456000
+        },
+        "packagePlanning": {
+          "state": "finished",
+          "startedAt": "2026-09-10T08:09:11Z",
+          "finishedAt": "2026-09-10T08:12:21Z",
+          "durationMs": 190000
+        },
+        "implementation": {
+          "state": "finished",
+          "startedAt": "2026-09-10T08:12:21Z",
+          "finishedAt": "2026-09-10T08:36:53Z",
+          "durationMs": 1472000
+        },
+        "integration": {
+          "state": "finished",
+          "startedAt": "2026-09-10T08:36:53Z",
+          "finishedAt": "2026-09-10T08:42:07Z",
+          "durationMs": 314000
+        },
+        "acceptanceVerification": {
+          "state": "finished",
+          "startedAt": "2026-09-10T08:42:07Z",
+          "finishedAt": "2026-09-10T08:53:12Z",
+          "durationMs": 665000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-10T08:42:07Z",
+              "finishedAt": "2026-09-10T08:47:39Z",
+              "durationMs": 332000
+            },
+            {
+              "attempt": 2,
+              "state": "finished",
+              "startedAt": "2026-09-10T08:47:39Z",
+              "finishedAt": "2026-09-10T08:53:12Z",
+              "durationMs": 333000
+            }
+          ]
+        },
+        "fix": {
+          "state": "finished",
+          "startedAt": "2026-09-10T08:53:12Z",
+          "finishedAt": "2026-09-10T09:06:40Z",
+          "durationMs": 808000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-10T08:53:12Z",
+              "finishedAt": "2026-09-10T09:06:40Z",
+              "durationMs": 808000
+            }
+          ]
+        },
+        "ciWait": {
+          "state": "finished",
+          "startedAt": "2026-09-10T09:06:40Z",
+          "finishedAt": "2026-09-10T09:06:41Z",
+          "durationMs": 1000
+        },
+        "merge": {
+          "state": "finished",
+          "startedAt": "2026-09-10T09:06:41Z",
+          "finishedAt": "2026-09-10T09:08:25Z",
+          "durationMs": 104000
+        },
+        "close": {
+          "state": "finished",
+          "startedAt": "2026-09-10T09:08:25Z",
+          "finishedAt": "2026-09-10T09:08:53Z",
+          "durationMs": 28000
+        },
+        "total": {
+          "state": "finished",
+          "startedAt": "2026-09-10T08:00:00Z",
+          "finishedAt": "2026-09-10T09:08:53Z",
+          "durationMs": 4133000
+        }
+      },
+      "metrics": {
+        "schema": 1,
+        "waitRounds": 0,
+        "devServerStarts": 1,
+        "fullGateRuns": 2,
+        "fullGateFailures": 0,
+        "roleFullGateRuns": 1,
+        "focusedTestRuns": 2,
+        "criteriaPassed": 6,
+        "criteriaTotal": 6
+      }
+    },
+    {
+      "schema": 2,
+      "issue": 1211,
+      "mode": "AUTO",
+      "status": "completed",
+      "stopReason": null,
+      "failureClass": null,
+      "finalOutcome": "completed",
+      "recoveryCount": 0,
+      "acceptanceUnfulfillable": null,
+      "planApproval": "auto-approved",
+      "route": "WORK_PACKAGE_PLANNER",
+      "worktree": "auto",
+      "replans": 1,
+      "mergeRepairs": 0,
+      "routeReasons": [
+        "MULTI_COMPONENT",
+        "INDEPENDENT_STEPS"
+      ],
+      "inventory": "built",
+      "verification": "PASS",
+      "evidenceReused": 0,
+      "evidenceReverified": 2,
+      "commit": "00000000000000000000000000000000000004bb",
+      "commitCreated": true,
+      "pr": 4211,
+      "prUrl": "https://github.com/example/issue-workflow/pull/4211",
+      "gateResult": "PASS",
+      "fullGate": "PASS",
+      "fullGateHead": "00000000000000000000000000000000000004bb",
+      "fullGateSource": "local",
+      "mergeStrategy": "squash",
+      "mergedAt": "2026-09-11T09:12:01Z",
+      "closeResult": "CLOSED",
+      "timings": {
+        "schema": 1,
+        "abortedPhase": null,
+        "preflight": {
+          "state": "finished",
+          "startedAt": "2026-09-11T08:00:00Z",
+          "finishedAt": "2026-09-11T08:00:40Z",
+          "durationMs": 40000
+        },
+        "selection": {
+          "state": "finished",
+          "startedAt": "2026-09-11T08:00:40Z",
+          "finishedAt": "2026-09-11T08:01:40Z",
+          "durationMs": 60000
+        },
+        "planning": {
+          "state": "finished",
+          "startedAt": "2026-09-11T08:01:40Z",
+          "finishedAt": "2026-09-11T08:09:40Z",
+          "durationMs": 480000
+        },
+        "packagePlanning": {
+          "state": "finished",
+          "startedAt": "2026-09-11T08:09:40Z",
+          "finishedAt": "2026-09-11T08:13:00Z",
+          "durationMs": 200000
+        },
+        "implementation": {
+          "state": "finished",
+          "startedAt": "2026-09-11T08:13:00Z",
+          "finishedAt": "2026-09-11T08:38:50Z",
+          "durationMs": 1550000
+        },
+        "integration": {
+          "state": "finished",
+          "startedAt": "2026-09-11T08:38:50Z",
+          "finishedAt": "2026-09-11T08:44:20Z",
+          "durationMs": 330000
+        },
+        "acceptanceVerification": {
+          "state": "finished",
+          "startedAt": "2026-09-11T08:44:20Z",
+          "finishedAt": "2026-09-11T08:56:00Z",
+          "durationMs": 700000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-11T08:44:20Z",
+              "finishedAt": "2026-09-11T08:50:10Z",
+              "durationMs": 350000
+            },
+            {
+              "attempt": 2,
+              "state": "finished",
+              "startedAt": "2026-09-11T08:50:10Z",
+              "finishedAt": "2026-09-11T08:56:00Z",
+              "durationMs": 350000
+            }
+          ]
+        },
+        "fix": {
+          "state": "finished",
+          "startedAt": "2026-09-11T08:56:00Z",
+          "finishedAt": "2026-09-11T09:10:10Z",
+          "durationMs": 850000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-11T08:56:00Z",
+              "finishedAt": "2026-09-11T09:10:10Z",
+              "durationMs": 850000
+            }
+          ]
+        },
+        "ciWait": {
+          "state": "finished",
+          "startedAt": "2026-09-11T09:10:10Z",
+          "finishedAt": "2026-09-11T09:10:11Z",
+          "durationMs": 1000
+        },
+        "merge": {
+          "state": "finished",
+          "startedAt": "2026-09-11T09:10:11Z",
+          "finishedAt": "2026-09-11T09:12:01Z",
+          "durationMs": 110000
+        },
+        "close": {
+          "state": "finished",
+          "startedAt": "2026-09-11T09:12:01Z",
+          "finishedAt": "2026-09-11T09:12:31Z",
+          "durationMs": 30000
+        },
+        "total": {
+          "state": "finished",
+          "startedAt": "2026-09-11T08:00:00Z",
+          "finishedAt": "2026-09-11T09:12:31Z",
+          "durationMs": 4351000
+        }
+      },
+      "metrics": {
+        "schema": 1,
+        "waitRounds": 0,
+        "devServerStarts": 1,
+        "fullGateRuns": 2,
+        "fullGateFailures": 0,
+        "roleFullGateRuns": 1,
+        "focusedTestRuns": 2,
+        "criteriaPassed": 6,
+        "criteriaTotal": 6
+      }
+    },
+    {
+      "schema": 2,
+      "issue": 1212,
+      "mode": "AUTO",
+      "status": "completed",
+      "stopReason": null,
+      "failureClass": null,
+      "finalOutcome": "completed",
+      "recoveryCount": 0,
+      "acceptanceUnfulfillable": null,
+      "planApproval": "auto-approved",
+      "route": "WORK_PACKAGE_PLANNER",
+      "worktree": "auto",
+      "replans": 1,
+      "mergeRepairs": 0,
+      "routeReasons": [
+        "MULTI_COMPONENT",
+        "INDEPENDENT_STEPS"
+      ],
+      "inventory": "built",
+      "verification": "PASS",
+      "evidenceReused": 0,
+      "evidenceReverified": 2,
+      "commit": "00000000000000000000000000000000000004bc",
+      "commitCreated": true,
+      "pr": 4212,
+      "prUrl": "https://github.com/example/issue-workflow/pull/4212",
+      "gateResult": "PASS",
+      "fullGate": "PASS",
+      "fullGateHead": "00000000000000000000000000000000000004bc",
+      "fullGateSource": "local",
+      "mergeStrategy": "squash",
+      "mergedAt": "2026-09-12T09:15:37Z",
+      "closeResult": "CLOSED",
+      "timings": {
+        "schema": 1,
+        "abortedPhase": null,
+        "preflight": {
+          "state": "finished",
+          "startedAt": "2026-09-12T08:00:00Z",
+          "finishedAt": "2026-09-12T08:00:42Z",
+          "durationMs": 42000
+        },
+        "selection": {
+          "state": "finished",
+          "startedAt": "2026-09-12T08:00:42Z",
+          "finishedAt": "2026-09-12T08:01:45Z",
+          "durationMs": 63000
+        },
+        "planning": {
+          "state": "finished",
+          "startedAt": "2026-09-12T08:01:45Z",
+          "finishedAt": "2026-09-12T08:10:09Z",
+          "durationMs": 504000
+        },
+        "packagePlanning": {
+          "state": "finished",
+          "startedAt": "2026-09-12T08:10:09Z",
+          "finishedAt": "2026-09-12T08:13:39Z",
+          "durationMs": 210000
+        },
+        "implementation": {
+          "state": "finished",
+          "startedAt": "2026-09-12T08:13:39Z",
+          "finishedAt": "2026-09-12T08:40:47Z",
+          "durationMs": 1628000
+        },
+        "integration": {
+          "state": "finished",
+          "startedAt": "2026-09-12T08:40:47Z",
+          "finishedAt": "2026-09-12T08:46:33Z",
+          "durationMs": 346000
+        },
+        "acceptanceVerification": {
+          "state": "finished",
+          "startedAt": "2026-09-12T08:46:33Z",
+          "finishedAt": "2026-09-12T08:58:48Z",
+          "durationMs": 735000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-12T08:46:33Z",
+              "finishedAt": "2026-09-12T08:52:40Z",
+              "durationMs": 367000
+            },
+            {
+              "attempt": 2,
+              "state": "finished",
+              "startedAt": "2026-09-12T08:52:40Z",
+              "finishedAt": "2026-09-12T08:58:48Z",
+              "durationMs": 368000
+            }
+          ]
+        },
+        "fix": {
+          "state": "finished",
+          "startedAt": "2026-09-12T08:58:48Z",
+          "finishedAt": "2026-09-12T09:13:40Z",
+          "durationMs": 892000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-12T08:58:48Z",
+              "finishedAt": "2026-09-12T09:13:40Z",
+              "durationMs": 892000
+            }
+          ]
+        },
+        "ciWait": {
+          "state": "finished",
+          "startedAt": "2026-09-12T09:13:40Z",
+          "finishedAt": "2026-09-12T09:13:41Z",
+          "durationMs": 1000
+        },
+        "merge": {
+          "state": "finished",
+          "startedAt": "2026-09-12T09:13:41Z",
+          "finishedAt": "2026-09-12T09:15:37Z",
+          "durationMs": 116000
+        },
+        "close": {
+          "state": "finished",
+          "startedAt": "2026-09-12T09:15:37Z",
+          "finishedAt": "2026-09-12T09:16:09Z",
+          "durationMs": 32000
+        },
+        "total": {
+          "state": "finished",
+          "startedAt": "2026-09-12T08:00:00Z",
+          "finishedAt": "2026-09-12T09:16:09Z",
+          "durationMs": 4569000
+        }
+      },
+      "metrics": {
+        "schema": 1,
+        "waitRounds": 0,
+        "devServerStarts": 1,
+        "fullGateRuns": 2,
+        "fullGateFailures": 0,
+        "roleFullGateRuns": 1,
+        "focusedTestRuns": 2,
+        "criteriaPassed": 6,
+        "criteriaTotal": 6
+      }
+    }
+  ],
+  "S5-ci-wait": [
+    {
+      "schema": 2,
+      "issue": 1213,
+      "mode": "AUTO",
+      "status": "completed",
+      "stopReason": null,
+      "failureClass": null,
+      "finalOutcome": "completed",
+      "recoveryCount": 0,
+      "acceptanceUnfulfillable": null,
+      "planApproval": "auto-approved",
+      "route": "WORK_PACKAGE_PLANNER",
+      "worktree": "auto",
+      "replans": 0,
+      "mergeRepairs": 0,
+      "routeReasons": [
+        "RISK_PATH_CI",
+        "MULTI_COMPONENT"
+      ],
+      "inventory": "built",
+      "verification": "READY_FOR_CI",
+      "evidenceReused": 0,
+      "evidenceReverified": 2,
+      "commit": "00000000000000000000000000000000000004bd",
+      "commitCreated": true,
+      "pr": 4213,
+      "prUrl": "https://github.com/example/issue-workflow/pull/4213",
+      "gateResult": "PASS",
+      "fullGate": "PASS",
+      "fullGateHead": "00000000000000000000000000000000000004bd",
+      "fullGateSource": "ci",
+      "mergeStrategy": "squash",
+      "mergedAt": "2026-09-13T08:51:24Z",
+      "closeResult": "CLOSED",
+      "timings": {
+        "schema": 1,
+        "abortedPhase": null,
+        "preflight": {
+          "state": "finished",
+          "startedAt": "2026-09-13T08:00:00Z",
+          "finishedAt": "2026-09-13T08:00:33Z",
+          "durationMs": 33000
+        },
+        "selection": {
+          "state": "finished",
+          "startedAt": "2026-09-13T08:00:33Z",
+          "finishedAt": "2026-09-13T08:01:21Z",
+          "durationMs": 48000
+        },
+        "planning": {
+          "state": "finished",
+          "startedAt": "2026-09-13T08:01:21Z",
+          "finishedAt": "2026-09-13T08:08:19Z",
+          "durationMs": 418000
+        },
+        "packagePlanning": {
+          "state": "finished",
+          "startedAt": "2026-09-13T08:08:19Z",
+          "finishedAt": "2026-09-13T08:10:32Z",
+          "durationMs": 133000
+        },
+        "implementation": {
+          "state": "finished",
+          "startedAt": "2026-09-13T08:10:32Z",
+          "finishedAt": "2026-09-13T08:27:10Z",
+          "durationMs": 998000
+        },
+        "integration": {
+          "state": "finished",
+          "startedAt": "2026-09-13T08:27:10Z",
+          "finishedAt": "2026-09-13T08:30:48Z",
+          "durationMs": 218000
+        },
+        "acceptanceVerification": {
+          "state": "finished",
+          "startedAt": "2026-09-13T08:30:48Z",
+          "finishedAt": "2026-09-13T08:38:24Z",
+          "durationMs": 456000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-13T08:30:48Z",
+              "finishedAt": "2026-09-13T08:38:24Z",
+              "durationMs": 456000
+            }
+          ]
+        },
+        "fix": {
+          "state": "finished",
+          "startedAt": "2026-09-13T08:38:24Z",
+          "finishedAt": "2026-09-13T08:38:25Z",
+          "durationMs": 1000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-13T08:38:24Z",
+              "finishedAt": "2026-09-13T08:38:25Z",
+              "durationMs": 1000
+            }
+          ]
+        },
+        "ciWait": {
+          "state": "finished",
+          "startedAt": "2026-09-13T08:38:25Z",
+          "finishedAt": "2026-09-13T08:49:49Z",
+          "durationMs": 684000
+        },
+        "merge": {
+          "state": "finished",
+          "startedAt": "2026-09-13T08:49:49Z",
+          "finishedAt": "2026-09-13T08:51:24Z",
+          "durationMs": 95000
+        },
+        "close": {
+          "state": "finished",
+          "startedAt": "2026-09-13T08:51:24Z",
+          "finishedAt": "2026-09-13T08:51:48Z",
+          "durationMs": 24000
+        },
+        "total": {
+          "state": "finished",
+          "startedAt": "2026-09-13T08:00:00Z",
+          "finishedAt": "2026-09-13T08:51:48Z",
+          "durationMs": 3108000
+        }
+      },
+      "metrics": {
+        "schema": 1,
+        "waitRounds": 3,
+        "devServerStarts": 0,
+        "fullGateRuns": 0,
+        "fullGateFailures": 0,
+        "roleFullGateRuns": 0,
+        "focusedTestRuns": 1,
+        "criteriaPassed": 5,
+        "criteriaTotal": 5
+      }
+    },
+    {
+      "schema": 2,
+      "issue": 1214,
+      "mode": "AUTO",
+      "status": "completed",
+      "stopReason": null,
+      "failureClass": null,
+      "finalOutcome": "completed",
+      "recoveryCount": 0,
+      "acceptanceUnfulfillable": null,
+      "planApproval": "auto-approved",
+      "route": "WORK_PACKAGE_PLANNER",
+      "worktree": "auto",
+      "replans": 0,
+      "mergeRepairs": 0,
+      "routeReasons": [
+        "RISK_PATH_CI",
+        "MULTI_COMPONENT"
+      ],
+      "inventory": "built",
+      "verification": "READY_FOR_CI",
+      "evidenceReused": 0,
+      "evidenceReverified": 2,
+      "commit": "00000000000000000000000000000000000004be",
+      "commitCreated": true,
+      "pr": 4214,
+      "prUrl": "https://github.com/example/issue-workflow/pull/4214",
+      "gateResult": "PASS",
+      "fullGate": "PASS",
+      "fullGateHead": "00000000000000000000000000000000000004be",
+      "fullGateSource": "ci",
+      "mergeStrategy": "squash",
+      "mergedAt": "2026-09-14T08:54:06Z",
+      "closeResult": "CLOSED",
+      "timings": {
+        "schema": 1,
+        "abortedPhase": null,
+        "preflight": {
+          "state": "finished",
+          "startedAt": "2026-09-14T08:00:00Z",
+          "finishedAt": "2026-09-14T08:00:35Z",
+          "durationMs": 35000
+        },
+        "selection": {
+          "state": "finished",
+          "startedAt": "2026-09-14T08:00:35Z",
+          "finishedAt": "2026-09-14T08:01:25Z",
+          "durationMs": 50000
+        },
+        "planning": {
+          "state": "finished",
+          "startedAt": "2026-09-14T08:01:25Z",
+          "finishedAt": "2026-09-14T08:08:45Z",
+          "durationMs": 440000
+        },
+        "packagePlanning": {
+          "state": "finished",
+          "startedAt": "2026-09-14T08:08:45Z",
+          "finishedAt": "2026-09-14T08:11:05Z",
+          "durationMs": 140000
+        },
+        "implementation": {
+          "state": "finished",
+          "startedAt": "2026-09-14T08:11:05Z",
+          "finishedAt": "2026-09-14T08:28:35Z",
+          "durationMs": 1050000
+        },
+        "integration": {
+          "state": "finished",
+          "startedAt": "2026-09-14T08:28:35Z",
+          "finishedAt": "2026-09-14T08:32:25Z",
+          "durationMs": 230000
+        },
+        "acceptanceVerification": {
+          "state": "finished",
+          "startedAt": "2026-09-14T08:32:25Z",
+          "finishedAt": "2026-09-14T08:40:25Z",
+          "durationMs": 480000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-14T08:32:25Z",
+              "finishedAt": "2026-09-14T08:40:25Z",
+              "durationMs": 480000
+            }
+          ]
+        },
+        "fix": {
+          "state": "finished",
+          "startedAt": "2026-09-14T08:40:25Z",
+          "finishedAt": "2026-09-14T08:40:26Z",
+          "durationMs": 1000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-14T08:40:25Z",
+              "finishedAt": "2026-09-14T08:40:26Z",
+              "durationMs": 1000
+            }
+          ]
+        },
+        "ciWait": {
+          "state": "finished",
+          "startedAt": "2026-09-14T08:40:26Z",
+          "finishedAt": "2026-09-14T08:52:26Z",
+          "durationMs": 720000
+        },
+        "merge": {
+          "state": "finished",
+          "startedAt": "2026-09-14T08:52:26Z",
+          "finishedAt": "2026-09-14T08:54:06Z",
+          "durationMs": 100000
+        },
+        "close": {
+          "state": "finished",
+          "startedAt": "2026-09-14T08:54:06Z",
+          "finishedAt": "2026-09-14T08:54:31Z",
+          "durationMs": 25000
+        },
+        "total": {
+          "state": "finished",
+          "startedAt": "2026-09-14T08:00:00Z",
+          "finishedAt": "2026-09-14T08:54:31Z",
+          "durationMs": 3271000
+        }
+      },
+      "metrics": {
+        "schema": 1,
+        "waitRounds": 3,
+        "devServerStarts": 0,
+        "fullGateRuns": 0,
+        "fullGateFailures": 0,
+        "roleFullGateRuns": 0,
+        "focusedTestRuns": 1,
+        "criteriaPassed": 5,
+        "criteriaTotal": 5
+      }
+    },
+    {
+      "schema": 2,
+      "issue": 1215,
+      "mode": "AUTO",
+      "status": "completed",
+      "stopReason": null,
+      "failureClass": null,
+      "finalOutcome": "completed",
+      "recoveryCount": 0,
+      "acceptanceUnfulfillable": null,
+      "planApproval": "auto-approved",
+      "route": "WORK_PACKAGE_PLANNER",
+      "worktree": "auto",
+      "replans": 0,
+      "mergeRepairs": 0,
+      "routeReasons": [
+        "RISK_PATH_CI",
+        "MULTI_COMPONENT"
+      ],
+      "inventory": "built",
+      "verification": "READY_FOR_CI",
+      "evidenceReused": 0,
+      "evidenceReverified": 2,
+      "commit": "00000000000000000000000000000000000004bf",
+      "commitCreated": true,
+      "pr": 4215,
+      "prUrl": "https://github.com/example/issue-workflow/pull/4215",
+      "gateResult": "PASS",
+      "fullGate": "PASS",
+      "fullGateHead": "00000000000000000000000000000000000004bf",
+      "fullGateSource": "ci",
+      "mergeStrategy": "squash",
+      "mergedAt": "2026-09-15T08:56:48Z",
+      "closeResult": "CLOSED",
+      "timings": {
+        "schema": 1,
+        "abortedPhase": null,
+        "preflight": {
+          "state": "finished",
+          "startedAt": "2026-09-15T08:00:00Z",
+          "finishedAt": "2026-09-15T08:00:37Z",
+          "durationMs": 37000
+        },
+        "selection": {
+          "state": "finished",
+          "startedAt": "2026-09-15T08:00:37Z",
+          "finishedAt": "2026-09-15T08:01:29Z",
+          "durationMs": 52000
+        },
+        "planning": {
+          "state": "finished",
+          "startedAt": "2026-09-15T08:01:29Z",
+          "finishedAt": "2026-09-15T08:09:11Z",
+          "durationMs": 462000
+        },
+        "packagePlanning": {
+          "state": "finished",
+          "startedAt": "2026-09-15T08:09:11Z",
+          "finishedAt": "2026-09-15T08:11:38Z",
+          "durationMs": 147000
+        },
+        "implementation": {
+          "state": "finished",
+          "startedAt": "2026-09-15T08:11:38Z",
+          "finishedAt": "2026-09-15T08:30:00Z",
+          "durationMs": 1102000
+        },
+        "integration": {
+          "state": "finished",
+          "startedAt": "2026-09-15T08:30:00Z",
+          "finishedAt": "2026-09-15T08:34:02Z",
+          "durationMs": 242000
+        },
+        "acceptanceVerification": {
+          "state": "finished",
+          "startedAt": "2026-09-15T08:34:02Z",
+          "finishedAt": "2026-09-15T08:42:26Z",
+          "durationMs": 504000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-15T08:34:02Z",
+              "finishedAt": "2026-09-15T08:42:26Z",
+              "durationMs": 504000
+            }
+          ]
+        },
+        "fix": {
+          "state": "finished",
+          "startedAt": "2026-09-15T08:42:26Z",
+          "finishedAt": "2026-09-15T08:42:27Z",
+          "durationMs": 1000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-15T08:42:26Z",
+              "finishedAt": "2026-09-15T08:42:27Z",
+              "durationMs": 1000
+            }
+          ]
+        },
+        "ciWait": {
+          "state": "finished",
+          "startedAt": "2026-09-15T08:42:27Z",
+          "finishedAt": "2026-09-15T08:55:03Z",
+          "durationMs": 756000
+        },
+        "merge": {
+          "state": "finished",
+          "startedAt": "2026-09-15T08:55:03Z",
+          "finishedAt": "2026-09-15T08:56:48Z",
+          "durationMs": 105000
+        },
+        "close": {
+          "state": "finished",
+          "startedAt": "2026-09-15T08:56:48Z",
+          "finishedAt": "2026-09-15T08:57:14Z",
+          "durationMs": 26000
+        },
+        "total": {
+          "state": "finished",
+          "startedAt": "2026-09-15T08:00:00Z",
+          "finishedAt": "2026-09-15T08:57:14Z",
+          "durationMs": 3434000
+        }
+      },
+      "metrics": {
+        "schema": 1,
+        "waitRounds": 3,
+        "devServerStarts": 0,
+        "fullGateRuns": 0,
+        "fullGateFailures": 0,
+        "roleFullGateRuns": 0,
+        "focusedTestRuns": 1,
+        "criteriaPassed": 5,
+        "criteriaTotal": 5
+      }
+    }
+  ],
+  "S6-failure-recovery": [
+    {
+      "schema": 2,
+      "issue": 1216,
+      "mode": "AUTO",
+      "status": "completed",
+      "stopReason": null,
+      "failureClass": null,
+      "finalOutcome": "completed",
+      "recoveryCount": 1,
+      "acceptanceUnfulfillable": null,
+      "planApproval": "auto-approved",
+      "route": "WORK_PACKAGE_PLANNER",
+      "worktree": "auto",
+      "replans": 1,
+      "mergeRepairs": 0,
+      "routeReasons": [
+        "MULTI_COMPONENT",
+        "INDEPENDENT_STEPS"
+      ],
+      "inventory": "built",
+      "verification": "PASS",
+      "evidenceReused": 0,
+      "evidenceReverified": 2,
+      "commit": "00000000000000000000000000000000000004c0",
+      "commitCreated": true,
+      "pr": 4216,
+      "prUrl": "https://github.com/example/issue-workflow/pull/4216",
+      "gateResult": "PASS",
+      "fullGate": "PASS",
+      "fullGateHead": "00000000000000000000000000000000000004c0",
+      "fullGateSource": "local",
+      "mergeStrategy": "squash",
+      "mergedAt": "2026-09-16T08:55:45Z",
+      "closeResult": "CLOSED",
+      "timings": {
+        "schema": 1,
+        "abortedPhase": null,
+        "preflight": {
+          "state": "finished",
+          "startedAt": "2026-09-16T08:00:00Z",
+          "finishedAt": "2026-09-16T08:00:38Z",
+          "durationMs": 38000
+        },
+        "selection": {
+          "state": "finished",
+          "startedAt": "2026-09-16T08:00:38Z",
+          "finishedAt": "2026-09-16T08:01:30Z",
+          "durationMs": 52000
+        },
+        "planning": {
+          "state": "finished",
+          "startedAt": "2026-09-16T08:01:30Z",
+          "finishedAt": "2026-09-16T08:09:25Z",
+          "durationMs": 475000
+        },
+        "packagePlanning": {
+          "state": "finished",
+          "startedAt": "2026-09-16T08:09:25Z",
+          "finishedAt": "2026-09-16T08:12:07Z",
+          "durationMs": 162000
+        },
+        "implementation": {
+          "state": "finished",
+          "startedAt": "2026-09-16T08:12:07Z",
+          "finishedAt": "2026-09-16T08:33:29Z",
+          "durationMs": 1282000
+        },
+        "integration": {
+          "state": "finished",
+          "startedAt": "2026-09-16T08:33:29Z",
+          "finishedAt": "2026-09-16T08:37:36Z",
+          "durationMs": 247000
+        },
+        "acceptanceVerification": {
+          "state": "finished",
+          "startedAt": "2026-09-16T08:37:36Z",
+          "finishedAt": "2026-09-16T08:47:06Z",
+          "durationMs": 570000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-16T08:37:36Z",
+              "finishedAt": "2026-09-16T08:42:21Z",
+              "durationMs": 285000
+            },
+            {
+              "attempt": 2,
+              "state": "finished",
+              "startedAt": "2026-09-16T08:42:21Z",
+              "finishedAt": "2026-09-16T08:47:06Z",
+              "durationMs": 285000
+            }
+          ]
+        },
+        "fix": {
+          "state": "finished",
+          "startedAt": "2026-09-16T08:47:06Z",
+          "finishedAt": "2026-09-16T08:54:04Z",
+          "durationMs": 418000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-16T08:47:06Z",
+              "finishedAt": "2026-09-16T08:54:04Z",
+              "durationMs": 418000
+            }
+          ]
+        },
+        "ciWait": {
+          "state": "finished",
+          "startedAt": "2026-09-16T08:54:04Z",
+          "finishedAt": "2026-09-16T08:54:05Z",
+          "durationMs": 1000
+        },
+        "merge": {
+          "state": "finished",
+          "startedAt": "2026-09-16T08:54:05Z",
+          "finishedAt": "2026-09-16T08:55:45Z",
+          "durationMs": 100000
+        },
+        "close": {
+          "state": "finished",
+          "startedAt": "2026-09-16T08:55:45Z",
+          "finishedAt": "2026-09-16T08:56:09Z",
+          "durationMs": 24000
+        },
+        "total": {
+          "state": "finished",
+          "startedAt": "2026-09-16T08:00:00Z",
+          "finishedAt": "2026-09-16T08:56:09Z",
+          "durationMs": 3369000
+        }
+      },
+      "metrics": {
+        "schema": 1,
+        "waitRounds": 1,
+        "devServerStarts": 1,
+        "fullGateRuns": 2,
+        "fullGateFailures": 0,
+        "roleFullGateRuns": 1,
+        "focusedTestRuns": 2,
+        "criteriaPassed": 6,
+        "criteriaTotal": 6
+      }
+    },
+    {
+      "schema": 2,
+      "issue": 1217,
+      "mode": "AUTO",
+      "status": "completed",
+      "stopReason": null,
+      "failureClass": null,
+      "finalOutcome": "completed",
+      "recoveryCount": 1,
+      "acceptanceUnfulfillable": null,
+      "planApproval": "auto-approved",
+      "route": "WORK_PACKAGE_PLANNER",
+      "worktree": "auto",
+      "replans": 1,
+      "mergeRepairs": 0,
+      "routeReasons": [
+        "MULTI_COMPONENT",
+        "INDEPENDENT_STEPS"
+      ],
+      "inventory": "built",
+      "verification": "PASS",
+      "evidenceReused": 0,
+      "evidenceReverified": 2,
+      "commit": "00000000000000000000000000000000000004c1",
+      "commitCreated": true,
+      "pr": 4217,
+      "prUrl": "https://github.com/example/issue-workflow/pull/4217",
+      "gateResult": "PASS",
+      "fullGate": "PASS",
+      "fullGateHead": "00000000000000000000000000000000000004c1",
+      "fullGateSource": "local",
+      "mergeStrategy": "squash",
+      "mergedAt": "2026-09-17T08:58:41Z",
+      "closeResult": "CLOSED",
+      "timings": {
+        "schema": 1,
+        "abortedPhase": null,
+        "preflight": {
+          "state": "finished",
+          "startedAt": "2026-09-17T08:00:00Z",
+          "finishedAt": "2026-09-17T08:00:40Z",
+          "durationMs": 40000
+        },
+        "selection": {
+          "state": "finished",
+          "startedAt": "2026-09-17T08:00:40Z",
+          "finishedAt": "2026-09-17T08:01:35Z",
+          "durationMs": 55000
+        },
+        "planning": {
+          "state": "finished",
+          "startedAt": "2026-09-17T08:01:35Z",
+          "finishedAt": "2026-09-17T08:09:55Z",
+          "durationMs": 500000
+        },
+        "packagePlanning": {
+          "state": "finished",
+          "startedAt": "2026-09-17T08:09:55Z",
+          "finishedAt": "2026-09-17T08:12:45Z",
+          "durationMs": 170000
+        },
+        "implementation": {
+          "state": "finished",
+          "startedAt": "2026-09-17T08:12:45Z",
+          "finishedAt": "2026-09-17T08:35:15Z",
+          "durationMs": 1350000
+        },
+        "integration": {
+          "state": "finished",
+          "startedAt": "2026-09-17T08:35:15Z",
+          "finishedAt": "2026-09-17T08:39:35Z",
+          "durationMs": 260000
+        },
+        "acceptanceVerification": {
+          "state": "finished",
+          "startedAt": "2026-09-17T08:39:35Z",
+          "finishedAt": "2026-09-17T08:49:35Z",
+          "durationMs": 600000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-17T08:39:35Z",
+              "finishedAt": "2026-09-17T08:44:35Z",
+              "durationMs": 300000
+            },
+            {
+              "attempt": 2,
+              "state": "finished",
+              "startedAt": "2026-09-17T08:44:35Z",
+              "finishedAt": "2026-09-17T08:49:35Z",
+              "durationMs": 300000
+            }
+          ]
+        },
+        "fix": {
+          "state": "finished",
+          "startedAt": "2026-09-17T08:49:35Z",
+          "finishedAt": "2026-09-17T08:56:55Z",
+          "durationMs": 440000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-17T08:49:35Z",
+              "finishedAt": "2026-09-17T08:56:55Z",
+              "durationMs": 440000
+            }
+          ]
+        },
+        "ciWait": {
+          "state": "finished",
+          "startedAt": "2026-09-17T08:56:55Z",
+          "finishedAt": "2026-09-17T08:56:56Z",
+          "durationMs": 1000
+        },
+        "merge": {
+          "state": "finished",
+          "startedAt": "2026-09-17T08:56:56Z",
+          "finishedAt": "2026-09-17T08:58:41Z",
+          "durationMs": 105000
+        },
+        "close": {
+          "state": "finished",
+          "startedAt": "2026-09-17T08:58:41Z",
+          "finishedAt": "2026-09-17T08:59:06Z",
+          "durationMs": 25000
+        },
+        "total": {
+          "state": "finished",
+          "startedAt": "2026-09-17T08:00:00Z",
+          "finishedAt": "2026-09-17T08:59:06Z",
+          "durationMs": 3546000
+        }
+      },
+      "metrics": {
+        "schema": 1,
+        "waitRounds": 1,
+        "devServerStarts": 1,
+        "fullGateRuns": 2,
+        "fullGateFailures": 0,
+        "roleFullGateRuns": 1,
+        "focusedTestRuns": 2,
+        "criteriaPassed": 6,
+        "criteriaTotal": 6
+      }
+    },
+    {
+      "schema": 2,
+      "issue": 1218,
+      "mode": "AUTO",
+      "status": "completed",
+      "stopReason": null,
+      "failureClass": null,
+      "finalOutcome": "completed",
+      "recoveryCount": 1,
+      "acceptanceUnfulfillable": null,
+      "planApproval": "auto-approved",
+      "route": "WORK_PACKAGE_PLANNER",
+      "worktree": "auto",
+      "replans": 1,
+      "mergeRepairs": 0,
+      "routeReasons": [
+        "MULTI_COMPONENT",
+        "INDEPENDENT_STEPS"
+      ],
+      "inventory": "built",
+      "verification": "PASS",
+      "evidenceReused": 0,
+      "evidenceReverified": 2,
+      "commit": "00000000000000000000000000000000000004c2",
+      "commitCreated": true,
+      "pr": 4218,
+      "prUrl": "https://github.com/example/issue-workflow/pull/4218",
+      "gateResult": "PASS",
+      "fullGate": "PASS",
+      "fullGateHead": "00000000000000000000000000000000000004c2",
+      "fullGateSource": "local",
+      "mergeStrategy": "squash",
+      "mergedAt": "2026-09-18T09:01:37Z",
+      "closeResult": "CLOSED",
+      "timings": {
+        "schema": 1,
+        "abortedPhase": null,
+        "preflight": {
+          "state": "finished",
+          "startedAt": "2026-09-18T08:00:00Z",
+          "finishedAt": "2026-09-18T08:00:42Z",
+          "durationMs": 42000
+        },
+        "selection": {
+          "state": "finished",
+          "startedAt": "2026-09-18T08:00:42Z",
+          "finishedAt": "2026-09-18T08:01:40Z",
+          "durationMs": 58000
+        },
+        "planning": {
+          "state": "finished",
+          "startedAt": "2026-09-18T08:01:40Z",
+          "finishedAt": "2026-09-18T08:10:25Z",
+          "durationMs": 525000
+        },
+        "packagePlanning": {
+          "state": "finished",
+          "startedAt": "2026-09-18T08:10:25Z",
+          "finishedAt": "2026-09-18T08:13:23Z",
+          "durationMs": 178000
+        },
+        "implementation": {
+          "state": "finished",
+          "startedAt": "2026-09-18T08:13:23Z",
+          "finishedAt": "2026-09-18T08:37:01Z",
+          "durationMs": 1418000
+        },
+        "integration": {
+          "state": "finished",
+          "startedAt": "2026-09-18T08:37:01Z",
+          "finishedAt": "2026-09-18T08:41:34Z",
+          "durationMs": 273000
+        },
+        "acceptanceVerification": {
+          "state": "finished",
+          "startedAt": "2026-09-18T08:41:34Z",
+          "finishedAt": "2026-09-18T08:52:04Z",
+          "durationMs": 630000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-18T08:41:34Z",
+              "finishedAt": "2026-09-18T08:46:49Z",
+              "durationMs": 315000
+            },
+            {
+              "attempt": 2,
+              "state": "finished",
+              "startedAt": "2026-09-18T08:46:49Z",
+              "finishedAt": "2026-09-18T08:52:04Z",
+              "durationMs": 315000
+            }
+          ]
+        },
+        "fix": {
+          "state": "finished",
+          "startedAt": "2026-09-18T08:52:04Z",
+          "finishedAt": "2026-09-18T08:59:46Z",
+          "durationMs": 462000,
+          "attempts": [
+            {
+              "attempt": 1,
+              "state": "finished",
+              "startedAt": "2026-09-18T08:52:04Z",
+              "finishedAt": "2026-09-18T08:59:46Z",
+              "durationMs": 462000
+            }
+          ]
+        },
+        "ciWait": {
+          "state": "finished",
+          "startedAt": "2026-09-18T08:59:46Z",
+          "finishedAt": "2026-09-18T08:59:47Z",
+          "durationMs": 1000
+        },
+        "merge": {
+          "state": "finished",
+          "startedAt": "2026-09-18T08:59:47Z",
+          "finishedAt": "2026-09-18T09:01:37Z",
+          "durationMs": 110000
+        },
+        "close": {
+          "state": "finished",
+          "startedAt": "2026-09-18T09:01:37Z",
+          "finishedAt": "2026-09-18T09:02:03Z",
+          "durationMs": 26000
+        },
+        "total": {
+          "state": "finished",
+          "startedAt": "2026-09-18T08:00:00Z",
+          "finishedAt": "2026-09-18T09:02:03Z",
+          "durationMs": 3723000
+        }
+      },
+      "metrics": {
+        "schema": 1,
+        "waitRounds": 1,
+        "devServerStarts": 1,
+        "fullGateRuns": 2,
+        "fullGateFailures": 0,
+        "roleFullGateRuns": 1,
+        "focusedTestRuns": 2,
+        "criteriaPassed": 6,
+        "criteriaTotal": 6
+      }
+    }
+  ]
+}

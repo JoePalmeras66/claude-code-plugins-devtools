@@ -16,6 +16,8 @@
 #   workflow-summary.sh show     <issue>                  print the summary
 #   workflow-summary.sh timing   <issue> <start|finish|skip> <phase> [<attempt>] [at=<YYYY-MM-DDTHH:MM:SSZ>]
 #                                                         record the timing of one phase
+#   workflow-summary.sh metric   <issue> add <counter> [<n>] | set <counter> <n>
+#                                                         add or set a non-negative integer metric
 #
 # File: .claude/worktrees/workflow/issue-<n>/workflow-summary.json ("schema": 2),
 # pretty-printed with a fixed key order, written atomically (temp file in the
@@ -45,6 +47,11 @@
 # else is {"error":"invalid_transition"} (exit 3, nothing written).
 # With timings, stop aborts every running phase (abortedPhase = the first)
 # and total, and complete finishes total.
+# Metrics: absent until the first metric call, then appended after timings
+# (or closeResult) as {"schema":1,"waitRounds":0,"devServerStarts":0,
+# "fullGateRuns":0,"fullGateFailures":0,"roleFullGateRuns":0,
+# "focusedTestRuns":0,"criteriaPassed":0,"criteriaTotal":0}. add increments
+# the first six counters; set overwrites the last two.
 #
 # Settable keys (set): planApproval manual|auto-approved;
 #   route SINGLE_FAST_PATH|WORK_PACKAGE_PLANNER;
@@ -93,7 +100,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: workflow-summary.sh start|ensure <issue> <APPROVE|AUTO> | set <issue> <key>=<value>... | stop <issue> <reason> | recover <issue> <class> | unfulfillable <issue> AC-<k> reason=<code> evidence=<ref> detectedBy=<role> attempts=<n> | classify <issue> <code> | complete|show <issue> | timing <issue> <start|finish|skip> <phase> [<attempt>] [at=<YYYY-MM-DDTHH:MM:SSZ>]" >&2
+  echo "usage: workflow-summary.sh start|ensure <issue> <APPROVE|AUTO> | set <issue> <key>=<value>... | stop <issue> <reason> | recover <issue> <class> | unfulfillable <issue> AC-<k> reason=<code> evidence=<ref> detectedBy=<role> attempts=<n> | classify <issue> <code> | complete|show <issue> | timing <issue> <start|finish|skip> <phase> [<attempt>] [at=<YYYY-MM-DDTHH:MM:SSZ>] | metric <issue> add <waitRounds|devServerStarts|fullGateRuns|fullGateFailures|roleFullGateRuns|focusedTestRuns> [<n>] | metric <issue> set <criteriaPassed|criteriaTotal> <n>" >&2
   exit 64
 }
 
@@ -112,6 +119,7 @@ case "$command_name" in
   set) [[ $# -ge 3 ]] || usage ;;
   complete|show) [[ $# -eq 2 ]] || usage ;;
   timing) [[ $# -ge 4 && $# -le 6 ]] || usage ;;
+  metric) [[ $# -ge 4 && $# -le 5 ]] || usage ;;
   *) usage ;;
 esac
 
@@ -176,8 +184,8 @@ def migrate($tax):
 '
 
 # The schema in its fixed key order; missing keys become null. timings is
-# appended after closeResult only when present.
-order='. as $s | {schema:2,issue,mode,status,stopReason,failureClass,finalOutcome,recoveryCount,acceptanceUnfulfillable,planApproval,route,worktree,replans,mergeRepairs,routeReasons,inventory,verification,evidenceReused,evidenceReverified,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,fullGateSource,mergeStrategy,mergedAt,closeResult} + (if $s.timings then {timings: ($s.timings | tord)} else {} end)'
+# appended after closeResult only when present, followed by metrics if present.
+order='. as $s | {schema:2,issue,mode,status,stopReason,failureClass,finalOutcome,recoveryCount,acceptanceUnfulfillable,planApproval,route,worktree,replans,mergeRepairs,routeReasons,inventory,verification,evidenceReused,evidenceReverified,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,fullGateSource,mergeStrategy,mergedAt,closeResult} + (if $s.timings then {timings: ($s.timings | tord)} else {} end) + (if $s.metrics then {metrics: ($s.metrics | {schema:1,waitRounds,devServerStarts,fullGateRuns,fullGateFailures,roleFullGateRuns,focusedTestRuns,criteriaPassed,criteriaTotal})} else {} end)'
 
 error() { printf '{"error":"%s"}\n' "$2"; exit "$1"; }
 
@@ -279,6 +287,28 @@ case "$command_name" in
       | if ($patch | has("commit")) and ($patch | has("fullGate") | not) and $patch.commit != $old.fullGateHead
         then (if .fullGate == "PASS" then .fullGate = "CI_PENDING" else . end) | .fullGateHead = null | .fullGateSource = null
         else . end' --argjson patch "$patch"
+    ;;
+  metric)
+    action="$3" counter="$4" n="${5-1}"
+    case "$action" in
+      add)
+        [[ $# -eq 4 || $# -eq 5 ]] || usage
+        [[ "$counter" =~ ^(waitRounds|devServerStarts|fullGateRuns|fullGateFailures|roleFullGateRuns|focusedTestRuns)$ ]] || usage
+        ;;
+      set)
+        [[ $# -eq 5 ]] || usage
+        [[ "$counter" =~ ^(criteriaPassed|criteriaTotal)$ ]] || usage
+        ;;
+      *) usage ;;
+    esac
+    [[ "$n" =~ ^[0-9]+$ ]] || usage
+    require_summary
+    blank_metrics='{schema:1,waitRounds:0,devServerStarts:0,fullGateRuns:0,fullGateFailures:0,roleFullGateRuns:0,focusedTestRuns:0,criteriaPassed:0,criteriaTotal:0}'
+    if [[ "$action" == add ]]; then
+      write '.metrics = ((.metrics // '$blank_metrics') | .[$counter] += ($n | tonumber))' --arg counter "$counter" --arg n "$n"
+    else
+      write '.metrics = ((.metrics // '$blank_metrics') | .[$counter] = ($n | tonumber))' --arg counter "$counter" --arg n "$n"
+    fi
     ;;
   stop)
     reason="$3"

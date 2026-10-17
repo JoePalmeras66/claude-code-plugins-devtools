@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "scenarios": [
+    {
+      "id": "S1-single-no-browser",
+      "browser": false,
+      "fixLoop": false,
+      "ciWait": false,
+      "fullGateMode": "local",
+      "description": "Fixture data for a single-package issue without browser work."
+    },
+    {
+      "id": "S2-multi-package",
+      "browser": false,
+      "fixLoop": false,
+      "ciWait": false,
+      "fullGateMode": "local",
+      "description": "Fixture data for an issue spanning multiple packages."
+    },
+    {
+      "id": "S3-browser",
+      "browser": true,
+      "fixLoop": false,
+      "ciWait": false,
+      "fullGateMode": "local",
+      "description": "Fixture data for a browser-facing UI issue."
+    },
+    {
+      "id": "S4-fix-loop",
+      "browser": false,
+      "fixLoop": true,
+      "ciWait": false,
+      "fullGateMode": "local",
+      "description": "Fixture data for an issue requiring an acceptance fix loop."
+    },
+    {
+      "id": "S5-ci-wait",
+      "browser": false,
+      "fixLoop": false,
+      "ciWait": true,
+      "fullGateMode": "ci",
+      "description": "Fixture data for an issue waiting on PR CI verification."
+    },
+    {
+      "id": "S6-failure-recovery",
+      "browser": false,
+      "fixLoop": false,
+      "ciWait": false,
+      "fullGateMode": "local",
+      "description": "Fixture data for an issue that recovers from a workflow failure."
+    }
+  ]
+}

@@ -947,4 +947,74 @@ jq -e '.timings.total | .state == "running" and .startedAt == "2020-05-01T10:00:
 assert_timings 45
 assert_durations 45
 
+# --------------------------------------------------------- metric contract
+
+metric_keys='["schema","waitRounds","devServerStarts","fullGateRuns","fullGateFailures","roleFullGateRuns","focusedTestRuns","criteriaPassed","criteriaTotal"]'
+blank_metrics='{"schema":1,"waitRounds":0,"devServerStarts":0,"fullGateRuns":0,"fullGateFailures":0,"roleFullGateRuns":0,"focusedTestRuns":0,"criteriaPassed":0,"criteriaTotal":0}'
+
+expect 3 metric 63 add waitRounds
+[[ "$out" == '{"error":"no_summary"}' && ! -e "$(file_of 63)" ]] || fail "metric without summary must match set"
+
+# A run with no metric call retains the pinned schema-2 bytes and key order.
+expect 0 start 60 AUTO
+assert_keys 60
+cp "$(file_of 60)" "$tmp/no-metric"
+expect 0 show 60
+same_bytes "$(file_of 60)" "$tmp/no-metric" || fail "show without metrics changed the summary"
+[[ "$(tj 60 'has("metrics")')" == false ]] || fail "fresh summary must omit metrics"
+
+expect 0 metric 60 add waitRounds
+[[ "$(tj 60 .metrics)" == "${blank_metrics/\"waitRounds\":0/\"waitRounds\":1}" ]] || fail "first metric must create ordered zero counters and add one"
+[[ "$(tj 60 'keys_unsorted')" == "${keys%]},\"metrics\"]" ]] || fail "metrics must follow closeResult without timings"
+[[ "$(tj 60 '.metrics | keys_unsorted')" == "$metric_keys" ]] || fail "metric keys out of order"
+[[ "$out" == "$(tj 60 .)" ]] || fail "metric must print one compact JSON line"
+expect 0 metric 60 add waitRounds 4
+[[ "$(tj 60 .metrics.waitRounds)" == 5 ]] || fail "add n must increment"
+expect 0 metric 60 add waitRounds 0
+[[ "$(tj 60 .metrics.waitRounds)" == 5 ]] || fail "add zero must keep the value"
+for counter in devServerStarts fullGateRuns fullGateFailures roleFullGateRuns focusedTestRuns; do
+  expect 0 metric 60 add "$counter" 2
+  [[ "$(tj 60 ".metrics.$counter")" == 2 ]] || fail "$counter add failed"
+done
+expect 0 metric 60 set criteriaPassed 3
+expect 0 metric 60 set criteriaPassed 1
+expect 0 metric 60 set criteriaTotal 5
+[[ "$(tj 60 '[.metrics.criteriaPassed,.metrics.criteriaTotal]')" == '[1,5]' ]] || fail "set must overwrite criteria counters"
+cp "$(file_of 60)" "$tmp/valid-metrics"
+for bad in 'add unknown 1' 'set unknown 1' 'set waitRounds 1' 'add criteriaPassed 1' \
+  'increment waitRounds 1' 'add waitRounds -1' 'add waitRounds 1.5' 'add waitRounds x' \
+  'set criteriaTotal -1' 'set criteriaTotal 1.5' 'set criteriaTotal x'; do
+  run metric 60 $bad
+  [[ $rc -eq 64 ]] || fail "metric '$bad' must exit 64, got $rc"
+  same_bytes "$(file_of 60)" "$tmp/valid-metrics" || fail "invalid metric '$bad' changed the file"
+done
+for bad in 'metric 60' 'metric 60 add' 'metric 60 set criteriaTotal' 'metric 60 add waitRounds 1 extra'; do
+  run $bad
+  [[ $rc -eq 64 ]] || fail "'$bad' must exit 64, got $rc"
+  same_bytes "$(file_of 60)" "$tmp/valid-metrics" || fail "invalid metric arity changed the file"
+done
+expect 64 metric 60 add waitRounds ''
+same_bytes "$(file_of 60)" "$tmp/valid-metrics" || fail "empty add value changed the file"
+expect 64 metric 60 set criteriaTotal ''
+same_bytes "$(file_of 60)" "$tmp/valid-metrics" || fail "empty set value changed the file"
+expect 0 show 60
+[[ "$out" == "$(tj 60 .)" && "$(tj 60 .metrics.waitRounds)" == 5 ]] || fail "show must retain metrics"
+expect 0 set 60 verification=PASS closeResult=CLOSED
+expect 0 complete 60
+[[ "$(tj 60 .metrics)" == "$(jq -c .metrics "$tmp/valid-metrics" | tr -d '\r')" ]] || fail "complete must retain metrics"
+
+expect 0 start 61 AUTO
+expect 0 timing 61 skip packagePlanning
+expect 0 metric 61 add fullGateRuns 2
+[[ "$(tj 61 'keys_unsorted')" == "${timed_keys%]},\"metrics\"]" ]] || fail "metrics must follow timings"
+[[ "$(tj 61 '.metrics | keys_unsorted')" == "$metric_keys" ]] || fail "timed metric keys out of order"
+expect 0 show 61
+[[ "$(tj 61 .metrics.fullGateRuns)" == 2 && "$out" == "$(tj 61 .)" ]] || fail "show must print timed metrics"
+
+expect 0 start 62 AUTO
+expect 0 metric 62 set criteriaTotal 4
+[[ "$(tj 62 .metrics)" == "${blank_metrics/\"criteriaTotal\":0/\"criteriaTotal\":4}" ]] || fail "set as first metric must initialize zero counters"
+expect 0 stop 62 gate_failed
+[[ "$(tj 62 .metrics.criteriaTotal)" == 4 ]] || fail "stop must retain metrics"
+
 echo "test-workflow-summary.sh: all tests passed"
