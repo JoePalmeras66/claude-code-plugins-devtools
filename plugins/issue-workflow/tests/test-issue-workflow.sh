@@ -1491,6 +1491,7 @@ grep -Fq 'Nothing of the former subagent-implementer orchestration remains as a 
 grep -Fq 'the verifier as the only PASS authority' "$arch" || { echo "$arch must keep the verifier as the PASS authority" >&2; exit 1; }
 
 # [S37] AUTO interaction and failure-class regression coverage lives in test-auto-contract.sh and test-failure-taxonomy.sh.
+# [S38] AUTO capability preflight: tests/test-auto-preflight.sh, tests/test-auto-preflight-github.sh
 # Safeguard matrix: every safeguard row S<n> of safeguards.md is anchored by a [S<n>] marker in this
 # test and vice versa, so the matrix, the tests and the migration ownership cannot drift apart.
 matrix=safeguards.md

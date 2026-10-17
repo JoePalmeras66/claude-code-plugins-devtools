@@ -101,6 +101,8 @@ resolve_main_root() {
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=config.sh
 source "$script_dir/config.sh"
+# shellcheck source=merge-strategy.sh
+source "$script_dir/merge-strategy.sh"
 load_settings_env CLAUDE_ISSUE_CI_CHECK CLAUDE_ISSUE_CI_TIMEOUT_SECONDS CLAUDE_ISSUE_CI_POLL_SECONDS
 ci_check="${CLAUDE_ISSUE_CI_CHECK:-}"
 
@@ -385,21 +387,12 @@ EOF
     # Pin the merge to the gated head: GitHub rejects it if the PR head moved since the gate.
     match_head=()
     [[ -n "$merge_head" ]] && match_head=(--match-head-commit "$merge_head")
-    methods="$(gh repo view "$repo" --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed)"
-    allowed_count="$(jq '[.mergeCommitAllowed,.squashMergeAllowed,.rebaseMergeAllowed] | map(select(. == true)) | length' <<<"$methods")"
-    if [[ "$allowed_count" -eq 1 ]]; then
-      if jq -e '.mergeCommitAllowed == true' <<<"$methods" >/dev/null; then method="--merge"
-      elif jq -e '.squashMergeAllowed == true' <<<"$methods" >/dev/null; then method="--squash"
-      else method="--rebase"
-      fi
-    elif jq -e '.mergeCommitAllowed == true' <<<"$methods" >/dev/null \
-      && gh api "repos/$repo/commits?sha=$base&per_page=20" --jq '.[].commit.message' \
-        | grep -q '^Merge pull request #[0-9]'; then
-      # Follow an observed repository convention instead of inventing a preference.
-      method="--merge"
-    else
-      fail 7 "multiple merge strategies are enabled and no unambiguous repository convention was detected"
-    fi
+    strategy="$(merge_strategy_method "$repo" "$base")" || {
+      status=$?
+      [[ "$status" -eq 7 ]] && fail 7 "multiple merge strategies are enabled and no unambiguous repository convention was detected"
+      exit "$status"
+    }
+    method="--$strategy"
     gh pr merge "$pr" --repo "$repo" "$method" ${match_head[@]+"${match_head[@]}"} --delete-branch
     gh pr view "$pr" --repo "$repo" --json number,mergedAt,url,mergeCommit       --jq '{merged:(.mergedAt != null),pr:.number,url,mergedAt,mergeCommit:(.mergeCommit.oid // null)}' \
       | jq -c --arg mergeStrategy "${method#--}" '. + {mergeStrategy:$mergeStrategy}'

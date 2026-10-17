@@ -55,7 +55,7 @@ classes=(ACCEPTANCE_UNFULFILLABLE AUTO_PRECONDITION_FAILED AUTO_RECOVERABLE AUTO
 stops=(
   awaiting_manual_pr:USER_DECISION awaiting_manual_merge:USER_DECISION plan_rejected:USER_DECISION user_cancelled:USER_DECISION
   acceptance_unfulfillable:ACCEPTANCE_UNFULFILLABLE
-  full_gate_missing:AUTO_PRECONDITION_FAILED invalid_configuration:AUTO_PRECONDITION_FAILED
+  full_gate_missing:AUTO_PRECONDITION_FAILED invalid_configuration:AUTO_PRECONDITION_FAILED preflight_failed:AUTO_PRECONDITION_FAILED
   plan_blocked:AUTO_TECHNICAL_FAILED planner_budget_exhausted:AUTO_TECHNICAL_FAILED work_packages_blocked:AUTO_TECHNICAL_FAILED
   replan_budget_exhausted:AUTO_TECHNICAL_FAILED prepare_failed:AUTO_TECHNICAL_FAILED merge_failed:AUTO_TECHNICAL_FAILED
   merge_unconfirmed:AUTO_TECHNICAL_FAILED close_skipped:AUTO_TECHNICAL_FAILED close_blocked:AUTO_TECHNICAL_FAILED
@@ -89,7 +89,7 @@ done
 
 expected_stops="$(printf '%s\n' "${stops[@]}" | jq -Rsc 'split("\n")[:-1] | map(split(":") | {key:.[0],value:.[1]}) | from_entries' | tr -d '\r')"
 check 'stop reason mapping' "$expected_stops" "$(tax '.stopReasons')"
-check 'stop reason count' 31 "$(tax '.stopReasons | length')"
+check 'stop reason count' 32 "$(tax '.stopReasons | length')"
 check 'stop values valid' true "$(tax '. as $t | all(.stopReasons[]; . as $c | ($t.classes | has($c)) and $c != "AUTO_RECOVERABLE")')"
 duplicates="$(sed -n '/"stopReasons"[[:space:]]*:/,/^[[:space:]]*},/p' "$taxonomy" | grep -E '^[[:space:]]*"[a-z_]+"[[:space:]]*:' | sed -E 's/^[[:space:]]*"([a-z_]+)"[[:space:]]*:.*/\1/' | sort | uniq -d | tr -d '\r')"
 check 'duplicate raw stop keys' '' "$duplicates"

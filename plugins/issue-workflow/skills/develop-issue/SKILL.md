@@ -31,6 +31,8 @@ Phase timings: the steps below also record how long each phase ran, only through
 
 Before anything else, capture the preflight start time with `date -u +%Y-%m-%dT%H:%M:%SZ` and keep it as `<preflight-at>`; the summary does not exist yet, so it is recorded in step 1.
 
+In `AUTO`, immediately after `<preflight-at>`, run only `bash "${CLAUDE_PLUGIN_ROOT}/scripts/auto-preflight.sh" global`. Exit 0 continues with step 1 and replaces the rest of step 0 in AUTO. Exit 7 stops with `AUTO_PRECONDITION_FAILED`, naming the codes in the JSON `failed` field; no summary exists yet. Open no Herdr context, select no issue, append nothing to `.gitignore`, run no `codex-auth.sh ensure`, and ask no question. The user fixes the prerequisites interactively outside AUTO and reruns. Exit 64 stops with the script's usage error.
+
 The plugin has no built-in tech-stack profile. Run one Bash call: `source "${CLAUDE_PLUGIN_ROOT}/scripts/config.sh" && require_all_config && echo configured`. When it exits 64, stop and tell the user to run `/issue-workflow:setup` (and restart the session afterwards); never run the setup yourself and never continue with guessed values. When it prints `configured`, also apply the same gitignore rule as `/issue-workflow:setup`: append the line `.claude/worktrees/` when it is missing (exact-line match with `grep -Fxq`; it covers the workflow artifacts under `.claude/worktrees/workflow/` and the package worktrees), and only when `git check-ignore -q .claude/worktrees/workflow/x` or `git check-ignore -q .claude/worktrees/x` fails; otherwise leave `.gitignore` unchanged. Never append any other line; this is the only file you edit before the plan gate.
 
 Herdr preflight (a distinct failure domain, "Herdr unavailable", never reported as a configuration error): run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr.sh" probe`. It must exit 0 and print `"server":true`. Otherwise stop before selecting an issue and name the missing piece: exit 64 with a diagnostic about the binary — put `herdr` on the PATH or set `CLAUDE_ISSUE_HERDR_BIN`; exit 64 about `jq` — install jq; `"server":false` — start Herdr (the session that runs this skill should itself run inside a Herdr pane, or set `CLAUDE_ISSUE_HERDR_SESSION` to a named session whose server is running). Never start a Herdr server yourself and never fall back to running implementers as subagents.
@@ -92,6 +94,8 @@ Present the planner's returned lines and the path of `plan.md` to the user befor
 Record the plan decision in the run summary: after the user's explicit approval (`APPROVE`) run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <number> planApproval=manual`; in `AUTO` mode, together with the state `planApproval: auto-approved`, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <number> planApproval=auto-approved`. When the user rejects the plan, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" stop <number> plan_rejected` and stop.
 
 ## 3. Split into work packages
+
+In `AUTO`, after `planApproval=auto-approved` and before any repository or worktree change, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/auto-preflight.sh" issue <number>`. Exit 0 continues to `auto-worktree.sh ensure`; exit 7 records `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" stop <number> preflight_failed`, names the codes in the JSON `failed` field and stops. Exit 64 stops with the script's usage error. Never bypass rulesets, hooks or permissions.
 
 In `AUTO`, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/auto-worktree.sh" ensure <number> issue/<number>-<short-slug> <default base branch>` from the main repository, take `<auto>` from its returned path (`<repo>/.claude/worktrees/issue-<number>/auto`), and record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <number> worktree=auto replans=0 mergeRepairs=0`. The main working tree stays on its branch; its dirt is never a question or an AUTO gate. The following branch switch applies only to `APPROVE`.
 
@@ -282,6 +286,7 @@ For `AUTO`, the specific acceptance, replan and repair rows below take precedenc
 | planner `BLOCKED`, `MISSING`/`MALFORMED` without continuation, invalid plan (step 2) | `plan_blocked` |
 | planner continuations exhausted (step 2) | `planner_budget_exhausted` |
 | `AUTO` planner reports `ACCEPTANCE_UNFULFILLABLE` (step 2) | `acceptance_unfulfillable` |
+| `AUTO` capability preflight fails after selection (step 3) | `preflight_failed` |
 | invalid configuration value (any step) | `invalid_configuration` |
 | `AUTO` runtime dialog (step 4c) | `runtime_dialog` |
 | `AUTO` wait/stall budget exhausted after fresh restarts (step 4e.3) | `stalled` |

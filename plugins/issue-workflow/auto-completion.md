@@ -54,6 +54,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" merge <issue> <pr>
 
 The merge passes `--match-head-commit <head>`, so GitHub rejects it when the PR head moved after the gate. The pull request counts as merged only when the returned JSON carries a `mergedAt` value that is neither null nor empty. A rejected merge, a non-zero exit, or a missing, null or empty `mergedAt` stops the path in the human intervention state of the Outcomes section: the branch and the PR are preserved and A4 is not run.
 
+The AUTO capability preflight already fixed the merge strategy by the same `merge-strategy.sh` rule used by `atomic-pr.sh merge`: the only allowed method or the observed `Merge pull request #` convention, otherwise exit 7 into human intervention. If that rule gives a different result at merge time, stop as `merge_failed` and never pick another method.
+
 Run summary: after a confirmed merge record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <issue> mergeStrategy=<mergeStrategy> mergedAt=<mergedAt>` from the returned JSON, then `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> finish merge`; a rejected or unconfirmed merge leaves `merge` running until the `stop` aborts it.
 
 After a confirmed merge, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/auto-worktree.sh" remove <issue>` from the main repository before A4. It removes the AUTO worktree only when clean, never by force. If removal fails, report it, record `stop <issue> runtime_failure` and stop before close; the confirmed merge remains.
