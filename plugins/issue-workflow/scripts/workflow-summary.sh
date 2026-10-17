@@ -8,18 +8,25 @@
 #   workflow-summary.sh ensure   <issue> <APPROVE|AUTO>   create when absent, else set only mode
 #   workflow-summary.sh set      <issue> <key>=<value>... validated values in one write
 #   workflow-summary.sh stop     <issue> <reason>         status stopped with a reason
+#   workflow-summary.sh recover  <issue> <class>          count a running recovery
+#   workflow-summary.sh unfulfillable <issue> AC-<k> reason=<code> evidence=<ref> detectedBy=<role> attempts=<n>
+#                                                         stop for a checked acceptance criterion
+#   workflow-summary.sh classify <issue> <code>           classify a taxonomy code, no summary needed
 #   workflow-summary.sh complete <issue>                  status completed
 #   workflow-summary.sh show     <issue>                  print the summary
 #   workflow-summary.sh timing   <issue> <start|finish|skip> <phase> [<attempt>] [at=<YYYY-MM-DDTHH:MM:SSZ>]
 #                                                         record the timing of one phase
 #
-# File: .claude/worktrees/workflow/issue-<n>/workflow-summary.json ("schema": 1),
+# File: .claude/worktrees/workflow/issue-<n>/workflow-summary.json ("schema": 2),
 # pretty-printed with a fixed key order, written atomically (temp file in the
 # same directory + mv). Timestamps exist only inside the optional "timings"
 # key; outside it the same transitions always produce the same bytes, and
 # repeated timing transitions are no-ops. Free text is never accepted; every
 # value is an enum, a pattern, an int or a bool, so no secret, log, diff or
 # message can reach the file. Every command prints one compact JSON line.
+# Schema 2 adds failureClass, finalOutcome, recoveryCount and
+# acceptanceUnfulfillable after stopReason. Writes migrate schema 1, deriving
+# the stop class/outcome from failure-taxonomy.json; show never writes.
 #
 # Timings: absent until the first timing call, then appended after
 # closeResult as {"schema":1,"abortedPhase":null|<phase>,<phase>:{...},...}
@@ -58,14 +65,9 @@
 #   fullGateSource ci|local;
 #   mergeStrategy merge|squash|rebase; mergedAt YYYY-MM-DDTHH:MM:SSZ;
 #   closeResult CLOSED|SKIPPED|BLOCKED|MISSING|MALFORMED.
-# Stop reasons (stop): awaiting_manual_pr awaiting_manual_merge plan_rejected
-#   plan_blocked planner_budget_exhausted replan_budget_exhausted
-#   work_packages_blocked implementation_blocked merger_blocked
-#   merge_repair_exhausted dev_server_failed verification_blocked
-#   verifier_no_verdict acceptance_unfulfillable fix_blocked fix_limit_reached
-#   runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed
-#   merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict
-#   full_gate_missing ci_unavailable.
+# Stop reasons, recover classes, technical signals, and unfulfillable enums
+# come from failure-taxonomy.json. stop requires unfulfillable for the
+# acceptance_unfulfillable reason and rejects USER_DECISION in AUTO.
 #
 # Full gate: verification PASS means the local full gate passed;
 # READY_FOR_CI means only the acceptance phase passed and the full gate is the
@@ -79,27 +81,34 @@
 # Exit codes:
 #   0   success, the summary on stdout
 #   3   {"error":"invalid_value"} (nothing written) or {"error":"no_summary"}
-#       or {"error":"invalid_summary"} (the existing file is not schema 1)
-#       or {"error":"invalid_transition"} (timing; nothing written)
+#       or {"error":"invalid_summary"} (the existing file is not schema 1/2)
+#       or {"error":"invalid_transition"}, {"error":"unknown_criterion"},
+#       {"error":"criterion_required"}, {"error":"user_decision_in_auto"}
+#       (nothing written)
 #   7   complete: {"error":"not_complete"} — neither verification PASS nor
 #       verification READY_FOR_CI with fullGate PASS and fullGateHead equal to
 #       commit, closeResult is not CLOSED or a timed phase is still running;
 #       nothing written
-#   64  usage error, not inside a git repository, jq missing
+#   64  usage error, not inside a git repository, jq/taxonomy missing or invalid
 set -euo pipefail
 
 usage() {
-  echo "usage: workflow-summary.sh start|ensure <issue> <APPROVE|AUTO> | set <issue> <key>=<value>... | stop <issue> <reason> | complete|show <issue> | timing <issue> <start|finish|skip> <phase> [<attempt>] [at=<YYYY-MM-DDTHH:MM:SSZ>]" >&2
+  echo "usage: workflow-summary.sh start|ensure <issue> <APPROVE|AUTO> | set <issue> <key>=<value>... | stop <issue> <reason> | recover <issue> <class> | unfulfillable <issue> AC-<k> reason=<code> evidence=<ref> detectedBy=<role> attempts=<n> | classify <issue> <code> | complete|show <issue> | timing <issue> <start|finish|skip> <phase> [<attempt>] [at=<YYYY-MM-DDTHH:MM:SSZ>]" >&2
   exit 64
 }
 
 command -v jq >/dev/null 2>&1 || { echo "workflow-summary.sh: jq is required" >&2; exit 64; }
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+taxonomy_file="$script_dir/../failure-taxonomy.json"
+taxonomy="$(jq -cse 'if length == 1 and (.[0] | type == "object" and (.classes | type == "object") and (.stopReasons | type == "object")) then .[0] else empty end' "$taxonomy_file" 2>/dev/null | tr -d '\r')" || { echo "workflow-summary.sh: failure taxonomy missing or invalid" >&2; exit 64; }
+[[ -n "$taxonomy" ]] || { echo "workflow-summary.sh: failure taxonomy missing or invalid" >&2; exit 64; }
 
 command_name="${1:-}"
 issue="${2:-}"
 [[ "$issue" =~ ^[1-9][0-9]{0,8}$ ]] || usage
 case "$command_name" in
-  start|ensure|stop) [[ $# -eq 3 ]] || usage ;;
+  start|ensure|stop|recover|classify) [[ $# -eq 3 ]] || usage ;;
+  unfulfillable) [[ $# -ge 3 ]] || usage ;;
   set) [[ $# -ge 3 ]] || usage ;;
   complete|show) [[ $# -eq 2 ]] || usage ;;
   timing) [[ $# -ge 4 && $# -le 6 ]] || usage ;;
@@ -110,8 +119,6 @@ root="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "workflow-summary.
 cd "$root"
 workflow_dir=".claude/worktrees/workflow/issue-$issue"
 summary="$workflow_dir/workflow-summary.json"
-
-stop_reasons=" awaiting_manual_pr awaiting_manual_merge plan_rejected plan_blocked planner_budget_exhausted replan_budget_exhausted work_packages_blocked implementation_blocked merger_blocked merge_repair_exhausted dev_server_failed verification_blocked verifier_no_verdict acceptance_unfulfillable fix_blocked fix_limit_reached runtime_failure user_cancelled prepare_failed gate_failed ci_wait_failed merge_failed merge_unconfirmed close_skipped close_blocked close_no_verdict full_gate_missing ci_unavailable "
 
 route_reasons=" FILES_WITHIN_LIMIT COMPONENTS_WITHIN_LIMIT NO_RISK_PATH STEP_GROUPS_WITHIN_LIMIT FILES_OVER_LIMIT MULTI_COMPONENT RISK_PATH_CI RISK_PATH_MIGRATION RISK_PATH_SECURITY RISK_PATH_DEPENDENCY SHARED_CONTRACT_CHANGE RISK_PATH_WORKFLOW INDEPENDENT_STEPS UNKNOWN_SIGNAL "
 
@@ -159,11 +166,18 @@ def tstop($t): running_phases as $run
 def tcomplete($t): .abortedPhase = null
   | .total |= (if .state == "finished" then . else .startedAt = (.startedAt // $t) | close("finished"; $t) end);
 def nowiso: now | floor | todate;
+def migrate($tax):
+  if .schema == 1 then
+    .recoveryCount = (.recoveryCount // 0)
+    | .failureClass = (if .status == "stopped" then $tax.stopReasons[.stopReason] else null end)
+    | .finalOutcome = (if .status == "completed" then "completed" elif .status == "stopped" then $tax.classes[$tax.stopReasons[.stopReason]].finalOutcome else null end)
+    | .acceptanceUnfulfillable = (.acceptanceUnfulfillable // null)
+  else . end;
 '
 
 # The schema in its fixed key order; missing keys become null. timings is
 # appended after closeResult only when present.
-order='. as $s | {schema:1,issue,mode,status,stopReason,planApproval,route,worktree,replans,mergeRepairs,routeReasons,inventory,verification,evidenceReused,evidenceReverified,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,fullGateSource,mergeStrategy,mergedAt,closeResult} + (if $s.timings then {timings: ($s.timings | tord)} else {} end)'
+order='. as $s | {schema:2,issue,mode,status,stopReason,failureClass,finalOutcome,recoveryCount,acceptanceUnfulfillable,planApproval,route,worktree,replans,mergeRepairs,routeReasons,inventory,verification,evidenceReused,evidenceReverified,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,fullGateSource,mergeStrategy,mergedAt,closeResult} + (if $s.timings then {timings: ($s.timings | tord)} else {} end)'
 
 error() { printf '{"error":"%s"}\n' "$2"; exit "$1"; }
 
@@ -216,7 +230,7 @@ write() {
   mkdir -p "$workflow_dir"
   [[ -f "$summary" ]] && current="$(cat "$summary")"
   tmp="$(mktemp "$workflow_dir/.workflow-summary.json.XXXXXX")"
-  if ! jq "$@" "$defs $filter | $order" <<<"$current" | tr -d '\r' >"$tmp"; then
+  if ! jq --argjson taxonomy "$taxonomy" "$@" "$defs migrate(\$taxonomy) | $filter | $order" <<<"$current" | tr -d '\r' >"$tmp"; then
     rm -f "$tmp"
     echo "workflow-summary.sh: could not write $summary" >&2
     exit 64
@@ -229,10 +243,10 @@ show() { jq -c . "$summary" | tr -d '\r'; }
 
 require_summary() {
   [[ -f "$summary" ]] || error 3 no_summary
-  jq -e --argjson issue "$issue" '.schema == 1 and .issue == $issue' "$summary" >/dev/null 2>&1 || error 3 invalid_summary
+  jq -e --argjson issue "$issue" '(.schema == 1 or .schema == 2) and .issue == $issue' "$summary" >/dev/null 2>&1 || error 3 invalid_summary
 }
 
-fresh='{issue:$issue,mode:$mode,status:"running"}'
+fresh='{issue:$issue,mode:$mode,status:"running",recoveryCount:0}'
 
 case "$command_name" in
   start|ensure)
@@ -268,15 +282,90 @@ case "$command_name" in
     ;;
   stop)
     reason="$3"
-    [[ "$reason" =~ ^[a-z_]+$ && "$stop_reasons" == *" $reason "* ]] || error 3 invalid_value
+    [[ "$reason" =~ ^[a-z_]+$ ]] || error 3 invalid_value
+    failure_class="$(jq -rn --argjson tax "$taxonomy" --arg code "$reason" '$tax.stopReasons[$code] // empty' | tr -d '\r')"
+    [[ -n "$failure_class" ]] || error 3 invalid_value
     require_summary
-    write '.status = "stopped" | .stopReason = $reason | if .timings then .timings |= tstop(nowiso) else . end' --arg reason "$reason"
+    [[ "$reason" != acceptance_unfulfillable ]] || error 3 criterion_required
+    if [[ "$failure_class" == USER_DECISION ]] && jq -e '.mode == "AUTO"' "$summary" >/dev/null; then
+      error 3 user_decision_in_auto
+    fi
+    write '.status = "stopped" | .stopReason = $reason | .failureClass = $taxonomy.stopReasons[$reason]
+      | .finalOutcome = $taxonomy.classes[.failureClass].finalOutcome
+      | if .timings then .timings |= tstop(nowiso) else . end' --arg reason "$reason"
+    ;;
+  recover)
+    recovery_class="$3"
+    jq -e --arg class "$recovery_class" '.recoverClasses | index($class) != null' <<<"$taxonomy" >/dev/null || error 3 invalid_value
+    require_summary
+    jq -e '.status == "running"' "$summary" >/dev/null || error 3 invalid_transition
+    jq -e '(.recoveryCount // 0) | type == "number" and . < 99' "$summary" >/dev/null || error 3 invalid_value
+    write '.recoveryCount += 1'
+    ;;
+  unfulfillable)
+    criterion="$3"
+    [[ "$criterion" =~ ^AC-(0|[1-9][0-9]*)$ ]] || error 3 invalid_value
+    reason="" evidence="" detected_by="" attempts=""
+    declare -A seen=()
+    for pair in "${@:4}"; do
+      [[ "$pair" == *=* ]] || error 3 invalid_value
+      key="${pair%%=*}" value="${pair#*=}"
+      [[ "$key" == reason || "$key" == evidence || "$key" == detectedBy || "$key" == attempts ]] || error 3 invalid_value
+      [[ ! -v seen[$key] ]] || error 3 invalid_value
+      seen[$key]=1
+      case "$key" in
+        reason) reason="$value" ;;
+        evidence) evidence="$value" ;;
+        detectedBy) detected_by="$value" ;;
+        attempts) attempts="$value" ;;
+      esac
+    done
+    [[ ${#seen[@]} -eq 4 ]] || error 3 invalid_value
+    jq -e --arg reason "$reason" '.unfulfillableReasons | index($reason) != null' <<<"$taxonomy" >/dev/null || error 3 invalid_value
+    jq -e --arg reason "$reason" '.technicalSignals | has($reason) | not' <<<"$taxonomy" >/dev/null || error 3 invalid_value
+    [[ "$evidence" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] || error 3 invalid_value
+    IFS=/ read -r -a evidence_parts <<<"$evidence"
+    for part in "${evidence_parts[@]}"; do [[ "$part" != . && "$part" != .. ]] || error 3 invalid_value; done
+    [[ -f "$workflow_dir/$evidence" ]] || error 3 invalid_value
+    resolved_dir="$(realpath "$workflow_dir")" || error 3 invalid_value
+    resolved_evidence="$(realpath "$workflow_dir/$evidence")" || error 3 invalid_value
+    [[ "$resolved_evidence" == "$resolved_dir/"* ]] || error 3 invalid_value
+    jq -e --arg role "$detected_by" '.detectedBy | index($role) != null' <<<"$taxonomy" >/dev/null || error 3 invalid_value
+    [[ "$attempts" =~ ^[1-9][0-9]?$ ]] || error 3 invalid_value
+    require_summary
+    issue_file="$workflow_dir/issue.json"
+    [[ -f "$issue_file" ]] || error 3 unknown_criterion
+    criterion_count="$(jq -er '.body | strings' "$issue_file" 2>/dev/null | awk '
+      BEGIN { found=0; active=0; count=0 }
+      tolower($0) ~ /^#{2,3} +(akzeptanzkriterien|acceptance criteria)[[:space:]]*$/ { if (!found) { found=1; active=1; next } }
+      active && /^#{1,3} / { active=0 }
+      active && /^[[:space:]]*[-*] \[[ xX]\] / { count++ }
+      END { if (found && count > 0) print count; else exit 1 }
+    ' | tr -d '\r')" || error 3 unknown_criterion
+    criterion_number="${criterion#AC-}"
+    (( ${#criterion_number} <= ${#criterion_count} )) || error 3 unknown_criterion
+    (( criterion_number >= 1 && criterion_number <= criterion_count )) || error 3 unknown_criterion
+    write '.acceptanceUnfulfillable = {criterion:$criterion,reason:$reason,evidence:$evidence,detectedBy:$detectedBy,attempts:$attempts}
+      | .status = "stopped" | .stopReason = "acceptance_unfulfillable"
+      | .failureClass = "ACCEPTANCE_UNFULFILLABLE" | .finalOutcome = "acceptance-unfulfillable"
+      | if .timings then .timings |= tstop(nowiso) else . end' \
+      --arg criterion "$criterion" --arg reason "$reason" --arg evidence "$evidence" --arg detectedBy "$detected_by" --argjson attempts "$attempts"
+    ;;
+  classify)
+    code="$3"
+    [[ "$code" =~ ^[a-z_]+$ ]] || error 3 invalid_value
+    classification="$(jq -nc --argjson tax "$taxonomy" --arg code "$code" '
+      if $tax.stopReasons | has($code) then {code:$code,kind:"stopReason",class:$tax.stopReasons[$code]}
+      elif $tax.technicalSignals | has($code) then {code:$code,kind:"technicalSignal",class:$tax.technicalSignals[$code]}
+      else empty end' | tr -d '\r')"
+    [[ -n "$classification" ]] || error 3 invalid_value
+    printf '%s\n' "$classification"
     ;;
   complete)
     require_summary
     jq -e '(.verification == "PASS" or (.verification == "READY_FOR_CI" and .fullGate == "PASS" and .fullGateHead != null and .fullGateHead == .commit)) and .closeResult == "CLOSED"' "$summary" >/dev/null || error 7 not_complete
     jq -e "$defs"' .timings == null or (.timings | running_phases | length) == 0' "$summary" >/dev/null || error 7 not_complete
-    write '.status = "completed" | .stopReason = null | if .timings then .timings |= tcomplete(nowiso) else . end'
+    write '.status = "completed" | .stopReason = null | .failureClass = null | .finalOutcome = "completed" | if .timings then .timings |= tcomplete(nowiso) else . end'
     ;;
   timing)
     action="$3" phase="$4" attempt="" at=""
