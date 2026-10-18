@@ -654,10 +654,71 @@ assert_ok "respond codex reject"
 run_profiles respond claude cancel
 assert_ok "respond claude cancel"
 [[ "$(jq -c '.keys' <<<"$out")" == '["esc"]' ]] || { echo "respond claude cancel wrong: $out" >&2; exit 1; }
+# Continue is unsupported unless that kind has both parts of a safe policy.
+run_profiles respond claude continue
+assert_error "respond continue without a policy" 3 dialog_unsupported
+write_config <<'INI'
+[dialog claude]
+approve  = enter
+reject   = esc
+cancel   = esc
+safe     = Press Enter to continue\?
+continue = Enter space
+INI
+run_profiles respond claude continue
+assert_ok "respond claude continue with a safe policy"
+jq -e '. == {kind: "claude", decision: "continue", keys: ["Enter", "space"], safe: "Press Enter to continue\\?"}' <<<"$out" >/dev/null \
+  || { echo "respond claude continue must return the keys and escaped safe ERE, got: $out" >&2; exit 1; }
+run_profiles respond claude approve
+assert_ok "respond claude approve with a safe policy"
+jq -e '. == {kind: "claude", decision: "approve", keys: ["enter"]}' <<<"$out" >/dev/null \
+  || { echo "approve output must remain unchanged with a safe policy, got: $out" >&2; exit 1; }
+
+write_config <<'INI'
+[dialog claude]
+safe = Press Enter to continue
+INI
+run_profiles respond claude continue
+assert_error "safe without continue" 4 invalid_profile
+write_config <<'INI'
+[dialog claude]
+continue = Enter
+INI
+run_profiles respond claude continue
+assert_error "continue without safe" 4 invalid_profile
+write_config <<'INI'
+[dialog claude]
+safe     = [unclosed
+continue = Enter
+INI
+run_profiles respond claude continue
+assert_error "an invalid safe ERE" 4 invalid_profile
+write_config <<'INI'
+[dialog claude]
+safe     = trust|proceed
+continue = Enter
+INI
+run_profiles respond claude continue
+assert_error "safe matching a trust prompt" 4 invalid_profile
+write_config <<'INI'
+[dialog claude]
+safe     = Allow
+continue = Enter
+INI
+run_profiles respond claude continue
+assert_error "safe matching an allow prompt" 4 invalid_profile
+write_config <<'INI'
+[dialog claude]
+safe     = .*
+continue = Enter
+INI
+run_profiles respond claude continue
+assert_error "safe matching every prompt" 4 invalid_profile
+write_good_config
 # An agent kind without a [dialog] section must be answered by hand, not guessed.
 run_profiles respond gemini approve
 assert_error "respond for an unknown agent kind" 3 dialog_unsupported
-# Only the three semantic decisions exist; anything else is a usage error.
+# Only the configured semantic decisions and safe continue exist; anything else is a usage error.
 run_profiles respond codex maybe
 assert_usage "respond with a decision that is not approve/reject/cancel"
 run_profiles respond codex

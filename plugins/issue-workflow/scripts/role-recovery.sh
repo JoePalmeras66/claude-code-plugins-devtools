@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Deterministic, file-backed AUTO role recovery. Run from a git repository.
+# begin <issue> <ctx> --role <role> resets recovery/<ctx>.json (schema 1).
+# check <issue> <ctx> exits 0 before the deadline, or 7 with a stalled fail JSON.
+# next <issue> <ctx> --event stalled|exhausted|transient|invariant|no_fallback|dialog|unknown_state
+# prints {action,stage,useFallback,attempt,reason,stopReason,signal,class},
+# appends the event, and exits 0 for restart/fallback/resume or 7 for fail.
+# show <issue> <ctx> prints the chain. Missing chains exit 3 {error:no_chain};
+# bad positive-integer knobs exit 4 {error:invalid_configuration}; usage exits 64.
+# Knobs: CLAUDE_ISSUE_MAX_STALL_RESTARTS=1,
+# CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES=2, CLAUDE_ISSUE_MAX_SAFE_CONTINUES=3,
+# CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES=180. Every knob must be positive.
+# Times are UTC epoch seconds (date -u +%s). State writes use a same-dir
+# temporary file and mv. Recovery class is read from failure-taxonomy.json.
+set -euo pipefail
+
+usage() { echo 'usage: role-recovery.sh begin <issue> <ctx> --role <role> | check|show <issue> <ctx> | next <issue> <ctx> --event <event>' >&2; exit 64; }
+error() { printf '{"error":"%s"}\n' "$1"; exit "$2"; }
+command -v jq >/dev/null 2>&1 || usage
+cmd="${1:-}" issue="${2:-}" ctx="${3:-}"
+[[ "$issue" =~ ^[1-9][0-9]{0,8}$ && "$ctx" =~ ^[a-z][a-z0-9-]*$ ]] || usage
+case "$cmd" in
+  begin) [[ $# -eq 5 && "$4" == --role && "$5" != '' ]] || usage ;;
+  next) [[ $# -eq 5 && "$4" == --event && "$5" =~ ^(stalled|exhausted|transient|invariant|no_fallback|dialog|unknown_state)$ ]] || usage ;;
+  check|show) [[ $# -eq 3 ]] || usage ;;
+  *) usage ;;
+esac
+for var in CLAUDE_ISSUE_MAX_STALL_RESTARTS CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES CLAUDE_ISSUE_MAX_SAFE_CONTINUES CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES; do
+  case "$var" in
+    CLAUDE_ISSUE_MAX_STALL_RESTARTS) default=1 ;;
+    CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES) default=2 ;;
+    CLAUDE_ISSUE_MAX_SAFE_CONTINUES) default=3 ;;
+    *) default=180 ;;
+  esac
+  value="${!var-$default}"
+  [[ "$value" =~ ^[1-9][0-9]*$ ]] || error invalid_configuration 4
+  printf -v "$var" '%s' "$value"
+done
+root="$(git rev-parse --show-toplevel 2>/dev/null)" || usage
+cd "$root"
+dir=".claude/worktrees/workflow/issue-$issue/recovery"
+file="$dir/$ctx.json"
+taxonomy_file="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/failure-taxonomy.json"
+[[ -f "$taxonomy_file" ]] || usage
+taxonomy="$(jq -ce 'select(.schema == 1 and (.stopReasons | type == "object") and (.technicalSignals | type == "object"))' "$taxonomy_file" | tr -d '\r')" || usage
+now="$(date -u +%s)"
+write() {
+  mkdir -p "$dir"
+  local temp
+  temp="$(mktemp "$dir/.$ctx.json.XXXXXX")"
+  if ! printf '%s\n' "$1" >"$temp"; then rm -f "$temp"; exit 1; fi
+  if ! mv -f "$temp" "$file"; then rm -f "$temp"; exit 1; fi
+}
+decision() {
+  jq -cn --arg action "$1" --arg stage "$2" --argjson fallback "$3" --argjson attempt "$4" \
+    --arg reason "$5" --arg stop "$6" --arg signal "$7" --argjson tax "$taxonomy" \
+    '{action:$action,stage:$stage,useFallback:$fallback,attempt:$attempt,reason:$reason,
+      stopReason:(if $stop == "" then null else $stop end),signal:(if $signal == "" then null else $signal end),
+      class:(if $stop != "" then $tax.stopReasons[$stop] elif $signal != "" then $tax.technicalSignals[$signal]
+        elif $reason == "stalled" then $tax.stopReasons.stalled else "AUTO_RECOVERABLE" end)}' | tr -d '\r'
+}
+if [[ "$cmd" == begin ]]; then
+  state="$(jq -cn --arg role "$5" --arg ctx "$ctx" --argjson now "$now" \
+    --argjson minutes "$CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES" \
+    '{schema:1,role:$role,ctx:$ctx,startedAt:$now,deadlineAt:($now+$minutes*60),stage:"primary",attempt:1,
+      stallRestarts:0,transientRetries:0,safeContinues:0,fallbackUsed:false,lastEvent:null,events:[]}' | tr -d '\r')"
+  write "$state"
+  printf '%s\n' "$state"
+  exit 0
+fi
+[[ -f "$file" ]] || error no_chain 3
+state="$(jq -ce 'select(.schema == 1)' "$file" | tr -d '\r')" || usage
+if [[ "$cmd" == show ]]; then printf '%s\n' "$state"; exit 0; fi
+stage="$(jq -r '.stage' <<<"$state" | tr -d '\r')"
+attempt="$(jq -r '.attempt' <<<"$state" | tr -d '\r')"
+deadline="$(jq -r '.deadlineAt' <<<"$state" | tr -d '\r')"
+[[ "$deadline" =~ ^[0-9]+$ ]] || usage
+fallback=false; [[ "$stage" == fallback ]] && fallback=true
+if [[ "$cmd" == check ]]; then
+  if (( now >= deadline )); then decision fail "$stage" "$fallback" "$attempt" deadline stalled recovery_deadline_exceeded; exit 7; fi
+  exit 0
+fi
+event="$5" action='' stop='' signal='' counter=''
+if [[ "$event" == invariant ]]; then
+  action=fail stop=runtime_invariant
+elif (( now >= deadline )); then
+  action=fail stop=stalled signal=recovery_deadline_exceeded
+else
+  case "$event" in
+    stalled)
+      if [[ "$stage" == fallback ]]; then action=fail stop=stalled signal=stall_budget_exceeded
+      elif (( $(jq -r '.stallRestarts' <<<"$state") < CLAUDE_ISSUE_MAX_STALL_RESTARTS )); then action=restart counter=stallRestarts
+      else action=fallback; fi ;;
+    exhausted)
+      if [[ "$stage" == fallback ]]; then action=fail stop=provider_exhausted
+      else action=fallback; fi ;;
+    no_fallback)
+      previous="$(jq -r '.lastEvent.event // .lastEvent // empty' <<<"$state" | tr -d '\r')"
+      if [[ "$previous" == stalled ]]; then action=fail stop=stalled signal=stall_budget_exceeded
+      else action=fail stop=provider_exhausted; fi ;;
+    transient)
+      if (( $(jq -r '.transientRetries' <<<"$state") < CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES )); then action=restart counter=transientRetries
+      else action=fail stop=runtime_failure signal=transient_retries_exhausted; fi ;;
+    dialog)
+      if (( $(jq -r '.safeContinues' <<<"$state") < CLAUDE_ISSUE_MAX_SAFE_CONTINUES )); then action=resume counter=safeContinues
+      else action=fail stop=runtime_dialog signal=unknown_runtime_state; fi ;;
+    unknown_state) action=fail stop=runtime_dialog signal=unknown_runtime_state ;;
+  esac
+fi
+if [[ "$action" == fallback ]]; then stage=fallback fallback=true; fi
+if [[ "$action" == restart || "$action" == fallback ]]; then attempt=$((attempt + 1)); fi
+result="$(decision "$action" "$stage" "$fallback" "$attempt" "$event" "$stop" "$signal")"
+state="$(jq -c --argjson result "$result" --arg event "$event" --argjson now "$now" --arg counter "$counter" \
+  '.stage=$result.stage | .fallbackUsed=(.fallbackUsed or $result.useFallback) | .attempt=$result.attempt
+   | if $counter != "" then .[$counter] += 1 else . end
+   | .lastEvent={event:$event,at:$now,decision:$result}
+   | .events += [{event:$event,at:$now,decision:$result}]' <<<"$state" | tr -d '\r')"
+write "$state"
+printf '%s\n' "$result"
+[[ "$action" != fail ]] || exit 7

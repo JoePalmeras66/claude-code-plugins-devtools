@@ -44,13 +44,24 @@ ask_violations() {
       else scope = ""
       next
     }
-    /AskUserQuestion|[Aa]sk the user|user question/ {
-      if (scope == "") print NR ": " $0
+    {
+      lower = tolower($0)
+      wait_question = lower ~ /keep waiting|continue waiting|weiter warten/ && lower !~ /never asks whether to keep waiting/
+      if (scope == "" && ($0 ~ /AskUserQuestion|[Aa]sk the user|user question/ || wait_question)) print NR ": " $0
     }
     END {
       if (scope != "") print NR ": unclosed ask-scope"
       if (required && count != 1) print "acceptance-unfulfillable scope count: " count " (expected 1)"
     }
+  '
+}
+
+# Print AUTO lines outside approval scopes that name the forbidden dialog action.
+auto_answer_violations() {
+  tr -d '\r' <"$1" | awk '
+    /<!--[[:space:]]*ask-scope: approve-only[[:space:]]*-->/ { approve=1; next }
+    /<!--[[:space:]]*\/ask-scope[[:space:]]*-->/ { approve=0; next }
+    !approve && /AUTO/ && tolower($0) ~ /(^|[^[:alnum:]_])answer([^[:alnum:]_]|$)/ { print NR ": " $0 }
   '
 }
 
@@ -68,11 +79,20 @@ tr -d '\r' <"$skill" >"$copy"
 printf '\nAskUserQuestion outside scope\n' >>"$copy"
 [[ "$(ask_violations "$copy")" == *'AskUserQuestion outside scope'* ]] && pass 'outside question detected' || fail 'outside question undetected'
 tr -d '\r' <"$skill" >"$copy"
+printf '\nAsk whether to keep waiting for another round.\n' >>"$copy"
+[[ "$(ask_violations "$copy")" == *'Ask whether to keep waiting'* ]] && pass 'outside wait question detected' || fail 'outside wait question undetected'
+tr -d '\r' <"$skill" >"$copy"
+printf '\nIn AUTO, call herdr-agent.sh answer for this dialog.\n' >>"$copy"
+[[ "$(auto_answer_violations "$copy")" == *'herdr-agent.sh answer'* ]] && pass 'AUTO answer action detected' || fail 'AUTO answer action undetected'
+tr -d '\r' <"$skill" >"$copy"
 printf '\n<!-- ask-scope: acceptance-unfulfillable -->\n<!-- /ask-scope -->\n' >>"$copy"
 [[ "$(ask_violations "$copy")" == *'disallowed acceptance-unfulfillable scope'* ]] && pass 'second acceptance scope detected' || fail 'second acceptance scope undetected'
 tr -d '\r' <"$skill" >"$copy"
 printf '\n<!-- ask-scope: approve-only -->\n' >>"$copy"
 [[ "$(ask_violations "$copy")" == *'unclosed ask-scope'* ]] && pass 'unclosed scope detected' || fail 'unclosed scope undetected'
+auto_answers="$(auto_answer_violations "$skill")"
+if [[ -z "$auto_answers" ]]; then pass 'AUTO has no answer action'
+else fail "AUTO names answer action: $auto_answers"; fi
 
 # Extract only the named stop tables, plus the backticked reason codes in
 # auto-completion's Outcomes run-summary paragraph.
@@ -107,7 +127,7 @@ for source in skill completion; do
   if [[ -z "$unknown" ]]; then pass "$source stop codes belong to taxonomy"
   else fail "$source stop codes absent from taxonomy: $unknown"; fi
 done
-for code in invalid_configuration preflight_failed runtime_dialog stalled; do
+for code in invalid_configuration preflight_failed runtime_dialog stalled provider_exhausted runtime_invariant; do
   if grep -Fxq "$code" "$tmp/skill-codes"; then pass "SKILL stop row: $code"
   else fail "SKILL stop row missing: $code"; fi
 done
@@ -126,16 +146,20 @@ sort "$tmp/taxonomy-rows" >"$tmp/taxonomy-sorted"
 duplicates="$(cut -f1 "$tmp/contract-rows" | sort | uniq -d)"
 if [[ -z "$duplicates" ]]; then pass 'contract stop codes are unique'
 else fail "contract duplicate stop codes: $duplicates"; fi
-if [[ "$(wc -l <"$tmp/contract-rows")" -eq 32 ]] &&
-   [[ "$(wc -l <"$tmp/taxonomy-rows")" -eq 32 ]] &&
+if [[ "$(wc -l <"$tmp/contract-rows")" -eq 34 ]] &&
+   [[ "$(wc -l <"$tmp/taxonomy-rows")" -eq 34 ]] &&
    cmp -s "$tmp/contract-sorted" "$tmp/taxonomy-sorted"; then
-  pass 'contract has exactly the 32 taxonomy codes and classes'
+  pass 'contract has exactly the 34 taxonomy codes and classes'
 else
-  fail 'contract stop codes or classes differ from the 32 taxonomy entries'
+  fail 'contract stop codes or classes differ from the 34 taxonomy entries'
 fi
 
 contract_body="$(tr -d '\r' <"$contract")"
 for pin in 'preflight_failed' '| `preflight_failed` | `AUTO_PRECONDITION_FAILED` | develop-issue steps 0 and 3, via `auto-preflight.sh` |'; do
+  if [[ "$contract_body" == *"$pin"* ]]; then pass "contract pin: $pin"
+  else fail "contract lacks: $pin"; fi
+done
+for pin in 'role-recovery.sh next' '--event stalled' 'herdr-agent.sh resume' 'provider_exhausted' 'runtime_invariant' 'CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES'; do
   if [[ "$contract_body" == *"$pin"* ]]; then pass "contract pin: $pin"
   else fail "contract lacks: $pin"; fi
 done
@@ -152,6 +176,14 @@ for pin in \
   'workflow-summary.sh" unfulfillable <number>' \
   'recover <number> STALLED' \
   'CLAUDE_ISSUE_MAX_STALL_RESTARTS' \
+  'role-recovery.sh" next' \
+  '--event stalled' \
+  '--event exhausted' \
+  'herdr-agent.sh" resume' \
+  'provider_exhausted' \
+  'runtime_invariant' \
+  'CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES' \
+  'never asks whether to keep waiting' \
   'auto-preflight.sh" global' \
   'auto-preflight.sh" issue <number>' \
   '| `AUTO` capability preflight fails after selection (step 3) | `preflight_failed` |' \

@@ -14,7 +14,7 @@
 | `VERIFICATION_DEFECT` | yes | `technical-failed` | Stop with the verifier or dev-server reason |
 | `CI_DEFECT` | yes | `technical-failed` | Stop with the CI or gate reason |
 | `RUNTIME_TRANSIENT` | yes | `technical-failed` | Stop with the runtime reason when no recovery applies |
-| `STALLED` | yes | `technical-failed` | Fresh context under the restart budget, then stop |
+| `STALLED` | yes | `technical-failed` | Fresh restart, fallback profile, then stop under the chain deadline |
 | `USER_DECISION` | yes | `handed-off` | APPROVE only; these stop codes are refused in AUTO |
 
 Every stop code has exactly one class. The producer column identifies the workflow text that emits or hands off the code.
@@ -45,9 +45,11 @@ Every stop code has exactly one class. The producer column identifies the workfl
 | `planner_budget_exhausted` | `AUTO_TECHNICAL_FAILED` | develop-issue step 2 |
 | `preflight_failed` | `AUTO_PRECONDITION_FAILED` | develop-issue steps 0 and 3, via `auto-preflight.sh` |
 | `prepare_failed` | `AUTO_TECHNICAL_FAILED` | auto-completion step A1 |
+| `provider_exhausted` | `AUTO_TECHNICAL_FAILED` | develop-issue step 4e.5 via `role-recovery.sh` |
 | `replan_budget_exhausted` | `AUTO_TECHNICAL_FAILED` | develop-issue step 3 |
 | `runtime_dialog` | `AUTO_TECHNICAL_FAILED` | develop-issue step 4c |
 | `runtime_failure` | `RUNTIME_TRANSIENT` | develop-issue lifecycle or auto-completion step A4 |
+| `runtime_invariant` | `AUTO_TECHNICAL_FAILED` | develop-issue section R/4e.1 via `role-recovery.sh` |
 | `stalled` | `STALLED` | develop-issue step 4e.3 |
 | `user_cancelled` | `USER_DECISION` | develop-issue step 4c or 4e.3, APPROVE only |
 | `verification_blocked` | `VERIFICATION_DEFECT` | develop-issue step 5 |
@@ -58,13 +60,19 @@ Every stop code has exactly one class. The producer column identifies the workfl
 
 In AUTO, `auto-preflight.sh global` runs in develop-issue step 0 before selection. After the plan gate auto-approves the plan, `auto-preflight.sh issue <number>` runs in step 3 before `auto-worktree.sh ensure`, the first repository or worktree change. Each stage must return PASS (exit 0) before the workflow makes the repository or worktree change it guards. Exit 7 is `AUTO_PRECONDITION_FAILED`; its JSON `failed` field names the failure codes. Exit 64 is a usage error. The script is read-only and writes no file.
 
-AUTO never runs a login or setup command and never asks a question to resolve a failed preflight. The user fixes prerequisites interactively outside AUTO and reruns. Neither stage bypasses rulesets, hooks or permissions. Browser verification is required only when the plan requires it. The merge strategy is fixed before work starts.
+AUTO never runs a login or setup command and never pauses for input to resolve a failed preflight. The user fixes prerequisites interactively outside AUTO and reruns. Neither stage bypasses rulesets, hooks or permissions. Browser verification is required only when the plan requires it. The merge strategy is fixed before work starts.
 
 ## Recovery and stalls
 
 `AUTO_RECOVERABLE` is recorded only through `workflow-summary.sh recover <n> AUTO_RECOVERABLE`: planner and implementer continuations, manifest replans, and merge repairs each record one recovery. It is never a stop reason or final outcome.
 
-Exceeding `max_wait_rounds` is `STALLED`: record `recover <n> STALLED`, close the context, and start a fresh agent for the same attempt. Planner and implementer continuations carry `CONTINUE: yes`; a stalled merger uses the AUTO rebuild repair path. `CLAUDE_ISSUE_MAX_STALL_RESTARTS` is a positive integer, default `1`, limiting fresh starts per context. After the budget is exhausted, clean up and record `stop <n> stalled`. A wait budget never becomes an acceptance blocker.
+`max_wait_rounds` is the deterministic per-attempt wait limit. Visible progress never extends it, and reaching it never pauses for input. On a stall, record `recover <n> STALLED`, close the context, and call `role-recovery.sh next --event stalled` unconditionally; this transition takes no progress input. The chain first starts a fresh agent for the same role, then tries the fallback profile, then records `stop <n> stalled` when recovery is exhausted. Planner and implementer continuations carry `CONTINUE: yes`; a stalled merger uses the AUTO rebuild repair path. A wait budget never becomes an acceptance blocker.
+
+In AUTO, provider exhaustion moves to the fallback profile, then records `stop <n> provider_exhausted` if no profile remains. APPROVE retains `stop <n> implementation_blocked`. A transient runtime failure gets a bounded fresh retry, then records `stop <n> runtime_failure` with signal `transient_retries_exhausted`. A runtime invariant violation or unknown runtime state records `stop <n> runtime_invariant`; the latter carries signal `unknown_runtime_state`.
+
+A runtime dialog can use `herdr-agent.sh resume` only when the active profile's dialog policy is `safe` and the safe-continue budget permits it. Permission and trust prompts are never safe. Otherwise record `stop <n> runtime_dialog`.
+
+The recovery knobs are `CLAUDE_ISSUE_MAX_STALL_RESTARTS` (default `1`, fresh restarts before fallback), `CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES` (default `2`, fresh transient retries), `CLAUDE_ISSUE_MAX_SAFE_CONTINUES` (default `3`, safe dialog continuations), and `CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES` (default `180`, absolute deadline for the entire role recovery chain). Exceeding the deadline records `stop <n> stalled` with signal `recovery_deadline_exceeded`, regardless of remaining restart, retry, fallback, or continuation budget.
 
 ## Technical signals
 
@@ -74,13 +82,16 @@ Signals are diagnostic classifications, never `ACCEPTANCE_UNFULFILLABLE`. They c
 |---|---|
 | `runtime_missing` | `RUNTIME_TRANSIENT` |
 | `provider_outage` | `RUNTIME_TRANSIENT` |
+| `transient_retries_exhausted` | `RUNTIME_TRANSIENT` |
 | `timeout` | `STALLED` |
 | `wait_budget_exceeded` | `STALLED` |
 | `stall_budget_exceeded` | `STALLED` |
+| `recovery_deadline_exceeded` | `STALLED` |
 | `ci_failure` | `CI_DEFECT` |
 | `review_changes` | `CI_DEFECT` |
 | `merge_conflict` | `IMPLEMENTATION_DEFECT` |
 | `close_failure` | `AUTO_TECHNICAL_FAILED` |
+| `unknown_runtime_state` | `AUTO_TECHNICAL_FAILED` |
 
 ## Acceptance-unfulfillable handler
 

@@ -3,7 +3,8 @@
 # logical workflow role of the issue-workflow plugin into a runtime — agent
 # kind, model, execution mode and the native start arguments of that runtime —
 # and that maps the semantic dialog decisions approve/reject/cancel to the keys
-# of a given agent kind. The Claude Code plugin knows role ids only; every
+# of a given agent kind, plus a guarded continue policy for safe runtime states.
+# The Claude Code plugin knows role ids only; every
 # provider, model and mode name lives here, in the owner's configuration.
 #
 #   profiles.sh capabilities                 what this resolver can do
@@ -49,6 +50,8 @@
 #                                     of the agent still runs"
 #   [dialog <kind>]    <kind> matches ^[a-z][a-z0-9_-]*$
 #     approve|reject|cancel = <key names, space separated>
+#     safe     = <ERE>               optional with continue; safe pane text
+#     continue = <key names>         optional with safe; space separated
 #
 # Output: exactly one JSON line on stdout; every error is
 # {"error":{"code","message"}} on stderr with an empty stdout.
@@ -69,7 +72,7 @@ usage() {
   cat >&2 <<'USAGE'
 usage: profiles.sh capabilities
        profiles.sh resolve <role> [--fallback]
-       profiles.sh respond <kind> approve|reject|cancel
+       profiles.sh respond <kind> approve|reject|cancel|continue
        profiles.sh doctor
 
 Configuration: $HERDR_PLUGIN_CONFIG_DIR/profiles.ini
@@ -194,8 +197,8 @@ read_config() {
         ;;
       dialog)
         case "$key" in
-          approve | reject | cancel) dialog_values["${section#dialog/}|$key"]="$value" ;;
-          *) add_error invalid_profile "line $lineno: '[${section/\// }]' has no key '$key'; allowed: approve, reject, cancel" ;;
+          approve | reject | cancel | safe | continue) dialog_values["${section#dialog/}|$key"]="$value" ;;
+          *) add_error invalid_profile "line $lineno: '[${section/\// }]' has no key '$key'; allowed: approve, reject, cancel, safe, continue" ;;
         esac
         ;;
     esac
@@ -346,12 +349,55 @@ validate_profile() {
   fi
 }
 
+# validate_dialog <kind>: a continue policy needs both keys and must never
+# classify known permission or trust prompts as safe runtime states.
+validate_dialog() {
+  local kind="$1" safe keys grep_rc sample
+  safe="${dialog_values["$kind|safe"]:-}"
+  keys="${dialog_values["$kind|continue"]:-}"
+  if [[ -n "${dialog_values["$kind|safe"]+x}" || -n "${dialog_values["$kind|continue"]+x}" ]]; then
+    if [[ -z "$safe" || -z "$keys" ]]; then
+      add_error invalid_profile "[dialog $kind] 'safe' and 'continue' must both have values"
+      return 0
+    fi
+  else
+    return 0
+  fi
+  # Match the profile exhausted/busy ERE compile check: grep returns 2 for a
+  # broken pattern. Test samples only after the expression compiles.
+  grep_rc=0
+  set +e
+  grep -Eq -- "$safe" <<<"" >/dev/null 2>&1
+  grep_rc=$?
+  set -e
+  if [[ $grep_rc -gt 1 ]]; then
+    add_error invalid_profile "[dialog $kind] safe '$safe' is not a valid extended regular expression"
+    return 0
+  fi
+  for sample in \
+    'Is this a project you created or one you trust?' \
+    'Yes, I trust this folder' \
+    'Do you want to proceed?' \
+    'Do you want to make this edit' \
+    'Allow' \
+    'Always allow' \
+    'Allow command?'; do
+    if grep -Eq -- "$safe" <<<"$sample"; then
+      add_error invalid_profile "[dialog $kind] safe '$safe' matches a protected permission or trust prompt"
+      return 0
+    fi
+  done
+}
+
 # load: read and validate; every command but `capabilities` needs this.
 load() {
   local name
   read_config
   for name in ${profile_names[@]+"${profile_names[@]}"}; do
     validate_profile "$name"
+  done
+  for name in ${dialog_names[@]+"${dialog_names[@]}"}; do
+    validate_dialog "$name"
   done
 }
 
@@ -442,9 +488,9 @@ cmd_resolve() {
 
 cmd_respond() {
   [[ $# -eq 2 ]] || usage
-  local kind="$1" decision="$2" keys
+  local kind="$1" decision="$2" keys safe
   case "$decision" in
-    approve | reject | cancel) ;;
+    approve | reject | cancel | continue) ;;
     *) usage ;;
   esac
   load
@@ -452,6 +498,12 @@ cmd_respond() {
   keys="${dialog_values["$kind|$decision"]:-}"
   [[ -n "$keys" ]] \
     || fail 3 dialog_unsupported "no [dialog $kind] with a '$decision' key in $config; the dialogs of agent kind '$kind' must be answered by hand"
+  if [[ "$decision" == continue ]]; then
+    safe="${dialog_values["$kind|safe"]}"
+    jq -cn --arg kind "$kind" --arg keys "$keys" --arg safe "$safe" \
+      '{kind: $kind, decision: "continue", keys: ($keys | split(" ") | map(select(length > 0))), safe: $safe}' | tr -d '\r'
+    return 0
+  fi
   jq -cn --arg kind "$kind" --arg decision "$decision" --arg keys "$keys" \
     '{kind: $kind, decision: $decision, keys: ($keys | split(" ") | map(select(length > 0)))}' | tr -d '\r'
 }
