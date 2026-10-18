@@ -79,3 +79,5 @@ The `trend` fixture output is:
 | S4-fix-loop | pending | pending | pending | pending | **pending** |
 | S5-ci-wait | pending | pending | pending | pending | **pending** |
 | S6-failure-recovery | pending | pending | pending | pending | **pending** |
+
+Epic-level traceability: [epic-116.md](epic-116.md).
