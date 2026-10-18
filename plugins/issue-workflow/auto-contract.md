@@ -74,6 +74,28 @@ A runtime dialog can use `herdr-agent.sh resume` only when the active profile's 
 
 The recovery knobs are `CLAUDE_ISSUE_MAX_STALL_RESTARTS` (default `1`, fresh restarts before fallback), `CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES` (default `2`, fresh transient retries), `CLAUDE_ISSUE_MAX_SAFE_CONTINUES` (default `3`, safe dialog continuations), and `CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES` (default `180`, absolute deadline for the entire role recovery chain). Exceeding the deadline records `stop <n> stalled` with signal `recovery_deadline_exceeded`, regardless of remaining restart, retry, fallback, or continuation budget.
 
+## Verifier and fixer loop
+
+`verify-recovery.sh begin <issue>` records `criteriaCount` and `acceptanceDigest`: SHA-256 of the issue's acceptance-criteria and tests/verification sections plus `plan/acceptance-matrix.md`. Before every `next` decision the digest is recomputed. A mismatch fails with `verification_blocked`, signal `acceptance_integrity_violation`; no changed criterion can be silently accepted. `next <issue> --event <event> [--criteria <p>/<f>/<b>] [--blocker-type <T>] [--criterion AC-<k>] [--reason <code>]` returns `action`, `attempt`, `useFallback`, `replan`, `criterion`, `reason`, `stopReason`, `signal`, and `class`. Exit 0 covers nonterminal actions, `complete`, and `escalate`; exit 7 is `fail`; exit 3 is `no_chain` or `invalid_transition` after an escalation or terminal action; exit 4 is `invalid_configuration`; exit 64 is usage. Nonterminal actions have class `AUTO_RECOVERABLE`, `escalate` has class `ACCEPTANCE_UNFULFILLABLE`, and terminal actions have the stop reason's taxonomy class.
+
+`verificationBlockerTypes` in `failure-taxonomy.json` assigns `ENVIRONMENT` and `DEPENDENCY` to `VERIFICATION_DEFECT`, `RUNTIME` to `RUNTIME_TRANSIENT`, and `ACCEPTANCE_UNFULFILLABLE` to `ACCEPTANCE_UNFULFILLABLE`. The blocker type comes from `fields.BLOCKER_TYPE`; criterion and reason come from `fields.BLOCKER`. A malformed, absent, or unknown type takes the runtime path. The reason for an acceptance blocker must be in `unfulfillableReasons`, and `AC-<k>` must be between 1 and `criteriaCount`.
+
+| Event | Action and bound |
+|---|---|
+| `pass --criteria <p>/<f>/<b>` while expecting verify | `complete` only for a verifier `PASS` or `READY_FOR_CI` with `f=0`, `b=0`, and `p >= criteriaCount`; otherwise `fail` with `verification_blocked` and `acceptance_integrity_violation` |
+| `fail` while expecting verify | `fix` while fix attempts remain; then `replan` while replans remain; then `fail` with `fix_limit_reached` |
+| `no_verdict` while expecting verify | `verify` in a fresh context while verifier retries remain; then `fail` with `verifier_no_verdict` and `transient_retries_exhausted` |
+| `blocked` with `ENVIRONMENT` or `DEPENDENCY` | `recover_environment` while environment recoveries remain; then `fail` with `verification_blocked` |
+| `blocked` with `RUNTIME`, missing, or unknown type | Fresh `verify` retries as for `no_verdict`; on exhaustion `fail` with `verification_blocked` |
+| `blocked` with valid `ACCEPTANCE_UNFULFILLABLE` criterion and reason | `escalate` once per chain; an invalid or missing criterion or reason takes the `RUNTIME` path |
+| `dev_server_failed` | `recover_environment` while environment recoveries remain; then `fail` with `dev_server_failed` |
+| `fix_ready` while expecting fix | `verify` in a fresh verifier context; in any other state, `invalid_transition` |
+| `fix_blocked` while expecting fix | First `fix` in a fresh context, then `fix` with `useFallback:true`, then `replan` while replans remain, then `fail` with `fix_blocked` |
+| `replan_ready` | `fix` with `replan:<r>` and reset fix attempts and fixer retries |
+| `replan_blocked` | Valid acceptance blocker: `escalate`; otherwise `fail` with `plan_blocked` |
+
+The bounds are `CLAUDE_ISSUE_MAX_VERIFIER_RETRIES` (default `2`), `CLAUDE_ISSUE_MAX_ENV_RECOVERIES` (default `2`), `CLAUDE_ISSUE_MAX_FIX_REPLANS` (default `1`), and `CLAUDE_ISSUE_MAX_FIX_ATTEMPTS` (default `5`). Record `recover <n> AUTO_RECOVERABLE` for each fresh verify retry, environment recovery, fixer retry, and replan. Environment recovery stops the dev server and starts it again in the next attempt. A replan supplies a fresh fixer; every fix or replan is followed by a fresh verifier. The verifier alone authorizes PASS. A verifier or fixer stall goes through `role-recovery.sh` for `role-verify` or `role-fix`: restart in a fresh context without `CONTINUE: yes`, use the profile fallback when directed, then stop `stalled` when recovery fails. AUTO never prompts on a blocked verdict, missing verdict, dev-server failure, or fix limit.
+
 ## Technical signals
 
 Signals are diagnostic classifications, never `ACCEPTANCE_UNFULFILLABLE`. They cannot be used as an `unfulfillable` reason.
@@ -90,12 +112,13 @@ Signals are diagnostic classifications, never `ACCEPTANCE_UNFULFILLABLE`. They c
 | `ci_failure` | `CI_DEFECT` |
 | `review_changes` | `CI_DEFECT` |
 | `merge_conflict` | `IMPLEMENTATION_DEFECT` |
+| `acceptance_integrity_violation` | `VERIFICATION_DEFECT` |
 | `close_failure` | `AUTO_TECHNICAL_FAILED` |
 | `unknown_runtime_state` | `AUTO_TECHNICAL_FAILED` |
 
 ## Acceptance-unfulfillable handler
 
-Only a planner blocker `ACCEPTANCE_UNFULFILLABLE: AC-<k> - <reason> …` enters this handler. `AC-<k>` names a real checkbox in the issue's acceptance criteria. The reason must be a code from `unfulfillableReasons`, followed by the planner's explanation. Record criterion, reason code, evidence reference `plan.md`, `detectedBy=issue-planner`, and planner attempt count only with `workflow-summary.sh unfulfillable <n> AC-<k> reason=<reason> evidence=plan.md detectedBy=issue-planner attempts=<attempts>`. Exit 3 `unknown_criterion` or `invalid_value` does not establish acceptance failure; stop as `plan_blocked` instead. Exit 0 already sets the summary to stopped with `failureClass=ACCEPTANCE_UNFULFILLABLE` and `finalOutcome=acceptance-unfulfillable`.
+Only two validated producers enter this handler. A planner blocker `ACCEPTANCE_UNFULFILLABLE: AC-<k> - <reason> …` uses `workflow-summary.sh unfulfillable <n> AC-<k> reason=<reason> evidence=plan.md detectedBy=issue-planner attempts=<attempts>`. A verifier blocker with `BLOCKER_TYPE: ACCEPTANCE_UNFULFILLABLE` and `BLOCKER: ACCEPTANCE_UNFULFILLABLE: AC-<k> - <reason> …` enters only after `verify-recovery.sh` returned `escalate`; record it with `workflow-summary.sh unfulfillable <n> AC-<k> reason=<reason> evidence=verification-<attempt>.md detectedBy=acceptance-verifier attempts=<attempt>`. In both cases `AC-<k>` names a real checkbox in the issue's acceptance criteria and the reason is a code from `unfulfillableReasons` followed by the producer's explanation. Exit 3 `unknown_criterion` or `invalid_value` never establishes acceptance failure: stop as `plan_blocked` for a planner or `verification_blocked` for a verifier. Exit 0 sets the summary to stopped with `failureClass=ACCEPTANCE_UNFULFILLABLE` and `finalOutcome=acceptance-unfulfillable`.
 
 <!-- ask-scope: acceptance-unfulfillable -->
 Only after that successful record may the orchestrator use `AskUserQuestion`. Show the criterion, reason, and evidence path. Offer exactly `stop` and `inspect`. Both end the run; `inspect` lets the user review the evidence and never resumes AUTO.

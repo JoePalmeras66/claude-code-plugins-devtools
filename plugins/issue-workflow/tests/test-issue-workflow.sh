@@ -3863,6 +3863,39 @@ i102_need SKILL.md "$i102_skill_text" \
 unset -f i102_need
 unset i102_skill_text i102_doc
 
+# Issue #103: the AUTO verifier/fixer recovery keeps the verifier the only PASS authority. Verifier
+# blockers are typed, criteria integrity is pinned, a replan never edits the plan or a criterion, and
+# the APPROVE stops of steps 5 and 6 stay asserted next to the still-present no-verdict stop.
+i103_skill_text="$(cat "$skills/develop-issue/SKILL.md")"
+i103_need() { # i103_need <file label> <text> <needle...>
+  local label="$1" text="$2"; shift 2
+  local needle
+  for needle in "$@"; do
+    grep -Fq -- "$needle" <<<"$text" || { echo "issue #103: $label must carry '$needle'" >&2; exit 1; }
+  done
+}
+for i103_doc in roles/acceptance-verifier.md agents/acceptance-verifier.md; do
+  i103_need "$i103_doc" "$(cat "$plugin_root/$i103_doc")" \
+    'When `BLOCKED`, put `BLOCKER_TYPE: ENVIRONMENT | RUNTIME | DEPENDENCY | ACCEPTANCE_UNFULFILLABLE` on its own report line next to `BLOCKER:`.' \
+    'Criteria integrity: criteria come only from `ISSUE_JSON`; `CRITERIA` counts every issue criterion; a plan, replan or fix report that drops, skips, rewords or weakens a criterion, or a weakened, deleted or skipped test, makes that criterion `FAIL` and the verdict never `PASS` or `READY_FOR_CI`.'
+done
+for i103_doc in roles/implementation-fixer.md agents/implementation-fixer.md; do
+  i103_need "$i103_doc" "$(cat "$plugin_root/$i103_doc")" \
+    'Optional input: `REPLAN: <abs path of plan/replan-<r>.md>`.' \
+    'For every fix, never edit `plan.md`, `plan/*.md`, `issue.json` or any acceptance criterion, including when `REPLAN` is present.'
+done
+for i103_doc in roles/issue-planner.md agents/issue-planner.md; do
+  i103_need "$i103_doc" "$(cat "$plugin_root/$i103_doc")" \
+    'the allowed form is `REPLAN_STATUS: READY | BLOCKED`' \
+    'In replan mode, never modify `plan.md` or any other `plan/*.md`, and never change, drop or weaken an acceptance criterion.'
+done
+i103_need SKILL.md "$i103_skill_text" \
+  'The blocked, no-verdict and dev-server stops above apply to `APPROVE`.' \
+  'The fixer stops and the limit stop above apply to `APPROVE`.' \
+  'Stop with exactly "verifier produced no verdict — Herdr/provider failure, not FAIL"'
+unset -f i103_need
+unset i103_skill_text i103_doc
+
 # ISSUE-101: test fixtures must stay outside the checkout and honor the helper's base selection.
 fx_pat='mktemp[^|]*(plugin''_root|repo''_root)'
 fx_hits="$(grep -rnE "$fx_pat" "$plugin_root/tests/" || true)"

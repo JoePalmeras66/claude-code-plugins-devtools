@@ -25,6 +25,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-auto-recovery.sh
       - name: Role recovery chain tests (decisions and fake Herdr; jq required)
         run: bash plugins/issue-workflow/tests/test-role-recovery.sh
+      - name: Verifier/fixer recovery loop tests (verify-recovery.sh decisions in a temp git repo; jq required)
+        run: bash plugins/issue-workflow/tests/test-verify-recovery.sh
       - name: Herdr policy resume tests (fake Herdr; jq required)
         run: bash plugins/issue-workflow/tests/test-herdr-resume.sh
       - name: Failure taxonomy tests (failure-taxonomy.json, workflow-summary.sh stop/recover/unfulfillable/classify in a temp git repo; jq required)
