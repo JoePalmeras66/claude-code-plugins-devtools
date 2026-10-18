@@ -19,7 +19,7 @@
 # repository path and never with CLAUDE_PLUGIN_ROOT:
 #   herdr.sh profile capabilities                 {"plugin","protocol",...}
 #   herdr.sh profile resolve <role> [--fallback]  {"kind","model","mode","args",...}
-#   herdr.sh profile respond <kind> <decision>    {"kind","decision","keys"}
+#   herdr.sh profile respond <kind> <decision>    {"kind","decision","keys"}; continue also carries "safe" (ERE)
 # Exit codes of profile: 0 with one JSON line; 3 and 4 pass the resolver's
 # answer through ({"error":{"code","message"}} on stdout: 3 unknown_profile,
 # dialog_unsupported, no_fallback; 4 invalid_profile, env_unsupported,
@@ -65,7 +65,7 @@ usage: herdr.sh call <herdr args...>
        herdr.sh probe
        herdr.sh profile capabilities
        herdr.sh profile resolve <role> [--fallback]
-       herdr.sh profile respond <kind> approve|reject|cancel
+       herdr.sh profile respond <kind> approve|reject|cancel|continue
 USAGE
   exit 64
 }
@@ -335,7 +335,7 @@ cmd_profile() {
       ;;
     respond)
       [[ $# -eq 3 ]] || usage
-      [[ "$3" =~ ^(approve|reject|cancel)$ ]] || usage
+      [[ "$3" =~ ^(approve|reject|cancel|continue)$ ]] || usage
       ;;
     *) usage ;;
   esac
@@ -355,7 +355,10 @@ cmd_profile() {
       local shape
       case "$sub" in
         resolve) shape='(.kind | type == "string" and test("^[a-z][a-z0-9_-]*$")) and (.args | type == "array" and all(type == "string"))' ;;
-        respond) shape='(.keys | type == "array" and length > 0 and all(type == "string"))' ;;
+        respond)
+          shape='(.keys | type == "array" and length > 0 and all(type == "string"))'
+          if [[ "$3" == continue ]]; then shape="$shape and (.safe | type == \"string\" and length > 0)"; fi
+          ;;
         *) shape='(.protocol | type == "number")' ;;
       esac
       printf '%s' "$out" | jq -e "type == \"object\" and ($shape)" >/dev/null 2>&1 || {

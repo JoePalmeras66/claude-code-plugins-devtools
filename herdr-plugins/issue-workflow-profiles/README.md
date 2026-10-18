@@ -37,7 +37,7 @@ but makes the workflow refuse to start agents (exit 64 `profile_capability_missi
 | `bin/profiles.sh capabilities` | `{"plugin","protocol","resolve","respond","config"}` | 0, 64 |
 | `bin/profiles.sh resolve <role>` | `{"profile","kind","model","mode","args","gates","commit","delegate","fallback","exhausted","fallbackOf"}` (`commit` is never null: `self` unless the profile says `orchestrator`; `delegate` is `null` or `{"agent","mode","args":[…]}`) | 0, 3 `unknown_profile`, 4 |
 | `bin/profiles.sh resolve <role> --fallback` | the same for the role's fallback profile | 0, 3 `no_fallback`/`unknown_profile`, 4 |
-| `bin/profiles.sh respond <kind> approve\|reject\|cancel` | `{"kind","decision","keys":[…]}` | 0, 3 `dialog_unsupported`, 64 |
+| `bin/profiles.sh respond <kind> approve\|reject\|cancel\|continue` | `{"kind","decision","keys":[…]}`; `continue` also returns `"safe"` | 0, 3 `dialog_unsupported`, 4 `invalid_profile`, 64 |
 | `bin/profiles.sh doctor` | `{"config","profiles","dialogs","errors"}` | 0, 4 |
 
 Every error is `{"error":{"code","message"}}` on stderr with an empty stdout. Exit 3 means "the
@@ -78,7 +78,29 @@ busy      = <ERE>               # optional, the pane text that means "a backgrou
 approve = <key names>           # space separated Herdr key names, e.g. `y enter`
 reject  = <key names>
 cancel  = <key names>
+safe    = <ERE>                 # optional with continue; text of a safe runtime state
+continue = <key names>         # optional with safe; space separated Herdr key names
 ```
+
+`safe` and `continue` must appear together with nonempty values. The `safe` ERE must compile and
+must not match protected permission or trust samples, including project trust, proceeding with an
+action, making an edit, and command allowance prompts. A matching policy is rejected as
+`invalid_profile`.
+
+### Safe runtime states (AUTO)
+
+An AUTO dialog may continue only when its agent kind declares a policy and its pane text matches
+`safe`. For example, a Claude runtime state that says “Press Enter to continue” can use:
+
+```
+[dialog claude]
+safe     = Press Enter to continue
+continue = Enter
+```
+
+`profiles.sh respond claude continue` then returns the keys and the safe ERE for the caller to
+check against the pane text. With no policy, every AUTO dialog remains a technical failure.
+Permission and trust prompts are never continuable.
 
 `args` is never passed through a shell: the value is split into words with `'` and `"` honoured, and
 nothing but `${model}` is expanded — `$HOME`, backticks and `$(…)` stay literal. `env` is not a key:

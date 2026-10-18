@@ -101,6 +101,8 @@
     "close_blocked": "AUTO_TECHNICAL_FAILED",
     "close_no_verdict": "AUTO_TECHNICAL_FAILED",
     "runtime_dialog": "AUTO_TECHNICAL_FAILED",
+    "provider_exhausted": "AUTO_TECHNICAL_FAILED",
+    "runtime_invariant": "AUTO_TECHNICAL_FAILED",
     "implementation_blocked": "IMPLEMENTATION_DEFECT",
     "merger_blocked": "IMPLEMENTATION_DEFECT",
     "merge_repair_exhausted": "IMPLEMENTATION_DEFECT",
@@ -122,13 +124,16 @@
   "technicalSignals": {
     "runtime_missing": "RUNTIME_TRANSIENT",
     "provider_outage": "RUNTIME_TRANSIENT",
+    "transient_retries_exhausted": "RUNTIME_TRANSIENT",
     "timeout": "STALLED",
     "wait_budget_exceeded": "STALLED",
     "stall_budget_exceeded": "STALLED",
+    "recovery_deadline_exceeded": "STALLED",
     "ci_failure": "CI_DEFECT",
     "review_changes": "CI_DEFECT",
     "merge_conflict": "IMPLEMENTATION_DEFECT",
-    "close_failure": "AUTO_TECHNICAL_FAILED"
+    "close_failure": "AUTO_TECHNICAL_FAILED",
+    "unknown_runtime_state": "AUTO_TECHNICAL_FAILED"
   },
   "unfulfillableReasons": [
     "contradicts_criterion",

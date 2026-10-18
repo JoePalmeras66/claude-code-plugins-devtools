@@ -2,8 +2,8 @@
 # Implementer agents of the issue-workflow on Herdr: one `claude` agent per
 # execution context (see herdr-context.sh), started in the root pane of the
 # context's workspace and loaded with the issue-implementer agent definition of
-# this plugin. The script starts, resolves, prompts and observes agents and,
-# only on an explicit user decision, answers a dialog; it never touches git.
+# this plugin. The script starts, resolves, prompts and observes agents, answers
+# user decisions, and resumes only dialogs covered by a safe profile policy.
 #
 #   herdr-agent.sh start   <issue> <ctx> --role <role> [--fallback] [--timeout <ms>] [-- <agent args...>]
 #   herdr-agent.sh resolve <issue> <ctx>
@@ -11,6 +11,7 @@
 #   herdr-agent.sh wait    <issue> <ctx> [--timeout <ms>]
 #   herdr-agent.sh observe <issue> <ctx> [--lines <n>]
 #   herdr-agent.sh answer  <issue> <ctx> --decision approve|reject|cancel --expect <text> [--lines <n>]
+#   herdr-agent.sh resume  <issue> <ctx> [--lines <n>]
 #
 # start: the context must be live (herdr-context.sh resolve); the agent is
 # named iw<issue>-<ctx> and started with `agent start` in the context's pane.
@@ -58,7 +59,8 @@
 # --fallback starts the role on the fallback profile its primary profile names
 # (`profile resolve <role> --fallback`, 3 no_fallback when it names none). It
 # is explicit, never automatic: the orchestrator passes it only after an
-# `exhausted` outcome (exit 11), at most once per attempt, and the record keeps
+# `exhausted` outcome (exit 11) or a `fallback` decision of role-recovery.sh,
+# at most once per recovery chain, and the record keeps
 # `fallbackUsed: true` and `profile.fallbackOf` so the run can be reported.
 # The adapter and gate rules apply to the fallback's kind exactly as to a
 # primary one.
@@ -202,6 +204,11 @@
 # and including `agent send-keys` (inspect the pane); 65 unexpected reply shape of the pre-send read or of
 # `agent send-keys`. lastPrompt is left untouched; the context stays open in
 # every path.
+# resume: resolves the recorded kind's `continue` keys and safe ERE through the
+# profile, then sends once only when the current dialog matches that ERE and no
+# protected trust or permission prompt is visible. It never accepts a user
+# decision. No policy or an unknown dialog exits 7 unknown_state; a protected
+# prompt exits 7 protected_state; a noninteractive pane exits 5.
 #
 # Provider exhaustion (a runtime state, never a verdict on the work): when the
 # profile of the record declares `exhausted` — an ERE that Herdr's configuration
@@ -209,8 +216,9 @@
 # `wait` and `observe` match it against the pane tail they read. A match is the
 # outcome `exhausted` with exit 11, its own failure domain next to blocked (7),
 # ambiguous (8) and exited (10); nothing is sent to the pane and no fallback is
-# chosen here. The orchestrator reopens the context and starts once more with
-# --fallback.
+# chosen here. After `exhausted` or a `fallback` decision of role-recovery.sh,
+# the orchestrator may reopen the context and start with --fallback once per
+# recovery chain.
 #
 # Record fields added to .claude/worktrees/workflow/issue-<n>/herdr/<ctx>.json:
 #   role (the logical workflow role of --role, stored apart from agentName,
@@ -316,6 +324,7 @@ usage: herdr-agent.sh start   <issue> <ctx> --role <role> [--fallback] [--timeou
        herdr-agent.sh wait    <issue> <ctx> [--timeout <ms>]
        herdr-agent.sh observe <issue> <ctx> [--lines <n>]
        herdr-agent.sh answer  <issue> <ctx> --decision approve|reject|cancel --expect <text> [--lines <n>]
+       herdr-agent.sh resume  <issue> <ctx> [--lines <n>]
 
 <ctx> is wp-<id>, single, or role-<short> for a workflow role that works in the
 main working tree (its agent is named iw<issue>-<short>). <issue> is a positive
@@ -325,8 +334,10 @@ selection role that runs before an issue number exists.
 <role> is one of the logical workflow roles (roles.sh list); it is required for
 start and says nothing about the provider, model or execution mode: Herdr
 resolves those from the role (herdr.sh profile resolve <role>). --fallback
-starts the role on the fallback profile its profile names, and only after an
-`exhausted` outcome (exit 11).
+starts the role on the fallback profile its profile names, only after an
+`exhausted` outcome (exit 11) or a `fallback` decision of role-recovery.sh,
+and at most once per recovery chain. resume uses the profile's safe continue
+policy and takes no --decision.
 USAGE
   exit 64
 }
@@ -1581,11 +1592,12 @@ cmd_observe() {
   esac
 }
 
-# cmd_answer: carries one decision the user already made to a blocked or
+# cmd_answer: carries one user decision, or a policy-checked resume, to a
 # dialog-showing agent. The only place in the plugin that sends keys.
 cmd_answer() {
   local decision="" expect="" lines=200 settle_ms="${CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS:-2000}"
-  local kind respond_json respond_rc keys_json status_before status_after still_interactive=false text output_file tail refusal reread reread_rc pre_rc
+  local kind respond_json respond_rc keys_json status_before status_after still_interactive=false text output_file tail refusal reread reread_rc pre_rc safe=""
+  local resume_mode="${resume_mode:-false}" safe_count safe_tmp
   local keys=() dialog_key
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -1620,8 +1632,12 @@ cmd_answer() {
     esac
   done
   [[ -n "$decision" ]] || usage
-  [[ "$decision" =~ ^(approve|reject|cancel)$ ]] || fail 64 "--decision must be approve, reject or cancel, got '$decision'"
-  [[ -n "${expect//[[:space:]]/}" ]] || fail 64 "--expect must carry the dialog text the user saw; answer never sends blindly"
+  if [[ "$resume_mode" == true ]]; then
+    [[ "$decision" == continue ]] || usage
+  else
+    [[ "$decision" =~ ^(approve|reject|cancel)$ ]] || fail 64 "--decision must be approve, reject or cancel, got '$decision'"
+    [[ -n "${expect//[[:space:]]/}" ]] || fail 64 "--expect must carry the dialog text the user saw; answer never sends blindly"
+  fi
   [[ "$lines" =~ ^[1-9][0-9]*$ ]] || fail 64 "--lines must be a positive integer, got '$lines'"
   validate_ms "answer settle time" "$settle_ms" 0 60000
 
@@ -1640,6 +1656,7 @@ cmd_answer() {
   case "$respond_rc" in
     0) ;;
     3)
+      if [[ "$resume_mode" == true ]]; then fail 7 "unknown_state: no safe continue policy for agent kind '$kind'; nothing was sent"; fi
       fail 64 "no_dialog_profile: Herdr's profile for agent kind '$kind' says nothing about '$decision' ($(printf '%s' "$respond_json" | jq -r '.error.message // ""')); nothing was read and nothing was sent — answer the dialog by hand in the pane, or describe the dialog of '$kind' in the resolver's profiles.ini"
       ;;
     4)
@@ -1652,6 +1669,9 @@ cmd_answer() {
   done < <(printf '%s' "$respond_json" | jq -j '.keys[] + "\u0000"')
   [[ ${#keys[@]} -gt 0 ]] || fail 65 "the profile of agent kind '$kind' resolved '$decision' to no key at all: $respond_json"
   keys_json="$(printf '%s' "$respond_json" | jq -c '.keys' | tr -d '\r')"
+  if [[ "$resume_mode" == true ]]; then
+    safe="$(printf '%s' "$respond_json" | jq -r '.safe' | tr -d '\r')"
+  fi
 
   # Both refusals send nothing: the user's expectation must be on screen and
   # the agent must actually be waiting for input.
@@ -1669,6 +1689,17 @@ cmd_answer() {
       '{answered: false, reason: $reason, status: $status, herdrError: "agent_not_idle", outputFile: null}' | tr -d '\r'
     fail 5 "not_interactive: Herdr refused to read $recorded_name (agent_not_idle: it is working, not waiting at a dialog); nothing was sent — observe, then ask the user again"
   fi
+  if [[ "$resume_mode" == true ]]; then
+    if [[ "$status_before" != blocked ]] && ! looks_interactive "$tail"; then
+      fail 5 "not_interactive: $recorded_name is $status_before and shows no dialog; nothing was sent"
+    fi
+    if ! printf '%s\n' "$tail" | grep -Eq -- "$safe"; then
+      fail 7 "unknown_state: the pane tail of $recorded_name does not match the safe continue policy; nothing was sent"
+    fi
+    if printf '%s\n' "$tail" | grep -Eqi 'Is this a project you created or one you trust\?|Yes, I trust this folder|Do you want to proceed\?|Do you want to make this edit|Always allow|Allow command\?|(^|[[:space:]])Allow([[:space:]]|$)'; then
+      fail 7 "protected_state: $recorded_name shows a trust or permission prompt; nothing was sent"
+    fi
+  else
   if ! printf '%s\n' "$text" | grep -Fq -- "$expect"; then
     # The dialog is gone and the agent works again with no other dialog on
     # screen: the user already answered it in the pane. Nothing is sent and
@@ -1691,6 +1722,7 @@ cmd_answer() {
       '{answered: false, reason: $reason, status: $status, outputFile: $file}' | tr -d '\r'
     fail 5 "not_interactive: $recorded_name is $status_before and shows no dialog (see $output_file); nothing was sent"
   fi
+  fi
 
   herdr_call agent send-keys "$recorded_name" "${keys[@]}"
   if [[ $rc -ne 0 ]]; then
@@ -1699,10 +1731,21 @@ cmd_answer() {
       *) fail 1 "agent send-keys $recorded_name ${keys[*]} failed: $reply_error_code: $reply_error_message; inspect the pane before deciding again" ;;
     esac
   fi
-  update_record '.lastAnswer = {decision: $decision, keys: $keys, expect: $expect, at: $now, statusAfter: null}' \
-    --arg decision "$decision" --argjson keys "$keys_json" --arg expect "$expect" --arg now "$(now)"
+  if [[ "$resume_mode" != true ]]; then
+    update_record '.lastAnswer = {decision: $decision, keys: $keys, expect: $expect, at: $now, statusAfter: null}' \
+      --arg decision "$decision" --argjson keys "$keys_json" --arg expect "$expect" --arg now "$(now)"
+  fi
   printf '%s' "$reply" | jq -e '.type == "ok"' >/dev/null 2>&1 \
     || fail 65 "unexpected reply to \`agent send-keys\`: $reply; the key may have been delivered — inspect the pane with observe"
+  if [[ "$resume_mode" == true ]]; then
+    safe_tmp="$(mktemp "${record_file}.XXXXXX")"
+    if ! jq -c '.safeContinues = ((.safeContinues // 0) + 1)' <"$record_file" | tr -d '\r' >"$safe_tmp"; then
+      rm -f "$safe_tmp"
+      fail 1 "could not record safe continue for $recorded_name"
+    fi
+    mv "$safe_tmp" "$record_file"
+    safe_count="$(jq -r '.safeContinues' "$record_file" | tr -d '\r')"
+  fi
 
   # Let the agent react, then re-read: the decision is never repeated here.
   if [[ "$settle_ms" -gt 0 ]]; then
@@ -1730,6 +1773,12 @@ cmd_answer() {
       echo "herdr-agent.sh: re-read of $recorded_name after the $decision input failed: $reply_error_code: $reply_error_message; the keys were delivered; inspect with observe" >&2
       ;;
   esac
+  if [[ "$resume_mode" == true ]]; then
+    update_record '.agentStatus = $status' --arg status "$status_after"
+    jq -cn --arg name "$recorded_name" --argjson keys "$keys_json" --argjson count "$safe_count" \
+      '{outcome: "continued", agent: $name, keys: $keys, safeContinues: $count}' | tr -d '\r'
+    return 0
+  fi
   update_record '.lastAnswer.statusAfter = $status | .agentStatus = $status' --arg status "$status_after"
   jq -cn --arg decision "$decision" --argjson keys "$keys_json" --arg before "$status_before" --arg after "$status_after" \
     --argjson still "$still_interactive" --arg file "$output_file" --arg reread "$reread" \
@@ -1740,6 +1789,33 @@ cmd_answer() {
   fi
 }
 
+cmd_resume() {
+  local lines=200 resume_mode=true pre_rc=0 text output_file tail
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --lines)
+        [[ $# -ge 2 ]] || usage
+        lines="$2"
+        shift 2
+        ;;
+      --lines=*)
+        lines="${1#--lines=}"
+        shift
+        ;;
+      *) usage ;;
+    esac
+  done
+  [[ "$lines" =~ ^[1-9][0-9]*$ ]] || fail 64 "--lines must be a positive integer, got '$lines'"
+  load_agent_record
+  [[ -n "$record_agent_kind" ]] || fail 64 "no_dialog_profile: the record of $ctx names no agent kind; nothing was sent"
+  resolve_agent
+  read_pane_before_answer "$lines" "$(answer_read_source "$agent_status")" || pre_rc=$?
+  if [[ "$pre_rc" -eq 3 ]] || { [[ "$agent_status" != blocked ]] && ! looks_interactive "$tail"; }; then
+    fail 5 "not_interactive: $recorded_name is not waiting at a dialog; nothing was sent"
+  fi
+  cmd_answer --decision continue --lines "$lines"
+}
+
 case "$command_name" in
   start) cmd_start "$@" ;;
   resolve) cmd_resolve "$@" ;;
@@ -1747,5 +1823,6 @@ case "$command_name" in
   wait) cmd_wait "$@" ;;
   observe) cmd_observe "$@" ;;
   answer) cmd_answer "$@" ;;
+  resume) cmd_resume "$@" ;;
   *) usage ;;
 esac

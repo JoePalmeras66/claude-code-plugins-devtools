@@ -23,6 +23,10 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-auto-worktree.sh
       - name: AUTO recovery tests (AUTO chain, invalid manifest, merge conflict, rebuild, atomic-pr in a temp git repo; jq required)
         run: bash plugins/issue-workflow/tests/test-auto-recovery.sh
+      - name: Role recovery chain tests (decisions and fake Herdr; jq required)
+        run: bash plugins/issue-workflow/tests/test-role-recovery.sh
+      - name: Herdr policy resume tests (fake Herdr; jq required)
+        run: bash plugins/issue-workflow/tests/test-herdr-resume.sh
       - name: Failure taxonomy tests (failure-taxonomy.json, workflow-summary.sh stop/recover/unfulfillable/classify in a temp git repo; jq required)
         run: bash plugins/issue-workflow/tests/test-failure-taxonomy.sh
       - name: AUTO interaction contract test (AskUserQuestion scope, stop codes vs failure taxonomy)

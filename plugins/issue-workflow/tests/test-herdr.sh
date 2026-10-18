@@ -360,7 +360,8 @@ write_profiles '[profile issue-implementer]' 'kind      = codex' 'model     = gp
   'args      = -m ${model} --profile background' 'gates     = hooks' 'exhausted = usage limit|quota' \
   'fallback  = implementer-fallback' \
   '' '[profile implementer-fallback]' 'kind  = claude' 'model = sonnet' 'args  = --model ${model}' \
-  '' '[dialog codex]' 'approve = y enter' 'reject  = n enter' 'cancel  = esc'
+  '' '[dialog codex]' 'approve = y enter' 'reject  = n enter' 'cancel  = esc' \
+  'safe = Press Enter to continue' 'continue = enter'
 
 # `plugin config-dir <id>` answers plain text (herdr 0.9.1): the boundary wraps it like `agent read`,
 # and installed/enabled is never derived from it.
@@ -399,6 +400,13 @@ run_bin profile respond codex approve
 [[ $rc -eq 0 && "$(printf '%s' "$out" | jq -c '.keys')" == '["y","enter"]' ]] || { echo "respond must return the configured keys: $rc $out" >&2; exit 1; }
 reset_fake
 scenario_profiles
+run_bin profile respond codex continue
+[[ $rc -eq 0 ]] || { echo "continue must pass through: $rc $err" >&2; exit 1; }
+direct="$(HERDR_PLUGIN_CONFIG_DIR="$profiles_dir" bash "$profiles_plugin_root/bin/profiles.sh" respond codex continue | tr -d '\r')"
+[[ "$out" == "$direct" ]] && printf '%s' "$out" | jq -e '.kind == "codex" and .decision == "continue" and .keys == ["enter"] and .safe == "Press Enter to continue"' >/dev/null \
+  || { echo "continue reply must carry configured keys and safe ERE unchanged: $out" >&2; exit 1; }
+reset_fake
+scenario_profiles
 run_bin profile capabilities
 [[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.plugin')" == "issue-workflow.profiles" && "$(printf '%s' "$out" | jq -r '.protocol')" == "1" ]] \
   || { echo "capabilities must describe the resolver: $rc $out" >&2; exit 1; }
@@ -425,6 +433,9 @@ printf '#!/usr/bin/env bash\nprintf %s "{\\"kind\\":42}"\n' >"$stub_root/bin/pro
 chmod +x "$stub_root/bin/profiles.sh"
 run_env PATH="$tmp/bin:$base_path" HERDR_FAKE_DIR="$fake_dir" -- profile resolve issue-implementer
 [[ $rc -eq 65 ]] || { echo "an unusable resolver answer must exit 65, got $rc: $err" >&2; exit 1; }
+printf '#!/usr/bin/env bash\nprintf %s "{\\"kind\\":\\"codex\\",\\"decision\\":\\"continue\\",\\"keys\\":[\\"enter\\"]}"\n' >"$stub_root/bin/profiles.sh"
+run_env PATH="$tmp/bin:$base_path" HERDR_FAKE_DIR="$fake_dir" -- profile respond codex continue
+[[ $rc -eq 65 && "$err" == *"shape this boundary does not accept"* ]] || { echo "continue without safe must exit 65, got $rc: $err" >&2; exit 1; }
 
 # Unknown profile -> 3, invalid configuration -> 4, both with the resolver's own code on stdout.
 reset_fake

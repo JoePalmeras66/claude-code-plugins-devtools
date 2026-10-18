@@ -1,0 +1,226 @@
+#!/usr/bin/env bash
+# Recovery decisions and fake-Herdr restart/fallback/resume integration.
+set -euo pipefail
+trap 'echo "test-role-recovery: failed at line $LINENO" >&2' ERR
+plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
+. "$plugin_root/tests/lib/clean-env.sh"
+chain="$plugin_root/scripts/role-recovery.sh"
+summary="$plugin_root/scripts/workflow-summary.sh"
+context="$plugin_root/scripts/herdr-context.sh"
+agent="$plugin_root/scripts/herdr-agent.sh"
+fake="$plugin_root/tests/fakes/herdr"
+profiles_root="$(cd "$plugin_root/../.." && pwd)/herdr-plugins/issue-workflow-profiles"
+command -v jq >/dev/null || { echo 'jq required' >&2; exit 1; }
+bash -n "$chain"
+tmp="$(fixture_tmpdir role-recovery-test)"
+trap 'rm -rf "$tmp"' EXIT
+repo="$tmp/repo"; mkdir -p "$repo" "$tmp/fake" "$tmp/profiles"
+git -C "$repo" init -q
+export HERDR_FAKE_DIR="$tmp/fake" CLAUDE_ISSUE_HERDR_BIN="$fake" CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS=0
+unset CLAUDE_PLUGIN_ROOT
+file="$repo/.claude/worktrees/workflow/issue-9/recovery/role-test.json"
+herdr_record="$repo/.claude/worktrees/workflow/issue-9/herdr/role-test.json"
+run() {
+  set +e
+  (cd "$repo" && bash "$1" "${@:2}") >"$tmp/out" 2>"$tmp/err"
+  rc=$?
+  set -e
+  out="$(tr -d '\r' <"$tmp/out")"
+  err="$(tr -d '\r' <"$tmp/err")"
+}
+assert() { [[ "$1" == "$2" ]] || { echo "expected $2, got $1: ${3:-$out} $err" >&2; exit 1; }; }
+field() { jq -r "$1" "$file" | tr -d '\r'; }
+begin() { run "$chain" begin 9 role-test --role issue-implementer; assert "$rc" 0; }
+next() { run "$chain" next 9 role-test --event "$1"; }
+expect() {
+  local event="$1" code="$2" action="$3" stage="$4" class="$5" stop="$6" signal="$7"
+  next "$event"; assert "$rc" "$code"
+  jq -e --arg a "$action" --arg s "$stage" --arg c "$class" --arg stop "$stop" --arg sig "$signal" \
+    '.action==$a and .stage==$s and .class==$c and (.stopReason // "")==$stop and (.signal // "")==$sig' <<<"$out" >/dev/null \
+    || { echo "bad decision: $out" >&2; exit 1; }
+}
+rewrite_deadline() {
+  local temp
+  temp="$(mktemp "$(dirname "$file")/.deadline.XXXXXX")"
+  jq -c --argjson value "$1" '.deadlineAt=$value' "$file" | tr -d '\r' >"$temp"
+  mv "$temp" "$file"
+}
+run "$chain" check 9 role-test; assert "$rc" 3; assert "$out" '{"error":"no_chain"}'
+run "$chain" next 9 role-test --event stalled; assert "$rc" 3
+run "$chain" show 9 role-test; assert "$rc" 3
+for knob in CLAUDE_ISSUE_MAX_STALL_RESTARTS CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES CLAUDE_ISSUE_MAX_SAFE_CONTINUES CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES; do
+  for bad in 0 -1 abc 1.5; do
+    export "$knob=$bad"
+    run "$chain" begin 9 role-test --role issue-implementer
+    assert "$rc" 4; assert "$out" '{"error":"invalid_configuration"}'
+  done
+  unset "$knob"
+done
+begin
+[[ "$(field .schema)" == 1 && "$(field .attempt)" == 1 && "$(field .stage)" == primary ]] || exit 1
+[[ $(( $(field .deadlineAt) - $(field .startedAt) )) -eq 10800 ]] || exit 1
+run "$chain" check 9 role-test; assert "$rc" 0
+run "$chain" show 9 role-test; assert "$rc" 0
+[[ "$(jq -r .role <<<"$out")" == issue-implementer ]] || exit 1
+expect stalled 0 restart primary STALLED '' ''
+assert "$(field .stallRestarts)" 1
+assert "$(field .attempt)" 2
+expect stalled 0 fallback fallback STALLED '' ''
+assert "$(field .fallbackUsed)" true
+assert "$(field .attempt)" 3
+expect stalled 7 fail fallback STALLED stalled stall_budget_exceeded
+assert "$(field '.events | length')" 3
+begin; expect exhausted 0 fallback fallback AUTO_RECOVERABLE '' ''
+expect exhausted 7 fail fallback AUTO_TECHNICAL_FAILED provider_exhausted ''
+begin; expect transient 0 restart primary AUTO_RECOVERABLE '' ''
+expect transient 0 restart primary AUTO_RECOVERABLE '' ''
+expect transient 7 fail primary RUNTIME_TRANSIENT runtime_failure transient_retries_exhausted
+begin
+for i in 1 2 3; do expect dialog 0 resume primary AUTO_RECOVERABLE '' ''; done
+expect dialog 7 fail primary AUTO_TECHNICAL_FAILED runtime_dialog unknown_runtime_state
+begin; expect unknown_state 7 fail primary AUTO_TECHNICAL_FAILED runtime_dialog unknown_runtime_state
+begin; expect invariant 7 fail primary AUTO_TECHNICAL_FAILED runtime_invariant ''
+begin; expect stalled 0 restart primary STALLED '' ''
+expect no_fallback 7 fail primary STALLED stalled stall_budget_exceeded
+begin; expect exhausted 0 fallback fallback AUTO_RECOVERABLE '' ''
+expect no_fallback 7 fail fallback AUTO_TECHNICAL_FAILED provider_exhausted ''
+begin; rewrite_deadline 0
+run "$chain" check 9 role-test; assert "$rc" 7
+jq -e '.action=="fail" and .stopReason=="stalled" and .signal=="recovery_deadline_exceeded" and .class=="STALLED"' <<<"$out" >/dev/null
+expect transient 7 fail primary STALLED stalled recovery_deadline_exceeded
+begin; rewrite_deadline 0
+expect invariant 7 fail primary AUTO_TECHNICAL_FAILED runtime_invariant ''
+export CLAUDE_ISSUE_MAX_STALL_RESTARTS=2 CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES=1 CLAUDE_ISSUE_MAX_SAFE_CONTINUES=1 CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES=5
+begin; [[ $(( $(field .deadlineAt) - $(field .startedAt) )) -eq 300 ]] || exit 1
+expect stalled 0 restart primary STALLED '' ''
+expect stalled 0 restart primary STALLED '' ''
+expect stalled 0 fallback fallback STALLED '' ''
+begin; expect transient 0 restart primary AUTO_RECOVERABLE '' ''
+expect transient 7 fail primary RUNTIME_TRANSIENT runtime_failure transient_retries_exhausted
+begin; expect dialog 0 resume primary AUTO_RECOVERABLE '' ''
+expect dialog 7 fail primary AUTO_TECHNICAL_FAILED runtime_dialog unknown_runtime_state
+unset CLAUDE_ISSUE_MAX_STALL_RESTARTS CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES CLAUDE_ISSUE_MAX_SAFE_CONTINUES CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES
+
+# Herdr answers are scenario-driven. Every context replacement changes its
+# workspace and pane; the old pane must never receive a later wait call.
+scenario() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >>"$HERDR_FAKE_DIR/scenario"; }
+reset_fake() { rm -f "$HERDR_FAKE_DIR/scenario"; }
+workspace_reply() {
+  jq -cn --arg ws "$1" --arg pane "$2" '{type:"workspace_created",workspace:{workspace_id:$ws},tab:{tab_id:"tab-a"},root_pane:{pane_id:$pane},already_open:false}' | tr -d '\r'
+}
+profile_scenario() {
+  scenario 'plugin list --json' 0 "$(jq -cn --arg root "$profiles_root" '{type:"plugin_list",plugins:[{plugin_id:"issue-workflow.profiles",enabled:true,plugin_root:$root}]}' | tr -d '\r')\n"
+  scenario 'plugin config-dir issue-workflow.profiles' 0 "$tmp/profiles\n"
+}
+printf '%s\n' '[profile issue-implementer]' 'kind = claude' 'fallback = implementer-fallback' \
+  'exhausted = usage limit' '' \
+  '[profile implementer-fallback]' 'kind = claude' 'exhausted = usage limit' >"$tmp/profiles/profiles.ini"
+open_context() {
+  local ws="$1" pane="$2"
+  reset_fake
+  scenario 'workspace create *' 0 "$(workspace_reply "$ws" "$pane")\n"
+  run "$context" open 9 role-test; assert "$rc" 0
+  assert "$(jq -r .paneId "$herdr_record" | tr -d '\r')" "$pane"
+}
+start_agent() {
+  local ws="$1" pane="$2" fallback="${3:-false}"
+  reset_fake; profile_scenario
+  scenario "workspace get $ws" 0 "$(jq -cn --arg ws "$ws" '{type:"workspace_info",workspace:{workspace_id:$ws}}' | tr -d '\r')\n"
+  scenario 'agent list' 0 '{"type":"agent_list","agents":[]}'$'\n'
+  scenario 'agent start *' 0 "$(jq -cn --arg p "$pane" '{type:"agent_started",agent:{name:"iw9-test",pane_id:$p,agent_status:"idle"}}' | tr -d '\r')\n"
+  if [[ "$fallback" == true ]]; then run "$agent" start 9 role-test --role issue-implementer --fallback
+  else run "$agent" start 9 role-test --role issue-implementer; fi
+  assert "$rc" 0
+  assert "$(jq -r .agent.pane_id <<<"$out" | tr -d '\r')" "$pane"
+  assert "$(jq -r .fallbackUsed "$herdr_record" | tr -d '\r')" "$fallback"
+}
+close_context() {
+  local ws="$1"
+  reset_fake; scenario "workspace close $ws" 0 '{"type":"ok"}'$'\n'
+  run "$context" close 9 role-test; assert "$rc" 0
+  [[ ! -e "$herdr_record" ]] || exit 1
+}
+summary_start() { run "$summary" start 9 AUTO; assert "$rc" 0; }
+summary_recover() {
+  run "$summary" recover 9 "$1"; assert "$rc" 0
+  jq -e '.recoveryCount > 0 and .status == "running"' <<<"$out" >/dev/null
+}
+summary_stop() {
+  run "$summary" stop 9 "$1"; assert "$rc" 0
+  jq -e --arg reason "$1" '.stopReason==$reason and .finalOutcome=="technical-failed"' <<<"$out" >/dev/null
+}
+summary_success() {
+  run "$summary" set 9 verification=PASS closeResult=CLOSED; assert "$rc" 0
+  run "$summary" complete 9; assert "$rc" 0
+  jq -e '.status=="completed" and .finalOutcome=="completed"' <<<"$out" >/dev/null
+}
+exhaust_agent() {
+  local pane="$1"
+  reset_fake
+  scenario 'agent get iw9-test' 0 "$(jq -cn --arg p "$pane" '{type:"agent_info",agent:{name:"iw9-test",pane_id:$p,agent_status:"idle"}}' | tr -d '\r')\n"
+  scenario 'agent read iw9-test *' 0 '{"type":"pane_read","read":{"text":"usage limit reached"}}'$'\n'
+  run "$agent" wait 9 role-test; assert "$rc" 11
+  jq -e '.outcome=="exhausted"' <<<"$out" >/dev/null
+}
+# (a) Fresh restart after a stall: close, open, start in a new pane.
+begin; summary_start; open_context ws-old pane-old; start_agent ws-old pane-old
+expect stalled 0 restart primary STALLED '' ''; summary_recover STALLED
+close_context ws-old; open_context ws-new pane-new; start_agent ws-new pane-new
+[[ "$(jq -r .agentPaneId "$herdr_record" | tr -d '\r')" == pane-new ]] || exit 1
+printf 'READY\n' >"$tmp/role-report"
+[[ "$(cat "$tmp/role-report")" == READY ]] || exit 1
+summary_success
+if [[ -f "$HERDR_FAKE_DIR/calls.jsonl" ]]; then
+  jq -s -e '
+    ([.[] | select(.[0]=="workspace" and .[1]=="close" and .[2]=="ws-old")] | length)==1
+    and ([.[] | select(.[0]=="agent" and .[1]=="start" and (index("pane-old") or index("pane-new")))] | length)==2
+    and all(.[]; .[1] != "wait")' "$HERDR_FAKE_DIR/calls.jsonl" >/dev/null
+fi
+close_context ws-new
+# (b) Primary exhaustion moves to a configured fallback.
+begin; summary_start; open_context ws-primary pane-primary; start_agent ws-primary pane-primary
+exhaust_agent pane-primary
+expect exhausted 0 fallback fallback AUTO_RECOVERABLE '' ''; summary_recover AUTO_RECOVERABLE
+close_context ws-primary; open_context ws-fallback pane-fallback; start_agent ws-fallback pane-fallback true
+assert "$(field .fallbackUsed)" true
+summary_success; close_context ws-fallback
+# (c) Exhaustion on the fallback is a technical failure.
+begin; summary_start; expect exhausted 0 fallback fallback AUTO_RECOVERABLE '' ''; summary_recover AUTO_RECOVERABLE
+open_context ws-exhausted pane-exhausted; start_agent ws-exhausted pane-exhausted true
+exhaust_agent pane-exhausted
+expect exhausted 7 fail fallback AUTO_TECHNICAL_FAILED provider_exhausted ''
+summary_stop provider_exhausted
+close_context ws-exhausted
+# (d) Second stall uses fallback and third stall terminates.
+begin; summary_start; expect stalled 0 restart primary STALLED '' ''; summary_recover STALLED
+expect stalled 0 fallback fallback STALLED '' ''; summary_recover STALLED
+expect stalled 7 fail fallback STALLED stalled stall_budget_exceeded
+summary_stop stalled
+# (e) Known safe dialog is resumed by the real policy resolver.
+begin; summary_start; open_context ws-dialog pane-dialog; start_agent ws-dialog pane-dialog
+printf '%s\n' '[dialog claude]' 'approve = enter' 'safe = Press Enter to continue' 'continue = enter' >>"$tmp/profiles/profiles.ini"
+expect dialog 0 resume primary AUTO_RECOVERABLE '' ''; summary_recover AUTO_RECOVERABLE
+reset_fake; profile_scenario
+scenario 'agent get iw9-test' 0 '{"type":"agent_info","agent":{"name":"iw9-test","pane_id":"pane-dialog","agent_status":"blocked"}}'$'\n'
+scenario 'agent read *' 0 '{"type":"pane_read","read":{"text":"Press Enter to continue"}}'$'\n'
+scenario 'agent send-keys *' 0 '{"type":"ok"}'$'\n'
+run "$agent" resume 9 role-test; assert "$rc" 0
+jq -e '.outcome=="continued" and .safeContinues==1' <<<"$out" >/dev/null
+summary_success; close_context ws-dialog
+# (f) Unknown interactive state never sends keys and stops technically.
+keys_before="$(jq -s '[.[] | select(.[0]=="agent" and .[1]=="send-keys")] | length' "$HERDR_FAKE_DIR/calls.jsonl" | tr -d '\r')"
+begin; summary_start; open_context ws-unknown pane-unknown; start_agent ws-unknown pane-unknown
+reset_fake; profile_scenario
+scenario 'agent get iw9-test' 0 '{"type":"agent_info","agent":{"name":"iw9-test","pane_id":"pane-unknown","agent_status":"blocked"}}'$'\n'
+scenario 'agent read *' 0 '{"type":"pane_read","read":{"text":"Unexpected approval prompt"}}'$'\n'
+run "$agent" resume 9 role-test; assert "$rc" 7
+[[ "$err" == *unknown_state* ]] || exit 1
+expect unknown_state 7 fail primary AUTO_TECHNICAL_FAILED runtime_dialog unknown_runtime_state
+summary_stop runtime_dialog
+if [[ -f "$HERDR_FAKE_DIR/calls.jsonl" ]]; then
+  keys_after="$(jq -s '[.[] | select(.[0]=="agent" and .[1]=="send-keys")] | length' "$HERDR_FAKE_DIR/calls.jsonl" | tr -d '\r')"
+  assert "$keys_after" "$keys_before"
+fi
+close_context ws-unknown
+echo 'test-role-recovery: ok'

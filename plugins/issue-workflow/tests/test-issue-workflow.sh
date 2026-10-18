@@ -1060,10 +1060,29 @@ grep -Fq 'Provider exhausted, exit 11' "$skill" || { echo "the skill must handle
 grep -Fq 'start <number> <ctx> --role <role> --fallback' "$skill" || { echo "the skill must start the fallback profile with --fallback (ISSUE-014)" >&2; exit 1; }
 grep -Fq 'never counts as a continuation of `max_continuations`' "$skill" || { echo "an exhausted provider must not consume a continuation (ISSUE-014)" >&2; exit 1; }
 grep -Fq 'ran on the fallback profile' "$skill" || { echo "the skill must report a used fallback profile to the user (ISSUE-014)" >&2; exit 1; }
-# --fallback is never a general retry: every line that names it also names the exhausted outcome.
+# --fallback is never a general retry: each use follows exhaustion or an explicit role-recovery.sh fallback decision.
+fallback_line_permitted() {
+  local line="$1"
+  if grep -Eq 'exhausted|exit 11' <<<"$line"; then
+    return 0
+  fi
+  [[ "$line" == *role-recovery.sh* && "$line" == *'For `fallback`'* ]]
+}
 while IFS= read -r fallback_line; do
-  grep -Eq 'exhausted|exit 11' <<<"$fallback_line" || { echo "the skill may name --fallback only for an exhausted outcome (ISSUE-014): $fallback_line" >&2; exit 1; }
+  fallback_line_permitted "$fallback_line" || { echo "the skill may name --fallback only for an exhausted outcome or a role-recovery.sh fallback decision (ISSUE-014, ISSUE-045): $fallback_line" >&2; exit 1; }
 done < <(grep -F -- '--fallback' "$skill")
+if fallback_line_permitted 'On any failure, run herdr-agent.sh start <number> <ctx> --role <role> --fallback.'; then
+  echo "a general retry must not permit --fallback (ISSUE-014, ISSUE-045)" >&2
+  exit 1
+fi
+if fallback_line_permitted 'Run role-recovery.sh, then start <number> <ctx> --role <role> --fallback.'; then
+  echo "role-recovery.sh without an explicit fallback decision must not permit --fallback (ISSUE-045)" >&2
+  exit 1
+fi
+fallback_line_permitted 'Provider exhausted, exit 11: start <number> <ctx> --role <role> --fallback.' || { echo "an exhausted outcome must permit --fallback (ISSUE-014)" >&2; exit 1; }
+fallback_line_permitted 'Run role-recovery.sh next; For `fallback`, start <number> <ctx> --role <role> --fallback.' || { echo "a role-recovery.sh fallback decision must permit --fallback (ISSUE-045)" >&2; exit 1; }
+stalled_line="$(grep -F -- '--event stalled' "$skill" || true)"
+[[ -n "$stalled_line" && "$stalled_line" == *'For `fallback`'* && "$stalled_line" == *--fallback* ]] || { echo "the skill's --event stalled line must include the role-recovery.sh fallback decision and --fallback (ISSUE-045)" >&2; exit 1; }
 # The removed knob is documented nowhere any more.
 for doc in "$skill" "$skills/setup/SKILL.md" README.md; do
   kind_hits="$(grep -c 'AGENT_KIND' "$doc" || true)"
