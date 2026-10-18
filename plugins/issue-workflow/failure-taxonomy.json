@@ -121,6 +121,12 @@
     "AUTO_RECOVERABLE",
     "STALLED"
   ],
+  "verificationBlockerTypes": {
+    "ENVIRONMENT": "VERIFICATION_DEFECT",
+    "RUNTIME": "RUNTIME_TRANSIENT",
+    "DEPENDENCY": "VERIFICATION_DEFECT",
+    "ACCEPTANCE_UNFULFILLABLE": "ACCEPTANCE_UNFULFILLABLE"
+  },
   "technicalSignals": {
     "runtime_missing": "RUNTIME_TRANSIENT",
     "provider_outage": "RUNTIME_TRANSIENT",
@@ -132,6 +138,7 @@
     "ci_failure": "CI_DEFECT",
     "review_changes": "CI_DEFECT",
     "merge_conflict": "IMPLEMENTATION_DEFECT",
+    "acceptance_integrity_violation": "VERIFICATION_DEFECT",
     "close_failure": "AUTO_TECHNICAL_FAILED",
     "unknown_runtime_state": "AUTO_TECHNICAL_FAILED"
   },

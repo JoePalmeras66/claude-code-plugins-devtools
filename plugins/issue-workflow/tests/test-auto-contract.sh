@@ -90,6 +90,8 @@ printf '\n<!-- ask-scope: acceptance-unfulfillable -->\n<!-- /ask-scope -->\n' >
 tr -d '\r' <"$skill" >"$copy"
 printf '\n<!-- ask-scope: approve-only -->\n' >>"$copy"
 [[ "$(ask_violations "$copy")" == *'unclosed ask-scope'* ]] && pass 'unclosed scope detected' || fail 'unclosed scope undetected'
+tr -d '\r' <"$skill" | awk '/^## 5\. Verify independently$/ { print; print "AskUserQuestion for a verifier blocker outside scope"; next } { print }' >"$copy"
+[[ "$(ask_violations "$copy")" == *'AskUserQuestion for a verifier blocker outside scope'* ]] && pass 'step-5 outside question detected' || fail 'step-5 outside question undetected'
 auto_answers="$(auto_answer_violations "$skill")"
 if [[ -z "$auto_answers" ]]; then pass 'AUTO has no answer action'
 else fail "AUTO names answer action: $auto_answers"; fi
@@ -159,7 +161,7 @@ for pin in 'preflight_failed' '| `preflight_failed` | `AUTO_PRECONDITION_FAILED`
   if [[ "$contract_body" == *"$pin"* ]]; then pass "contract pin: $pin"
   else fail "contract lacks: $pin"; fi
 done
-for pin in 'role-recovery.sh next' '--event stalled' 'herdr-agent.sh resume' 'provider_exhausted' 'runtime_invariant' 'CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES'; do
+for pin in 'role-recovery.sh next' '--event stalled' 'herdr-agent.sh resume' 'provider_exhausted' 'runtime_invariant' 'CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES' 'verify-recovery.sh' 'verificationBlockerTypes' 'detectedBy=acceptance-verifier' 'acceptance_integrity_violation' 'CLAUDE_ISSUE_MAX_FIX_REPLANS'; do
   if [[ "$contract_body" == *"$pin"* ]]; then pass "contract pin: $pin"
   else fail "contract lacks: $pin"; fi
 done
@@ -186,12 +188,22 @@ for pin in \
   'never asks whether to keep waiting' \
   'auto-preflight.sh" global' \
   'auto-preflight.sh" issue <number>' \
+  'verify-recovery.sh" begin <number>' \
+  '--event no_verdict' \
+  '--event fix_blocked' \
+  'detectedBy=acceptance-verifier' \
+  'REPLAN_STATUS' \
+  'without `CONTINUE: yes`' \
   '| `AUTO` capability preflight fails after selection (step 3) | `preflight_failed` |' \
   'Ask with AskUserQuestion, offering exactly `approve`, `reject`, `cancel`, `inspect` and `done in pane`' \
   'In `APPROVE` mode, obtain explicit user approval exactly as before.'; do
   if [[ "$skill_body" == *"$pin"* ]]; then pass "SKILL pin: $pin"
   else fail "SKILL lacks: $pin"; fi
 done
+
+unbound_escalations="$(tr -d '\r' <"$skill" | awk 'tolower($0) ~ /escalate/ && $0 !~ /verify-recovery[.]sh/ { print NR ": " $0 }')"
+if [[ -z "$unbound_escalations" ]]; then pass 'SKILL escalation requires verify-recovery.sh'
+else fail "SKILL escalation without verify-recovery.sh: $unbound_escalations"; fi
 
 if (( failures > 0 )); then
   printf '%s test(s) failed\n' "$failures" >&2

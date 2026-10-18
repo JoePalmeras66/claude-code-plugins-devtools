@@ -71,6 +71,7 @@ signals=(
   runtime_missing:RUNTIME_TRANSIENT provider_outage:RUNTIME_TRANSIENT transient_retries_exhausted:RUNTIME_TRANSIENT
   timeout:STALLED wait_budget_exceeded:STALLED stall_budget_exceeded:STALLED recovery_deadline_exceeded:STALLED
   ci_failure:CI_DEFECT review_changes:CI_DEFECT merge_conflict:IMPLEMENTATION_DEFECT
+  acceptance_integrity_violation:VERIFICATION_DEFECT
   close_failure:AUTO_TECHNICAL_FAILED unknown_runtime_state:AUTO_TECHNICAL_FAILED
 )
 reasons=(contradicts_criterion contradicts_repository_constraint requires_unavailable_capability not_verifiable)
@@ -96,6 +97,8 @@ check 'stop values valid' true "$(tax '. as $t | all(.stopReasons[]; . as $c | (
 duplicates="$(sed -n '/"stopReasons"[[:space:]]*:/,/^[[:space:]]*},/p' "$taxonomy" | grep -E '^[[:space:]]*"[a-z_]+"[[:space:]]*:' | sed -E 's/^[[:space:]]*"([a-z_]+)"[[:space:]]*:.*/\1/' | sort | uniq -d | tr -d '\r')"
 check 'duplicate raw stop keys' '' "$duplicates"
 check 'recover classes' '["AUTO_RECOVERABLE","STALLED"]' "$(tax '.recoverClasses')"
+check 'verification blocker types' '{"ENVIRONMENT":"VERIFICATION_DEFECT","RUNTIME":"RUNTIME_TRANSIENT","DEPENDENCY":"VERIFICATION_DEFECT","ACCEPTANCE_UNFULFILLABLE":"ACCEPTANCE_UNFULFILLABLE"}' "$(tax '.verificationBlockerTypes')"
+check 'verification blocker values valid' true "$(tax '. as $t | all(.verificationBlockerTypes[]; . as $c | $t.classes | has($c))')"
 expected_signals="$(printf '%s\n' "${signals[@]}" | jq -Rsc 'split("\n")[:-1] | map(split(":") | {key:.[0],value:.[1]}) | from_entries' | tr -d '\r')"
 check 'technical signal mapping' "$expected_signals" "$(tax '.technicalSignals')"
 check 'unfulfillable reasons' '["contradicts_criterion","contradicts_repository_constraint","requires_unavailable_capability","not_verifiable"]' "$(tax '.unfulfillableReasons')"

@@ -31,6 +31,8 @@ Inputs from the orchestrator: `REPO` (absolute main repository path), `ISSUE` (n
 
 Optional input: `MODE: AUTO|APPROVE`. `APPROVE`, or no `MODE`, keeps the existing decision and blocking behavior.
 
+Optional replan inputs: `REPLAN: <r>` and `VERIFICATION_REPORT: <abs path>`, together with `MODE: AUTO`. Together these select AUTO replan mode; without `REPLAN`, the normal planner run is unchanged.
+
 The project's build system, verification entry point, focused-test syntax, source roots and build-output directories are stated in the `## Verification` section of the repository's `CLAUDE.md` (written by `/issue-workflow:setup`); read that section before inventorying and use its facts instead of assuming a tech stack.
 
 ## Repository inventory
@@ -40,6 +42,10 @@ When `INVENTORY` is given, read it first, before any `Glob`, `ls` or `wc -l` inv
 ## Writes
 
 The only files you write are `PLAN` (the index) and the reference files `plan/<name>.md` next to it; the host's gate (`scripts/hooks/restrict-plan-write.sh`) blocks every other path.
+
+In AUTO replan mode, write only `plan/replan-<r>.md` next to `PLAN`. In replan mode, never modify `plan.md` or any other `plan/*.md`, and never change, drop or weaken an acceptance criterion. Read `VERIFICATION_REPORT` and the existing plan as inputs, then give steps for the remaining failures, the acceptance rows each step addresses, and focused commands to check them.
+
+The last line of `plan/replan-<r>.md` is `REPLAN_STATUS: READY` or `REPLAN_STATUS: BLOCKED`; the allowed form is `REPLAN_STATUS: READY | BLOCKED`. Use `BLOCKED` only for `BLOCKER: ACCEPTANCE_UNFULFILLABLE: AC-<k> - <reason> …` or unreadable inputs. For an acceptance blocker, use the existing `AC-<k>` numbering and a reason code from `unfulfillableReasons`; put the `BLOCKER:` line before the last line. The normal plan index and `PLAN_STATUS:` protocol below apply only when `REPLAN` is absent.
 
 ## Gates
 
