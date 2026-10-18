@@ -4,7 +4,8 @@
 # of the complete verification command (exactly once, through run-quiet.sh, no
 # serial retry on failure, serial fallback when unset), the setup skill asks for
 # the optional key, the README documents parallel-gate.sh and gate-timing.sh,
-# and the wave-1 scripts keep the literal rules the contract depends on.
+# and the wave-1 scripts keep the literal rules the contract depends on. Epic
+# #116 acceptance traceability and its cross-links are pinned below.
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -87,6 +88,21 @@ has "$agent_sh" 'herdr-agent.sh: VERIFY_CMD allow rule' '[[ -z "${CLAUDE_ISSUE_V
 has "$agent_sh" 'herdr-agent.sh: VERIFY_PARALLEL_CMD allow rule' '[[ -z "${CLAUDE_ISSUE_VERIFY_PARALLEL_CMD:-}" ]] || rules+=("Bash($CLAUDE_ISSUE_VERIFY_PARALLEL_CMD)")'
 has "$plugin_root/scripts/hooks/deny-full-gate.sh" 'deny-full-gate.sh: loops over both gate variables' 'for gate_var in CLAUDE_ISSUE_VERIFY_CMD CLAUDE_ISSUE_VERIFY_PARALLEL_CMD; do'
 has "$plugin_root/scripts/parallel-gate.sh" 'parallel-gate.sh: serial-only marker' '# issue-workflow: serial-only'
+
+epic="$plugin_root/timing/epic-116.md"
+has "$epic" 'epic #116: title' '# Epic #116 – wall-clock reduction traceability (ISSUE-060)'
+has "$epic" 'epic #116: Children' '## Children'
+has "$epic" 'epic #116: Acceptance criteria' '## Acceptance criteria'
+has "$epic" 'epic #116: Performance target' '## Performance target'
+has "$epic" 'epic #116: Open items' '## Open items'
+has "$epic" 'epic #116: Safety invariants' '## Safety invariants'
+for number in 117 118 119 120 121 122 123 131 156 201; do
+  has "$epic" "epic #116: child #$number" "#$number"
+done
+has "$epic" 'epic #116: real runs pending' 'real runs pending'
+has "$epic" 'epic #116: benchmark link' '[`benchmark.md`](benchmark.md)'
+has "$readme" 'README: links epic-116.md' 'timing/epic-116.md'
+has "$plugin_root/timing/benchmark.md" 'benchmark.md: links epic-116.md' '[epic-116.md](epic-116.md)'
 
 if [[ "$failures" -gt 0 ]]; then
   printf '%s test(s) failed\n' "$failures" >&2
