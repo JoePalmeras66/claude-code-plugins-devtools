@@ -148,12 +148,12 @@ sort "$tmp/taxonomy-rows" >"$tmp/taxonomy-sorted"
 duplicates="$(cut -f1 "$tmp/contract-rows" | sort | uniq -d)"
 if [[ -z "$duplicates" ]]; then pass 'contract stop codes are unique'
 else fail "contract duplicate stop codes: $duplicates"; fi
-if [[ "$(wc -l <"$tmp/contract-rows")" -eq 34 ]] &&
-   [[ "$(wc -l <"$tmp/taxonomy-rows")" -eq 34 ]] &&
+if [[ "$(wc -l <"$tmp/contract-rows")" -eq 35 ]] &&
+   [[ "$(wc -l <"$tmp/taxonomy-rows")" -eq 35 ]] &&
    cmp -s "$tmp/contract-sorted" "$tmp/taxonomy-sorted"; then
-  pass 'contract has exactly the 34 taxonomy codes and classes'
+  pass 'contract has exactly the 35 taxonomy codes and classes'
 else
-  fail 'contract stop codes or classes differ from the 34 taxonomy entries'
+  fail 'contract stop codes or classes differ from the 35 taxonomy entries'
 fi
 
 contract_body="$(tr -d '\r' <"$contract")"
