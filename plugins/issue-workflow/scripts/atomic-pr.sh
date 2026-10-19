@@ -6,7 +6,8 @@ usage() {
 usage:
   atomic-pr.sh verified <issue-number>
   atomic-pr.sh prepare <issue-number>
-  atomic-pr.sh wait-ci <issue-number> <pr-number> <expected-head-sha>
+  atomic-pr.sh wait-ci <issue-number> <pr-number> <expected-head-sha> [--backoff <positive-seconds>]
+  atomic-pr.sh evidence <issue-number> <pr-number> <expected-head-sha> ci|review
   atomic-pr.sh local-gate <issue-number> <pr-number> <commit-sha>
   atomic-pr.sh gate <issue-number> <pr-number>
   atomic-pr.sh merge <issue-number> <pr-number>
@@ -16,8 +17,11 @@ CI keys (environment, else .claude/settings.json "env"):
   CLAUDE_ISSUE_CI_WORKFLOW         workflow file name or id; disabled_manually enables local evidence
   CLAUDE_ISSUE_CI_TIMEOUT_SECONDS  wait-ci deadline, default 1800
   CLAUDE_ISSUE_CI_POLL_SECONDS     wait-ci poll interval, default 30
+  CLAUDE_ISSUE_CI_CLOCK            wait-ci clock: wall (default) or virtual
+  CLAUDE_ISSUE_CI_EVIDENCE_LINES   evidence line cap, default 80
 
 wait-ci exit 5: ci_unavailable (workflow_disabled or billing_refused).
+exit 6: github_transient (a GitHub read failed, or gate mergeability is UNKNOWN).
 EOF
   exit 64
 }
@@ -55,6 +59,12 @@ def ci_gate_failure:
   ci_entry_state == "failure"
   and ((.status // "") != "COMPLETED"
     or ((.conclusion // "") | IN("SUCCESS","NEUTRAL","SKIPPED") | not));
+def blocking_reviews:
+  [(.reviews // [])[]? | select(.state != "COMMENTED")]
+  | sort_by(.submittedAt // "")
+  | reduce .[] as $review ({}; .[$review.author.login // ""] = $review)
+  | [.[] | select(.state == "CHANGES_REQUESTED")
+      | {id,author:(.author.login // ""),state,commit:(.commit // null),submittedAt:(.submittedAt // null)}];
 '
 
 # Every failed entry must be a check run with a refused-start annotation.
@@ -154,12 +164,19 @@ fi
 if [[ "$cmd" == wait-ci ]]; then
   expected="${4:-}"
   [[ "$pr" =~ ^[1-9][0-9]*$ && "$expected" =~ ^[0-9a-f]{40}$ ]] || usage
+  backoff=0
+  if (( $# > 4 )); then
+    [[ $# -eq 6 && "$5" == --backoff && "$6" =~ ^[1-9][0-9]*$ ]] || usage
+    backoff="$6"
+  fi
   # Without a configured check remote CI is never authoritative: no gh call, never success.
   [[ -n "$ci_check" ]] || { echo '{"result":"not_configured","ciCheck":null}'; exit 3; }
   ci_timeout="${CLAUDE_ISSUE_CI_TIMEOUT_SECONDS:-1800}"
   ci_poll="${CLAUDE_ISSUE_CI_POLL_SECONDS:-30}"
+  ci_clock="${CLAUDE_ISSUE_CI_CLOCK:-wall}"
   [[ "$ci_timeout" =~ ^[1-9][0-9]*$ ]] || { echo "atomic-pr.sh: CLAUDE_ISSUE_CI_TIMEOUT_SECONDS must be a positive integer, got '$ci_timeout'" >&2; exit 64; }
   [[ "$ci_poll" =~ ^[1-9][0-9]*$ ]] || { echo "atomic-pr.sh: CLAUDE_ISSUE_CI_POLL_SECONDS must be a positive integer, got '$ci_poll'" >&2; exit 64; }
+  [[ "$ci_clock" == wall || "$ci_clock" == virtual ]] || fail 64 "CLAUDE_ISSUE_CI_CLOCK must be wall or virtual, got '$ci_clock'"
 fi
 
 repo="${CLAUDE_ISSUE_REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}"
@@ -212,9 +229,8 @@ EOF
 
   wait-ci)
     # Read-only: only `gh pr view` snapshots, a sleep between polls, bounded by the timeout.
-    # Injectable clock: elapsed = max(wall clock, sum of requested sleeps). With a real
-    # `sleep` the wall clock always dominates (unchanged behaviour); with a test `sleep`
-    # on PATH that returns at once, the loop is bounded by the virtual (slept) time.
+    # Wall mode uses max(wall clock, requested sleeps); virtual mode uses only
+    # requested sleeps, including backoff.
     start="$SECONDS"
     slept=0
     polls=0
@@ -225,12 +241,29 @@ EOF
           cause:"workflow_disabled",state:null,polls:0,elapsedSeconds:0,checks:[]}'
       exit 5
     fi
+    if (( backoff > 0 )); then
+      sleep "$backoff"
+      slept="$backoff"
+    fi
     while :; do
       snap="$(gh pr view "$pr" --repo "$repo" --json headRefOid,statusCheckRollup)" \
-        || fail 7 "gh pr view $pr failed; CI state unknown"
+        || {
+          elapsed="$slept"
+          if [[ "$ci_clock" == wall ]]; then
+            elapsed=$((SECONDS - start))
+            (( slept > elapsed )) && elapsed="$slept"
+          fi
+          jq -cn --argjson pr "$pr" --arg check "$ci_check" --arg expected "$expected" \
+            --argjson polls "$polls" --argjson elapsed "$elapsed" \
+            '{pr:$pr,ciCheck:$check,expectedHead:$expected,head:null,result:"github_transient",polls:$polls,elapsedSeconds:$elapsed,checks:[]}'
+          exit 6
+        }
       polls=$((polls + 1))
-      elapsed=$((SECONDS - start))
-      (( slept > elapsed )) && elapsed="$slept"
+      elapsed="$slept"
+      if [[ "$ci_clock" == wall ]]; then
+        elapsed=$((SECONDS - start))
+        (( slept > elapsed )) && elapsed="$slept"
+      fi
       state="$(jq -r --arg check "$ci_check" "$ci_jq_defs"' ci_state($check)' <<<"$snap")"
       head="$(jq -r '.headRefOid // ""' <<<"$snap")"
       if [[ "$head" != "$expected" ]]; then
@@ -317,7 +350,10 @@ EOF
 
   gate)
     [[ "$pr" =~ ^[1-9][0-9]*$ ]] || usage
-    info="$(gh pr view "$pr" --repo "$repo" --json number,state,isDraft,mergeable,mergeStateStatus,headRefName,baseRefName,headRefOid,statusCheckRollup,reviews,url)"
+    info="$(gh pr view "$pr" --repo "$repo" --json number,state,isDraft,mergeable,mergeStateStatus,headRefName,baseRefName,headRefOid,statusCheckRollup,reviews,url)" || {
+      jq -cn --argjson pr "$pr" '{pr:$pr,result:"github_transient"}'
+      exit 6
+    }
     workflow_state="$(ci_workflow_state || true)"
     local_mode=false
     evidence=""
@@ -340,43 +376,131 @@ EOF
         fi
       fi
     fi
-    # With a configured CI check the PR head must be the local HEAD and the named check must
-    # have succeeded on it; other green checks never substitute. Without it: unchanged.
+    # With a configured CI check, the PR head must be the local HEAD and that
+    # exact head must have the named check. Other green checks do not substitute.
     expected_head=""
     if [[ -n "$ci_check" ]]; then
       expected_head="$(git rev-parse HEAD)" || fail 2 "cannot resolve local HEAD"
       expected_head="${expected_head//$'\r'/}"
     fi
-    # An empty check list means GitHub has not registered CI yet; it must never pass the gate.
-    jq -e --arg branch "$branch" --arg base "$base" --arg check "$ci_check" --arg expected "$expected_head" \
-      --argjson localMode "$local_mode" --argjson refusedFailed "$refused_failed" "$ci_jq_defs"'
-      ($localMode or ($check == "") or ((.headRefOid // "") == $expected and ci_state($check) == "success"))
-      and .state == "OPEN"
-      and (.isDraft == false)
-      and (.mergeable == "MERGEABLE")
-      and (.headRefName == $branch)
-      and (.baseRefName == $base)
-      and ($localMode or ((.statusCheckRollup // []) | length > 0))
-      and (if $localMode then
-        $refusedFailed and ([.statusCheckRollup[]?
-          | select(((.status // "") != "COMPLETED" or ((.conclusion // "") | IN("SUCCESS","NEUTRAL","SKIPPED") | not))
-            and ci_entry_state != "failure")
-        ] | length == 0)
-      else
-        ([.statusCheckRollup[]?
-          | select((.status // "") != "COMPLETED" or ((.conclusion // "") | IN("SUCCESS","NEUTRAL","SKIPPED") | not))
-        ] | length == 0)
-      end)
-      and ([.reviews[]? | select(.state == "CHANGES_REQUESTED")] | length == 0)
-    ' <<<"$info" >/dev/null || {
+    # Diagnose from the same snapshot used for the pass decision. Local evidence
+    # can replace refused CI jobs, but never a pending check or a current review.
+    cause="$(jq -r --arg branch "$branch" --arg base "$base" --arg check "$ci_check" \
+      --arg expected "$expected_head" --argjson localMode "$local_mode" \
+      --argjson refusedFailed "$refused_failed" "$ci_jq_defs"'
+      if $expected != "" and (.headRefOid // "") != $expected then "head_mismatch"
+      elif .state != "OPEN" or .isDraft != false or .headRefName != $branch
+        or .baseRefName != $base or .mergeable == "CONFLICTING" then "blocked"
+      elif (blocking_reviews | length) > 0 then "changes_requested"
+      elif (($localMode | not) or ($refusedFailed | not)) and
+        ([(.statusCheckRollup // [])[]? | select(ci_gate_failure)] | length > 0) then "ci_failure"
+      elif ($localMode and ($refusedFailed | not))
+        or (($localMode | not) and ($check != "" and ci_state($check) != "success"))
+        or (($localMode | not) and ((.statusCheckRollup // []) | length == 0))
+        or ([(.statusCheckRollup // [])[]? | select(ci_entry_state == "pending")] | length > 0)
+        then "ci_pending"
+      elif .mergeable == "UNKNOWN" then "transient"
+      elif .mergeable != "MERGEABLE" then "blocked"
+      else "pass" end' <<<"$info")"
+    if [[ "$cause" != pass ]]; then
       jq -c --arg check "$ci_check" --arg expected "$expected_head" --argjson localMode "$local_mode" \
-        --arg evidence "$evidence" "$ci_jq_defs"'{pr:.number,url,state,isDraft,mergeable,mergeStateStatus,head:(.headRefOid // null),headRef:.headRefName,base:.baseRefName,expectedHead:(if $expected == "" then null else $expected end),ciCheck:(if $check == "" then null else $check end),ciState:(if $check == "" then null else ci_state($check) end),checks:[.statusCheckRollup[]? | {name:(.name // .context // ""),status:(.status // ""),conclusion:(.conclusion // "")}],blockingReviews:[.reviews[]? | select(.state == "CHANGES_REQUESTED") | {author:(.author.login // ""),state}],fullGateSource:(if $localMode then "local" elif $check != "" then "ci" else null end),evidence:(if $evidence == "" then null else $evidence end)}' <<<"$info"
+        --arg evidence "$evidence" --arg cause "$cause" "$ci_jq_defs"'{pr:.number,url,state,isDraft,mergeable,mergeStateStatus,head:(.headRefOid // null),headRef:.headRefName,base:.baseRefName,expectedHead:(if $expected == "" then null else $expected end),ciCheck:(if $check == "" then null else $check end),ciState:(if $check == "" then null else ci_state($check) end),checks:[.statusCheckRollup[]? | {name:(.name // .context // ""),status:(.status // ""),conclusion:(.conclusion // "")}],blockingReviews:blocking_reviews,fullGateSource:(if $localMode then "local" elif $check != "" then "ci" else null end),evidence:(if $evidence == "" then null else $evidence end),cause:$cause}' <<<"$info"
+      [[ "$cause" == transient ]] && exit 6
       exit 7
-    }
+    fi
     jq -c --arg check "$ci_check" --argjson localMode "$local_mode" --arg evidence "$evidence" \
       '{ready:true,pr:.number,url,mergeStateStatus,head:(.headRefOid // null),
         fullGateSource:(if $localMode then "local" elif $check != "" then "ci" else null end),
         evidence:(if $evidence == "" then null else $evidence end)}' <<<"$info"
+    ;;
+
+  evidence)
+    expected="${4:-}"
+    kind="${5:-}"
+    [[ $# -eq 5 && "$pr" =~ ^[1-9][0-9]*$ && "$expected" =~ ^[0-9a-f]{40}$ \
+      && ( "$kind" == ci || "$kind" == review ) ]] || usage
+    cap="${CLAUDE_ISSUE_CI_EVIDENCE_LINES:-80}"
+    [[ "$cap" =~ ^[1-9][0-9]*$ ]] || fail 64 "CLAUDE_ISSUE_CI_EVIDENCE_LINES must be a positive integer"
+    evidence_transient() {
+      [[ -z "${evidence_tmp:-}" ]] || rm -f "$evidence_tmp"
+      jq -cn --argjson pr "$pr" '{pr:$pr,result:"github_transient"}'
+      exit 6
+    }
+    # Four spaces before every remote line keep even a line of backticks inside
+    # the fence. CI logs and review text are data, never shell or Markdown control.
+    evidence_block() {
+      printf '```text\n' >>"$evidence_tmp"
+      printf '%s\n' "$1" | awk -v cap="$cap" 'NR <= cap {print "    " $0}' >>"$evidence_tmp"
+      printf '```\n\n' >>"$evidence_tmp"
+    }
+    info="$(gh pr view "$pr" --repo "$repo" --json headRefOid,statusCheckRollup,reviews)" || evidence_transient
+    head="$(jq -r '.headRefOid // ""' <<<"$info")"
+    if [[ "$head" != "$expected" ]]; then
+      jq -cn --arg head "$head" --arg expected "$expected" \
+        '{result:"head_changed",head:$head,expectedHead:$expected}'
+      exit 7
+    fi
+    resolve_main_root
+    evidence_dir="$main_root/.claude/worktrees/workflow/issue-$issue"
+    mkdir -p "$evidence_dir"
+    index=1
+    while [[ -e "$evidence_dir/$kind-evidence-$index.md" ]]; do index=$((index + 1)); done
+    evidence_file="$evidence_dir/$kind-evidence-$index.md"
+    evidence_tmp="$(mktemp "$evidence_dir/.$kind-evidence-XXXXXXXX.md")"
+    trap 'rm -f "$evidence_tmp"' EXIT
+    printf '# %s evidence for PR %s\n\nHead: %s\n\n## Untrusted remote evidence\n\n' \
+      "$kind" "$pr" "$head" >"$evidence_tmp"
+    count=0
+    review_ids='[]'
+    if [[ "$kind" == ci ]]; then
+      entries="$(jq -c "$ci_jq_defs"'[(.statusCheckRollup // [])[]? | select(ci_entry_state == "failure")
+        | {name:(.name // .context // ""),conclusion:(.conclusion // .state // ""),detailsUrl:(.detailsUrl // null)}] | .[]' <<<"$info")"
+      if [[ -n "$entries" ]]; then
+        while IFS= read -r entry; do
+          count=$((count + 1))
+          printf '### Failed check %s\n\n' "$count" >>"$evidence_tmp"
+          jq -r '"name: \(.name | @json)\nconclusion: \(.conclusion | @json)\ndetailsUrl: \(.detailsUrl | @json)\n"' \
+            <<<"$entry" >>"$evidence_tmp"
+          url="$(jq -r '.detailsUrl // ""' <<<"$entry")"
+          if [[ "$url" =~ ^https://github\.com/[^/]+/[^/]+/actions/runs/([0-9]+)/job/([0-9]+)([/?#].*)?$ ]]; then
+            run="${BASH_REMATCH[1]}"
+            job="${BASH_REMATCH[2]}"
+            log="$(gh run view "$run" --repo "$repo" --job "$job" --log-failed)" || evidence_transient
+            evidence_block "$(printf '%s\n' "$log" | tail -n "$cap")"
+          fi
+        done <<<"$entries"
+      fi
+    else
+      reviews="$(jq -c "$ci_jq_defs"'blocking_reviews as $blocking
+        | [.reviews[]? as $review | $blocking[] | select(.id == $review.id)
+          | {id,author,state,commit,submittedAt,body:($review.body // "")}] | .[]' <<<"$info")"
+      if [[ -n "$reviews" ]]; then
+        while IFS= read -r review; do
+          count=$((count + 1))
+          id="$(jq -r '.id' <<<"$review")"
+          [[ "$id" =~ ^[0-9]+$ ]] || evidence_transient
+          review_ids="$(jq -c --argjson id "$id" '. + [$id]' <<<"$review_ids")"
+          printf '### Review %s\n\n' "$count" >>"$evidence_tmp"
+          jq -r '"id: \(.id | @json)\nauthor: \(.author | @json)\ncommit: \(.commit | @json)\n"' \
+            <<<"$review" >>"$evidence_tmp"
+          evidence_block "$(jq -r '.body' <<<"$review")"
+          comments="$(gh api "repos/$repo/pulls/$pr/reviews/$id/comments")" || evidence_transient
+          comment_lines="$(jq -c '.[]? | {path:(.path // ""),line:(.line // null),body:(.body // "")}' <<<"$comments")"
+          if [[ -n "$comment_lines" ]]; then
+            while IFS= read -r comment; do
+              jq -r '"path: \(.path | @json)\nline: \(.line | @json)\n"' \
+                <<<"$comment" >>"$evidence_tmp"
+              evidence_block "$(jq -r '.body' <<<"$comment")"
+            done <<<"$comment_lines"
+          fi
+        done <<<"$reviews"
+      fi
+    fi
+    mv "$evidence_tmp" "$evidence_file"
+    trap - EXIT
+    jq -cn --arg kind "$kind" --arg head "$head" --arg file "$evidence_file" \
+      --argjson ids "$review_ids" --argjson count "$count" \
+      '{result:"written",kind:$kind,head:$head,file:$file,reviewIds:$ids,entries:$count}'
     ;;
 
   merge)

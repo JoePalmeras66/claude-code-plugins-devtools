@@ -2483,6 +2483,7 @@ printf '%s\n' "\$*" >>"\$d/gh-calls"
 case "\$1 \$2" in
   "pr view")
     if [[ "\$*" == *"--json headRefOid,statusCheckRollup" ]]; then
+      [[ -z "\${CI_GH_VIEW_DELAY_SECONDS:-}" ]] || command -p sleep "\$CI_GH_VIEW_DELAY_SECONDS"
       n=\$(( \$(cat "\$d/count-\$3" 2>/dev/null || echo 0) + 1 ))
       echo "\$n" >"\$d/count-\$3"
       k=\$n
@@ -2536,7 +2537,7 @@ ci_real_clock=0
 ci_env() {
   local ci_clock="$plugin_root/tests/fakes/clock:"
   [[ "$ci_real_clock" == 1 ]] && ci_clock=""
-  env -u CLAUDE_ISSUE_CI_CHECK -u CLAUDE_ISSUE_CI_WORKFLOW -u CLAUDE_ISSUE_CI_TIMEOUT_SECONDS -u CLAUDE_ISSUE_CI_POLL_SECONDS \
+  env -u CLAUDE_ISSUE_CI_CHECK -u CLAUDE_ISSUE_CI_WORKFLOW -u CLAUDE_ISSUE_CI_TIMEOUT_SECONDS -u CLAUDE_ISSUE_CI_POLL_SECONDS -u CLAUDE_ISSUE_CI_CLOCK \
     PATH="$ci_clock$ci_mock_dir:$PATH" FAKE_SLEEP_LOG="$ci_sleep_log" \
     CLAUDE_ISSUE_REPO=owner/repo CLAUDE_ISSUE_BASE_BRANCH=master "$@"
 }
@@ -2546,7 +2547,9 @@ ci_sleeps() { if [[ -f "$ci_sleep_log" ]]; then grep -c . "$ci_sleep_log" || tru
 ci_sleep_args() { if [[ -f "$ci_sleep_log" ]]; then tr '\n' ' ' <"$ci_sleep_log"; fi; }
 # ci_wait <pr> <expected-head> [timeout-seconds]: wait-ci with check `required`, 1 s polls.
 ci_wait() {
-  ci_env CLAUDE_ISSUE_CI_CHECK=required CLAUDE_ISSUE_CI_POLL_SECONDS=1 CLAUDE_ISSUE_CI_TIMEOUT_SECONDS="${3:-5}" \
+  local ci_clock_mode=virtual
+  [[ "$ci_real_clock" == 1 ]] && ci_clock_mode=wall
+  ci_env CLAUDE_ISSUE_CI_CHECK=required CLAUDE_ISSUE_CI_POLL_SECONDS=1 CLAUDE_ISSUE_CI_TIMEOUT_SECONDS="${3:-5}" CLAUDE_ISSUE_CI_CLOCK="$ci_clock_mode" \
     bash "$scripts/atomic-pr.sh" wait-ci 79 "$1" "$2"
 }
 ci_keyed() { ci_env CLAUDE_ISSUE_CI_CHECK=required bash "$scripts/atomic-pr.sh" "$@"; }
@@ -2618,6 +2621,13 @@ ci_out="$(ci_wait 22 "$ci_sha" 2 2>/dev/null)" && ci_rc=0 || ci_rc=$?
 [[ "$(ci_polls 22)" -eq 3 && "$ci_out" == *'"polls":3'* && "$(ci_sleeps)" -eq 2 && "$(ci_sleep_args)" == '1 1 ' ]] \
   || { echo "wait-ci always pending must time out after exactly 3 polls and 2 sleeps of 1 s, got $(ci_polls 22) polls, sleeps '$(ci_sleep_args)' (issue #119)" >&2; exit 1; }
 ci_only_pr_view || { echo "wait-ci must only call gh pr view (no merge, no repo view) (S33, ISSUE-036)" >&2; exit 1; }
+# Real GitHub latency must not advance the virtual clock when fake sleep returns immediately.
+ci_case 25
+ci_snap 25 1 "$ci_sha" "[$ci_pending]"
+ci_out="$(CI_GH_VIEW_DELAY_SECONDS=1.1 ci_wait 25 "$ci_sha" 2 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 && "$ci_out" == *'"result":"timeout"'* && "$(ci_polls 25)" -eq 3 \
+   && "$ci_out" == *'"polls":3'* && "$(ci_sleeps)" -eq 2 && "$(ci_sleep_args)" == '1 1 ' ]] \
+  || { echo "wait-ci virtual clock with slow gh must time out after exactly 3 polls and 2 sleeps of 1 s, got $ci_rc after $(ci_polls 25), sleeps '$(ci_sleep_args)'" >&2; exit 1; }
 # (f) another check is green but `required` is missing: no PASS from wait-ci or the gate.
 ci_case 23
 ci_snap 23 1 "$ci_sha" "[$ci_green_other]"
@@ -2677,6 +2687,10 @@ for ci_bad in 0 abc; do
     bash "$scripts/atomic-pr.sh" wait-ci 79 10 "$ci_sha" >/dev/null 2>&1 && ci_rc=0 || ci_rc=$?
   [[ "$ci_rc" -eq 64 ]] || { echo "wait-ci with poll '$ci_bad' must exit 64, got $ci_rc (S33, ISSUE-036)" >&2; exit 1; }
 done
+# An unknown clock mode is a usage error.
+ci_env CLAUDE_ISSUE_CI_CHECK=required CLAUDE_ISSUE_CI_CLOCK=invalid \
+  bash "$scripts/atomic-pr.sh" wait-ci 79 10 "$ci_sha" >/dev/null 2>&1 && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 64 ]] || { echo "wait-ci with invalid clock must exit 64, got $ci_rc" >&2; exit 1; }
 # (i) gate with the key: named success on the local HEAD passes; another head or SKIPPED fails.
 ci_gate_fixture 30 "$ci_sha" "[$ci_ok,$ci_green_other]"
 ci_out="$(ci_keyed gate 79 30)" && ci_rc=0 || ci_rc=$?

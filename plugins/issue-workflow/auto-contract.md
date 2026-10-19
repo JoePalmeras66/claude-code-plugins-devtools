@@ -24,6 +24,7 @@ Every stop code has exactly one class. The producer column identifies the workfl
 | `acceptance_unfulfillable` | `ACCEPTANCE_UNFULFILLABLE` | develop-issue step 2, via `unfulfillable` |
 | `awaiting_manual_merge` | `USER_DECISION` | `atomic-commits-and-open-PR` |
 | `awaiting_manual_pr` | `USER_DECISION` | develop-issue Completion |
+| `ci_recovery_exhausted` | `AUTO_TECHNICAL_FAILED` | auto-completion step A2 via `ci-recovery.sh` |
 | `ci_unavailable` | `CI_DEFECT` | auto-completion step A2 |
 | `ci_wait_failed` | `CI_DEFECT` | auto-completion step A2 |
 | `close_blocked` | `AUTO_TECHNICAL_FAILED` | auto-completion step A4 |
@@ -96,6 +97,30 @@ The recovery knobs are `CLAUDE_ISSUE_MAX_STALL_RESTARTS` (default `1`, fresh res
 
 The bounds are `CLAUDE_ISSUE_MAX_VERIFIER_RETRIES` (default `2`), `CLAUDE_ISSUE_MAX_ENV_RECOVERIES` (default `2`), `CLAUDE_ISSUE_MAX_FIX_REPLANS` (default `1`), and `CLAUDE_ISSUE_MAX_FIX_ATTEMPTS` (default `5`). Record `recover <n> AUTO_RECOVERABLE` for each fresh verify retry, environment recovery, fixer retry, and replan. Environment recovery stops the dev server and starts it again in the next attempt. A replan supplies a fresh fixer; every fix or replan is followed by a fresh verifier. The verifier alone authorizes PASS. A verifier or fixer stall goes through `role-recovery.sh` for `role-verify` or `role-fix`: restart in a fresh context without `CONTINUE: yes`, use the profile fallback when directed, then stop `stalled` when recovery fails. AUTO never prompts on a blocked verdict, missing verdict, dev-server failure, or fix limit.
 
+## CI, review and gate repair loop
+
+`scripts/ci-recovery.sh begin <issue> <pr> <head>` atomically writes `.claude/worktrees/workflow/issue-<n>/recovery/ci-loop.json` with schema `1`, `pr`, bound `head`, `greenHead:null`, `expect:"wait"`, counters `fixes`, `fixRetries`, `waitRounds`, `transientRetries`, and `headDrifts` initialized to `0`, plus `addressedReviews:[]` and `events:[]`. `show <issue>` displays that state. `next <issue> --event <e> [--head <sha>] [--local-head <sha>] [--reviews <id,...>]` atomically advances it, using the same state-write discipline as `verify-recovery.sh`, and prints `action`, `head`, `attempt`, `useFallback`, `backoffSeconds`, `evidenceKind`, `stopReason`, `signal`, and `class`. Exit `0` returns an action, exit `7` returns `fail`, exit `3` means `no_chain`, `invalid_transition`, or `missing_input`, exit `4` means `invalid_configuration`, and exit `64` means usage. Nonterminal actions have class `AUTO_RECOVERABLE`; failures take their class from `failure-taxonomy.json`.
+
+All four limits are positive integers: `CLAUDE_ISSUE_MAX_CI_FIXES` (default `3`, shared by CI and review fixes), `CLAUDE_ISSUE_MAX_CI_WAIT_ROUNDS` (default `2`), `CLAUDE_ISSUE_MAX_GH_RETRIES` (default `3`), and `CLAUDE_ISSUE_MAX_HEAD_DRIFTS` (default `2`). Wait and transient requery backoff is `CLAUDE_ISSUE_CI_POLL_SECONDS * 2^(n-1)`, capped at `300` seconds. Budget exhaustion ends as `AUTO_TECHNICAL_FAILED` without escalation.
+
+| Event | Action and bound |
+|---|---|
+| `ci_success --head H` | `gate` and set `greenHead=H` only when H equals the bound head |
+| Any evidence event with `--head H` where H differs from the bound head | `requery` and clear `greenHead`; old-head evidence cannot advance the loop. The explicit `head_changed` and `pushed` transitions below handle rebinding. |
+| `ci_pending` | `wait` with backoff while wait rounds remain; otherwise `fail` with `ci_recovery_exhausted`, signal `wait_budget_exceeded` |
+| `ci_failure` | `fix` with `evidenceKind:"ci"` while the shared fix budget remains; otherwise `fail` with `ci_recovery_exhausted`, signal `ci_failure` |
+| `changes_requested --reviews <id,...>` | `fix` with `evidenceKind:"review"` for unaddressed IDs while fixes remain; if those fixes are exhausted, `fail` with `ci_recovery_exhausted`, signal `review_changes`. If every ID was addressed by a pushed fix, `wait` within the wait budget, then `fail` with `ci_recovery_exhausted`, signal `review_changes` |
+| `head_changed --head H --local-head L` | If H equals L and head drifts remain, rebind to H, clear `greenHead`, and `wait`; for a foreign head or exhausted drift budget, `fail` with `ci_wait_failed`, signal `head_drift` |
+| `transient` | `requery` with backoff while GitHub retries remain; otherwise `fail` with `ci_recovery_exhausted`, signal `transient_retries_exhausted` |
+| `gate_pass --head H` | `merge` only when H equals both the bound head and `greenHead`; otherwise `requery` |
+| `gate_blocked` | `fail` with `gate_failed` |
+| `fix_ready` | `verify` |
+| `fix_blocked` | First `fix` in a fresh context, then `fix` with `useFallback:true`, then `fail` with `ci_recovery_exhausted` |
+| `verified` | `prepare` |
+| `pushed --head H` | If H differs from the bound head, rebind to H, clear `greenHead`, reset `waitRounds` and `transientRetries`, mark the fix's review IDs addressed, then `wait`; if H equals the bound head, `fail` with `ci_recovery_exhausted`, signal `unknown_runtime_state` |
+
+`merge` and every `fail` are terminal. A later `next` returns `invalid_transition`.
+
 ## Technical signals
 
 Signals are diagnostic classifications, never `ACCEPTANCE_UNFULFILLABLE`. They cannot be used as an `unfulfillable` reason.
@@ -104,12 +129,14 @@ Signals are diagnostic classifications, never `ACCEPTANCE_UNFULFILLABLE`. They c
 |---|---|
 | `runtime_missing` | `RUNTIME_TRANSIENT` |
 | `provider_outage` | `RUNTIME_TRANSIENT` |
+| `github_transient` | `RUNTIME_TRANSIENT` |
 | `transient_retries_exhausted` | `RUNTIME_TRANSIENT` |
 | `timeout` | `STALLED` |
 | `wait_budget_exceeded` | `STALLED` |
 | `stall_budget_exceeded` | `STALLED` |
 | `recovery_deadline_exceeded` | `STALLED` |
 | `ci_failure` | `CI_DEFECT` |
+| `head_drift` | `CI_DEFECT` |
 | `review_changes` | `CI_DEFECT` |
 | `merge_conflict` | `IMPLEMENTATION_DEFECT` |
 | `acceptance_integrity_violation` | `VERIFICATION_DEFECT` |

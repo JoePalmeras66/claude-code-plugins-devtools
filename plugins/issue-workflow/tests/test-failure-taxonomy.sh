@@ -60,7 +60,7 @@ stops=(
   replan_budget_exhausted:AUTO_TECHNICAL_FAILED prepare_failed:AUTO_TECHNICAL_FAILED merge_failed:AUTO_TECHNICAL_FAILED
   merge_unconfirmed:AUTO_TECHNICAL_FAILED close_skipped:AUTO_TECHNICAL_FAILED close_blocked:AUTO_TECHNICAL_FAILED
   close_no_verdict:AUTO_TECHNICAL_FAILED runtime_dialog:AUTO_TECHNICAL_FAILED
-  provider_exhausted:AUTO_TECHNICAL_FAILED runtime_invariant:AUTO_TECHNICAL_FAILED
+  provider_exhausted:AUTO_TECHNICAL_FAILED runtime_invariant:AUTO_TECHNICAL_FAILED ci_recovery_exhausted:AUTO_TECHNICAL_FAILED
   implementation_blocked:IMPLEMENTATION_DEFECT merger_blocked:IMPLEMENTATION_DEFECT merge_repair_exhausted:IMPLEMENTATION_DEFECT
   fix_blocked:IMPLEMENTATION_DEFECT fix_limit_reached:IMPLEMENTATION_DEFECT
   dev_server_failed:VERIFICATION_DEFECT verification_blocked:VERIFICATION_DEFECT
@@ -68,9 +68,9 @@ stops=(
   runtime_failure:RUNTIME_TRANSIENT verifier_no_verdict:RUNTIME_TRANSIENT stalled:STALLED
 )
 signals=(
-  runtime_missing:RUNTIME_TRANSIENT provider_outage:RUNTIME_TRANSIENT transient_retries_exhausted:RUNTIME_TRANSIENT
+  runtime_missing:RUNTIME_TRANSIENT provider_outage:RUNTIME_TRANSIENT github_transient:RUNTIME_TRANSIENT transient_retries_exhausted:RUNTIME_TRANSIENT
   timeout:STALLED wait_budget_exceeded:STALLED stall_budget_exceeded:STALLED recovery_deadline_exceeded:STALLED
-  ci_failure:CI_DEFECT review_changes:CI_DEFECT merge_conflict:IMPLEMENTATION_DEFECT
+  ci_failure:CI_DEFECT head_drift:CI_DEFECT review_changes:CI_DEFECT merge_conflict:IMPLEMENTATION_DEFECT
   acceptance_integrity_violation:VERIFICATION_DEFECT
   close_failure:AUTO_TECHNICAL_FAILED unknown_runtime_state:AUTO_TECHNICAL_FAILED
 )
@@ -92,7 +92,7 @@ done
 
 expected_stops="$(printf '%s\n' "${stops[@]}" | jq -Rsc 'split("\n")[:-1] | map(split(":") | {key:.[0],value:.[1]}) | from_entries' | tr -d '\r')"
 check 'stop reason mapping' "$expected_stops" "$(tax '.stopReasons')"
-check 'stop reason count' 34 "$(tax '.stopReasons | length')"
+check 'stop reason count' 35 "$(tax '.stopReasons | length')"
 check 'stop values valid' true "$(tax '. as $t | all(.stopReasons[]; . as $c | ($t.classes | has($c)) and $c != "AUTO_RECOVERABLE")')"
 duplicates="$(sed -n '/"stopReasons"[[:space:]]*:/,/^[[:space:]]*},/p' "$taxonomy" | grep -E '^[[:space:]]*"[a-z_]+"[[:space:]]*:' | sed -E 's/^[[:space:]]*"([a-z_]+)"[[:space:]]*:.*/\1/' | sort | uniq -d | tr -d '\r')"
 check 'duplicate raw stop keys' '' "$duplicates"
