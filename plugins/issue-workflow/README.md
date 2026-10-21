@@ -300,6 +300,8 @@ Diagnostics: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr.sh" probe` answers "is H
 | package / merge / finalize safety | `work-packages.sh` | 4 (exists), 5 (not ready), 6 (conflict), 7 (main tree changes) |
 | verifier failure | `acceptance-verifier` (`role-verify`) | none — `VERIFICATION: PASS`, `READY_FOR_CI` (only with `CLAUDE_ISSUE_CI_CHECK` configured; not a PASS until the required PR-CI check passes on the PR head), `FAIL` or `BLOCKED` read from `verification-<attempt>.md` by `herdr-result.sh role`; a missing or malformed report or an exited agent is a Herdr failure, never a `FAIL` |
 
+The read-only [neutrality matrix](audit/neutrality-matrix.json) classifies every open and closed GitHub issue; [the Markdown view](audit/neutrality-matrix.md) is generated from it. `scripts/neutrality-matrix.sh` provides `check`, `render`, `scan`, and `remote-check`. Its GitHub calls only read issues.
+
 ## Test
 
 ```
@@ -319,6 +321,7 @@ bash plugins/issue-workflow/tests/test-herdr-workflow.sh
 bash plugins/issue-workflow/tests/test-herdr-smoke.sh      # skips unless CLAUDE_ISSUE_HERDR_SMOKE=1
 CLAUDE_ISSUE_BROWSER_SMOKE=1 bash plugins/issue-workflow/tests/test-browser-smoke.sh   # prints "browser smoke: PASS"; skips without the opt-in
 bash plugins/issue-workflow/tests/test-gate-docs.sh
+bash plugins/issue-workflow/tests/test-neutrality-matrix.sh
 bash plugins/issue-workflow/tests/test-evidence-impact.sh
 bash plugins/issue-workflow/tests/test-evidence-reuse-contract.sh
 bash plugins/issue-workflow/tests/test-verify-tasks.sh
