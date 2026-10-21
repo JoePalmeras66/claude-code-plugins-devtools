@@ -134,6 +134,16 @@ printf 'garbage\n' >"$CLAUDE_STATE"; run_case claude_unverifiable global 7 runti
 printf '{"loggedIn":true}\n' >"$CLAUDE_STATE"
 mv "$CLAUDE_ISSUE_CLAUDE_CONFIG" "$tmp/trust-backup"; run_case trust_missing global 7 repository_untrusted
 mv "$tmp/trust-backup" "$CLAUDE_ISSUE_CLAUDE_CONFIG"
+# Codex's own key format: single quotes, backslashes, lowercase on drive-letter roots.
+codex_root="$(git rev-parse --show-toplevel)"; codex_key="${codex_root//\//\\}"
+[[ $codex_root =~ ^[A-Za-z]: ]] && codex_key="${codex_key,,}"
+printf "[projects.'%s']\ntrust_level = \"trusted\"\n" "$codex_key" >"$CODEX_HOME/config.toml"
+run_case codex_trust_native global 0 ''
+printf '[projects."%s-other"]\ntrust_level = "trusted"\n' "$codex_root" >"$CODEX_HOME/config.toml"
+run_case codex_trust_missing global 7 repository_untrusted
+printf '[projects."%s"]\ntrust_level = "untrusted"\n' "$codex_root" >"$CODEX_HOME/config.toml"
+run_case codex_trust_untrusted global 7 repository_untrusted
+trust
 printf '\n' >.gitignore; run_case gitignore_missing global 7 worktree_unignored
 printf '.claude/worktrees/\n' >.gitignore
 profiles
