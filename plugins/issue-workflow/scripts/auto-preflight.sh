@@ -6,7 +6,8 @@
 # repository_untrusted, worktree_unavailable, gh_unauthenticated,
 # gh_permission_insufficient, ci_check_unconfigured, ci_workflow_unreadable,
 # branch_rules_unreadable, human_approval_required, merge_queue_required,
-# merge_strategy_ambiguous, browser_verifier_unavailable, dev_server_unconfigured.
+# merge_strategy_ambiguous, browser_verifier_unavailable, dev_server_unconfigured,
+# chrome_extension_not_installed.
 set -u
 export GH_PROMPT_DISABLED=1 GIT_TERMINAL_PROMPT=0
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -51,7 +52,7 @@ if [[ $stage == issue ]]; then
   value="${value#"${value%%[![:space:]]*}"}"; value="${value%"${value##*[![:space:]]}"}"
   if [[ $line != '' && $value == no ]]; then
     browser=not_required
-    skip browser_verifier; skip browser_binary; skip dev_server
+    skip browser_verifier; skip browser_extension; skip browser_binary; skip dev_server
     emit
   fi
   browser=required
@@ -64,6 +65,15 @@ if [[ $stage == issue ]]; then
       else fail browser_verifier browser_verifier_unavailable; fi
     else pass browser_verifier; fi
   else fail browser_verifier browser_verifier_unavailable; fi
+  # Claude Code browser extension (native-messaging host), static and read-only;
+  # only meaningful once the verifier runtime itself is a claude profile.
+  if [[ ${failed[*]-} != *browser_verifier_unavailable* ]]; then
+    static="$(bash "$dir/browser-capability.sh" static "$2" </dev/null 2>/dev/null)"; static_rc=$?
+    if [[ $static_rc == 0 ]] && jq -e '.browser == "static_ok"' <<<"$static" >/dev/null 2>&1; then pass browser_extension
+    elif [[ $static_rc == 7 ]] && jq -e '.reason == "BROWSER_RUNTIME_UNSUPPORTED"' <<<"$static" >/dev/null 2>&1; then
+      fail browser_extension browser_verifier_unavailable
+    else fail browser_extension chrome_extension_not_installed; fi
+  else skip browser_extension; fi
   if command -v "${CLAUDE_ISSUE_CLAUDE_BIN:-claude}" >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then pass browser_binary
   else fail browser_binary binary_missing; fi
   load_settings_env CLAUDE_ISSUE_DEV_SERVER_CMD CLAUDE_ISSUE_DEV_SERVER_URL </dev/null

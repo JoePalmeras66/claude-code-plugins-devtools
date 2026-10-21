@@ -154,5 +154,13 @@
   "detectedBy": [
     "issue-planner",
     "acceptance-verifier"
+  ],
+  "browserReasons": [
+    "CHROME_EXTENSION_NOT_INSTALLED",
+    "CHROME_EXTENSION_UNREACHABLE_FROM_HERDR_PANE",
+    "CHROME_TOOL_DISCOVERY_FAILED",
+    "CHROME_SITE_ACCESS_BLOCKED",
+    "CHROME_PROFILE_SESSION_MISMATCH",
+    "BROWSER_RUNTIME_UNSUPPORTED"
   ]
 }

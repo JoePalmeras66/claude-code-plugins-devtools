@@ -19,6 +19,9 @@ export CLAUDE_ISSUE_REPO=owner/repo CLAUDE_ISSUE_BASE_BRANCH=main CLAUDE_ISSUE_C
 export CLAUDE_ISSUE_VERIFY_CMD=true CLAUDE_ISSUE_BUILD_PATTERN=build CLAUDE_ISSUE_SIGNAL_PATTERN=PASS
 export CLAUDE_ISSUE_SOURCE_EXT=sh CLAUDE_ISSUE_SOURCE_ROOTS=src CLAUDE_ISSUE_IGNORE_DIRS=dist
 export CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX='bash test.sh'
+# Native-messaging host of the browser extension: a fixture file, never the host's registry.
+printf '{}\n' >"$tmp/native-host.json"
+export CLAUDE_ISSUE_CHROME_NATIVE_HOST_MANIFEST="$tmp/native-host.json"
 cat >"$tmp/bin/codex" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$TEST_CALLS"
@@ -105,6 +108,10 @@ run_case() {
     printf '%s' "$output" | jq -e '.browser=="not_required" and ([.checks[].status]|all(.=="skip"))' >/dev/null \
       || { echo "$name did not skip browser checks" >&2; exit 1; }
   fi
+  if [[ -n ${EXPECT_EXTENSION:-} ]]; then
+    printf '%s' "$output" | jq -e --arg s "$EXPECT_EXTENSION" 'any(.checks[]; .id=="browser_extension" and .status==$s)' >/dev/null \
+      || { echo "$name browser_extension not $EXPECT_EXTENSION: $output" >&2; exit 1; }
+  fi
   ! grep -Eq '^login$|^auth login($| )|plugin (link|enable)' "$TEST_CALLS" "$HERDR_FAKE_DIR/calls.jsonl" 2>/dev/null \
     || { echo "$name invoked interactive action" >&2; exit 1; }
   echo "ok $name"
@@ -145,13 +152,21 @@ herdr_scenario
 mkdir -p .claude/worktrees/workflow/issue-1
 printf 'BROWSER_REQUIRED: no\n' >.claude/worktrees/workflow/issue-1/plan.md
 set_profile acceptance-verifier $'kind = codex\nmodel = gpt-6-astra'
-run_case non_ui 'issue 1' 0 ''
+export CLAUDE_ISSUE_CHROME_NATIVE_HOST_MANIFEST="$tmp/absent-native-host.json"
+: >"$HERDR_FAKE_DIR/calls.jsonl"
+EXPECT_EXTENSION=skip run_case non_ui 'issue 1' 0 ''
+# Not required: no profile resolve and no extension lookup at all (AC-10).
+[[ ! -s $HERDR_FAKE_DIR/calls.jsonl ]] || { echo "non_ui called herdr" >&2; exit 1; }
+export CLAUDE_ISSUE_CHROME_NATIVE_HOST_MANIFEST="$tmp/native-host.json"
 printf 'BROWSER_REQUIRED: yes\n' >.claude/worktrees/workflow/issue-1/plan.md
-run_case ui_codex 'issue 1' 7 browser_verifier_unavailable
+EXPECT_EXTENSION=skip run_case ui_codex 'issue 1' 7 browser_verifier_unavailable
 set_profile acceptance-verifier $'kind = claude\nmodel = sonnet'
-run_case ui_no_server 'issue 1' 7 dev_server_unconfigured
+EXPECT_EXTENSION=pass run_case ui_no_server 'issue 1' 7 dev_server_unconfigured
 export CLAUDE_ISSUE_DEV_SERVER_CMD='npm run dev' CLAUDE_ISSUE_DEV_SERVER_URL=http://localhost:3000
-run_case ui_green 'issue 1' 0 ''
+EXPECT_EXTENSION=pass run_case ui_green 'issue 1' 0 ''
+export CLAUDE_ISSUE_CHROME_NATIVE_HOST_MANIFEST="$tmp/absent-native-host.json"
+EXPECT_EXTENSION=fail run_case ui_extension_missing 'issue 1' 7 chrome_extension_not_installed
+export CLAUDE_ISSUE_CHROME_NATIVE_HOST_MANIFEST="$tmp/native-host.json"
 printf 'BROWSER_REQUIRED: maybe\n' >.claude/worktrees/workflow/issue-1/plan.md
-run_case ui_malformed 'issue 1' 0 ''
+EXPECT_EXTENSION=pass run_case ui_malformed 'issue 1' 0 ''
 printf 'auto-preflight tests passed\n'

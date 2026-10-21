@@ -2,6 +2,7 @@
 # Fixture-only timing test for tests/timing/verify-tasks-timing.sh.
 # Run from anywhere:
 #   bash plugins/issue-workflow/tests/test-verify-tasks-timing.sh
+# issue-workflow: serial-only (wall-clock saving assertion; parallel-gate load skews it)
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

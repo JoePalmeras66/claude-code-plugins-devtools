@@ -105,6 +105,23 @@ check 'unfulfillable reasons' '["contradicts_criterion","contradicts_repository_
 check 'reason/signal disjoint' true "$(tax '. as $t | all(.unfulfillableReasons[]; . as $r | $t.technicalSignals | has($r) | not)')"
 check 'detectedBy' '["issue-planner","acceptance-verifier"]' "$(tax '.detectedBy')"
 
+# Browser reason codes: an exact, unique list that matches the reason-code
+# table of browser-runtime.md and never collides with another taxonomy code.
+browser_doc="$plugin_root/browser-runtime.md"
+browser_reasons=(CHROME_EXTENSION_NOT_INSTALLED CHROME_EXTENSION_UNREACHABLE_FROM_HERDR_PANE CHROME_TOOL_DISCOVERY_FAILED CHROME_SITE_ACCESS_BLOCKED CHROME_PROFILE_SESSION_MISMATCH BROWSER_RUNTIME_UNSUPPORTED)
+check 'top-level keys' '["browserReasons","classes","detectedBy","recoverClasses","schema","stopReasons","technicalSignals","unfulfillableReasons","verificationBlockerTypes"]' "$(tax 'keys')"
+check 'browser reasons type' true "$(tax '.browserReasons | type == "array" and length > 0 and all(.[]; type == "string" and test("^[A-Z][A-Z_]*$"))')"
+check 'browser reasons' "$(printf '%s\n' "${browser_reasons[@]}" | jq -Rsc 'split("\n")[:-1]' | tr -d '\r')" "$(tax '.browserReasons')"
+check 'browser reasons unique' true "$(tax '.browserReasons | length == (unique | length)')"
+check 'browser reasons disjoint' true "$(tax '. as $t | all(.browserReasons[]; . as $r | ($t.stopReasons | has($r) | not) and ($t.technicalSignals | has($r) | not) and ($t.classes | has($r) | not) and ($t.verificationBlockerTypes | has($r) | not) and ($t.unfulfillableReasons | index($r) == null))')"
+for code in "${browser_reasons[@]}"; do
+  rows="$(grep -cE "^\| \`$code\` \|" "$browser_doc" | tr -d '\r' || true)"
+  check "browser reason $code documented" 1 "$rows"
+done
+doc_codes="$(sed -n '/^## Reason codes/,$p' "$browser_doc" | grep -oE '^\| `[A-Z_]+` \|' | sed -E 's/^\| `([A-Z_]+)` \|$/\1/' | jq -Rsc 'split("\n")[:-1]' | tr -d '\r')"
+check 'browser reason table matches taxonomy' "$(tax '.browserReasons')" "$doc_codes"
+if grep -qE 'cc-msg-|MESSAGING_TOKEN=|SESSION_ID=|SOCKET=' "$browser_doc"; then fail 'browser runtime doc secrets' 'secret value pattern found'; else pass; fi
+
 for row in "${stops[@]}"; do
   code=${row%%:*} class=${row#*:}
   expect_exit "classify $code" 0 classify 1 "$code"
