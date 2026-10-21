@@ -45,8 +45,10 @@
 # any record write; a gate-free role passes through on any kind. Gate
 # enforcement is confirmed, never assumed, and never worked around: this script
 # passes no permission bypass and no hook-trust bypass to any runtime, ever;
-# the one allowlist it passes (acceptance-verifier: the claude-in-chrome
-# server's tools, with --chrome) is scoped to a single read-only MCP server.
+# the one allowlist it passes (acceptance-verifier only: its verification
+# commands and, unless plan.md says `BROWSER_REQUIRED: no`, the claude-in-chrome
+# server's tools with --chrome) is scoped to those commands and that single
+# read-only MCP server; no other role ever gets --chrome or a chrome tool.
 # A reuse of a recorded agent whose role differs from --role is refused with
 # 5 role_mismatch.
 # The argv is, in this order, the adapter's own arguments (kind claude: what
@@ -543,12 +545,20 @@ claude_adapter_argv() {
   # needs — that one browser server, the project's complete verification
   # command, its parallel variant CLAUDE_ISSUE_VERIFY_PARALLEL_CMD when one is
   # configured, and the command prefixes of CLAUDE_ISSUE_VERIFIER_BASH_ALLOW
-  # (`;` separated, written by /issue-workflow:setup). It is no bypass: every other
-  # tool and command keeps the permission mode above, and the browser
-  # extension keeps its own site access.
+  # (`;` separated, written by /issue-workflow:setup). The browser part
+  # (--chrome and the chrome rule) is left out only when `browser-capability.sh
+  # classification <issue>` says `no` (plan.md `BROWSER_REQUIRED: no`), so a
+  # non-UI verification has no Chrome startup; yes, missing, malformed or a
+  # failed classification keep it. The verification-command rules stay for
+  # every attempt. It is no bypass: every other tool and command keeps the
+  # permission mode above, and the browser extension keeps its own site access.
   [[ "$role" == acceptance-verifier ]] || return 0
-  local rule
-  local -a rules=('mcp__claude-in-chrome__*')
+  local rule browser=""
+  local -a rules=()
+  [[ ! "$issue" =~ ^[1-9][0-9]*$ ]] \
+    || browser="$(bash "$script_dir/browser-capability.sh" classification "$issue" </dev/null 2>/dev/null)" \
+    || browser=""
+  [[ "$browser" == no ]] || rules+=('mcp__claude-in-chrome__*')
   load_settings_env CLAUDE_ISSUE_VERIFY_CMD CLAUDE_ISSUE_VERIFY_PARALLEL_CMD CLAUDE_ISSUE_VERIFIER_BASH_ALLOW
   [[ -z "${CLAUDE_ISSUE_VERIFY_CMD:-}" ]] || rules+=("Bash($CLAUDE_ISSUE_VERIFY_CMD)")
   [[ -z "${CLAUDE_ISSUE_VERIFY_PARALLEL_CMD:-}" ]] || rules+=("Bash($CLAUDE_ISSUE_VERIFY_PARALLEL_CMD)")
@@ -557,7 +567,8 @@ claude_adapter_argv() {
     rule="${rule%"${rule##*[![:space:]]}"}"
     [[ -z "$rule" ]] || rules+=("Bash($rule)")
   done <<<"${CLAUDE_ISSUE_VERIFIER_BASH_ALLOW:-};"
-  printf '%s\0' --chrome --allowedTools "${rules[@]}"
+  [[ "$browser" == no ]] || printf '%s\0' --chrome
+  [[ ${#rules[@]} -eq 0 ]] || printf '%s\0' --allowedTools "${rules[@]}"
 }
 
 cmd_start() {

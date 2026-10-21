@@ -960,6 +960,47 @@ grep -Fq 'BROWSER_REQUIRED: yes | no' "$agents/issue-planner.md" || { echo "$age
 for phrase in 'not_required' 'exit 4 (`not_required`' 'BROWSER_REQUIRED' 'fields.BROWSER_REQUIRED'; do
   grep -Fq -- "$phrase" "$skills/develop-issue/SKILL.md" || { echo "develop-issue SKILL.md must contain '$phrase' (issue #84)" >&2; exit 1; }
 done
+# Browser capability probe (issue #176): step 5 proves in a real pane that the verifier can drive the
+# browser before attempt 1 (`--chrome` plus an allowlist is no proof), skips it for BROWSER_REQUIRED: no,
+# lets `browser-capability.sh result` decide and stays fail-closed; only the verifier knows the probe.
+probe_par="$(grep -m 1 '^Browser probe, once per run before verifier attempt 1' "$skill" || true)"
+[[ -n "$probe_par" ]] || { echo "develop-issue step 5 must run the browser probe once before verifier attempt 1 (issue #176)" >&2; exit 1; }
+for phrase in '`--chrome` and a tool allowlist alone are no proof' 'browser-capability.sh" classification <number>' \
+              '`BROWSER_REQUIRED: no` runs no probe and no main-probe' 'browser-capability.sh" probe-prompt <number> --url <url>' \
+              '`<short> = browser-probe`' '--role acceptance-verifier' "--status-key VERIFICATION --accept 'BROWSER_READY'" \
+              'browser-capability.sh" result <number>' 'browser-capability.sh" main-probe <number>` exactly once' \
+              '`result` decides, never the pane text' '`BROWSER_READY` is never a verdict about the issue and never a `PASS`' \
+              'stops before attempt 1 as `VERIFICATION: BLOCKED` with `BLOCKER: browser automation unavailable`' \
+              'never `READY`' 'only the `acceptance-verifier` ever gets `--chrome`' 're-verifications reuse the run'; do
+  [[ "$probe_par" == *"$phrase"* ]] || { echo "develop-issue browser probe paragraph must contain '$phrase' (issue #176)" >&2; exit 1; }
+done
+if grep -Eiq 'danger[o]usly|bypassPermissions' <<<"$probe_par"; then echo "develop-issue browser probe must not use a permission bypass (issue #176)" >&2; exit 1; fi
+probe_line="$(grep -n '^Browser probe, once per run before verifier attempt 1' "$skill" | cut -d: -f1)"
+devserver_line="$(grep -n 'Before the start of every attempt run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/dev-server.sh" start <number>`' "$skill" | cut -d: -f1 | head -n 1)"
+verdict_line="$(grep -n 'herdr-result.sh" role <number> role-verify ' "$skill" | cut -d: -f1 | head -n 1)"
+[[ -n "$devserver_line" && -n "$verdict_line" ]] && (( devserver_line < probe_line && probe_line < verdict_line )) \
+  || { echo "develop-issue step 5 must place the browser probe after the dev server start and before the verifier verdict (issue #176)" >&2; exit 1; }
+# The probe mode lives only in the verifier contract and its adapter, and both carry it identically.
+probe_files="$(grep -l 'BROWSER_PROBE' "$roles_dir"/*.md "$agents"/*.md | sort | tr '\n' ' ')"
+[[ "$probe_files" == "$agents/acceptance-verifier.md $roles_dir/acceptance-verifier.md " ]] \
+  || { echo "only the acceptance-verifier contract and adapter may mention BROWSER_PROBE, got: $probe_files (issue #176)" >&2; exit 1; }
+chrome_files="$(grep -il 'chrome' "$roles_dir"/*.md "$agents"/*.md | sort | tr '\n' ' ')"
+[[ "$chrome_files" == "$agents/acceptance-verifier.md $roles_dir/acceptance-verifier.md " ]] \
+  || { echo "only the acceptance-verifier contract and adapter may mention chrome, got: $chrome_files (issue #176)" >&2; exit 1; }
+probe_section() { tr -d '\r' <"$1" | awk '/^## Browser probe$/ { inside = 1; print; next } inside && /^## / { exit } inside { print }'; }
+probe_contract="$(probe_section "$verifier_contract")"
+[[ -n "$probe_contract" && "$probe_contract" == "$(probe_section "$agents/acceptance-verifier.md")" ]] \
+  || { echo "the '## Browser probe' section of the verifier adapter must equal the contract (issue #176)" >&2; exit 1; }
+for phrase in 'Only when the inputs carry `BROWSER_PROBE: yes`' 'no full gate' 'BROWSER_CAPABILITY: READY | UNAVAILABLE' \
+              '`BROWSER_REASON: <browserReasons code>` only when `UNAVAILABLE`' 'BROWSER_MARKER_OBSERVED: yes | no' \
+              '`VERIFICATION: BROWSER_READY`' '`BLOCKER: browser automation unavailable` and `BLOCKER_TYPE: ENVIRONMENT`' \
+              'Close your own tab; never touch another tab' 'at most five lines'; do
+  [[ "$probe_contract" == *"$phrase"* ]] || { echo "$verifier_contract '## Browser probe' must contain '$phrase' (issue #176)" >&2; exit 1; }
+done
+grep -Fq 'A probe-only run (`BROWSER_PROBE: yes`) ends instead with `VERIFICATION: BROWSER_READY` or `VERIFICATION: BLOCKED`' "$verifier_contract" \
+  || { echo "$verifier_contract must keep BROWSER_READY out of the issue verdicts (issue #176)" >&2; exit 1; }
+grep -Fxq '## Redaction' <(tr -d '\r' <"$verifier_contract") && grep -Fq 'CLAUDE_CODE_MESSAGING_TOKEN' "$verifier_contract" \
+  || { echo "$verifier_contract must forbid writing session-bound values (issue #176)" >&2; exit 1; }
 # The contract travels to the implementer as a path, next to the other paths-only prompt lines, and
 # the skill explains contract versus adapter and the refusal of a gated role without an adapter.
 [[ "$(grep -c 'CONTRACT: <plugin root>/roles/issue-implementer.md' "$skill")" -eq 2 ]] || { echo "both implementer prompt files must carry the CONTRACT path (ISSUE-016)" >&2; exit 1; }
@@ -3993,7 +4034,7 @@ rm -rf "$fx_base" || true
       || { echo "ISSUE-104: $(basename "$test_file") must source clean-env immediately after tmpdir" >&2; exit 1; }
   done
 
-  expected_allowlist='clean_env_allowlist=(CLAUDE_ISSUE_HERDR_SMOKE CLAUDE_ISSUE_HERDR_SMOKE_CLAUDE CLAUDE_ISSUE_HERDR_SMOKE_KINDS CLAUDE_ISSUE_HERDR_BIN)'
+  expected_allowlist='clean_env_allowlist=(CLAUDE_ISSUE_HERDR_SMOKE CLAUDE_ISSUE_HERDR_SMOKE_CLAUDE CLAUDE_ISSUE_HERDR_SMOKE_KINDS CLAUDE_ISSUE_HERDR_BIN CLAUDE_ISSUE_BROWSER_SMOKE CLAUDE_ISSUE_BROWSER_SMOKE_TIMEOUT_S CLAUDE_ISSUE_BROWSER_SMOKE_DIR)'
   [[ "$(grep -cxF "$expected_allowlist" "$helper" || true)" -eq 1 && \
      "$(grep -Ec '^[[:space:]]*clean_env_allowlist=' "$helper" || true)" -eq 1 ]] \
     || { echo "ISSUE-104: clean-env allowlist changed" >&2; exit 1; }

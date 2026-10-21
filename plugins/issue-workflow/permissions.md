@@ -67,7 +67,7 @@ Columns: role, Claude tools (`agents/<role>.md`), concrete command shapes, rule 
 
 | Role | Claude tools | Command shapes | Rule id + tier | Interactive? | Enforcement point |
 |---|---|---|---|---|---|
-| `acceptance-verifier` | Read, Grep, Glob, Bash, Write, Agent, ToolSearch, 14 `mcp__claude-in-chrome__*` tools | the complete verification command, focused tests, `dev-server.sh start\|stop`, browser checks (optional, only for `BROWSER_REQUIRED: yes`) | `dev-server`, `focused-test`, `git-read` base; the full gate and `mcp__claude-in-chrome__*` come from `--allowedTools`, not from `permissions.allow` | no | adapter `--allowedTools` (`claude_adapter_argv`): chrome tools, `Bash(<CLAUDE_ISSUE_VERIFY_CMD>)`, `CLAUDE_ISSUE_VERIFIER_BASH_ALLOW` prefixes |
+| `acceptance-verifier` | Read, Grep, Glob, Bash, Write, Agent, ToolSearch, 14 `mcp__claude-in-chrome__*` tools | the complete verification command, focused tests, `dev-server.sh start\|stop`, browser checks and the one browser probe before attempt 1 (`role-browser-probe`, same role; only when `BROWSER_REQUIRED` is not `no`) | `dev-server`, `focused-test`, `git-read` base; the full gate and `mcp__claude-in-chrome__*` come from `--allowedTools`, not from `permissions.allow` | no | adapter `--allowedTools` (`claude_adapter_argv`): `Bash(<CLAUDE_ISSUE_VERIFY_CMD>)`, `CLAUDE_ISSUE_VERIFIER_BASH_ALLOW` prefixes, and `--chrome` plus the chrome tools only when `browser-capability.sh classification <issue>` is not `no` (yes, missing or malformed keep them) |
 
 ### PR, CI, merge, close
 
@@ -84,7 +84,8 @@ Columns: role, Claude tools (`agents/<role>.md`), concrete command shapes, rule 
 ## Claude tool permissions vs `CLAUDE_ISSUE_VERIFIER_BASH_ALLOW`
 
 - Project `permissions.allow` (written by setup) applies to every claude role in the project and its worktrees, and to the main session.
-- `CLAUDE_ISSUE_VERIFIER_BASH_ALLOW` is an `env` key. `claude_adapter_argv` in `scripts/herdr-agent.sh` passes it only to `acceptance-verifier`, as `--allowedTools` next to the chrome tools and `Bash(<CLAUDE_ISSUE_VERIFY_CMD>)`.
+- `CLAUDE_ISSUE_VERIFIER_BASH_ALLOW` is an `env` key. `claude_adapter_argv` in `scripts/herdr-agent.sh` passes it only to `acceptance-verifier`, as `--allowedTools` next to `Bash(<CLAUDE_ISSUE_VERIFY_CMD>)` and, unless `plan.md` says `BROWSER_REQUIRED: no`, the chrome tools.
+- `--chrome` and `mcp__claude-in-chrome__*` are never given to any other role, and no browser step adds a permission-bypass flag or changes the extension's site access; site access stays the user's setting. The `main-probe` diagnosis of `browser-capability.sh` is a one-tool `claude -p --chrome` call by the orchestrator, not a role.
 - They are separate mechanisms and neither replaces the other. Keep them consistent: a focused-test prefix that the verifier may run should also be the `--focused` prefix of `permissions.sh`.
 
 ## Never provisioned

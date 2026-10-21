@@ -283,6 +283,61 @@ for known_role in acceptance-verifier issue-implementer implementation-fixer; do
     start_call | jq -e 'index("Bash(make verify)") == null and index("Bash(make verify-parallel)") == null' >/dev/null       || { echo "$known_role must get neither gate rule: $(start_call)" >&2; exit 1; }
   fi
 done
+# Browser gating (issue #176, AC-7/AC-10/V-6): plan.md `BROWSER_REQUIRED: no` drops --chrome and the
+# chrome rule from the verifier's argv while its verification-command rules stay; yes, malformed and a
+# missing plan or line keep the exact current argv; no other role ever gets --chrome or a chrome tool.
+browser_plan="$repo/.claude/worktrees/workflow/issue-9/plan.md"
+for browser_case in no yes malformed missing-line missing-plan; do
+  case "$browser_case" in
+    no|yes) printf '# Plan\n\nBROWSER_REQUIRED: %s\n' "$browser_case" >"$browser_plan" ;;
+    malformed) printf '# Plan\n\nBROWSER_REQUIRED: maybe\n' >"$browser_plan" ;;
+    missing-line) printf '# Plan\n' >"$browser_plan" ;;
+    missing-plan) rm -f "$browser_plan" ;;
+  esac
+  for known_role in $(bash "$plugin_root/scripts/roles.sh" list); do
+    for verify_cmd in '' 'make verify'; do
+      live_context
+      scenario 'agent list' 0 "$empty_list
+"
+      scenario 'agent start *' 0 "$started_a
+"
+      CLAUDE_ISSUE_VERIFY_CMD="$verify_cmd" run_agent start 9 wp-a --role "$known_role"
+      [[ $rc -eq 0 ]] || { echo "role $known_role must start with BROWSER_REQUIRED case $browser_case: $err" >&2; exit 1; }
+      start_call | jq -e --arg role "$known_role" --arg case "$browser_case" --arg cmd "$verify_cmd" '
+        (if $role != "acceptance-verifier" then []
+         elif $case == "no" then (if $cmd == "" then [] else ["--allowedTools",("Bash(" + $cmd + ")")] end)
+         else ["--chrome","--allowedTools","mcp__claude-in-chrome__*"] + (if $cmd == "" then [] else [("Bash(" + $cmd + ")")] end)
+         end) as $extra
+        | .[10:] == ["--agent",("issue-workflow:" + $role),"--permission-mode","acceptEdits"] + $extra' >/dev/null \
+        || { echo "the argv of $known_role for BROWSER_REQUIRED case $browser_case (verify '$verify_cmd') is wrong: $(start_call)" >&2; exit 1; }
+      jq -e --arg role "$known_role" --arg case "$browser_case" '
+        ((.argv | index("--chrome")) != null or any(.argv[]; test("claude-in-chrome")))
+          == ($role == "acceptance-verifier" and $case != "no")' "$records/wp-a.json" >/dev/null \
+        || { echo "only the verifier outside BROWSER_REQUIRED: no may record --chrome or a chrome rule ($known_role, $browser_case): $(cat "$records/wp-a.json")" >&2; exit 1; }
+    done
+  done
+done
+rm -f "$browser_plan"
+# The recorded and started argv carry no secret-shaped value and no bypass flag (AC-8, V-9): the
+# parent session's messaging token, session id and socket stay in the environment, never in argv.
+for browser_case in yes no; do
+  printf '# Plan\n\nBROWSER_REQUIRED: %s\n' "$browser_case" >"$browser_plan"
+  live_context
+  scenario 'agent list' 0 "$empty_list
+"
+  scenario 'agent start *' 0 "$started_a
+"
+  CLAUDE_CODE_MESSAGING_TOKEN='cc-msg-sekret-token-176' CLAUDE_CODE_SESSION_ID='sess-sekret-176' \
+    CLAUDE_CODE_MESSAGING_SOCKET='\\.\pipe\sekret-pipe-176' CLAUDE_ISSUE_VERIFY_CMD='make verify' \
+    run_agent start 9 wp-a --role acceptance-verifier
+  [[ $rc -eq 0 ]] || { echo "the verifier must start with a parent session in the environment: $err" >&2; exit 1; }
+  for leaked in "$(start_call)" "$(cat "$records/wp-a.json")" "$out" "$err"; do
+    if grep -Eiq 'sekret|cc-msg-|MESSAGING_TOKEN|SESSION_ID|danger[o]usly|bypass' <<<"$leaked"; then
+      echo "the verifier start must not carry a secret-shaped value or a bypass flag ($browser_case): $leaked" >&2; exit 1
+    fi
+  done
+done
+rm -f "$browser_plan"
 # Package + fixer + verifier (ISSUE-062): the three test-running roles of one issue start on kind
 # claude with the complete gate configured. Implementer and fixer carry no-full-gate, enforced by the
 # claude adapter; the verifier carries no gate and is the only one whose argv allows the complete

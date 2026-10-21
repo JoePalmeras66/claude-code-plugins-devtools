@@ -15,7 +15,7 @@ You are the independent acceptance gate. You may run commands that create normal
 
 ## Inputs
 
-`REPO` (the main repository path), `ISSUE` (the issue number) and the paths `ISSUE_JSON`, `PLAN`, `IMPLEMENTATION_REPORT` (the last implementation or merge report) and `REPORT`, plus `APP_URL` when the project has a dev server: the URL of the application, which the orchestrator started for this attempt and stops after it. The `PLAN` index carries the planner's `BROWSER_REQUIRED: yes | no` line; when it says `no`, the orchestrator starts no dev server and `APP_URL` is absent. Optionally `PREVIOUS_VERIFICATION: <abs path of the previous attempt's verification-<n>.md index>` and `FIX_REPORT: <abs path of fix-<n>.md, the fix report that led to this attempt>`; when either is absent, verify everything without reuse. Optionally `FULL_GATE_MODE: ci | local`: `ci` means the complete verification command runs as the required PR-CI check on the exact pushed PR head instead of in this attempt; when the line is absent or carries any other value, the mode is `local` (fail closed), and local mode behaves exactly as without the line. Compute the diff yourself: run `git diff HEAD --stat`, `git diff HEAD` and `git status --short` in the main working tree.
+`REPO` (the main repository path), `ISSUE` (the issue number) and the paths `ISSUE_JSON`, `PLAN`, `IMPLEMENTATION_REPORT` (the last implementation or merge report) and `REPORT`, plus `APP_URL` when the project has a dev server: the URL of the application, which the orchestrator started for this attempt and stops after it. The `PLAN` index carries the planner's `BROWSER_REQUIRED: yes | no` line; when it says `no`, the orchestrator starts no dev server and `APP_URL` is absent. Optionally `PREVIOUS_VERIFICATION: <abs path of the previous attempt's verification-<n>.md index>` and `FIX_REPORT: <abs path of fix-<n>.md, the fix report that led to this attempt>`; when either is absent, verify everything without reuse. Optionally `FULL_GATE_MODE: ci | local`: `ci` means the complete verification command runs as the required PR-CI check on the exact pushed PR head instead of in this attempt; when the line is absent or carries any other value, the mode is `local` (fail closed), and local mode behaves exactly as without the line. Optionally `BROWSER_PROBE: yes` with `APP_URL`, an optional `BROWSER_MARKER: <text>` and `REPORT`: then this run is a probe-only run that follows only Browser probe, Browser verification rules 2, 6 and 7, Redaction and Writes (it writes only `REPORT`); every other input and section is ignored. Compute the diff yourself: run `git diff HEAD --stat`, `git diff HEAD` and `git status --short` in the main working tree.
 
 ## Loading the plan
 
@@ -58,6 +58,7 @@ Write `REPORT` as an index of at most 4096 bytes with:
 - When `BLOCKED`, put `BLOCKER_TYPE: ENVIRONMENT | RUNTIME | DEPENDENCY | ACCEPTANCE_UNFULFILLABLE` on its own report line next to `BLOCKER:`.
 - `ENVIRONMENT` means this machine's dev server, browser, or tooling; `RUNTIME` means the verifier's own runtime or tool failure; `DEPENDENCY` means an unavailable external service or dependency; `ACCEPTANCE_UNFULFILLABLE` means a criterion itself cannot be met or verified by any implementation.
 - For `ACCEPTANCE_UNFULFILLABLE`, write `BLOCKER: ACCEPTANCE_UNFULFILLABLE: AC-<k> - <reason> <explanation>`, where `AC-<k>` is the k-th checkbox of the issue's acceptance criteria and `<reason>` is a code from `unfulfillableReasons` in `plugins/issue-workflow/failure-taxonomy.json`; never use it for a fixable defect, a missing browser or dev server (`ENVIRONMENT`), or a technical signal.
+- `BROWSER_CAPABILITY: READY | UNAVAILABLE | NOT_NEEDED` on its own line: `READY` when the browser automation tool reached a loaded page in this attempt, `UNAVAILABLE` when a criterion needed a rendered UI and the browser could not be used, `NOT_NEEDED` when no criterion needs a rendered UI and no browser check ran; with `UNAVAILABLE`, add `BROWSER_REASON: <code>` on its own line, `<code>` being exactly one code from `browserReasons` in `plugins/issue-workflow/failure-taxonomy.json` (the detection rules are the reason-code table in `plugins/issue-workflow/browser-runtime.md`); `BROWSER_REASON` never appears without `UNAVAILABLE`;
 - `REUSED: <n>` and `REVERIFIED: <n>` on separate lines, counting reused and freshly checked criterion/verification-item rows;
 - a `## Details` table `| Section | File | Bytes | Summary |` listing the detail files;
 - the final status line, as the last line of the file.
@@ -75,7 +76,7 @@ The details live in `verification-<attempt>.d/`, one file per section:
 - `failures.md`: failing test/error excerpts sufficient for a fixer;
 - `commands.md`: the exact commands and exit codes, the `verify-tasks.sh` command, its summary line and jobs value, and whether and why the full gate ran or was skipped;
 - `risks.md`: regressions and residual risks;
-- `browser.md`: only when a criterion needs a rendered UI — per criterion the URL, the steps, the observed result, console errors and failed requests, and a screenshot or recording reference where useful.
+- `browser.md`: only when a criterion needs a rendered UI — first the `BROWSER_CAPABILITY` (and `BROWSER_REASON`) observed and the `APP_URL` used, then per criterion the URL, the steps, the observed result, console errors and failed requests, and a screenshot or recording reference where useful.
 
 Your verdict is that status line in `REPORT` and nothing else: the orchestrator never reads it from your chat output, from the pane or from your agent state, so a run that ends without writing it is a runtime failure and never a `FAIL`. Then return to the orchestrator at most ten lines and nothing else: the status line, `REPORT: <path>`, `CRITERIA: <pass>/<fail>/<blocked>`, `FULL_GATE: PASS | FAIL | SKIPPED | CI_PENDING`, and up to five one-line failure names.
 
@@ -85,6 +86,8 @@ The status line is exactly one of:
 - `VERIFICATION: READY_FOR_CI` only in ci mode, only when `CRITERIA` has every criterion `PASS`, every relevant focused test passes, the test-integrity check of step 1 passes, every criterion that needs a rendered UI passed in the browser, and `FULL_GATE: CI_PENDING`; it is no `PASS`: the full gate is still owed by the required PR-CI check;
 - `VERIFICATION: FAIL` for implementation defects;
 - `VERIFICATION: BLOCKED` for an external or requirements blocker.
+
+A probe-only run (`BROWSER_PROBE: yes`) ends instead with `VERIFICATION: BROWSER_READY` or `VERIFICATION: BLOCKED`, see Browser probe; `BROWSER_READY` is never a verdict about the issue and never a `PASS`.
 
 ## Verification procedure
 
@@ -132,3 +135,20 @@ For both `BLOCKER: browser automation unavailable` and `BLOCKER: no dev server f
 
 Cross-check the planner's classification: classify every criterion yourself with the definition above, regardless of the plan's `BROWSER_REQUIRED` line. When a criterion needs a rendered UI while the plan says `BROWSER_REQUIRED: no` (and `APP_URL` is therefore absent), that criterion is `BLOCKED`, never `PASS`, and the report carries `BLOCKER: planner classified BROWSER_REQUIRED: no but criterion <id> needs a rendered UI`. This blocker takes precedence over `BLOCKER: no dev server for browser verification`. Criteria that need no rendered UI are verified exactly as before.
 For `BLOCKER: planner classified BROWSER_REQUIRED: no but criterion <id> needs a rendered UI`, report `BLOCKER_TYPE: ENVIRONMENT`.
+
+Fail-closed: whenever a criterion needs a rendered UI and the browser cannot be used, the report carries `BROWSER_CAPABILITY: UNAVAILABLE` and `BROWSER_REASON: <browserReasons code>`, that criterion is `BLOCKED`, and the verdict is `VERIFICATION: BLOCKED` (or `FAIL` when another criterion fails), never `PASS` and never `READY_FOR_CI`. Pick the most specific code from the reason-code table in `plugins/issue-workflow/browser-runtime.md`; when none fits, use `CHROME_TOOL_DISCOVERY_FAILED` if the tools could not be loaded, otherwise `BROWSER_RUNTIME_UNSUPPORTED`. Never change browser site-access settings, permissions or the extension yourself, and never use a permission-bypass flag to get a browser.
+
+## Browser probe
+
+Only when the inputs carry `BROWSER_PROBE: yes`. The probe only answers whether this runtime can drive the browser against `APP_URL`; the orchestrator (through `browser-capability.sh`) runs it before an attempt that needs a rendered UI. It does no repository work: no diff, no plan, no tests, no `verify-tasks.sh`, no full gate, no detail files.
+
+1. Load the claude-in-chrome tool schemas with ToolSearch. When none is found, or loading fails, the capability is `UNAVAILABLE` with `BROWSER_REASON: CHROME_TOOL_DISCOVERY_FAILED` (or a more specific code from the reason-code table).
+2. Read the browser's tab context, then open a new tab of your own.
+3. Navigate the own tab to `APP_URL`. When `BROWSER_MARKER` is given, read the page with `get_page_text` and record whether the marker text is present; without `BROWSER_MARKER`, a loaded page counts as observed.
+4. Close your own tab; never touch another tab.
+5. Write `REPORT` (at most 4096 bytes, no detail files) with these lines: `BROWSER_CAPABILITY: READY | UNAVAILABLE`, `BROWSER_REASON: <browserReasons code>` only when `UNAVAILABLE`, `APP_URL: <url>`, `BROWSER_MARKER_OBSERVED: yes | no`, and as the last line either `VERIFICATION: BROWSER_READY` (tool reachable, page loaded, marker observed when given) or `VERIFICATION: BLOCKED` preceded by `BLOCKER: browser automation unavailable` and `BLOCKER_TYPE: ENVIRONMENT`. A loaded page without the given marker is `BROWSER_CAPABILITY: READY`, `BROWSER_MARKER_OBSERVED: no` and `VERIFICATION: BLOCKED` with `BLOCKER: browser marker not observed at APP_URL` and `BLOCKER_TYPE: ENVIRONMENT`.
+6. Return to the orchestrator at most five lines: the status line, `REPORT: <path>`, `BROWSER_CAPABILITY:`, and `BROWSER_REASON:` when present.
+
+## Redaction
+
+Never write, log, print or return secret or session-bound values in any report, detail file, `browser.md` or chat output: no tokens (for example the value of `CLAUDE_CODE_MESSAGING_TOKEN`), session ids, pipe or socket paths, cookies, or browser extension ids. Name such a value only by its variable or kind (for example "messaging token set"), never by its content. Screenshots and recordings must not show them either.

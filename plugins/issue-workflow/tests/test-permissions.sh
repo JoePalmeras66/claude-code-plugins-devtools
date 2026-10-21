@@ -262,8 +262,12 @@ rc=0; bash "$hooks/deny-full-gate.sh" --command "bash \"$win_root/scripts/run-qu
 [[ $rc == 2 ]] || fail "no-full-gate must block the gate wrapped in run-quiet.sh (got $rc)"
 unset CLAUDE_ISSUE_BUILD_PATTERN CLAUDE_ISSUE_VERIFY_CMD
 adapter="$(sed -n '/^claude_adapter_argv() {/,/^}/p' "$plugin_root/scripts/herdr-agent.sh")"
-grep -Fq "local -a rules=('mcp__claude-in-chrome__*')" <<<"$adapter" || fail "verifier allowlist must start with the chrome tools only"
-[[ "$(grep -c 'rules+=' <<<"$adapter")" == 3 ]] || fail "verifier allowlist must add only the verify command, the parallel verify command and VERIFIER_BASH_ALLOW"
+# Issue #176: the allowlist starts empty; the chrome tools (and --chrome) are left out only for BROWSER_REQUIRED: no.
+grep -Fq 'local -a rules=()' <<<"$adapter" || fail "verifier allowlist must start empty"
+grep -Fq "[[ \"\$browser\" == no ]] || rules+=('mcp__claude-in-chrome__*')" <<<"$adapter" || fail "verifier allowlist must add the chrome tools unless the browser is classified no"
+grep -Fq "[[ \"\$browser\" == no ]] || printf '%s\\0' --chrome" <<<"$adapter" || fail "verifier must get --chrome unless the browser is classified no"
+[[ "$(grep -v '^[[:space:]]*#' <<<"$adapter" | grep -c -- '--chrome')" == 1 ]] || fail "the adapter must pass --chrome exactly once"
+[[ "$(grep -c 'rules+=' <<<"$adapter")" == 4 ]] || fail "verifier allowlist must add only the chrome tools, the verify command, the parallel verify command and VERIFIER_BASH_ALLOW"
 grep -Fq 'rules+=("Bash($CLAUDE_ISSUE_VERIFY_PARALLEL_CMD)")' <<<"$adapter" || fail "verifier allowlist must add the parallel verify command"
 grep -Fq 'rules+=("Bash($CLAUDE_ISSUE_VERIFY_CMD)")' <<<"$adapter" && grep -Fq 'CLAUDE_ISSUE_VERIFIER_BASH_ALLOW' <<<"$adapter" \
   || fail "verifier allowlist must keep the verify command and CLAUDE_ISSUE_VERIFIER_BASH_ALLOW"
@@ -278,6 +282,24 @@ declare -A tools=(
   [issue-selector]='Bash'
   [work-package-planner]='Read, Grep, Glob, Bash, Write, Agent'
 )
+# Issue #176: the browser stays fail-closed and verifier-only. An unusable browser for a UI criterion is
+# BLOCKED with a reason code, never PASS; no other role's contract or adapter mentions --chrome, the
+# chrome tools or the probe; the probe paragraph of the skill carries no bypass or site-access change.
+verifier_role="$plugin_root/roles/acceptance-verifier.md"
+for needle in '`BROWSER_CAPABILITY: UNAVAILABLE` and `BROWSER_REASON: <browserReasons code>`' \
+              'the verdict is `VERIFICATION: BLOCKED` (or `FAIL` when another criterion fails), never `PASS` and never `READY_FOR_CI`' \
+              'never use a permission-bypass flag to get a browser' 'Never change browser site-access settings'; do
+  grep -Fq -- "$needle" "$verifier_role" || fail "verifier contract lacks fail-closed text '$needle'"
+  grep -Fq -- "$needle" "$plugin_root/agents/acceptance-verifier.md" || fail "verifier adapter lacks fail-closed text '$needle'"
+done
+for f in "$plugin_root"/roles/*.md "$plugin_root"/agents/*.md; do
+  [[ "$(basename "$f")" == acceptance-verifier.md ]] && continue
+  grep -Eq -- '--chrome|mcp__claude-in-chrome|BROWSER_PROBE' "$f" && fail "$f must not mention the browser capability; only the verifier gets it"
+done
+probe_par="$(grep -m 1 '^Browser probe, once per run before verifier attempt 1' "$plugin_root/skills/develop-issue/SKILL.md" || true)"
+[[ -n "$probe_par" ]] || fail "develop-issue must run the browser probe before verifier attempt 1"
+grep -Eiq 'danger[o]usly|bypassPermissions|--permission-mode' <<<"$probe_par" && fail "the browser probe must not pass a permission bypass"
+grep -Fq 'no site-access change' <<<"$probe_par" || fail "the browser probe must state that it changes no site access"
 for role in "${!tools[@]}"; do
   f="$plugin_root/agents/$role.md"
   [[ "$(sed -n 's/^tools: //p' "$f" | tr -d '\r')" == "${tools[$role]}" ]] || fail "tool list of $role changed"
