@@ -180,9 +180,22 @@ else skip claude_trust; fi
 if [[ $need_codex == true ]]; then
   codex_config="${CODEX_HOME:-$HOME/.codex}/config.toml"
   posix_root="$(cygpath -u "$root" </dev/null 2>/dev/null || printf '%s' "$root")"
-  if [[ -r $codex_config ]] && awk -v native="$root" -v posix="$posix_root" '
-    /^\[/ { active=($0=="[projects.\"" native "\"]" || $0=="[projects.\"" posix "\"]") }
-    active && /^trust_level[[:space:]]*=[[:space:]]*"trusted"[[:space:]]*$/ { found=1 }
+  # Codex writes its own key as [projects.'c:\users\…'] (single quotes, lowercase,
+  # backslashes); compare normalized paths, case-insensitively only for drive-letter roots.
+  if [[ -r $codex_config ]] && awk -v native="$root" -v posix="$posix_root" -v sq="'" '
+    function norm(s) { gsub(/\\/, "/", s); gsub(/\/+/, "/", s); if (s != "/") sub(/\/$/, "", s); return fold ? tolower(s) : s }
+    BEGIN { fold=(native ~ /^[A-Za-z]:\//); n1=norm(native); n2=norm(posix) }
+    /^[[:space:]]*\[/ {
+      active=0; line=$0
+      sub(/^[[:space:]]*\[[[:space:]]*/, "", line)
+      if (substr(line, 1, 9) != "projects.") next
+      line=substr(line, 10); q=substr(line, 1, 1)
+      if (q != "\"" && q != sq) next
+      rest=substr(line, 2); i=index(rest, q)
+      if (!i || substr(rest, i + 1) !~ /^[[:space:]]*\][[:space:]]*(#.*)?$/) next
+      key=norm(substr(rest, 1, i - 1)); active=(key == n1 || key == n2); next
+    }
+    active && /^[[:space:]]*trust_level[[:space:]]*=[[:space:]]*("trusted"|'"'"'trusted'"'"')[[:space:]]*(#.*)?$/ { found=1 }
     END { exit !found }
   ' "$codex_config" </dev/null 2>/dev/null; then pass codex_trust
   else fail codex_trust repository_untrusted; fi
