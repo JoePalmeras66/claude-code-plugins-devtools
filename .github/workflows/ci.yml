@@ -47,6 +47,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-parallel-gate.sh
       - name: Stack proposal tests (stack-proposals.sh parallel proposals; temp dir)
         run: bash plugins/issue-workflow/tests/test-stack-proposals.sh
+      - name: Stack-neutrality matrix tests (neutrality-matrix.sh check/render/remote-check with fake gh; jq required)
+        run: bash plugins/issue-workflow/tests/test-neutrality-matrix.sh
       - name: Gate timing tests (gate-timing.sh; temp dir)
         run: bash plugins/issue-workflow/tests/test-gate-timing.sh
       - name: Parallel full gate documentation tests (verifier, setup, README)

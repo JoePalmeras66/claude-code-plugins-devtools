@@ -1,0 +1,2476 @@
+{
+  "schemaVersion": 1,
+  "repository": "JoePalmeras66/claude-code-plugins-devtools",
+  "generatedAt": "2026-10-21T20:51:34Z",
+  "categories": [
+    "STACK_NEUTRAL",
+    "STACK_SPECIFIC_EXAMPLE_ONLY",
+    "INTERNAL_IMPLEMENTATION_ONLY",
+    "OPEN_CORE_COUPLING",
+    "HISTORICAL_CORE_COUPLING",
+    "NEEDS_MULTI_STACK_PROOF"
+  ],
+  "referenceStacks": [
+    "python",
+    "java",
+    "rust",
+    "js-ts"
+  ],
+  "snapshot": {
+    "total": 155,
+    "open": 82,
+    "closed": 73
+  },
+  "issues": [
+    {
+      "issue": 2,
+      "state": "CLOSED",
+      "title": "ISSUE-001 — Converge issue-workflow directly on Herdr without losing safeguards",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Converge the `issue-workflow` plugin directly on Herdr as the orchestration/runtime boundary **without losing the safeguards already enforced by the current repository**. This is the single",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "92d50ebde106af24541c7982508da2f06e2434e9d933263bcb230bb5e1f35511"
+    },
+    {
+      "issue": 3,
+      "state": "CLOSED",
+      "title": "ISSUE-002 — Freeze current safeguard behavior with characterization coverage",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Parent: https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues/2 Capture the safety-critical behavior of the current `issue-workflow` implementation before replacing orchestrat",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "421bc36da9436632d80e636fae56f896e320572f2792af200d876aa0779de222"
+    },
+    {
+      "issue": 4,
+      "state": "CLOSED",
+      "title": "ISSUE-003 — Add a minimal testable Herdr CLI boundary",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Parent: https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues/2 Introduce the single low-level boundary through which this plugin invokes Herdr. Do not switch the workflow to",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "234815c430157d781a0cc2fc0bc20d6dc40236c204cc748363f4d1c05b425b64"
+    },
+    {
+      "issue": 5,
+      "state": "CLOSED",
+      "title": "ISSUE-004 — Map execution-context and worktree lifecycle to Herdr without weakening git safety",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Parent: https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues/2 Move only the execution-context/worktree mechanics that Herdr should own onto Herdr primitives while retaining",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "bbbf5c42eff8efbfb70bb38bb93fbfe5aef6187e8d08a71b0e44a573c386bf0a"
+    },
+    {
+      "issue": 6,
+      "state": "CLOSED",
+      "title": "ISSUE-005 — Start and resolve coding agents through Herdr",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Parent: https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues/2 Make Herdr authoritative for coding-agent startup, identity, and lifecycle observation for the migrated path. P",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "8b991fe67bb839d9df150f32931f7a49232e6813819397a92044e84d2602f4e2"
+    },
+    {
+      "issue": 7,
+      "state": "CLOSED",
+      "title": "ISSUE-006 — Implement prompt delivery and lifecycle observation without duplicate submission",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Parent: https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues/2 Move prompt submission/wait behavior onto Herdr while preventing ambiguous delivery from causing duplicate work",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "41b507b0cb3efa6c9047cddbdd520d3a0e6ad40e295ba2619f9952bb8f1e60bb"
+    },
+    {
+      "issue": 8,
+      "state": "CLOSED",
+      "title": "ISSUE-007 — Preserve blocked-state and explicit approval safety on Herdr",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Parent: https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues/2 Ensure the Herdr migration cannot weaken permission/question/approval safety. Herdr `blocked` is a distinct wor",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "ec834e489d71984203163636c9909371a11b6e574727d5ed0cebf5fa0c6cfef0"
+    },
+    {
+      "issue": 9,
+      "state": "CLOSED",
+      "title": "ISSUE-008 — Feed Herdr output into the existing verifier/fixer acceptance loop",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Parent: https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues/2 Keep Herdr responsible for transport/lifecycle while preserving the existing verifier/fixer loop as the authori",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "f6a459031cc14568c8ac07e31b437e9e19ef1eeffffd1c275c60ce078eb7b3b2"
+    },
+    {
+      "issue": 10,
+      "state": "CLOSED",
+      "title": "ISSUE-009 — Cut develop-issue over to the Herdr-native path end to end",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Parent: https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues/2 Make the real `/issue-workflow:develop-issue` production flow use the already-tested Herdr components. This is",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "233916251001d8fe454bfca7a538c9a6cb486c938496c6e8bee57a809a27a29b"
+    },
+    {
+      "issue": 11,
+      "state": "CLOSED",
+      "title": "ISSUE-010 — Remove superseded orchestration and document the final Herdr architecture",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Parent: https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues/2 Finish the migration cleanly instead of leaving a permanent compatibility architecture. After ISSUE-009 proves",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "734637ef79a9f2d7240e8f963a225392b7b6d0988254fb4e78f6bc3c5d4c61bc"
+    },
+    {
+      "issue": 22,
+      "state": "CLOSED",
+      "title": "ISSUE-011 – Delegiere die Rollen- und Modellwahl provider-neutral an Herdr",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Den gesamten `issue-workflow` so umbauen, dass die Wahl von Coding-Agent, LLM-Anbieter, Modell und Ausführungsmodus nicht mehr in Claude-Code-spezifischem Markdown-Frontmatter oder Plugin-Co",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "4debd0535bbd5bcd670702382ec28f8036210df57fd637867e7f5895f1a722ef"
+    },
+    {
+      "issue": 23,
+      "state": "CLOSED",
+      "title": "ISSUE-012 – Friere die aktuelle Provider- und Modellkopplung als Migrationsbaseline ein",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Parent: https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues/22 Die heutige Claude-/Modellkopplung vollständig charakterisieren und mit Regressionstests einfrieren, bevor sie",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "b45c88ddc8e69212c480818985f60921faf8f297ba7283492d54d45d7fe9633d"
+    },
+    {
+      "issue": 24,
+      "state": "CLOSED",
+      "title": "ISSUE-013 – Führe logische Workflow-Rollen als provider-neutrale Herdr-Profilreferenzen ein",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Parent: https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues/22 Eine stabile, provider-neutrale Rollenidentität einführen, sodass der Workflow nur noch ausdrückt, welche Roll",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "a45182033f1fcf206477c4d2ec8b1cd864ff719d113c212e3f71c87f81a3ecd7"
+    },
+    {
+      "issue": 25,
+      "state": "CLOSED",
+      "title": "ISSUE-014 – Nutze Herdr als alleinigen Resolver für Agent-Kind, Provider, Modell und Ausführungsmodus",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Parent: https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues/22 Die tatsächliche Auswahl von Agent-Kind, Provider, Modell und Ausführungsmodus aus dem Plugin entfernen und an",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "7dd530d28447c4be295ff2c2dd5ad397c3fb3aa701cb411de9ea3d268d436c67"
+    },
+    {
+      "issue": 26,
+      "state": "CLOSED",
+      "title": "ISSUE-015 – Delegiere Approval- und Dialogaktionen provider-neutral an Herdr",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Parent: https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues/22 Die Claude-spezifische Key-Tabelle aus `scripts/herdr-agent.sh` entfernen, sodass blocked/interactive Zustände",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "048db1dfaca63bbde5ad324251e578462857892811550868d5488330077a9ab2"
+    },
+    {
+      "issue": 27,
+      "state": "CLOSED",
+      "title": "ISSUE-016 – Externalisiere Rollenverträge und Sicherheitsregeln aus Claude-spezifischem Agent-Frontmatter",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Parent: https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues/22 Die fachlichen Rollenverträge so bereitstellen, dass ein Herdr-gestarteter Agent sie unabhängig von Claude-Cod",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "6fbf74982763119e40b9cd67f0638d4143edae7f21b0a90dd910847375f189d8"
+    },
+    {
+      "issue": 28,
+      "state": "CLOSED",
+      "title": "ISSUE-017 – Migriere Auswahl- und Planungsrollen auf Herdr-Profile",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Parent: https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues/22 `issue-selector`, `issue-planner` und `work-package-planner` nicht mehr als interne Claude-Code-Subagents ausf",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "615dd88fc6e57e361f73df65d9ca150e618bd100de30055c498e01300a0a69b9"
+    },
+    {
+      "issue": 29,
+      "state": "CLOSED",
+      "title": "ISSUE-018 – Migriere Implementer und Merger auf provider-neutrale Herdr-Profile",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Parent: https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues/22 Den bereits Herdr-basierten Implementer von seiner Claude-spezifischen Startlogik lösen und den `implementatio",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "984ebe5295c6d0ce9729d7c36dc1e4391ad4027d1298480b8d833f2fddd6beb9"
+    },
+    {
+      "issue": 30,
+      "state": "CLOSED",
+      "title": "ISSUE-019 – Migriere Verifier, Fixer und Close auf provider-neutrale Herdr-Profile",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Parent: https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues/22 Die verbleibenden ausführenden Rollen `acceptance-verifier`, `implementation-fixer` und `issue-close` über Her",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "838ea262e744d6dd3df4db2d602955c9de437d160dcc7a40e95f3863c92cb15f"
+    },
+    {
+      "issue": 31,
+      "state": "CLOSED",
+      "title": "ISSUE-020 – Entferne die letzten Claude-Modellpins und verifiziere den Mixed-Provider-Endzustand",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Parent: https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues/22 Die Migration abschließen: keine Modellwahl mehr im Claude-Code-Frontmatter, keine produktive interne Subagent",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "ad5238544817ddd32cc46487d8f7698868f3ad478c815ab65eecf0dd76249392"
+    },
+    {
+      "issue": 45,
+      "state": "CLOSED",
+      "title": "ISSUE-021 – Teile plan.md in einen kompakten Index und bedarfsweise per Subagent geladene Referenzdateien auf",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Ein Workflow-Plan besteht aus einem kleinen Einstiegsindex `plan.md` und mehreren Referenzdateien unter `plan/`. Rollen laden zuerst nur den Index. Tieferes Wissen holen sie nur bei Bedarf,",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "a9dfcbf201c920bb388b324fc197ee29fce78d0cb33ae14c0544842583fa18de"
+    },
+    {
+      "issue": 46,
+      "state": "CLOSED",
+      "title": "ISSUE-022 – Teile Package-Specs und Workflow-Berichte in kompakte Indizes und bedarfsweise per Subagent geladene Detaildateien auf",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Package-Specs und Workflow-Berichte (Verifikation, Fix, Merge, Implementer) bestehen nach dem Muster von ISSUE-021 aus einer kleinen Indexdatei und Detaildateien. Die Rollen, die diese Datei",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "020065b945939e09b2be12ad9f3c008af71928e511facbdeb67e3d83f756637a"
+    },
+    {
+      "issue": 51,
+      "state": "CLOSED",
+      "title": "ISSUE-023 – Ermögliche Codex als parallelen Implementer durch Commit-Delegation und behebe Collect-/Observe-Fehler",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "js-ts"
+      ],
+      "evidence": "`approve` (`y enter`) würde „Update now“ wählen, also `npm install -g` mehrfach parallel. 2. **Falsches `settled`:** Direkt nach dem Prompt meldet Codex `settled`, obwohl der Agent noch arbe",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "09ddbc1b2c50b028723b33b1134f3ef717be9b5fbcef090e7892aaa0f185b677"
+    },
+    {
+      "issue": 54,
+      "state": "CLOSED",
+      "title": "ISSUE-024 – Delegierte Claude-Code-Subagents als verschachtelte Runtime in Herdr-Profilen unterstützen",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Ein über Herdr gestarteter Workflow-Agent mit `kind = claude` kann die eigentliche Bearbeitung optional an einen konfigurierten Claude-Code-Subagent delegieren, während der äußere Workflow-A",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "f8680d33f19be784dbfeddc27b06cb3fd4fc2bf467079acc31c6a35d04f4c70f"
+    },
+    {
+      "issue": 56,
+      "state": "CLOSED",
+      "title": "ISSUE-025 – ChatGPT-basierte Codex-Authentifizierung im frühzeitigen Workflow-Preflight sicherstellen",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Bevor `/issue-workflow:develop-issue` einen Workflow-Agenten startet, der Codex über einen Claude-Code-Delegate benötigt, stellt der Preflight sicher, dass der lokal installierte Codex CLI m",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "9f8cc7e48ce0c3e0a34686fce58fa30c144e5ec9d434a091cf8a9422756d2e78"
+    },
+    {
+      "issue": 59,
+      "state": "CLOSED",
+      "title": "ISSUE-026 – Codex über codex:codex-rescue im Claude-Hintergrund für Implementer und Fixer integrieren",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "`issue-implementer` und `implementation-fixer` können Codex verwenden, obwohl Codex nicht direkt als Herdr-Agent gestartet wird: ```text Herdr → Claude-Code workflow role → codex:codex-rescu",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "0e0ee69711e7b2f1fbea3a71e74240d18e8bb9745feb2fd7d6a0d0b86b913c17"
+    },
+    {
+      "issue": 64,
+      "state": "CLOSED",
+      "title": "ISSUE-027 – APPROVE-Modus des neuen Post-Verification-Workflows mit einer kleinen Dokumentationsänderung validieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Den neuen `APPROVE`-Pfad des Issue-Workflows an einer absichtlich kleinen, nicht produktionskritischen Änderung end-to-end validieren. PR #63 hat `mode=APPROVE|mode=AUTO`, die neue Skill `at",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "667ea3f3817936b02a81ddd4116be8cb9db54b1c1efda579afcd118c13144c4c"
+    },
+    {
+      "issue": 65,
+      "state": "CLOSED",
+      "title": "ISSUE-028 – AUTO-Modus des Issue-Workflows end-to-end an einer kleinen Dokumentationsänderung validieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Nach erfolgreicher APPROVE-Validierung den vollständigen `mode=AUTO`-Pfad end-to-end mit einer kleinen, reversiblen Dokumentationsänderung validieren. Dieser Lauf prüft genau die drei neuen",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "eb4ea3d1fafe3a73000fdbd9c86fc3c2cf5680de075d09671739e8d62869003e"
+    },
+    {
+      "issue": 66,
+      "state": "CLOSED",
+      "title": "ISSUE-029 – Audit-Artefakt für APPROVE- und AUTO-Runs des Issue-Workflows hinzufügen",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Für jeden erfolgreichen oder gestoppten Issue-Workflow-Run ein kompaktes maschinenlesbares Audit-Artefakt erzeugen, damit APPROVE- und AUTO-Läufe später eindeutig nachvollzogen und diagnosti",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "e265f42fd9f1cd8b7d8b1f23b2c2e9d5b68a291c4c965abd3c6a0b9cea4f5799"
+    },
+    {
+      "issue": 69,
+      "state": "CLOSED",
+      "title": "issue-workflow: wait meldet 'settled', obwohl der Agent auf eine Hintergrund-Shell wartet (Verifier ohne Bericht)",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "python",
+        "shell-internal"
+      ],
+      "evidence": "- Die volle Testsuite (`python -m pytest -q`) braucht ~525 s (2635 Tests), das Bash-Standardlimit liegt bei 120 s → der Aufruf wandert in den Hintergrund.",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "8b63c08fbdeaae12a72d982ad1455dc19dd2fe1dd2fa3a34429525399fb05eaf"
+    },
+    {
+      "issue": 72,
+      "state": "CLOSED",
+      "title": "ISSUE-030 – AUTO-Handoff von develop-issue ohne Skill-Aufruf reparieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "`/issue-workflow:develop-issue <n> mode=AUTO` erreicht nach `VERIFICATION: PASS` den Pfad commit → push → PR → Gate → Merge → close-issue ohne manuellen Skill-Aufruf, damit AUTO tatsächlich",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "dd3082acd54a83e627e326f977ff41757d1a0d9caab358b6f5c30b0000040f16"
+    },
+    {
+      "issue": 73,
+      "state": "CLOSED",
+      "title": "ISSUE-031 – Merge-Strategie in atomic-commits-and-open-PR korrekt dokumentieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "`skills/atomic-commits-and-open-PR/SKILL.md` beschreibt die Wahl der Merge-Strategie so, wie `scripts/atomic-pr.sh merge` sie tatsächlich implementiert, damit der Orchestrator nicht wegen ei",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "42c9318f059ad281ae37e4f93bbebeb968b57581dfc0e2cf03c166c4e93c88ff"
+    },
+    {
+      "issue": 74,
+      "state": "CLOSED",
+      "title": "ISSUE-032 – Merge-Gate in atomic-pr.sh ohne registrierte Checks fehlschlagen lassen",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "`atomic-pr.sh gate` lässt einen PR im AUTO-Modus nur durch, wenn GitHub mindestens einen Check registriert hat und alle Checks erfolgreich abgeschlossen sind, damit kein automatischer Merge",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "7bb3275feb74a04c39b89253cbe31a4292239b5b19f515fc9cbdf178d32455f0"
+    },
+    {
+      "issue": 75,
+      "state": "CLOSED",
+      "title": "ISSUE-033 – Gitignore-Prüfung in develop-issue an setup angleichen",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Schritt 0 von `develop-issue` schreibt nicht mehr in `.gitignore`, wenn die Workflow-Artefakte bereits durch `.claude/worktrees/` ignoriert sind, damit ein Lauf mit sauberem Working Tree sta",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "c04d53e6d84cb16459c21167f40dfc991c1b4fc0516c66b848426dbc54e8876a"
+    },
+    {
+      "issue": 77,
+      "state": "CLOSED",
+      "title": "ISSUE-034 – GitHub-CI ohne Coverage-Verlust parallelisieren und einen stabilen Required-Gate-Job einführen",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "java",
+        "shell-internal"
+      ],
+      "evidence": "eren, ohne einen bestehenden Test zu entfernen, zu überspringen oder abzuschwächen. Unabhängige Testgruppen sollen parallel laufen; ein stabil benannter Aggregate-Job bildet weiterhin genau",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "a5ec07cf0cf020e3c9057575eaa98783276c37f330cd205bdd4ec173b6a88c0c"
+    },
+    {
+      "issue": 78,
+      "state": "CLOSED",
+      "title": "ISSUE-035 – Acceptance-Verifier vor dem vollständigen Regression-Gate fail-fast machen",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Fehlerhafte Implementierungen früher an den Fixer zurückgeben: Wenn ein Akzeptanzkriterium, ein relevanter fokussierter Test oder eine notwendige Browser-Prüfung bereits fehlschlägt bzw. blo",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "b592cd2faa6b130cab998b920d4950958327ccc46c1412da65199f89a2024e63"
+    },
+    {
+      "issue": 79,
+      "state": "CLOSED",
+      "title": "ISSUE-036 – AUTO auf einen benannten CI-Check des exakten PR-HEAD warten lassen",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Der AUTO-Pfad wartet nach dem Push/PR-Erstellen auf genau den konfigurierten Required-CI-Check des unveränderten PR-HEAD und merged erst nach dessen erfolgreichem Abschluss. Fehlende, noch n",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "4b57291a4ee5965c5c69661b803ac3a4ae06e1e5fc4f071a860958624af10b3c"
+    },
+    {
+      "issue": 80,
+      "state": "CLOSED",
+      "title": "ISSUE-037 – Progressive Verification einführen und den vollständigen Regression-Gate nur einmal in PR-CI ausführen",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Die doppelte vollständige Regression beseitigen: Der lokale unabhängige Verifier beweist Acceptance-Kriterien, relevante fokussierte Tests, Browser-Verhalten und Test-Integrität; der vollstä",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "4c24aee3c4f26f91418cfd8c4e7f4761d2469119b58fc5170a9a75c053c6c4b8"
+    },
+    {
+      "issue": 81,
+      "state": "CLOSED",
+      "title": "ISSUE-038 – Deterministische Issue-Auswahl ohne Herdr-Agent-Startup ausführen",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "rust"
+      ],
+      "evidence": "sein; - keine geratenen Werte; - Issue-Body bleibt untrusted requirements data; - keine Labels/Assignments/Issue-Mutationen. - Einen kleinen maschinenlesbaren Selection-Report oder dieselbe",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "cc668d347af3b38d8c4e187d3b55e12db349904b3f98505366835f7bb6918168"
+    },
+    {
+      "issue": 82,
+      "state": "CLOSED",
+      "title": "ISSUE-039 – Kleine Pläne anhand des bestehenden FILES-Felds direkt im Single-Mode ausführen",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "java"
+      ],
+      "evidence": "sues den zusätzlichen `work-package-planner`-Agent überspringen und direkt in den bestehenden Single-Mode wechseln, ohne Parallelisierungsqualität bei größeren Änderungen zu verlieren. Der `",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "abe61f3e30231b5bd49e550f85620d62b9f5153c2743cd13f3826f0d5c342811"
+    },
+    {
+      "issue": 83,
+      "state": "CLOSED",
+      "title": "ISSUE-040 – Laufzeiten pro Workflow-Phase im bestehenden workflow-summary.json erfassen",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Performance-Änderungen datenbasiert bewerten können, indem das von ISSUE-029 eingeführte `workflow-summary.json` zusätzlich Start-/Ende- und Dauerinformationen der wesentlichen Workflow-Phas",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "5bb36817c78740bb6ca9264256eecb31bc74f77ad11452c2d925ad21da210a4d"
+    },
+    {
+      "issue": 84,
+      "state": "CLOSED",
+      "title": "ISSUE-041 – Dev-Server nur für tatsächlich browserpflichtige Acceptance-Kriterien starten",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Bei Backend-, Script-, Dokumentations- und anderen nicht visuellen Issues die Dev-Server-Start/Stop-Kosten vollständig vermeiden, ohne Browser-Qualität zu reduzieren. Der Dev Server soll nur",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "7f9b7f984ba2138e5062339cd7e738150db4b57c35ee0cca7f6f3c33818cb0db"
+    },
+    {
+      "issue": 86,
+      "state": "CLOSED",
+      "title": "issue-workflow: answer endet mit Exit 1, obwohl die Tasten gesendet wurden (Nachlesen scheitert mit agent_not_idle)",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "`herdr-agent.sh answer` sendet die Tasten der Entscheidung erfolgreich, endet danach aber mit Exit **1** und ``` herdr-agent.sh: agent read iw<n>-<ctx> failed: agent_not_idle: cannot read 20",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "0117f26eedb465f00a77c364197433c72a22a289a6cfe05863a35ad4fd6b25e8"
+    },
+    {
+      "issue": 88,
+      "state": "CLOSED",
+      "title": "issue-workflow: answer endet vor dem Senden mit Exit 1, wenn der Agent nicht blocked ist (Vorab-Read mit agent_not_idle)",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "`herdr-agent.sh answer` endet weiterhin mit dem nicht dokumentierten Exit **1**: ``` herdr-agent.sh: agent read iw<n>-<ctx> failed: agent_not_idle: cannot read 200 lines while iw<n>-<ctx> is",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "e443ffc68d21f2bc9f57b2264e62414daad31eb6c41ca669a291caa25a0488c1"
+    },
+    {
+      "issue": 96,
+      "state": "OPEN",
+      "title": "EPIC: ISSUE-042 – AUTO-Mode vollständig unattended ausführen; User-Eskalation nur bei unerfüllbaren Acceptance Criteria",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "rust",
+        "shell-internal"
+      ],
+      "evidence": "zeit oder Wait-Budget; - Agent-/Permission-/Workspace-Trust-Dialog; - Herdr-/Provider-/Profile-/Auth-Probleme; - Planner-/Implementer-/Merger-/Fixer-`BLOCKED`; - fehlender/malformed Verifier",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "c605672916026b69e725b935f45513f86af0a3fb116e169ba1601f33feb5dae0"
+    },
+    {
+      "issue": 97,
+      "state": "CLOSED",
+      "title": "ISSUE-043 – AUTO-Interventionsvertrag und Failure-Taxonomie implementieren",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Für `mode=AUTO` einen expliziten, maschinenlesbaren Workflow-Vertrag einführen, der Nutzerinteraktion ausschließlich bei `ACCEPTANCE_UNFULFILLABLE` erlaubt und alle anderen Blockaden als aut",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "d74cde498c0a90bffad507ba36e6b6ad93da4f759fb6d55438292782d5e8255c"
+    },
+    {
+      "issue": 98,
+      "state": "CLOSED",
+      "title": "ISSUE-043 – AUTO-Interventionsvertrag und Failure-Taxonomie implementieren",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Für `mode=AUTO` einen maschinenlesbaren Workflow-Vertrag einführen, der Nutzerinteraktion ausschließlich bei `ACCEPTANCE_UNFULFILLABLE` erlaubt. - Failure-Klassen: `ACCEPTANCE_UNFULFILLABLE`",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "1122520b2041da65c4784ebd5fd59c793e5c8c421e03bb76b244f94a68f59ffb"
+    },
+    {
+      "issue": 99,
+      "state": "CLOSED",
+      "title": "ISSUE-043 – AUTO-Interventionsvertrag und Failure-Taxonomie implementieren",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Für `mode=AUTO` einen expliziten, maschinenlesbaren Workflow-Vertrag einführen, der Nutzerinteraktion ausschließlich bei `ACCEPTANCE_UNFULFILLABLE` erlaubt und alle anderen Blockaden als aut",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "efd3bf1dec7f52ddf9e576ff4d7c88af836a5926e9170065454d0b11c6f20093"
+    },
+    {
+      "issue": 100,
+      "state": "CLOSED",
+      "title": "ISSUE-044 – AUTO-Capability-Preflight für Runtime, Profile, Browser und GitHub etablieren",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "rust",
+        "shell-internal"
+      ],
+      "evidence": "Hub CLI Zugriff inklusive Push/PR/Merge; - Repository Trust und Worktree Capability; - konfigurierten CI-Check und Branch Rules; - deterministisch auswählbare Merge-Strategie; - bei UI-Issue",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "1a245f3c501dd94fa9cc565a81b46639c08d52ab9cc3b89498e765cad59938cb"
+    },
+    {
+      "issue": 101,
+      "state": "CLOSED",
+      "title": "ISSUE-045 – Lange Waits und Runtime-Recovery im AUTO-Mode ohne User-Fragen implementieren",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "rust",
+        "shell-internal"
+      ],
+      "evidence": "e Policy automatisch fortgesetzt werden. - Repository Trust und Runtime-Berechtigungen werden im Preflight so vorbereitet, dass während des Runs keine interaktive Entscheidung nötig ist. - U",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "b1e162f9c0f7fb526a4f235e1cda2d227479b77b618a4b543b7315687ef07f83"
+    },
+    {
+      "issue": 102,
+      "state": "CLOSED",
+      "title": "ISSUE-046 – AUTO-Worktree und Planner-/Merger-Recovery implementieren",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "AUTO in einem sauberen, dedizierten Issue-Worktree ausführen und Planner-, Package- und Merger-Blockaden automatisch behandeln. - AUTO nutzt einen eigenen Integration-Worktree statt vom Zust",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "b52995a7322b06025861b700677682fdddae903eca9b7bed3a6a951ee83a3c25"
+    },
+    {
+      "issue": 103,
+      "state": "CLOSED",
+      "title": "ISSUE-047 – Verifier-/Fixer-Loop auf ACCEPTANCE_UNFULFILLABLE als einzige User-Eskalation umstellen",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Verifier-/Fixer-Probleme automatisch behandeln und den Nutzer nur dann einbeziehen, wenn ein konkretes Acceptance Criterion selbst nicht erfüllbar ist. - `VERIFICATION: FAIL` bedeutet Implem",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "7b50b22a2f01e5312ce60e3ea4993ef333ec25bd3eb26060a87137817d228e50"
+    },
+    {
+      "issue": 104,
+      "state": "CLOSED",
+      "title": "ISSUE-048 – CI-, Review- und PR-Gate-Fehler automatisch reparieren und erneut verifizieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Nach lokalem `VERIFICATION: PASS` Remote-CI-, Review- und Gate-Fehler automatisch in den Fix-/Reverify-Pfad zurückführen. - ISSUE-036 für bounded wait auf den benannten Required Check des ex",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "00b4208bc499c7b0a9b3b90c5539afeb6b7594dc26f35c20900895f954d3aa31"
+    },
+    {
+      "issue": 105,
+      "state": "OPEN",
+      "title": "ISSUE-049 – Merge-, Close- und Cleanup-Reconciliation unattended und idempotent machen",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Gate/Merge/Close/Cleanup auch bei Teilfehlern, Base Drift und transienten GitHub-Problemen ohne Nutzerentscheidung zuverlässig zum korrekten Endzustand reconciliieren. - Merge-Strategie muss",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "fbddbcf383f49e7ceaebb3e9f2597db67a8c25f2086aa49ec5f968acd8f90196"
+    },
+    {
+      "issue": 106,
+      "state": "OPEN",
+      "title": "ISSUE-050 – AUTO-E2E-Matrix beweist null Nutzerintervention außer ACCEPTANCE_UNFULFILLABLE",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Den neuen AUTO-Vertrag end-to-end beweisen: Nach dem initialen Aufruf läuft der Workflow ohne Nutzerintervention bis Completion; genau ein künstlich unerfüllbares Acceptance Criterion darf e",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "93b56852a99ef19c588c5c81411ad5d78fda8a31f556dafafe02b87b78319050"
+    },
+    {
+      "issue": 107,
+      "state": "OPEN",
+      "title": "ISSUE-051 – Claude Skills und Subagents gegen aktuelle Anthropic-Guidance auditieren und modernisieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Alle projektlokalen Claude-Code-Skills und Custom Subagents/Rollen gegen die **aktuelle offizielle Anthropic-Guidance** auditieren und nur dort modernisieren, wo ein belegter Compliance-, Si",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "2ade69dc76e3cb631efeda071bfb47433e128af6ae775e0b4b03beab94de4acc"
+    },
+    {
+      "issue": 108,
+      "state": "OPEN",
+      "title": "ISSUE-052 – Normative Anthropic-Compliance-Matrix und vollständiges Skills-/Subagents-Audit erstellen",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Eine vollständige, quellenbasierte Audit-Matrix für alle projektlokalen Skills, Custom Subagents und portablen Rollenverträge erstellen. Die aktuelle offizielle Anthropic-Dokumentation ist n",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "77a89c52823d3515317f34ec8ff2c9b37f3959866db52841271cef1daa5c92b0"
+    },
+    {
+      "issue": 109,
+      "state": "OPEN",
+      "title": "ISSUE-053 – Skill Frontmatter, Discovery und Invocation-Safety an aktuelle Anthropic-Guidance anpassen",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Alle Plugin-Skills auf aktuelle Anthropic-/Claude-Code-Konventionen für Name, Description, Discovery, Invocation Control und Side-Effect-Safety bringen, ohne bestehende Slash-Command-Workflo",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "b49e59da709d5f5343d7d3605d6cf40dee60c957ee54004d9c6354a38f96ef23"
+    },
+    {
+      "issue": 110,
+      "state": "OPEN",
+      "title": "ISSUE-054 – Progressive Disclosure und Reference-Architektur der Skills modernisieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Skill-Instruktionen nach Anthropic Progressive Disclosure strukturieren: kleine, triggerfähige `SKILL.md`-Dateien mit gezielt geladenen Detailreferenzen statt monolithischer Instruktionsblöc",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "ebae80a6d42816c5fad0dc6e3d823bc8908e946e35e57cf9d64b2829fa077356"
+    },
+    {
+      "issue": 111,
+      "state": "OPEN",
+      "title": "ISSUE-055 – Degrees of Freedom, deterministische Scripts und Dependency-Verträge der Skills auditieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Pro Workflow-Schritt den richtigen Freiheitsgrad definieren: flexible Modellentscheidung für semantische Arbeit, deterministische Scripts/Contracts für fragile oder irreversible Operationen.",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "69af6789336718f268f8991aca23c24f8f7bf4f2fcb9f3952732ed3eb7276988"
+    },
+    {
+      "issue": 112,
+      "state": "OPEN",
+      "title": "ISSUE-056 – Custom Subagents auf Fokus, Tool-Minimierung, Isolation und Delegation auditieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Alle 8 Custom Subagents/Claude-Adapter und ihre portablen Rollenverträge gegen aktuelle Anthropic-Guidance für spezialisierte Rollen, minimale Tools, Context Isolation und sinnvolle Delegati",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "f99c97175922c2a5888fa98e08278332137fb1d0928c032720d8e167df932099"
+    },
+    {
+      "issue": 113,
+      "state": "OPEN",
+      "title": "ISSUE-057 – Skill-/Subagent-Eval-Harness mit Multi-Model- und Multi-Trial-Evaluation etablieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Ein reproduzierbares Eval-Harness für Skills und Custom Subagents etablieren, das nicht nur String-/Contract-Tests, sondern tatsächliches Agentenverhalten über realistische Aufgaben, mehrere",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "c05748dc12d75debd676590b0090ece3c091136adac08b813cc387407dbbf486"
+    },
+    {
+      "issue": 114,
+      "state": "OPEN",
+      "title": "ISSUE-058 – Anthropic-Guidance als automatisierte Skill-/Subagent-CI-Guardrails verankern",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Objektiv prüfbare Teile der aktuellen Anthropic-/Claude-Code-Guidance als automatisierte CI-Guardrails verankern, damit neue Skills/Subagents nicht wieder in bekannte Anti-Patterns zurückfal",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "1d8cf4686b4ad5c8983fba2dc6953305ffe9856040e9b54715261ca6e88d8e51"
+    },
+    {
+      "issue": 115,
+      "state": "OPEN",
+      "title": "ISSUE-059 – Anthropic-Guidance-Modernisierung end-to-end regressionsfrei validieren und dokumentieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Die gesamte Modernisierung gegen die aktuelle Anthropic-Guidance abschließend beweisen: bessere Discovery-/Kontext-/Tool-/Eval-Qualität ohne Regression der bestehenden issue-workflow-Funktio",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "e6206019331115cc1144b475e583cf058ba3354d9d75b1e7f5e6b7692280f7c0"
+    },
+    {
+      "issue": 116,
+      "state": "OPEN",
+      "title": "Epic: ISSUE-060 – Issue-Workflow Wall-Clock-Zeit ohne Coverage-Verlust deutlich reduzieren",
+      "categories": [
+        "OPEN_CORE_COUPLING"
+      ],
+      "stacks": [
+        "python",
+        "java",
+        "shell-internal"
+      ],
+      "evidence": "- [ ] #117 ISSUE-061 – lokale Full-Gate-Testparallelisierung und pytest-xdist-capability unterstützen",
+      "affectedCoreContract": "verify.full / parallel verification scope",
+      "followUpRequired": true,
+      "targetIssue": 172,
+      "contentSha": "3cc48f5029e846671364baeaa4103dadd0c4c10715be346164119480d6c19723"
+    },
+    {
+      "issue": 117,
+      "state": "CLOSED",
+      "title": "ISSUE-061 – Lokale Full-Gate-Testparallelisierung und pytest-xdist-Capability unterstützen",
+      "categories": [
+        "HISTORICAL_CORE_COUPLING"
+      ],
+      "stacks": [
+        "python",
+        "shell-internal"
+      ],
+      "evidence": "Den vollständigen lokalen Verification-Gate dort parallel ausführen können, wo die Testsuite parallelisierbar ist, und für pytest-Projekte `pytest-xdist` als explizite, opt-in Capability unterstützen.",
+      "affectedCoreContract": "verify.parallel / CLAUDE_ISSUE_VERIFY_PARALLEL_CMD",
+      "followUpRequired": true,
+      "targetIssue": 173,
+      "contentSha": "b49fc65c792892c6079dea8854d9225d5c1a5b3debf7a73b53f03d38f0307360"
+    },
+    {
+      "issue": 118,
+      "state": "CLOSED",
+      "title": "ISSUE-062 – Implementer und Fixer mechanisch auf fokussierte Tests begrenzen",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Sicherstellen, dass `issue-implementer` und `implementation-fixer` ausschließlich die für ihre Änderung vorgesehenen fokussierten Tests ausführen und den vollständigen Repository-Gate nicht",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "8896361f9fb338a28a4b6f560ffc6d90e2fdaf99b737ac5baa9dcb3f02d357e1"
+    },
+    {
+      "issue": 119,
+      "state": "CLOSED",
+      "title": "ISSUE-063 – Langsame E2E-Tests und Timeout-/Real-Wait-Patterns systematisch eliminieren",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Die langsamsten lokalen/CI-E2E-Tests identifizieren und echte Sleeps, überlange Timeouts und Polling-Wartezeiten durch deterministische, condition-based oder simulierte Mechanismen ersetzen,",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "4e763c9aec0ca12a80f4a7c4b9cf3fe59db32aed232ac1c42d5e02b581788179"
+    },
+    {
+      "issue": 120,
+      "state": "CLOSED",
+      "title": "ISSUE-064 – Delta-aware Reverification mit sicherer Evidence-Wiederverwendung einführen",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Nach einem Fix nicht jede unveränderte, teure Acceptance-Evidenz blind neu erzeugen, sondern nur von der Änderung potenziell betroffene Kriterien/Tests erneut prüfen — mit fail-closed Change",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "44c6c4e8f558a898b28e74e791e451889a2b8f86edfe9e8175649065e83c66a9"
+    },
+    {
+      "issue": 121,
+      "state": "CLOSED",
+      "title": "ISSUE-065 – Planner-Laufzeit durch wiederverwendbares Repository-Inventar und Fast-Path reduzieren",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Die Planner-Laufzeit reduzieren, indem wiederkehrende Repository-Fakten einmal mechanisch erfasst und pro HEAD wiederverwendet werden, während issue-spezifische Analyse weiterhin frisch und",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "7404d7dd6de43ff6257efa00d018414a4149bab87bf5d85dc46914ec17cc8740"
+    },
+    {
+      "issue": 122,
+      "state": "CLOSED",
+      "title": "ISSUE-066 – Unabhängige Verifier-/Analysearbeit parallelisieren, ohne Safety-Abhängigkeiten zu verletzen",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Innerhalb einzelner Workflow-Phasen unabhängige Analyse-/Verification-Arbeit parallel ausführen, während State-mutierende und voneinander abhängige Schritte seriell bleiben. Geeignete Kandid",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "ddec0cfc973bd5111941ee2d37a64292a5103fa20512dbc7d73daaa68a88e55c"
+    },
+    {
+      "issue": 123,
+      "state": "CLOSED",
+      "title": "ISSUE-067 – Performance-Budgets und reproduzierbare Before/After-Benchmarks für Issue-Workflow etablieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Die Performance-Optimierungen mit reproduzierbaren End-to-End-Benchmarks quantifizieren und verhindern, dass spätere Änderungen die Workflow-Laufzeit unbemerkt wieder stark erhöhen. Benchmar",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "78bd48b62f1990b65e3e59797fc7a9f2cb62db01a4156f625e35a22da30bb83f"
+    },
+    {
+      "issue": 131,
+      "state": "OPEN",
+      "title": "ISSUE-068 – Skill-/Subagent-Preload-Tokenbudget messen und deutlich reduzieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Den **Preload-/Startup-Tokenverbrauch** der projektlokalen Claude-Code-Skills und Custom Subagents messbar reduzieren, ohne Skill-Discovery, Agent-Delegation, Safety-Gates oder Workflow-Funk",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "599ef9372d962c5bacb7e49e225759b80eff0ec3e559059427e8d1d25128885c"
+    },
+    {
+      "issue": 132,
+      "state": "CLOSED",
+      "title": "ISSUE-069 – Prozessstarts in Herdr-Skripten und Test-Helpern reduzieren, damit E2E-Laufzeit messbar sinkt",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Die Summe bzw. critical-path-Dauer der betroffenen E2E-Tests messbar senken. Dieses Kriterium wurde aus #119 (ISSUE-063) ausgelagert: Dort wurden Sleeps und Wartezeiten ersetzt, die Summe de",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "0acedd49d5c6c3e9774a3a3b6eb21d4e4fe1a819f2e4304684a9c26ff3d4bb92"
+    },
+    {
+      "issue": 134,
+      "state": "CLOSED",
+      "title": "ISSUE-070 – Herdr-Wait und Dialog-Antworten am Report-Status ausrichten",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Der Orchestrator wartet nicht mehr auf Agenten, deren Ergebnis schon feststeht, liest keine Reports vor ihrer Fertigstellung und braucht für einen im Pane bereits erledigten Dialog keine Feh",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "0a6366918c7d65b0d2ae481060f0d8f3e01e22826efa17c0db0d6a63ec4be734"
+    },
+    {
+      "issue": 135,
+      "state": "CLOSED",
+      "title": "ISSUE-071 – Rollenverträge: keine schweren Testläufe und keine zurückgelassenen Hintergrund-Shells",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Workflow-Rollen führen keine schweren Testläufe aus, die ihre Aufgabe nicht braucht, und hinterlassen keine laufenden Hintergrund-Shells. Befunde aus dem Lauf zu #119: - Der `issue-planner`",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "38e74967e88bb24156b6248dff52b5c6bdfb007a840658b09fff894e1a462165"
+    },
+    {
+      "issue": 136,
+      "state": "CLOSED",
+      "title": "ISSUE-072 – Routine-Rückfragen und plattformabhängige Laufzeiten dokumentieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Die Dokumentation zeigt, wie man Routine-Rückfragen der Rollen-Agenten vermeidet und dass lokale Laufzeiten plattformabhängig sind, damit Läufe ohne unnötige Wartezeiten konfiguriert werden.",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "ee42b9163664dfe522de305b0953660adba5960e68cb063ab9180fb1ee49398d"
+    },
+    {
+      "issue": 138,
+      "state": "OPEN",
+      "title": "ISSUE-073 – Anthropic-konforme Skill-/Subagent-Authoring-Governance dauerhaft erzwingen",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Für jede Neuerstellung oder Änderung projektlokaler Claude-Code-Skills, Custom Subagents und portabler Rollenverträge einen **verpflichtenden Authoring-Governance-Gate** einführen. Die aktue",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "025c75d6f1d2940492fe79b753fa3d9235da9ad74a9392f79cbab08df55a106d"
+    },
+    {
+      "issue": 139,
+      "state": "OPEN",
+      "title": "ISSUE-074 – Normativen Authoring Rule Catalog mit Source-Provenance etablieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Einen versionierten, maschinenlesbaren Rule Catalog für Skill-/Subagent-Authoring etablieren, der aktuelle offizielle Anthropic-Guidance als normative Quelle abbildet und projektlokale Excep",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "d6bfafb2b6e009260ad8c25e72a53bb71fb87bac1394792e544b9bb7f8632e85"
+    },
+    {
+      "issue": 140,
+      "state": "OPEN",
+      "title": "ISSUE-075 – Deterministischen Skill-/Subagent-Authoring-Linter implementieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Objektiv prüfbare Anthropic-/Projektregeln für Skills/Subagents mechanisch und fail-closed prüfen, sodass semantische Reviewer keine harten Syntax-/Safety-Regeln weginterpretieren können. Li",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "6ba0a2c79a14474fac201d6a74df2da9eb41bfbbbbfbd577b3b6f6fff2615dff"
+    },
+    {
+      "issue": 141,
+      "state": "OPEN",
+      "title": "ISSUE-076 – skill-authoring-reviewer als spezialisierte read-only Governance-Rolle implementieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Einen spezialisierten `skill-authoring-reviewer` implementieren, der jede neue oder geänderte Skill-Struktur semantisch gegen den normativen Rule Catalog und die offizielle Anthropic-Guidanc",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "be04983af3b0b1e401d1f4c5078525bb847bd359d63830d295b13316533ed2f9"
+    },
+    {
+      "issue": 142,
+      "state": "OPEN",
+      "title": "ISSUE-077 – subagent-authoring-reviewer als spezialisierte read-only Governance-Rolle implementieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Einen spezialisierten `subagent-authoring-reviewer` implementieren, der neue oder geänderte Custom Subagents und portable Rollenverträge semantisch gegen aktuelle Anthropic-Guidance prüft. R",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "6f26c3252595565e466b868d018751198b493be7d7ed797536ca52b2a4dd8a17"
+    },
+    {
+      "issue": 143,
+      "state": "OPEN",
+      "title": "ISSUE-078 – Authoring-Gate verpflichtend in develop-issue, Fixer und Acceptance-Verifier integrieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Authoring-relevante Änderungen im issue-workflow automatisch erkennen und vor PR/Merge durch Linter + passenden Governance-Reviewer verpflichtend absichern. - Changed-path detector für: - `p",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "6078aa50bd7e39408abc45d560d036452b4b320c036bf7450786ca6ef70fecf8"
+    },
+    {
+      "issue": 144,
+      "state": "OPEN",
+      "title": "ISSUE-079 – Authoring-Gate als verpflichtenden PR-CI-Check für manuelle und externe Änderungen erzwingen",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Dieselben Skill-/Subagent-Governance-Regeln auch dann erzwingen, wenn Änderungen nicht über `develop-issue` entstanden sind. - CI Job `authoring-governance` oder äquivalenter stabiler Check.",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "9822a7e4081c3301dda610452028f3d4bc7a50b7d61a358e117fe8d508f5107a"
+    },
+    {
+      "issue": 145,
+      "state": "OPEN",
+      "title": "ISSUE-080 – authoring-guidance-curator und kontrollierten Anthropic-Guidance-Refresh implementieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Einen spezialisierten `authoring-guidance-curator` bereitstellen, der Änderungen an der offiziellen Anthropic-Guidance kontrolliert in den Rule Catalog überführt, ohne bei jedem Commit Live-",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "a9f3eb5421f14a1656e2c334943af68cf2de5370358bf2652888eae981738878"
+    },
+    {
+      "issue": 146,
+      "state": "OPEN",
+      "title": "ISSUE-081 – Authoring-Governance mit E2E-/Eval-Matrix validieren und als Hard Gate aktivieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Das neue Authoring-Governance-System end-to-end beweisen und nach erfolgreicher Shadow-/Warnphase als verpflichtenden Hard Gate aktivieren. E2E-Matrix mindestens: 1. neuer compliant Skill; 2",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "8d107dd2fd874142a4c804b8c092771c307a6a62f6c8e1ed20778850f3e37db1"
+    },
+    {
+      "issue": 149,
+      "state": "OPEN",
+      "title": "ISSUE-082 – AUTO-Runtime-Recovery gegen Zombie Attempts, Endlosschleifen und inkonsistenten State härten",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Die bereits definierte AUTO-Recovery-Semantik technisch so härten, dass Fresh Restarts, Fallbacks und Wiederanläufe keine Race Conditions, Zombie Attempts, Endlosschleifen oder inkonsistente",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "0cbfb899bce5ab9e345e2011f4824edf78a27ab0d978ce9d8f7ea526506f7f67"
+    },
+    {
+      "issue": 150,
+      "state": "OPEN",
+      "title": "ISSUE-083 – Attempt IDs, Generations und Fencing gegen Zombie-/Stale Writes implementieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Jeden Role Attempt eindeutig identifizieren und nach `STALLED`/Fresh Restart technisch verhindern, dass ein alter Attempt später noch autoritativen State überschreibt. - Pro Role Attempt: -",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "2fe5d394895078bc2d6f176c33cfa4fd2c364f04b75967c9d5723998e7871ddf"
+    },
+    {
+      "issue": 151,
+      "state": "OPEN",
+      "title": "ISSUE-084 – Persistentes AUTO Execution Ledger und resumable Checkpoints implementieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Den AUTO-Lauf über ein persistentes Execution Ledger rekonstruierbar machen, sodass Prozess-/Runtime-Abbrüche sicher fortgesetzt werden können. Ledger mindestens: - `run_id` - issue/pr ident",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "2a7ec1183f25460915bf42d00b7186ba7f5700064acb0b948d369a22ce895f84"
+    },
+    {
+      "issue": 152,
+      "state": "OPEN",
+      "title": "ISSUE-085 – Objektive Material-Progress-Heartbeats und deterministische STALLED-Erkennung implementieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "`STALLED` nicht aus bloßer Agent-Textausgabe ableiten, sondern aus objektivem material progress. Mindestens eines der folgenden Ereignisse aktualisiert `last_material_progress_at`: - neuer T",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "7a913fb8e12a0536080793e94fdbc45d29d343a5becaf331233aed87141c0779"
+    },
+    {
+      "issue": 153,
+      "state": "OPEN",
+      "title": "ISSUE-086 – Zentrale Recovery-Budgets und Loop-Guards für AUTO einführen",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Alle Retry-/Restart-/Fallback-/Fix-Zyklen über eine zentrale, auditable Recovery Policy begrenzen. Zentrale Policy für mindestens: - role fresh restarts; - fallback profile attempts; - provi",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "6f712bb6c6f5b466f1f31c7e1c4b0f218b9d0a9783571f1c006063df2ddd5f6c"
+    },
+    {
+      "issue": 154,
+      "state": "OPEN",
+      "title": "ISSUE-087 – Circuit Breaker und Health-State für Runtime-/Provider-Profile implementieren",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "java",
+        "shell-internal"
+      ],
+      "evidence": ". - Preflight berücksichtigt Circuit State. - AUTO überspringt OPEN profiles und nutzt konfigurierten Fallback. - HALF_OPEN erlaubt genau begrenzte Probe. - State/transition im Ledger/Audit.",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "1135065b4d81bd74fe1f12b33552fe411c5c30a8faf566e1abf2e4e4d6507bd2"
+    },
+    {
+      "issue": 155,
+      "state": "CLOSED",
+      "title": "ISSUE-088 – Single-Mode-Fast-Path um deterministische Risiko- und Komponenten-Signale erweitern",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Den in ISSUE-039 eingeführten deterministischen Single-Mode-Fast-Path nach dessen Abschluss so erweitern, dass **nicht nur die Anzahl betroffener Dateien**, sondern mehrere mechanisch berech",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "9880d44d431192947e3a790e23474aadffa69af3e1e471d3634a982814ad7b3a"
+    },
+    {
+      "issue": 156,
+      "state": "OPEN",
+      "title": "ISSUE-089 – Verifier-Test-Lifecycle eventgetrieben machen und Detached-Shell-Polling aus dem Normalpfad entfernen",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Den Test-/Command-Lifecycle des `acceptance-verifier` im Normalpfad **eventgetrieben und deterministisch** machen und das heutige Busy-Pane-/Detached-Shell-Polling auf einen defensiven Runti",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "b3930a322994d83910d087d9e07ce4a0a7ba594096f8be5af557d185513ae1f1"
+    },
+    {
+      "issue": 159,
+      "state": "CLOSED",
+      "title": "Provision least-privilege project permissions for the complete issue-workflow during installation/setup",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "rust",
+        "shell-internal"
+      ],
+      "evidence": "installation cannot mutate project files). No blanket trust, permission bypass, or replacing existing settings. - `plugins/issue-workflow/README.md`: installation is user-scoped; `/issue-wor",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "557b17710779e1ad922ec33fea4e85835350f03fd9ec1ba541e192ca94760055"
+    },
+    {
+      "issue": 163,
+      "state": "CLOSED",
+      "title": "ISSUE-090 – Paket-Ownership beim Merge deterministisch erzwingen",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "`work-packages.sh merge` übernimmt nur Änderungen innerhalb der `owns`-Pfade des jeweiligen Pakets. Ein Paketbranch, der Pfade außerhalb seiner Ownership ändert, wird deterministisch blockie",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "1b1ed6eb824c9a13301fce47195c2436048cdc447114c77683ccd8ee82a2fccc"
+    },
+    {
+      "issue": 164,
+      "state": "OPEN",
+      "title": "ISSUE-091 – Before/After-Planner-Laufzeit für das Repository-Inventar messen und dokumentieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Mit echten, vergleichbaren Planner-Runs belegen, ob das Repository-Inventar aus ISSUE-065 (#121) die Median-Wall-Clock des `issue-planner` senkt, und das Ergebnis reproduzierbar in `plugins/",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "a0abccfe278d4f2968cd60e33179362ca11795aec9abd93122a041cf4cd807c8"
+    },
+    {
+      "issue": 167,
+      "state": "OPEN",
+      "title": "ISSUE-092 – Sprach- und Build-System-Neutralität des issue-workflow repo-weit absichern",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "python",
+        "java",
+        "rust",
+        "js-ts",
+        "shell-internal"
+      ],
+      "evidence": "-Semantik **sprach- und build-system-neutral** bleibt. Python/pytest, Java/Spring Boot mit Gradle oder Maven, Rust/Cargo, JavaScript/TypeScript sowie weitere Stacks müssen denselben generisc",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "67921d73bf21932bb86996d66f3b3366a580fb6cd638fc92a534f08201ccc779"
+    },
+    {
+      "issue": 168,
+      "state": "OPEN",
+      "title": "ISSUE-093 – Language-/Build-System-Neutrality-Matrix für alle offenen und geschlossenen Issues erstellen",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "python",
+        "java",
+        "rust",
+        "js-ts",
+        "shell-internal"
+      ],
+      "evidence": "e offenen und geschlossenen Issues des Repositories. - Python/pytest, Java/Spring Boot/Gradle/Maven, Rust/Cargo, JS/TS/npm/pnpm/Jest/Vitest/Playwright und weitere erkennbare Stack-Bezüge. -",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "9fc819ea51b67f4448eee208c9d9b523dd3bf9db861b3b752fb4b75bff68c712"
+    },
+    {
+      "issue": 169,
+      "state": "OPEN",
+      "title": "ISSUE-094 – Generischen Verification-/Test-Runner-Capability-Contract definieren",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "python",
+        "java",
+        "rust",
+        "js-ts",
+        "shell-internal"
+      ],
+      "evidence": "r Core konsumiert nur diese abstrakten Fähigkeiten. - `pytest -n auto` - Gradle-spezifische Worker-Flags - Maven Surefire-spezifische Flags - `cargo test`-spezifische Optionen - Jest/Vitest/",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "04f1e030204f0ce362348f201fc420e9f3379e2d00eb8f2a5cc8f71d42f92297"
+    },
+    {
+      "issue": 170,
+      "state": "OPEN",
+      "title": "ISSUE-095 – Stack-neutrale Setup-/Discovery-Adapter für Python, Java, Rust, JS/TS und weitere Stacks etablieren",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "python",
+        "java",
+        "rust",
+        "js-ts",
+        "shell-internal"
+      ],
+      "evidence": "stem errät. Adapter-/Discovery-Beispiele mindestens: - pytest - optional pytest-xdist - Gradle Wrapper - Maven Wrapper - JUnit/Surefire/Failsafe als Projektkonfiguration - Cargo - npm/pnpm/y",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "9dc03dc58c881985154ba95127831a23105da084c202bde9374cde764fa48140"
+    },
+    {
+      "issue": 171,
+      "state": "OPEN",
+      "title": "ISSUE-096 – Multi-Stack-Reference-Fixtures und CI-Matrix für Python, Java/Spring Boot, Rust und JS/TS aufbauen",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "python",
+        "java",
+        "rust",
+        "js-ts",
+        "shell-internal"
+      ],
+      "evidence": "inen Referenzprojekten und einer CI-Matrix beweisen. - Python + pytest - Java/Spring Boot + Gradle - Java/Spring Boot + Maven - Rust + Cargo - JavaScript/TypeScript + repräsentativer Runner",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "f7cfce66137d7a2cd915c3d98b66f573fd4c1a698a120e2cf59a47563f4ba24f"
+    },
+    {
+      "issue": 172,
+      "state": "OPEN",
+      "title": "ISSUE-097 – Offene stack-spezifische Issues und Verträge auf generische Core-Capabilities migrieren",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "python",
+        "java",
+        "rust",
+        "js-ts",
+        "shell-internal"
+      ],
+      "evidence": "ssenen Issues ändern. - [ ] Kein offenes Issue enthält Python/pytest als impliziten Core-Default. - [ ] Java/Spring Boot, Rust und JS/TS sind dort berücksichtigt, wo der Feature-Scope stackr",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "07c2656f3431e788070d8d5a87a757cbfabc248041485c7a325773b82f64fc8c"
+    },
+    {
+      "issue": 173,
+      "state": "OPEN",
+      "title": "ISSUE-098 – Historische geschlossene Issues als stack-neutrale Regression-Cases generalisieren",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "python",
+        "java",
+        "rust",
+        "shell-internal"
+      ],
+      "evidence": "die geschlossenen Issues zu verändern. - Historischer pytest-Long-Run-Incident (#69): Regression soll heute allgemein `long-running verification command` testen, nicht nur pytest. - Histori",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "bd3937435cd1bd9a84bb0dbd70e1c930ad107c424b5165d418470fa03df6eb29"
+    },
+    {
+      "issue": 174,
+      "state": "OPEN",
+      "title": "ISSUE-099 – Language-Neutrality-Guardrails für neue Issues, Skills, Agents und Workflow-Änderungen automatisieren",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "python",
+        "java",
+        "rust",
+        "shell-internal"
+      ],
+      "evidence": "ünftige Issues oder Implementierungen erneut unbemerkt Python-/pytest-, Java-, Rust- oder JS-spezifische Core-Annahmen einführen. Guardrails für: - neue/angepasste GitHub-Issues; - Skill-/Ag",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "555eb6376835121414bff9990ec29c0d0bd4b7d841e3dae18d03f0235ceb1b28"
+    },
+    {
+      "issue": 176,
+      "state": "CLOSED",
+      "title": "ISSUE-100 – Claude-in-Chrome aus dem Herdr-Verifier-Pane erreichbar machen und per Preflight beweisen",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "python",
+        "java",
+        "rust",
+        "js-ts",
+        "shell-internal"
+      ],
+      "evidence": "Feature ist browser-/runtimebezogen und darf nicht an Python, Java, Rust, JavaScript oder einen bestimmten Dev-Server-Stack gekoppelt werden. `APP_URL` ist der generische Contract. Referenc",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "51da97c8dd4ffb01260e3cfa11d89f250f75a58108331ded92213e66223ecf55"
+    },
+    {
+      "issue": 177,
+      "state": "CLOSED",
+      "title": "ISSUE-101 – Keep issue-workflow test fixtures out of the repository",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Test fixtures of the issue-workflow test suite never land inside the repository, so an interrupted test run cannot leave untracked directories behind that get swept into a merge or commit. E",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "6560e340da3007d29670e35efb2955040696141a5fbeca4980f8664d5223d81e"
+    },
+    {
+      "issue": 178,
+      "state": "CLOSED",
+      "title": "ISSUE-102 – Ignore reports written by a previous agent in Herdr wait and collect",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "`herdr-agent.sh wait`/`observe` and `herdr-result.sh collect`/`role` only accept a status written by the agent currently running in the context, so a continuation or fallback start can never",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "2841cb89f1ff7d160bc3da49377a5d6a4e6687d68fee4493e2bab70eaf37ac1a"
+    },
+    {
+      "issue": 179,
+      "state": "CLOSED",
+      "title": "ISSUE-103 – Report idle Herdr agents with a lost delegate as settled, not working",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "An idle Herdr agent is reported as `working` only while a background shell or task really runs. An agent whose background delegate died settles on the first `wait`/`observe` round and goes t",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "16b5b6c6bbb4348fc34f335ade8deb987f9bd241941b7bb2376f3e49c0877d28"
+    },
+    {
+      "issue": 180,
+      "state": "CLOSED",
+      "title": "ISSUE-104 – Isolate issue-workflow tests from the session's CLAUDE_ISSUE_* configuration",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Every issue-workflow test file runs against the same configuration no matter which `CLAUDE_ISSUE_*` variables the developer's session exports, so a local workflow setting can neither break n",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "af2869494efa5c2be7ee54bfe2f01604ff6a2461116d88977ccec6ec1e4872bf"
+    },
+    {
+      "issue": 181,
+      "state": "CLOSED",
+      "title": "ISSUE-105 – Wait for a fresh pane's shell prompt before starting a Herdr agent",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "`herdr-agent.sh start` waits, within a bound, for a freshly opened pane to reach its interactive shell prompt, instead of failing at once with a generic exit 1 on `agent_pane_busy`. Herdr's",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "502192f45b596e6be342f7b17f5a04b21a0992b0f9e393082b4de27e73ca9f83"
+    },
+    {
+      "issue": 189,
+      "state": "CLOSED",
+      "title": "ISSUE-106 – Disable the CI workflow and run the full gate locally when GitHub Actions hits the spending limit",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "When GitHub Actions refuses to run CI because the account's spending limit is reached, the issue-workflow disables the `ci.yml` workflow on GitHub and runs the full gate (`CLAUDE_ISSUE_VERIF",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "621bab1672d9042475c9b7a16c17e17dbeead26593d54325da267f95ec948e36"
+    },
+    {
+      "issue": 191,
+      "state": "OPEN",
+      "title": "ISSUE-107 – Full-Gate-Laufzeit seriell vs. parallel messen und in timing/full-gate.md dokumentieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Mit echten Messungen belegen, wie viel der parallele Full Gate aus ISSUE-061 (#117) gegenüber dem seriellen Full Gate auf diesem Repository spart, und das Ergebnis reproduzierbar in `plugins",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "f59cd60ec9f971e241cd0c29ee4b055616489abba08e534d091481d66cce5c83"
+    },
+    {
+      "issue": 195,
+      "state": "OPEN",
+      "title": "ISSUE-108 – Set the executable bit on new *.sh files in work-packages.sh commit",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "When `work-packages.sh commit` commits a package for an implementer that doesn't commit itself, every newly added `*.sh` file lands in git as mode `100755`, even on a Windows checkout with `",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "aabd3ff0790911c6159ff3f6405f4326ad2fbbe0a69d9b4b6abe910b028ef726"
+    },
+    {
+      "issue": 196,
+      "state": "OPEN",
+      "title": "ISSUE-109 – Let the orchestrator apply index-only mode fixes reported by the implementation-fixer",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "A verification failure that only needs a git index mode change (`git update-index --chmod=+x|-x`) is fixed within the fix loop and goes to re-verification, instead of ending as `FIX_STATUS:",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "3d328a55a6dad293ca169b3d5170ba86c782328bb0bb9ab0e4e9f2dbb6081870"
+    },
+    {
+      "issue": 197,
+      "state": "OPEN",
+      "title": "ISSUE-110 – Require baseline-relative timing bounds in issue-planner acceptance matrices",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "When the issue-planner plans a timing or performance criterion, the acceptance matrix and the test strategy state its bound relative to a baseline measured in the same run (e.g. a minimum sa",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "89f7743ffdd32eade11fc0f61ebab55222769a202efe01f124989653d751d3d4"
+    },
+    {
+      "issue": 198,
+      "state": "OPEN",
+      "title": "ISSUE-111 – Report worktrees that work-packages.sh cannot remove instead of aborting with exit 255",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "When `work-packages.sh finalize` or `cleanup` cannot remove a worktree (e.g. because a process still holds its folder open on Windows), the script still tries every other worktree and branch",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "4b82f257c27e67da1a34d5e21a1fd396f9ccf884e51c30c8144124b9dd2cf722"
+    },
+    {
+      "issue": 199,
+      "state": "OPEN",
+      "title": "ISSUE-112 – Add a resume transition to workflow-summary.sh and keep the stop history of a run",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "A run that is stopped and later continued on the user's explicit instruction keeps an accurate audit summary. Every stop reason is preserved in order, the phases that ran after the resume ar",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "082e379e8fcdce9b774308dd8da4273a8c93c5c008a60b820ecc47321a7389dc"
+    },
+    {
+      "issue": 201,
+      "state": "OPEN",
+      "title": "ISSUE-113 – Orchestrierungs-Leerlauf und Critical-Path-Latenz im Issue-Workflow systematisch reduzieren",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "rust",
+        "shell-internal"
+      ],
+      "evidence": "tt paralleler Doppelimplementierungen. - Vollständiger Rust-Rewrite oder Wechsel des Herdr-Backends. - Neuimplementierung von Full Gate, Evidence-Reuse, Inventar-Fast-Path oder Verifier-Test",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "cf0e1e36f69eafb412d9d7399b425824c4cf77a92bfbd6ecc4200d776e5da579"
+    },
+    {
+      "issue": 202,
+      "state": "OPEN",
+      "title": "ISSUE-114 – Package-Queue- und Barrier-Wartezeiten deterministisch erfassen",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Nicht nur die Gesamtdauer einer Workflow-Phase, sondern den **nicht produktiven Koordinationsanteil** in Multi-Package-Runs nachvollziehbar machen; Baseline für ISSUE-115/116. `scripts/workf",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "ee443197f93e12fecee2d6101b56e1648aa677c6d9ff673e5bbfef7c8637b129"
+    },
+    {
+      "issue": 203,
+      "state": "OPEN",
+      "title": "ISSUE-115 – Dependency-aware Package-Freigabe mit sicherem Wave-Fallback pilotieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Pakete, deren sämtliche Vorgänger **sicher integriert** sind, bei freien Implementer-Slots starten, ohne auf fachlich unabhängige langsame Packages warten zu müssen; bestehende Wave-Ausführu",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "0c005d107840b1f1d6e417f520e05e16af781cd15f5e9808e297c2660e1f29e3"
+    },
+    {
+      "issue": 204,
+      "state": "OPEN",
+      "title": "ISSUE-116 – Herdr-Agent-Wartepfad und Rollen-Handoffs auf redundante Arbeit begrenzen",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "rust",
+        "shell-internal"
+      ],
+      "evidence": "erungen, Busy-Fallback oder Approval-Regeln entfernen; Rust-Rewrite. - [ ] Mit deterministischer Fake-Herdr-Fixture ist eine konkrete wiederholte, semantisch redundante Beobachtungssequenz n",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "3dfe7e519b74893da5727de95714287877390ff543a341aa2ff69cf2d6fcf83b"
+    },
+    {
+      "issue": 205,
+      "state": "OPEN",
+      "title": "ISSUE-117 – Coordination-Optimierungen End-to-End benchmarken und kontrolliert aktivieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Messbar nachweisen, ob neue Orchestrierungsoptimierungen den **kritischen Pfad** verbessern und dabei Safety-/Coverage-Parität wahren; nur auf Grundlage dieser Daten eine kontrollierte Aktiv",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "2f4af968fc38ce685f9c6bd3e1031ec9c7fec52e2a75b5511409c3ae8ecc36cb"
+    },
+    {
+      "issue": 206,
+      "state": "OPEN",
+      "title": "ISSUE-118 – Change-Impact-basierte Testauswahl für schnelle Erstverifikation ohne Coverage-Verlust",
+      "categories": [
+        "NEEDS_MULTI_STACK_PROOF"
+      ],
+      "stacks": [
+        "python",
+        "java",
+        "rust",
+        "js-ts",
+        "shell-internal"
+      ],
+      "evidence": "- [ ] #211 (ISSUE-123) – Shadow-Modus, Multi-Stack-Evals, Benchmark und kontrollierter Rollout (abhängig von #207–#210)",
+      "affectedCoreContract": "change impact",
+      "followUpRequired": true,
+      "targetIssue": 171,
+      "contentSha": "638bc813db4986f4834d08dea3c6a23bdae18e78cb3b5477441084f84e25d9ee"
+    },
+    {
+      "issue": 207,
+      "state": "OPEN",
+      "title": "ISSUE-119 – Deterministisches Testinventar und Domain-/Dependency-Contract definieren",
+      "categories": [
+        "NEEDS_MULTI_STACK_PROOF"
+      ],
+      "stacks": [
+        "python",
+        "java",
+        "rust",
+        "js-ts",
+        "shell-internal"
+      ],
+      "evidence": "- [ ] Multi-Stack-Adapter-Mapping mit unknown/custom Commands.",
+      "affectedCoreContract": "test inventory / dependency graph",
+      "followUpRequired": true,
+      "targetIssue": 171,
+      "contentSha": "4230684e27ab6da0122a641225e44364bcb5263a9fe2c940c7a4480666ef17fc"
+    },
+    {
+      "issue": 208,
+      "state": "OPEN",
+      "title": "ISSUE-120 – Erstlauf-fähigen Change-Impact-Selector implementieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Schon ohne frühere Verification-Reports aus einem Git-Diff die erforderlichen Tests samt nachvollziehbarer Impact-Begründung bestimmen. Der bisherige issue-workflow besitzt parallele Verifik",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "0fd064b6121e68ea3392397c8368553d2598a1c05c49286751cd41e68a8f5e33"
+    },
+    {
+      "issue": 209,
+      "state": "OPEN",
+      "title": "ISSUE-121 – Acceptance-Verifier und Task-Runner an selektive Testpläne anbinden",
+      "categories": [
+        "NEEDS_MULTI_STACK_PROOF"
+      ],
+      "stacks": [
+        "java",
+        "shell-internal"
+      ],
+      "evidence": "Selektive Testpläne als Phase-1-Input des unabhängigen Acceptance-Verifiers ausführen und lückenlos dokumentieren.",
+      "affectedCoreContract": "selective verification",
+      "followUpRequired": true,
+      "targetIssue": 171,
+      "contentSha": "e3723f7e2999bf671d34fcaad9a74ec1ba2adc6d05fbe516786b8c45d33a5a66"
+    },
+    {
+      "issue": 210,
+      "state": "OPEN",
+      "title": "ISSUE-122 – Risikobasierte Full-Gate- und CI-Policy mit HEAD-Bindung einführen",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "Redundante lokale Full Gates unter Wahrung des verpflichtenden vollständigen PR-CI-Gates für den korrekten HEAD vermeiden. Der bisherige issue-workflow besitzt parallele Verifikation und Evi",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "60fae391548de4e9653dd3a13778d106c30e6d686267007510fd6e333e803ae6"
+    },
+    {
+      "issue": 211,
+      "state": "OPEN",
+      "title": "ISSUE-123 – Shadow-Modus, Multi-Stack-Evals und Performance-Nachweis",
+      "categories": [
+        "NEEDS_MULTI_STACK_PROOF"
+      ],
+      "stacks": [
+        "python",
+        "java",
+        "rust",
+        "js-ts",
+        "shell-internal"
+      ],
+      "evidence": "- Bestehende Benchmarks aus ISSUE-067 (#123) und Multi-Stack-Fixtures aus ISSUE-096 (#171) wiederverwenden.",
+      "affectedCoreContract": "multi-stack validation",
+      "followUpRequired": true,
+      "targetIssue": 171,
+      "contentSha": "2c305905198dea23ed3f4aeaca3f876bfc48a336f4a88001db28e688ae057119"
+    },
+    {
+      "issue": 215,
+      "state": "OPEN",
+      "title": "EPIC: ISSUE-124 – REA-Tooling als generische Provider-Capability integrieren",
+      "categories": [
+        "INTERNAL_IMPLEMENTATION_ONLY"
+      ],
+      "stacks": [
+        "shell-internal"
+      ],
+      "evidence": "REA als versionierten, generischen Analyse-Provider in Claude Code/Codex bereitstellen, ohne Produkt- oder Domänenwissen. Installation und Zielberechtigung bleiben explizit; bestehender REA-",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "81576fb17f711c24d16f977e7a9a4536477e6dd7c91808f67238b702a30eacf3"
+    },
+    {
+      "issue": 216,
+      "state": "OPEN",
+      "title": "EPIC: ISSUE-124 – Generisches REA-Toolkit",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "REA als domänenneutralen MCP-Provider für Claude Code und Codex integrieren. MCP setup, version pinning, capability discovery, evidence adapter, scope/security gates. - Proprietären Code, As",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "931bb4f2b2c1b966bc18fd068e3b3a60f4782ce9f70e98061e0f2e7899e249af"
+    },
+    {
+      "issue": 217,
+      "state": "OPEN",
+      "title": "EPIC: ISSUE-125 – Generische Reverse-Research-Schicht",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "ResearchToolPort, Investigation-Lifecycle, Evidence-Dossiers und BehaviorSpec-Contracts providerneutral entwickeln. Port/contracts, investigation state machine, evidence store, specification",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "0665945b6b67aa6bf810471b0d627cc3a84809fb3176d7a548407c289ebc9a46"
+    },
+    {
+      "issue": 218,
+      "state": "OPEN",
+      "title": "EPIC: ISSUE-126 – Financial-Charting-Domain und TradingView-Referenzprofil",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Financial-Charting Bounded Context unabhängig vom Analysewerkzeug entwickeln und TradingView nur als Referenzprofil führen. Domain feature catalog, reference profile, chart zoom/pan/crosshai",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "2a3fa5caa4dc04c60865a00a7165b8cb5e25a437594e751c3e10fdc120634c49"
+    },
+    {
+      "issue": 219,
+      "state": "OPEN",
+      "title": "EPIC: ISSUE-127 – Research-to-Issue Integration mit Herdr und Codex",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Research-Spezifikationen an bestehendes issue-workflow übergeben, Codex/Claude Rollen sicher ausführen. Marketplace preflight, issue adapter, Herdr profile tests, end-to-end PR pilot. - Prop",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "f5e5e8970b9b8bbba7899921be00ffb86aa887023a599c6c5e597b3a6c21c3a0"
+    },
+    {
+      "issue": 220,
+      "state": "OPEN",
+      "title": "ISSUE-128 – REA-MCP Setup, Version-Pinning und Doctor-Preflight",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "REA-MCP Setup, Version-Pinning und Doctor-Preflight. Parent Epic: #216. Generisches REA Tooling → providerneutrale Research Layer → Financial Charting Domain → vorhandener Herdr issue-workfl",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "b5c66012caf15f36700a72de1ca7f5875009379928635f5086ce98289077c8af"
+    },
+    {
+      "issue": 221,
+      "state": "OPEN",
+      "title": "ISSUE-129 – Capability Discovery und typisierten REA-Adapter implementieren",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Capability Discovery und typisierten REA-Adapter implementieren. Parent Epic: #216. Generisches REA Tooling → providerneutrale Research Layer → Financial Charting Domain → vorhandener Herdr",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "52a81ca30c11bcb33d18b8358c9adf07aa5923f8ad8066f37409195956a340e5"
+    },
+    {
+      "issue": 222,
+      "state": "OPEN",
+      "title": "ISSUE-130 – REA Evidence-Provenance und Export-Vertrag absichern",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "REA Evidence-Provenance und Export-Vertrag absichern. Parent Epic: #216. Generisches REA Tooling → providerneutrale Research Layer → Financial Charting Domain → vorhandener Herdr issue-workf",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "9d33e0ff6c878c1c7fca77daed91d7e2efa608daa8adf522302c8a905c4f5983"
+    },
+    {
+      "issue": 223,
+      "state": "OPEN",
+      "title": "ISSUE-131 – Scope-, Browser- und Permission-Gates für REA",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Scope-, Browser- und Permission-Gates für REA. Parent Epic: #216. Generisches REA Tooling → providerneutrale Research Layer → Financial Charting Domain → vorhandener Herdr issue-workflow. Di",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "4ea9974f0faeafb2dbdf9b140c38513f21b187b2e78364bb62fa9b2cfbae16e4"
+    },
+    {
+      "issue": 224,
+      "state": "OPEN",
+      "title": "ISSUE-132 – ResearchToolPort und versionierte JSON-Schemas definieren",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "ResearchToolPort und versionierte JSON-Schemas definieren. Parent Epic: #217. Generisches REA Tooling → providerneutrale Research Layer → Financial Charting Domain → vorhandener Herdr issue-",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "97c5eb6acbd2ff81533652650555c3d24f0748748e681c025a68e9753fb1d7d4"
+    },
+    {
+      "issue": 225,
+      "state": "OPEN",
+      "title": "ISSUE-133 – Persistenten Investigation-Lifecycle und Evidence-Dossiers implementieren",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Persistenten Investigation-Lifecycle und Evidence-Dossiers implementieren. Parent Epic: #217. Generisches REA Tooling → providerneutrale Research Layer → Financial Charting Domain → vorhande",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "920c3f79b363d92513b5828d5e52a698385e57f1a11f4a444fd47f2782baa8e3"
+    },
+    {
+      "issue": 226,
+      "state": "OPEN",
+      "title": "ISSUE-134 – BehaviorSpec- und Acceptance-Criteria-Pipeline bauen",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "BehaviorSpec- und Acceptance-Criteria-Pipeline bauen. Parent Epic: #217. Generisches REA Tooling → providerneutrale Research Layer → Financial Charting Domain → vorhandener Herdr issue-workf",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "ad3be29630a43d712220de1af5c31af278404dd75bec3ca1b26d7aa9e9858192"
+    },
+    {
+      "issue": 227,
+      "state": "OPEN",
+      "title": "ISSUE-135 – Generische Research-Skills und domänenfremden Integrationstest erstellen",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Generische Research-Skills und domänenfremden Integrationstest erstellen. Parent Epic: #217. Generisches REA Tooling → providerneutrale Research Layer → Financial Charting Domain → vorhanden",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "524361d8cb5a4774dcbb865fc4a7a1d5b9f3bc9317062bf0f994c7500a32d9c4"
+    },
+    {
+      "issue": 228,
+      "state": "OPEN",
+      "title": "ISSUE-136 – Financial-Charting Bounded Context und Feature-Katalog definieren",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Financial-Charting Bounded Context und Feature-Katalog definieren. Parent Epic: #218. Generisches REA Tooling → providerneutrale Research Layer → Financial Charting Domain → vorhandener Herd",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "f22ab0792122fdfff798effcc920c9581a4c14e40fcf2097b3b83e321436e0f0"
+    },
+    {
+      "issue": 229,
+      "state": "OPEN",
+      "title": "ISSUE-137 – TradingView-Referenzprofil mit freigegebenem Research-Scope",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "TradingView-Referenzprofil mit freigegebenem Research-Scope. Parent Epic: #218. Generisches REA Tooling → providerneutrale Research Layer → Financial Charting Domain → vorhandener Herdr issu",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "1a85389527aaa1e07827f9b7d0c5ff2ed307a881650b381467fc515b12dbde51"
+    },
+    {
+      "issue": 230,
+      "state": "OPEN",
+      "title": "ISSUE-138 – Chart Zoom/Pan/Crosshair als unabhängige BehaviorSpecs",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Chart Zoom/Pan/Crosshair als unabhängige BehaviorSpecs. Parent Epic: #218. Generisches REA Tooling → providerneutrale Research Layer → Financial Charting Domain → vorhandener Herdr issue-wor",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "4cec266aea793cfca0e16cdf3a5f975121658cf31f1267030020dbc451e366fb"
+    },
+    {
+      "issue": 231,
+      "state": "OPEN",
+      "title": "ISSUE-139 – FeatureSpec-to-Chart-Engine Contract und Golden Fixtures",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "FeatureSpec-to-Chart-Engine Contract und Golden Fixtures. Parent Epic: #218. Generisches REA Tooling → providerneutrale Research Layer → Financial Charting Domain → vorhandener Herdr issue-w",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "168c3a074d24eca59bab2c2764c5830c24b8e5821bd985b5c33e9ef77f0134b5"
+    },
+    {
+      "issue": 232,
+      "state": "OPEN",
+      "title": "ISSUE-140 – Plugin Dependency-Preflight und Marketplace-Metadaten",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Plugin Dependency-Preflight und Marketplace-Metadaten. Parent Epic: #219. Generisches REA Tooling → providerneutrale Research Layer → Financial Charting Domain → vorhandener Herdr issue-work",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "0089db7c61b9fd9b738912a1381a9d4f199f57c3b85d47c5932748d7612b2b75"
+    },
+    {
+      "issue": 233,
+      "state": "OPEN",
+      "title": "ISSUE-141 – Schema-validierte ResearchSpec zu GitHub-Issue Bridge",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Schema-validierte ResearchSpec zu GitHub-Issue Bridge. Parent Epic: #219. Generisches REA Tooling → providerneutrale Research Layer → Financial Charting Domain → vorhandener Herdr issue-work",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "fad240a56bc4b8fe3ba7b88e457b79e6c68b5948bd1fd5738f8282dbc4d7fd6f"
+    },
+    {
+      "issue": 234,
+      "state": "OPEN",
+      "title": "ISSUE-142 – Herdr Claude-/Codex-Profilverträge und Hooks absichern",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "rust"
+      ],
+      "evidence": "alten. - [ ] Fake runtimes, allow/deny; missing Codex trust; no bypass, no direct main writes. - [ ] Relevante bestehende Plugin-Tests bestehen. - [ ] Alle für Merge verpflichtenden GitHub-C",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "6787de1cb40b71a92ac9e43758bbc46923a44f36df9f6b9204215c320a75486b"
+    },
+    {
+      "issue": 235,
+      "state": "OPEN",
+      "title": "ISSUE-143 – End-to-End Chart-Zoom Pilot über Research → PR",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "End-to-End Chart-Zoom Pilot über Research → PR. Parent Epic: #219. Generisches REA Tooling → providerneutrale Research Layer → Financial Charting Domain → vorhandener Herdr issue-workflow. D",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "56dfff0ecdf8dd8d7b745faac832d122f73d86b62cf3cb195d4a9020eb4a7c4e"
+    },
+    {
+      "issue": 239,
+      "state": "OPEN",
+      "title": "ISSUE-144 – Echten Claude-in-Chrome-Smoke aus dem Herdr-Verifier-Pane auf einer Maschine mit verbundener Extension nachweisen",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "rust",
+        "shell-internal"
+      ],
+      "evidence": "ndene Extension und eine einmalige manuelle Workspace-Trust-Freigabe. Diese Voraussetzungen liegen außerhalb des Repositorys und lassen sich in CI nicht herstellen. Deshalb wird dieser Teil",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "41496ced93111ef95c4b0a9a4cd039d628a209717f35df4c202e0b6541659074"
+    },
+    {
+      "issue": 240,
+      "state": "OPEN",
+      "title": "ISSUE-145 – Verifier-Browser-Check im echten Verifikationslauf mit Dev Server und APP_URL nachweisen",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "java",
+        "rust",
+        "shell-internal"
+      ],
+      "evidence": "utzt nur sein Fixture-Projekt. - Browser-Tests in CI; Trust-, Permission- oder Site-Access-Dialoge automatisiert beantworten; `dangerously-*`-Flags. - Andere Rollen als `acceptance-verifier`",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "4c44022f635bb050222ac82167a560997c3fefbb4162aca70df2a950442f982a"
+    },
+    {
+      "issue": 241,
+      "state": "OPEN",
+      "title": "CI-Verifikation: Multi-Stack-Matrix und Aggregate Required Gate für ISSUE-096",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "python",
+        "java",
+        "rust",
+        "js-ts"
+      ],
+      "evidence": "SSUE-096 hat die fünf Pflicht-Fixtures bereitgestellt: Python/pytest, Java/Gradle, Java/Maven, Rust/Cargo und JS/TS mit repräsentativem Runner. - Bestehende Repository-Required-Check-/HEAD-B",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "b12215af6ad6388cc93b6a4e6f720e1cda4a549e0cdfe50d96442e9cdbb6ffc0"
+    },
+    {
+      "issue": 242,
+      "state": "OPEN",
+      "title": "CI-only: Anthropic Skill-/Subagent-Guardrails mit Negativ-Fixtures validieren (ISSUE-058)",
+      "categories": [
+        "STACK_NEUTRAL"
+      ],
+      "stacks": [],
+      "evidence": "Auslagerung der CI-Ausführungsnachweise aus reference . Implementation des Linters, lokale Fixture-/Contract-Tests und Regel-Dokumentation bleiben dort. Keine neue Guardrail-Implementierung",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "a3293d7d7be4b73980c2d16235a403033485a3f53d544a53ba7d6197580bf370"
+    },
+    {
+      "issue": 244,
+      "state": "OPEN",
+      "title": "ISSUE-146 – CI-Workflow nach Klärung des Spending-Limits reaktivieren und die seit 2026-10-15 ungetesteten Merges in CI grün nachweisen",
+      "categories": [
+        "STACK_SPECIFIC_EXAMPLE_ONLY"
+      ],
+      "stacks": [
+        "java",
+        "shell-internal"
+      ],
+      "evidence": "g). - Browser-Tests in CI: `test-browser-smoke.sh` überspringt sich dort; die realen Nachweise sind ISSUE-144 und ISSUE-145. - `atomic-pr.sh gate` so ändern, dass es ohne Checks besteht. - [",
+      "affectedCoreContract": "-",
+      "followUpRequired": false,
+      "targetIssue": null,
+      "contentSha": "751c30ce380c031b43198d5988e9e088cf70de1eca17c7d2b4893d10eba8e51f"
+    }
+  ]
+}
