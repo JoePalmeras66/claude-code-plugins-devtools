@@ -6,6 +6,8 @@ A Claude Code plugin for issue-driven development: one GitHub issue goes through
 
 The interaction of skills, agents, scripts, hooks and project artifacts is drawn in [workflow-architecture.md](./workflow-architecture.md) (Mermaid component map, `develop-issue` sequence, git flow of the work packages, close/create flows, agent contract table, Herdr script chain and failure domains). Read it first; this README covers installation, configuration and daily use. The safety-critical behavior (hooks, package/worktree plumbing, bounded loops, verifier authority) is characterized in [safeguards.md](./safeguards.md), a matrix that links every safeguard to its regression test and to the issue that owns its preservation.
 
+The stack-neutral capability interface is described in [capability-contract.md](./capability-contract.md), including the `scripts/capabilities.sh` resolver CLI.
+
 ## Install
 
 The plugin lives in the `devtools` marketplace of this repository. Once per machine, in any Claude Code session:
@@ -55,6 +57,12 @@ Restart the session afterwards so the `env` block is active. Run `/issue-workflo
 | `CLAUDE_ISSUE_IMPACT_UI_PATHS` | optional space-separated repository paths/prefixes; a change under these paths invalidates browser evidence rows. Default: empty; setup does not ask for it |
 | `CLAUDE_ISSUE_CLAUDE_BIN` | optional Claude CLI executable for AUTO capability preflight; default `claude` on `PATH` |
 | `CLAUDE_ISSUE_CLAUDE_CONFIG` | optional path to the Claude configuration file read by AUTO capability preflight to verify repository trust; default `${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json` |
+| `CLAUDE_ISSUE_BUILD_CMD` | optional; resolved by `scripts/capabilities.sh`; setup does not ask for it yet |
+| `CLAUDE_ISSUE_LINT_CMD` | optional; resolved by `scripts/capabilities.sh`; setup does not ask for it yet |
+| `CLAUDE_ISSUE_FORMAT_CMD` | optional; resolved by `scripts/capabilities.sh`; setup does not ask for it yet |
+| `CLAUDE_ISSUE_TEST_ROOTS` | optional; resolved by `scripts/capabilities.sh`; setup does not ask for it yet |
+| `CLAUDE_ISSUE_DEPENDENCY_GRAPH_CMD` | optional; resolved by `scripts/capabilities.sh`; setup does not ask for it yet |
+| `CLAUDE_ISSUE_CHANGED_COMPONENTS_CMD` | optional; resolved by `scripts/capabilities.sh`; setup does not ask for it yet |
 
 `scripts/stack-proposals.sh <stack>` prints the candidate values the setup skill offers for `gradle`, `maven`, `npm`, `pnpm`, `pytest`, `go`, `cargo` and `dotnet`; other stacks are entered as free text.
 

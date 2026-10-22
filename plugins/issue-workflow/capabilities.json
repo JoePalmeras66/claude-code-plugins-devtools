@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "capabilities": [
+    {"id":"verify.full","kind":"command","configKeys":["CLAUDE_ISSUE_VERIFY_CMD"],"required":true,"fallback":null,"description":"Complete project verification command."},
+    {"id":"verify.focused","kind":"command-template","configKeys":["CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX"],"required":true,"fallback":{"capability":"verify.full"},"description":"Focused verification command pattern."},
+    {"id":"verify.parallel","kind":"command","configKeys":["CLAUDE_ISSUE_VERIFY_PARALLEL_CMD"],"required":false,"fallback":{"capability":"verify.full"},"description":"Parallel complete verification command; uses the serial command when unset."},
+    {"id":"build","kind":"command","configKeys":["CLAUDE_ISSUE_BUILD_CMD"],"required":false,"fallback":null,"description":"Project build command."},
+    {"id":"lint","kind":"command","configKeys":["CLAUDE_ISSUE_LINT_CMD"],"required":false,"fallback":null,"description":"Project lint command."},
+    {"id":"format","kind":"command","configKeys":["CLAUDE_ISSUE_FORMAT_CMD"],"required":false,"fallback":null,"description":"Project formatting command."},
+    {"id":"dev_server.start","kind":"command","configKeys":["CLAUDE_ISSUE_DEV_SERVER_CMD"],"required":false,"fallback":null,"description":"Command that starts the development server."},
+    {"id":"dev_server.ready","kind":"url","configKeys":["CLAUDE_ISSUE_DEV_SERVER_URL"],"required":false,"fallback":null,"description":"URL that responds when the development server is ready."},
+    {"id":"source_roots","kind":"paths","configKeys":["CLAUDE_ISSUE_SOURCE_ROOTS"],"required":true,"fallback":null,"description":"Source directories; CLAUDE_ISSUE_SOURCE_EXT is an optional filter."},
+    {"id":"test_roots","kind":"paths","configKeys":["CLAUDE_ISSUE_TEST_ROOTS"],"required":false,"fallback":{"capability":"source_roots"},"description":"Test directories; defaults to source directories."},
+    {"id":"dependency_graph","kind":"command","configKeys":["CLAUDE_ISSUE_DEPENDENCY_GRAPH_CMD"],"required":false,"fallback":{"generic":"all-impacted"},"description":"Dependency graph command; without it every component is affected."},
+    {"id":"changed_components","kind":"command","configKeys":["CLAUDE_ISSUE_CHANGED_COMPONENTS_CMD"],"required":false,"fallback":{"generic":"path-depth"},"description":"Changed component command; defaults to path depth from CLAUDE_ISSUE_SINGLE_MODE_COMPONENT_DEPTH (2 when unset)."}
+  ],
+  "migrations": [
+    {"issue":117,"domainId":"ISSUE-061","capabilities":["verify.parallel"],"currentKeys":["CLAUDE_ISSUE_VERIFY_PARALLEL_CMD"],"note":"The parallel verification command is represented by an optional capability."},
+    {"issue":120,"domainId":"ISSUE-064","capabilities":["changed_components","dependency_graph"],"currentKeys":["CLAUDE_ISSUE_IMPACT_SHARED_PATHS","CLAUDE_ISSUE_IMPACT_UI_PATHS","CLAUDE_ISSUE_EVIDENCE_REUSE"],"note":"Impact settings map to component and dependency capabilities."},
+    {"issue":122,"domainId":"ISSUE-066","capabilities":["verify.parallel","dependency_graph"],"currentKeys":["CLAUDE_ISSUE_VERIFY_TASK_PARALLEL","CLAUDE_ISSUE_VERIFY_TASK_JOBS"],"note":"Verification task concurrency maps to parallel verification and dependency capabilities."}
+  ]
+}
