@@ -2,34 +2,39 @@
 # Deterministic, file-backed AUTO role recovery. Run from a git repository.
 # begin <issue> <ctx> --role <role> resets recovery/<ctx>.json (schema 1).
 # check <issue> <ctx> exits 0 before the deadline, or 7 with a stalled fail JSON.
-# next <issue> <ctx> --event stalled|exhausted|transient|invariant|no_fallback|dialog|unknown_state
+# next <issue> <ctx> --event stalled|exhausted|transient|invariant|no_fallback|dialog|unknown_state|auto_deny
+# auto_deny optionally accepts --countdown <seconds> (0 to 99999; default 0).
 # prints {action,stage,useFallback,attempt,reason,stopReason,signal,class},
-# appends the event, and exits 0 for restart/fallback/resume or 7 for fail.
+# appends the event, and exits 0 for restart/fallback/resume/wait or 7 for fail.
 # show <issue> <ctx> prints the chain. Missing chains exit 3 {error:no_chain};
 # bad positive-integer knobs exit 4 {error:invalid_configuration}; usage exits 64.
 # Knobs: CLAUDE_ISSUE_MAX_STALL_RESTARTS=1,
 # CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES=2, CLAUDE_ISSUE_MAX_SAFE_CONTINUES=3,
-# CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES=180. Every knob must be positive.
+# CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES=180,
+# CLAUDE_ISSUE_AUTO_DENY_GRACE_SECONDS=30. Every knob must be positive.
 # Times are UTC epoch seconds (date -u +%s). State writes use a same-dir
 # temporary file and mv. Recovery class is read from failure-taxonomy.json.
 set -euo pipefail
 
-usage() { echo 'usage: role-recovery.sh begin <issue> <ctx> --role <role> | check|show <issue> <ctx> | next <issue> <ctx> --event <event>' >&2; exit 64; }
+usage() { echo 'usage: role-recovery.sh begin <issue> <ctx> --role <role> | check|show <issue> <ctx> | next <issue> <ctx> --event <event> [--countdown <seconds> for auto_deny]' >&2; exit 64; }
 error() { printf '{"error":"%s"}\n' "$1"; exit "$2"; }
 command -v jq >/dev/null 2>&1 || usage
 cmd="${1:-}" issue="${2:-}" ctx="${3:-}"
 [[ "$issue" =~ ^[1-9][0-9]{0,8}$ && "$ctx" =~ ^[a-z][a-z0-9-]*$ ]] || usage
 case "$cmd" in
   begin) [[ $# -eq 5 && "$4" == --role && "$5" != '' ]] || usage ;;
-  next) [[ $# -eq 5 && "$4" == --event && "$5" =~ ^(stalled|exhausted|transient|invariant|no_fallback|dialog|unknown_state)$ ]] || usage ;;
+  next)
+    [[ ( $# -eq 5 || ( $# -eq 7 && "$5" == auto_deny && "$6" == --countdown && "$7" =~ ^[0-9]{1,5}$ ) )
+      && "$4" == --event && "$5" =~ ^(stalled|exhausted|transient|invariant|no_fallback|dialog|unknown_state|auto_deny)$ ]] || usage ;;
   check|show) [[ $# -eq 3 ]] || usage ;;
   *) usage ;;
 esac
-for var in CLAUDE_ISSUE_MAX_STALL_RESTARTS CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES CLAUDE_ISSUE_MAX_SAFE_CONTINUES CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES; do
+for var in CLAUDE_ISSUE_MAX_STALL_RESTARTS CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES CLAUDE_ISSUE_MAX_SAFE_CONTINUES CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES CLAUDE_ISSUE_AUTO_DENY_GRACE_SECONDS; do
   case "$var" in
     CLAUDE_ISSUE_MAX_STALL_RESTARTS) default=1 ;;
     CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES) default=2 ;;
     CLAUDE_ISSUE_MAX_SAFE_CONTINUES) default=3 ;;
+    CLAUDE_ISSUE_AUTO_DENY_GRACE_SECONDS) default=30 ;;
     *) default=180 ;;
   esac
   value="${!var-$default}"
@@ -63,7 +68,7 @@ if [[ "$cmd" == begin ]]; then
   state="$(jq -cn --arg role "$5" --arg ctx "$ctx" --argjson now "$now" \
     --argjson minutes "$CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES" \
     '{schema:1,role:$role,ctx:$ctx,startedAt:$now,deadlineAt:($now+$minutes*60),stage:"primary",attempt:1,
-      stallRestarts:0,transientRetries:0,safeContinues:0,fallbackUsed:false,lastEvent:null,events:[]}' | tr -d '\r')"
+      stallRestarts:0,transientRetries:0,safeContinues:0,fallbackUsed:false,autoDenyUntil:null,lastEvent:null,events:[]}' | tr -d '\r')"
   write "$state"
   printf '%s\n' "$state"
   exit 0
@@ -81,8 +86,19 @@ if [[ "$cmd" == check ]]; then
   exit 0
 fi
 event="$5" action='' stop='' signal='' counter=''
+auto_deny_until='null'
 if [[ "$event" == invariant ]]; then
   action=fail stop=runtime_invariant
+elif [[ "$event" == auto_deny ]]; then
+  if [[ "$(jq -r '.lastEvent.event // empty' <<<"$state" | tr -d '\r')" == auto_deny \
+    && "$(jq -r '.autoDenyUntil' <<<"$state" | tr -d '\r')" != null ]]; then
+    auto_deny_until="$(jq -r '.autoDenyUntil' <<<"$state" | tr -d '\r')"
+  else
+    countdown="${7:-0}"
+    auto_deny_until=$((now + 10#$countdown + CLAUDE_ISSUE_AUTO_DENY_GRACE_SECONDS))
+  fi
+  if (( now < auto_deny_until && now < deadline )); then action=wait
+  else action=fail stop=runtime_dialog signal=unknown_runtime_state; fi
 elif (( now >= deadline )); then
   action=fail stop=stalled signal=recovery_deadline_exceeded
 else
@@ -110,9 +126,10 @@ fi
 if [[ "$action" == fallback ]]; then stage=fallback fallback=true; fi
 if [[ "$action" == restart || "$action" == fallback ]]; then attempt=$((attempt + 1)); fi
 result="$(decision "$action" "$stage" "$fallback" "$attempt" "$event" "$stop" "$signal")"
-state="$(jq -c --argjson result "$result" --arg event "$event" --argjson now "$now" --arg counter "$counter" \
+state="$(jq -c --argjson result "$result" --arg event "$event" --argjson now "$now" --arg counter "$counter" --argjson autoDenyUntil "$auto_deny_until" \
   '.stage=$result.stage | .fallbackUsed=(.fallbackUsed or $result.useFallback) | .attempt=$result.attempt
    | if $counter != "" then .[$counter] += 1 else . end
+   | if $event == "auto_deny" then .autoDenyUntil=$autoDenyUntil else . end
    | .lastEvent={event:$event,at:$now,decision:$result}
    | .events += [{event:$event,at:$now,decision:$result}]' <<<"$state" | tr -d '\r')"
 write "$state"

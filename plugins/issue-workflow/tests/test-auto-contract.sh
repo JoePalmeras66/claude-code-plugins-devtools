@@ -165,11 +165,21 @@ for pin in 'role-recovery.sh next' '--event stalled' 'herdr-agent.sh resume' 'pr
   if [[ "$contract_body" == *"$pin"* ]]; then pass "contract pin: $pin"
   else fail "contract lacks: $pin"; fi
 done
+for pin in '--event auto_deny' 'auto_deny_pending' 'CLAUDE_ISSUE_AUTO_DENY_GRACE_SECONDS'; do
+  if [[ "$contract_body" == *"$pin"* ]]; then pass "contract pin: $pin"
+  else fail "contract lacks: $pin"; fi
+done
 
 for file in "$plugin_root/roles/issue-planner.md" "$plugin_root/agents/issue-planner.md"; do
   body="$(tr -d '\r' <"$file")"
   for pin in 'AC-<k>' 'unfulfillableReasons'; do
     if [[ "$body" == *"$pin"* ]]; then pass "${file#"$plugin_root/"}: $pin"
+    else fail "${file#"$plugin_root/"} lacks $pin"; fi
+  done
+done
+for file in "$plugin_root/roles/issue-implementer.md" "$plugin_root/agents/issue-implementer.md" "$plugin_root/roles/implementation-fixer.md" "$plugin_root/agents/implementation-fixer.md"; do
+  for pin in 'file-writing tool' '`${VAR:?}`'; do
+    if grep -Fq -- "$pin" "$file"; then pass "${file#"$plugin_root/"}: $pin"
     else fail "${file#"$plugin_root/"} lacks $pin"; fi
   done
 done
@@ -185,6 +195,9 @@ for pin in \
   'provider_exhausted' \
   'runtime_invariant' \
   'CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES' \
+  '--event auto_deny' \
+  'auto_deny_pending' \
+  'CLAUDE_ISSUE_AUTO_DENY_GRACE_SECONDS' \
   'never asks whether to keep waiting' \
   'auto-preflight.sh" global' \
   'auto-preflight.sh" issue <number>' \

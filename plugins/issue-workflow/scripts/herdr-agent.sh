@@ -101,6 +101,8 @@
 # wait: one bounded round of `agent wait` (default idle|done|blocked). stdout
 # {"outcome": settled|working|blocked|exited|unresolved, "status", "reason"};
 # a Herdr `timeout` is `working` (exit 0), never ambiguous; blocked -> 7,
+# blocked with a visible Claude Code auto-deny countdown -> 7 with
+# reasonCode auto_deny_pending and autoDenySeconds after the round is spent;
 # gone -> 10, unknown -> 5. An agent already idle/done/blocked is answered
 # from `agent get` without waiting. An idle/done agent settles when a final
 # report exists or its pane shows a lost delegate; otherwise a `busy` match
@@ -836,13 +838,13 @@ emit_outcome() {
 # outcome `exhausted` (exit 11) and nothing is ever sent to the pane.
 exhaustion_pattern() { printf '%s\n' "$record_exhausted"; }
 
-# read_pane_soft <lines>: like read_pane, but a Herdr failure only returns
+# read_pane_soft <lines> [source]: like read_pane, but a Herdr failure only returns
 # non-zero instead of ending the script — an exhaustion check must never turn a
 # diagnosis into a new failure.
 read_pane_soft() {
   local soft_reply soft_rc
   set +e
-  soft_reply="$(bash "$herdr_sh" call agent read "$recorded_name" --source recent-unwrapped --lines "$1" 2>/dev/null)"
+  soft_reply="$(bash "$herdr_sh" call agent read "$recorded_name" --source "${2:-recent-unwrapped}" --lines "$1" 2>/dev/null)"
   soft_rc=$?
   set -e
   pane_read_done=1
@@ -1328,6 +1330,10 @@ wait_settle() {
   local reason="$2" step
   case "$1" in
     idle | done) ;;
+    blocked)
+      wait_blocked "$reason"
+      return 0
+      ;;
     *)
       wait_outcome "$1" "$2"
       return 0
@@ -1370,6 +1376,49 @@ wait_settle() {
     esac
   done
   wait_outcome "$agent_status" "$reason"
+}
+
+# auto_deny_seconds: parse the visible Claude Code countdown from $tail.
+auto_deny_seconds() {
+  local countdown_re='will automatically deny this request in ([0-9]+):([0-5][0-9])'
+  [[ "$tail" =~ $countdown_re ]] || return 1
+  printf '%s\n' "$((10#${BASH_REMATCH[1]} * 60 + 10#${BASH_REMATCH[2]}))"
+}
+
+# A visible auto-deny countdown may clear without input. Poll only within the
+# remaining round; never answer the prompt.
+wait_blocked() {
+  local reason="$1" seconds step
+  if ! read_pane_soft 40 visible || ! seconds="$(auto_deny_seconds)"; then
+    wait_outcome blocked "$reason"
+    return 0
+  fi
+  while ((wait_spent < wait_ms)); do
+    step=$((wait_ms - wait_spent))
+    ((step <= busy_poll_ms)) || step=$busy_poll_ms
+    sleep "$(printf '%d.%03d' $((step / 1000)) $((step % 1000)))"
+    wait_spent=$((wait_spent + step))
+    resolve_agent
+    if [[ "$agent_status" != blocked ]]; then
+      case "$agent_status" in
+        working)
+          if ((wait_spent < wait_ms)); then wait_round
+          else wait_outcome working "the agent resumed working after its auto-deny countdown; the round of ${wait_ms} ms is spent — wait again"; fi
+          ;;
+        *) wait_settle "$agent_status" "the agent became $agent_status while its auto-deny countdown ran" ;;
+      esac
+      return 0
+    fi
+    if ! read_pane_soft 40 visible || ! seconds="$(auto_deny_seconds)"; then
+      wait_outcome blocked "$reason"
+      return 0
+    fi
+  done
+  update_record '.agentStatus = $status' --arg status blocked
+  clear_delegate_lost
+  emit_outcome blocked blocked "Claude Code will auto-deny this prompt in $seconds s; nothing was sent" \
+    "$(jq -cn --argjson seconds "$seconds" '{reasonCode: "auto_deny_pending", autoDenySeconds: $seconds}')"
+  exit 7
 }
 
 # wait_round: one `agent wait` for the rest of the round (wait_ms - wait_spent).

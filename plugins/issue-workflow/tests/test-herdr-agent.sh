@@ -1461,6 +1461,88 @@ for round in 1 2; do
 done
 jq -e '.metrics.schema == 1 and .metrics.waitRounds == 2' "$summary" >/dev/null \
   || { echo "two wait rounds must increment metrics.waitRounds to 2" >&2; exit 1; }
+
+# AC-2: Claude Code's visible countdown leaves the blocked prompt untouched.
+auto_deny_pane='Bash command
+ rm -f "$D"/*.md
+Dangerous rm operation on possibly-empty variable path
+⚠ Claude Code will automatically deny this request in 1:35, to avoid blocking progress on an unattended session
+Do you want to proceed?
+❯ 1. Yes
+  2. No'
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply blocked)"
+scenario 'agent read iw9-wp-a --source visible --lines 40' 0 "$(read_reply "$auto_deny_pane")"
+run_agent_clock wait 9 wp-a --timeout 1000
+[[ $rc -eq 7 ]] && printf '%s' "$out" | jq -e '.outcome == "blocked" and .status == "blocked" and .reasonCode == "auto_deny_pending" and .autoDenySeconds == 95 and .reason == "Claude Code will auto-deny this prompt in 95 s; nothing was sent"' >/dev/null \
+  || { echo "auto-deny wait result wrong: $rc $out $err" >&2; exit 1; }
+[[ "$out$err" != *unknown_state* && "$(count_calls send-keys)" -eq 0 ]] \
+  || { echo "auto-deny wait must not answer or report unknown_state: $out $err" >&2; exit 1; }
+assert_sleeps 10 'blocked auto-deny countdown'
+[[ "$(count_calls read)" -eq 11 && "$(calls_joined)" == *'agent read iw9-wp-a --source visible --lines 40|'* ]] \
+  || { echo "auto-deny wait must poll the visible agent pane: $(calls_joined)" >&2; exit 1; }
+
+# The second status read changes the scenario, exercising working and settled exits.
+for next_status in working idle done; do
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "$(get_reply blocked)"
+  scenario 'agent read iw9-wp-a --source visible --lines 40' 0 "$(read_reply "$auto_deny_pane")"
+  { printf 'agent get iw9-wp-a\t0\t%s\t\n' "$(get_reply "$next_status")"
+    printf 'agent read iw9-wp-a *\t0\t%s\t\n' "$(read_reply "$clean_text")"
+    printf 'agent wait iw9-wp-a *\t0\t%s\t\n' "$(get_reply done)"
+  } >"$fake_dir/scenario.after"
+  cat >"$fake_dir/on-call" <<'HOOK'
+#!/usr/bin/env bash
+[[ "$1 $2" == 'agent get' ]] || exit 0
+n="$(jq -sj '[.[] | select(.[0] == "agent" and .[1] == "get")] | length' "$HERDR_FAKE_DIR/calls.jsonl" | tr -d '\r')"
+if [[ $n -eq 2 ]]; then cp "$HERDR_FAKE_DIR/scenario.after" "$HERDR_FAKE_DIR/scenario"; fi
+HOOK
+  chmod +x "$fake_dir/on-call"
+  run_agent_clock wait 9 wp-a --timeout 1000
+  rm -f "$fake_dir/on-call" "$fake_dir/scenario.after"
+  [[ $rc -eq 0 ]] && printf '%s' "$out" | jq -e '.outcome == "settled" and .status == "done" or .outcome == "settled" and .status == "idle"' >/dev/null \
+    || { echo "auto-deny switch to $next_status failed: $rc $out $err" >&2; exit 1; }
+  [[ "$(count_calls send-keys)" -eq 0 ]] || { echo "auto-deny switch sent keys" >&2; exit 1; }
+done
+
+# AC-5: an ordinary dialog and an unreadable pane retain the original JSON.
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply blocked)"
+scenario 'agent read iw9-wp-a --source visible --lines 40' 0 "$(read_reply 'Do you want to proceed?')"
+run_agent_clock wait 9 wp-a --timeout 1000
+blocked_without_countdown="$out"
+[[ $rc -eq 7 ]] && printf '%s' "$out" | jq -e '.outcome == "blocked" and .status == "blocked" and (has("reasonCode") | not)' >/dev/null \
+  || { echo "ordinary blocked dialog changed: $rc $out $err" >&2; exit 1; }
+assert_sleeps 0 'blocked without countdown'
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "$(get_reply blocked)"
+scenario 'agent read iw9-wp-a --source visible --lines 40' 1 '' '{"error":{"code":"pane_unavailable","message":"read failed"}}\n'
+run_agent_clock wait 9 wp-a --timeout 1000
+[[ $rc -eq 7 && "$out" == "$blocked_without_countdown" && "$(count_calls send-keys)" -eq 0 ]] \
+  || { echo "failed pane read changed blocked JSON: $rc $out $err" >&2; exit 1; }
+assert_sleeps 0 'failed blocked pane read'
+
+# AC-4: even a broad safe policy cannot resume a protected prompt.
+stub="$tmp/broad-policy"
+mkdir -p "$stub/bin"
+cat >"$stub/bin/profiles.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' '{"kind":"claude","decision":"continue","keys":["enter"],"safe":".*"}'
+STUB
+for policy in broad absent; do
+  reset_fake
+  if [[ $policy == broad ]]; then
+    scenario 'plugin list --json' 0 "$(jq -cn --arg r "$stub" '{type:"plugin_list",plugins:[{plugin_id:"issue-workflow.profiles",enabled:true,plugin_root:$r}]}' | tr -d '\r')\n"
+    scenario 'plugin config-dir issue-workflow.profiles' 0 "$profiles_dir\n"
+  else
+    scenario_profiles
+  fi
+  scenario 'agent get iw9-wp-a' 0 "$(get_reply blocked)"
+  scenario 'agent read iw9-wp-a --source visible --lines 200' 0 "$(read_reply "$auto_deny_pane")"
+  run_agent resume 9 wp-a
+  [[ $rc -eq 7 && "$(count_calls send-keys)" -eq 0 ]] || { echo "resume with $policy policy sent keys or returned $rc: $out $err" >&2; exit 1; }
+  if [[ $policy == broad ]]; then [[ "$err" == *protected_state* ]] || { echo "broad policy missed protected_state: $err" >&2; exit 1; }; fi
+done
 unset CLAUDE_ISSUE_HERDR_BUSY_POLL_MS
 [[ ":$PATH:" != *":$plugin_root/tests/fakes/clock:"* && -z "${FAKE_SLEEP_LOG:-}" ]] \
   || { echo "the fake clock must not leak out of the busy-poll block: PATH=$PATH" >&2; exit 1; }
