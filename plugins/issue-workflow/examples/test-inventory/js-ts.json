@@ -1,0 +1,59 @@
+{
+  "format": "issue-workflow.test-inventory",
+  "schemaVersion": 1,
+  "domains": [
+    {
+      "id": "js-core",
+      "paths": ["packages/core/src"],
+      "configPaths": ["packages/core/tsconfig.json"],
+      "testPaths": ["packages/core/test"],
+      "interfaces": ["@acme/core"],
+      "consumes": []
+    },
+    {
+      "id": "js-web",
+      "paths": ["packages/web/src"],
+      "configPaths": ["packages/web/tsconfig.json"],
+      "testPaths": ["packages/web/test"],
+      "interfaces": ["@acme/web"],
+      "consumes": ["js-core"]
+    }
+  ],
+  "tests": [
+    {
+      "id": "js-core-unit",
+      "domain": "js-core",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "js-ts",
+      "command": {
+        "capability": "verify.focused",
+        "args": "--workspace @acme/core -- model.test.ts"
+      }
+    },
+    {
+      "id": "js-web-integration",
+      "domain": "js-web",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "js-ts",
+      "command": {
+        "capability": "verify.focused",
+        "args": "--workspace @acme/web -- app.test.ts"
+      }
+    }
+  ],
+  "sharedPaths": [
+    {
+      "path": "package-lock.json",
+      "reason": "Dependency lockfile changes affect both JS and TS packages."
+    }
+  ],
+  "overrides": [
+    {
+      "path": "packages/core/src/web_compat",
+      "domain": "js-web",
+      "reason": "Web compatibility code is maintained with the web domain."
+    }
+  ]
+}

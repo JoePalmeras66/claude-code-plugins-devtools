@@ -1,0 +1,68 @@
+{
+  "format": "issue-workflow.test-inventory",
+  "schemaVersion": 1,
+  "domains": [
+    {
+      "id": "a",
+      "paths": [
+        "src/a"
+      ],
+      "configPaths": [
+        "config/a.ini"
+      ],
+      "testPaths": [
+        "tests/a"
+      ],
+      "interfaces": [
+        "a.api"
+      ],
+      "consumes": [
+        "b"
+      ]
+    },
+    {
+      "id": "b",
+      "paths": [
+        "src/b"
+      ],
+      "configPaths": [
+        "config/b.ini"
+      ],
+      "testPaths": [
+        "tests/b"
+      ],
+      "interfaces": [
+        "b.api"
+      ],
+      "consumes": [
+        "a"
+      ]
+    }
+  ],
+  "tests": [
+    {
+      "id": "a-test",
+      "domain": "a",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "--domain a"
+      }
+    },
+    {
+      "id": "b-test",
+      "domain": "b",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "--domain b"
+      }
+    }
+  ],
+  "sharedPaths": [],
+  "overrides": []
+}

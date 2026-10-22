@@ -1,0 +1,59 @@
+{
+  "format": "issue-workflow.test-inventory",
+  "schemaVersion": 1,
+  "domains": [
+    {
+      "id": "rust-core",
+      "paths": ["crates/core/src"],
+      "configPaths": ["crates/core/Cargo.toml"],
+      "testPaths": ["crates/core/tests"],
+      "interfaces": ["acme_core"],
+      "consumes": []
+    },
+    {
+      "id": "rust-cli",
+      "paths": ["crates/cli/src"],
+      "configPaths": ["crates/cli/Cargo.toml"],
+      "testPaths": ["crates/cli/tests"],
+      "interfaces": ["acme_cli"],
+      "consumes": ["rust-core"]
+    }
+  ],
+  "tests": [
+    {
+      "id": "rust-core-unit",
+      "domain": "rust-core",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "rust",
+      "command": {
+        "capability": "verify.focused",
+        "args": "-p acme-core --lib model::tests::creates_model"
+      }
+    },
+    {
+      "id": "rust-cli-integration",
+      "domain": "rust-cli",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "rust",
+      "command": {
+        "capability": "verify.focused",
+        "args": "-p acme-cli --test commands check_core"
+      }
+    }
+  ],
+  "sharedPaths": [
+    {
+      "path": "Cargo.lock",
+      "reason": "Workspace dependency changes affect both Rust crates."
+    }
+  ],
+  "overrides": [
+    {
+      "path": "crates/core/src/cli_compat",
+      "domain": "rust-cli",
+      "reason": "CLI compatibility code is maintained with the CLI domain."
+    }
+  ]
+}

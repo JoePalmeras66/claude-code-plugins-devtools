@@ -1,0 +1,59 @@
+{
+  "format": "issue-workflow.test-inventory",
+  "schemaVersion": 1,
+  "domains": [
+    {
+      "id": "python-core",
+      "paths": ["src/acme/core"],
+      "configPaths": ["config/core.toml"],
+      "testPaths": ["tests/core"],
+      "interfaces": ["acme.core"],
+      "consumes": []
+    },
+    {
+      "id": "python-api",
+      "paths": ["src/acme/api"],
+      "configPaths": ["config/api.toml"],
+      "testPaths": ["tests/api"],
+      "interfaces": ["acme.api"],
+      "consumes": ["python-core"]
+    }
+  ],
+  "tests": [
+    {
+      "id": "python-core-unit",
+      "domain": "python-core",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "python",
+      "command": {
+        "capability": "verify.focused",
+        "args": "tests/core/test_models.py::test_create_model"
+      }
+    },
+    {
+      "id": "python-api-integration",
+      "domain": "python-api",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "python",
+      "command": {
+        "capability": "verify.focused",
+        "args": "tests/api/test_routes.py::test_get_model"
+      }
+    }
+  ],
+  "sharedPaths": [
+    {
+      "path": "pyproject.toml",
+      "reason": "Project settings affect both Python domains."
+    }
+  ],
+  "overrides": [
+    {
+      "path": "src/acme/core/legacy_api",
+      "domain": "python-api",
+      "reason": "The legacy API package is maintained with the API domain."
+    }
+  ]
+}
