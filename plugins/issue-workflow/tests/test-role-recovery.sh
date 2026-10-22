@@ -57,6 +57,12 @@ for knob in CLAUDE_ISSUE_MAX_STALL_RESTARTS CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES C
   done
   unset "$knob"
 done
+for bad in 0 -1 abc 1.5; do
+  export "CLAUDE_ISSUE_AUTO_DENY_GRACE_SECONDS=$bad"
+  run "$chain" begin 9 role-test --role issue-implementer
+  assert "$rc" 4; assert "$out" '{"error":"invalid_configuration"}'
+done
+unset CLAUDE_ISSUE_AUTO_DENY_GRACE_SECONDS
 begin
 [[ "$(field .schema)" == 1 && "$(field .attempt)" == 1 && "$(field .stage)" == primary ]] || exit 1
 [[ $(( $(field .deadlineAt) - $(field .startedAt) )) -eq 10800 ]] || exit 1
@@ -101,6 +107,29 @@ expect transient 7 fail primary RUNTIME_TRANSIENT runtime_failure transient_retr
 begin; expect dialog 0 resume primary AUTO_RECOVERABLE '' ''
 expect dialog 7 fail primary AUTO_TECHNICAL_FAILED runtime_dialog unknown_runtime_state
 unset CLAUDE_ISSUE_MAX_STALL_RESTARTS CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES CLAUDE_ISSUE_MAX_SAFE_CONTINUES CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES
+
+begin
+assert "$(field .autoDenyUntil)" null
+expect auto_deny 0 wait primary AUTO_RECOVERABLE '' ''
+assert "$(field '.autoDenyUntil | type')" number
+assert "$(field .attempt)" 1
+begin
+run "$chain" next 9 role-test --event auto_deny --countdown 95
+assert "$rc" 0
+jq -e '.action=="wait" and .stage=="primary" and .class=="AUTO_RECOVERABLE" and .stopReason==null and .signal==null' <<<"$out" >/dev/null
+auto_deny_until="$(field .autoDenyUntil)"
+expect auto_deny 0 wait primary AUTO_RECOVERABLE '' ''
+assert "$(field .autoDenyUntil)" "$auto_deny_until"
+assert "$(field .attempt)" 1
+temp="$(mktemp "$(dirname "$file")/.auto-deny.XXXXXX")"
+jq -c '.autoDenyUntil=1' "$file" | tr -d '\r' >"$temp"
+mv "$temp" "$file"
+expect auto_deny 7 fail primary AUTO_TECHNICAL_FAILED runtime_dialog unknown_runtime_state
+begin; rewrite_deadline 0
+expect auto_deny 7 fail primary AUTO_TECHNICAL_FAILED runtime_dialog unknown_runtime_state
+run "$chain" next 9 role-test --event auto_deny --countdown abc; assert "$rc" 64
+run "$chain" next 9 role-test --event stalled --countdown 5; assert "$rc" 64
+run "$chain" next 9 role-test --event auto_deny --countdown 123456; assert "$rc" 64
 
 # Herdr answers are scenario-driven. Every context replacement changes its
 # workspace and pane; the old pane must never receive a later wait call.
