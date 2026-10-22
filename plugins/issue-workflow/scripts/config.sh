@@ -19,6 +19,13 @@
 #   CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX example of a focused test command of the project
 #
 # Optional keys (same "env" block, never required by require_config):
+#   Capabilities are defined in capabilities.json.
+#   CLAUDE_ISSUE_BUILD_CMD           optional, resolved by scripts/capabilities.sh, unset = fallback of capabilities.json
+#   CLAUDE_ISSUE_LINT_CMD            optional, resolved by scripts/capabilities.sh, unset = fallback of capabilities.json
+#   CLAUDE_ISSUE_FORMAT_CMD          optional, resolved by scripts/capabilities.sh, unset = fallback of capabilities.json
+#   CLAUDE_ISSUE_TEST_ROOTS          optional, resolved by scripts/capabilities.sh, unset = fallback of capabilities.json
+#   CLAUDE_ISSUE_DEPENDENCY_GRAPH_CMD optional, resolved by scripts/capabilities.sh, unset = fallback of capabilities.json
+#   CLAUDE_ISSUE_CHANGED_COMPONENTS_CMD optional, resolved by scripts/capabilities.sh, unset = fallback of capabilities.json
 #   CLAUDE_ISSUE_VERIFY_PARALLEL_CMD parallel variant of the complete gate; blocked for
 #                                    implementer/fixer like CLAUDE_ISSUE_VERIFY_CMD
 #                                    (scripts/hooks/deny-full-gate.sh); empty = not configured.

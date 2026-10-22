@@ -47,6 +47,10 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-parallel-gate.sh
       - name: Stack proposal tests (stack-proposals.sh parallel proposals; temp dir)
         run: bash plugins/issue-workflow/tests/test-stack-proposals.sh
+      - name: Capability contract tests (capabilities.sh resolve/map, fallbacks, token scan; jq required)
+        run: bash plugins/issue-workflow/tests/test-capabilities.sh
+      - name: Capability adapter mapping tests (stack-proposals.sh -> capabilities.sh map; temp dir)
+        run: bash plugins/issue-workflow/tests/test-capability-adapters.sh
       - name: Stack-neutrality matrix tests (neutrality-matrix.sh check/render/remote-check with fake gh; jq required)
         run: bash plugins/issue-workflow/tests/test-neutrality-matrix.sh
       - name: Gate timing tests (gate-timing.sh; temp dir)
