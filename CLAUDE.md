@@ -9,3 +9,7 @@
 - Never read build output: .claude/worktrees
 - Workflow skills: `/issue-workflow:develop-issue [next|issue-number] [mode=APPROVE|mode=AUTO]`, `/issue-workflow:atomic-commits-and-open-PR <issue-number> [mode=APPROVE|mode=AUTO]`, `/issue-workflow:close-issue [issue-number] [pr-number]`, `/issue-workflow:github-issue-creator <to-do>`; runtime artifacts live under `.claude/worktrees/workflow/issue-<number>/` and worktrees under `.claude/worktrees/issue-<number>/` (both git-ignored).
 <!-- /issue-workflow:verification -->
+
+## Releasing issue-workflow
+
+Every change to a shipped file under `plugins/issue-workflow/` (everything except `plugins/issue-workflow/tests/`) requires a semantically greater version in `plugins/issue-workflow/.claude-plugin/plugin.json`. `claude plugin update` reuses `cache/<version>`, so installed caches otherwise stay stale. `plugins/issue-workflow/tests/test-plugin-version-bump.sh` enforces this rule. When bumping the version, also update the released-version check in `plugins/issue-workflow/tests/test-issue-workflow.sh`.
