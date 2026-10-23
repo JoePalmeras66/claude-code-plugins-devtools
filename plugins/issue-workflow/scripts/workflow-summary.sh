@@ -369,7 +369,8 @@ case "$command_name" in
       BEGIN { found=0; active=0; count=0 }
       tolower($0) ~ /^#{2,3} +(akzeptanzkriterien|acceptance criteria)[[:space:]]*$/ { if (!found) { found=1; active=1; next } }
       active && /^#{1,3} / { active=0 }
-      active && /^[[:space:]]*[-*] \[[ xX]\] / { count++ }
+      # Keep this count in sync with verify-recovery.sh criteria_count.
+      active && /^[[:space:]]*[-*] (\[[ xX]\] |AC-[0-9]+)/ { count++ }
       END { if (found && count > 0) print count; else exit 1 }
     ' | tr -d '\r')" || error 3 unknown_criterion
     criterion_number="${criterion#AC-}"

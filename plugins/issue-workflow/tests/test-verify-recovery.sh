@@ -185,4 +185,34 @@ for ctx in role-verify role-fix; do
   run "$role_chain" next 9 "$ctx" --event stalled; assert "$rc" 7
   jq -e '.action=="fail" and .stopReason=="stalled"' <<<"$out" >/dev/null
 done
+
+criteria_fixture() {
+  local fixture_wf="$repo/.claude/worktrees/workflow/issue-$1"
+  mkdir -p "$fixture_wf/plan"
+  jq -cn --arg body "$2" '{body:$body}' >"$fixture_wf/issue.json"
+  printf '%s\n' '| Criterion | Test |' '| AC-1 | check |' >"$fixture_wf/plan/acceptance-matrix.md"
+}
+
+criteria_fixture 10 $'## Akzeptanzkriterien\n- AC-1: a\n- AC-2: b\n- AC-3: c\n- AC-4: d\n- AC-5: e\n- AC-6 (nach dem Merge, manuell): f'
+run "$chain" begin 10; assert "$rc" 0
+jq -e '.criteriaCount==6' <<<"$out" >/dev/null
+
+criteria_fixture 11 $'## Acceptance criteria\n- [ ] One\n- [x] Two\n* [X] Three'
+run "$chain" begin 11; assert "$rc" 0
+jq -e '.criteriaCount==3' <<<"$out" >/dev/null
+
+criteria_fixture 12 $'## Acceptance criteria\n- [ ] AC-1: a\n- [x] AC-2: b'
+run "$chain" begin 12; assert "$rc" 0
+jq -e '.criteriaCount==2' <<<"$out" >/dev/null
+
+criteria_fixture 13 $'## Acceptance criteria\n- [ ] A\n- AC-2: b\n- [x] AC-3: c\n- note\n1. AC-4\n### Notes\n- AC-9: x'
+run "$chain" begin 13; assert "$rc" 0
+jq -e '.criteriaCount==3' <<<"$out" >/dev/null
+
+criteria_fixture 14 $'## Acceptance criteria\nOnly prose appears here.\n- note'
+run "$chain" begin 14; assert "$rc" 3; assert "$out" '{"error":"missing_input"}'
+
+criteria_fixture 15 $'## Summary\n- AC-1: outside a criteria section'
+run "$chain" begin 15; assert "$rc" 3; assert "$out" '{"error":"missing_input"}'
+
 echo 'test-verify-recovery: ok'
