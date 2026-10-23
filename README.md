@@ -15,6 +15,8 @@ Private Claude Code plugin marketplace `devtools`: development-workflow plugins 
 
 Update with `/plugin marketplace update devtools`; develop with `claude --plugin-dir ./plugins/issue-workflow`.
 
+Every change to a shipped file under `plugins/issue-workflow/` (everything except `plugins/issue-workflow/tests/`) needs a semantically greater version in `plugins/issue-workflow/.claude-plugin/plugin.json`, because `claude plugin update` reuses `cache/<version>` and installed caches otherwise stay stale. `plugins/issue-workflow/tests/test-plugin-version-bump.sh` enforces this; when bumping, also update the released-version check in `plugins/issue-workflow/tests/test-issue-workflow.sh`.
+
 ## Layout
 
 ```

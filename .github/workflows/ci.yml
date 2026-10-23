@@ -75,6 +75,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-browser-capability.sh
       - name: Browser smoke test (opt-in real Herdr pane; self-skipping in CI)
         run: bash plugins/issue-workflow/tests/test-browser-smoke.sh
+      - name: Plugin version bump guard (fixtures in a temp git repo, live check against the base branch; jq required)
+        run: bash plugins/issue-workflow/tests/test-plugin-version-bump.sh
 
   herdr-discover:
     runs-on: ubuntu-latest
