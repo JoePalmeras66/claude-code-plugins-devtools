@@ -55,6 +55,10 @@ Exit 0 means the capability resolved from configuration, a capability fallback o
 
 These details belong in project configuration or a setup adapter. They are examples of prohibited core assumptions, not values the resolver supplies.
 
+## Test inventory
+
+The shared test inventory format v1 is defined in [test-inventory-contract.md](./test-inventory-contract.md). Its `command.capability` references existing ids in `capabilities.json`, commonly `verify.focused`; an explicit command remains opaque. An inventory `SELECTION=all` mirrors the existing `dependency_graph` fallback `generic:all-impacted`. The inventory adds no runner, and consumer migration is follow-up work in #206 and #172.
+
 ## Setup adapter and examples
 
 `scripts/stack-proposals.sh` is a setup-time adapter. It maps a selected stack to candidate `CLAUDE_ISSUE_*` key values for the user to review or edit. Its `KEY=value` output can be piped to `scripts/capabilities.sh map` to show the corresponding capability names. The resolver does not call the adapter at run time, and these examples are adapter or documentation examples only, never core behavior or defaults.

@@ -1,0 +1,160 @@
+{
+  "format": "issue-workflow.test-inventory",
+  "schemaVersion": 1,
+  "domains": [
+    {
+      "id": "lib",
+      "paths": [
+        "src/lib"
+      ],
+      "configPaths": [
+        "config/lib.ini"
+      ],
+      "testPaths": [
+        "tests/lib"
+      ],
+      "interfaces": [
+        "lib.api"
+      ],
+      "consumes": []
+    },
+    {
+      "id": "lib-extra",
+      "paths": [
+        "src/lib-extra"
+      ],
+      "configPaths": [
+        "config/lib-extra.ini"
+      ],
+      "testPaths": [
+        "tests/lib-extra"
+      ],
+      "interfaces": [
+        "lib-extra.api"
+      ],
+      "consumes": []
+    },
+    {
+      "id": "vendor",
+      "paths": [
+        "src/lib/vendor"
+      ],
+      "configPaths": [
+        "config/vendor.ini"
+      ],
+      "testPaths": [
+        "tests/vendor"
+      ],
+      "interfaces": [
+        "vendor.api"
+      ],
+      "consumes": []
+    },
+    {
+      "id": "api",
+      "paths": [
+        "src/api"
+      ],
+      "configPaths": [
+        "config/api.ini"
+      ],
+      "testPaths": [
+        "tests/api"
+      ],
+      "interfaces": [
+        "api.api"
+      ],
+      "consumes": [
+        "lib"
+      ]
+    },
+    {
+      "id": "ui",
+      "paths": [
+        "src/ui"
+      ],
+      "configPaths": [
+        "config/ui.ini"
+      ],
+      "testPaths": [
+        "tests/ui"
+      ],
+      "interfaces": [
+        "ui.api"
+      ],
+      "consumes": [
+        "api"
+      ]
+    }
+  ],
+  "tests": [
+    {
+      "id": "lib-test",
+      "domain": "lib",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "--domain lib"
+      }
+    },
+    {
+      "id": "lib-extra-test",
+      "domain": "lib-extra",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "--domain lib-extra"
+      }
+    },
+    {
+      "id": "vendor-test",
+      "domain": "vendor",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "--domain vendor"
+      }
+    },
+    {
+      "id": "api-test",
+      "domain": "api",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "--domain api"
+      }
+    },
+    {
+      "id": "ui-test",
+      "domain": "ui",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "--domain ui"
+      }
+    }
+  ],
+  "sharedPaths": [
+    {
+      "path": "config/shared.ini",
+      "reason": "Shared configuration for all domains"
+    }
+  ],
+  "overrides": [
+    {
+      "path": "src/api/legacy",
+      "domain": "lib",
+      "reason": "Legacy API code belongs to lib"
+    }
+  ]
+}

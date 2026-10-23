@@ -1,0 +1,57 @@
+{
+  "format": "issue-workflow.test-inventory",
+  "schemaVersion": 1,
+  "domains": [
+    {
+      "id": "custom-core",
+      "paths": ["src/custom/core"],
+      "configPaths": ["config/custom/core.toml"],
+      "testPaths": ["tests/custom/core"],
+      "interfaces": ["custom.core"],
+      "consumes": []
+    },
+    {
+      "id": "custom-api",
+      "paths": ["src/custom/api"],
+      "configPaths": ["config/custom/api.toml"],
+      "testPaths": ["tests/custom/api"],
+      "interfaces": ["custom.api"],
+      "consumes": ["custom-core"]
+    }
+  ],
+  "tests": [
+    {
+      "id": "custom-core-unknown",
+      "domain": "custom-core",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "unknown",
+      "command": {
+        "explicit": "acme-tool check --suite core"
+      }
+    },
+    {
+      "id": "custom-api-explicit",
+      "domain": "custom-api",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "python",
+      "command": {
+        "explicit": "python -m pytest tests/custom/api/test_routes.py"
+      }
+    }
+  ],
+  "sharedPaths": [
+    {
+      "path": "config/custom/shared.toml",
+      "reason": "Shared custom configuration affects both domains."
+    }
+  ],
+  "overrides": [
+    {
+      "path": "src/custom/core/api_compat",
+      "domain": "custom-api",
+      "reason": "API compatibility code belongs to the API domain."
+    }
+  ]
+}

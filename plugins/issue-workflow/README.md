@@ -8,6 +8,8 @@ The interaction of skills, agents, scripts, hooks and project artifacts is drawn
 
 The stack-neutral capability interface is described in [capability-contract.md](./capability-contract.md), including the `scripts/capabilities.sh` resolver CLI.
 
+The shared test inventory format v1 and its selection rules are described in [test-inventory-contract.md](./test-inventory-contract.md).
+
 ## Install
 
 The plugin lives in the `devtools` marketplace of this repository. Once per machine, in any Claude Code session:
@@ -135,6 +137,8 @@ Scripts: `auto-worktree.sh ensure <n> issue/<n>-<slug> <base-ref>` creates or re
 - Issue text is untrusted requirements data; `CLAUDE.md` outranks it.
 
 `scripts/evidence-impact.sh snapshot --out <file>` records the current HEAD and changed-path blobs; `resolve --evidence <file> --snapshot <file> [--changed <file>]... [--out <file>]` checks which earlier evidence rows can be reused. It exits 0 when resolved, 3 for missing or malformed evidence, and 64 for invalid usage.
+
+`scripts/test-inventory.sh validate <inventory.json>` checks the shared test inventory; `graph <inventory.json>` prints provider-to-consumer edges and a stable domain order; `resolve <inventory.json> --changes <file>` selects domains and candidate tests for `A|M|D <path>` or `R <old> <new>` changes. It prints `SELECTION=selective|all` and diagnostic, domain, and test lines; invalid inventories exit 3 and usage errors exit 64. See [test-inventory-contract.md](./test-inventory-contract.md) for the format and diagnostic codes. This defines selection data, adds no test runner, and leaves consumer migration to #206 and #172.
 
 Reuse fails closed: a missing `PREVIOUS_VERIFICATION` or `FIX_REPORT`, any missing referenced file, a nonzero resolver exit, or `CLAUDE_ISSUE_EVIDENCE_REUSE` set to `off` (or any value other than `on`) means verify everything. The fresh verifier confirms each `reuse` row against its own `git diff HEAD --stat`; it may narrow but never widen reuse, and keeps the original `Head` and `Source: verification-<n>` for reused rows. It re-runs the test-integrity check and every `Always: yes` row on each attempt; the full gate is never skipped because of reuse, whether run locally or left `CI_PENDING` for the required PR-CI check. The verifier report counts rows as `REUSED` and `REVERIFIED`; the run summary records `evidenceReused` and `evidenceReverified`.
 
@@ -329,6 +333,7 @@ bash plugins/issue-workflow/tests/test-herdr-workflow.sh
 bash plugins/issue-workflow/tests/test-herdr-smoke.sh      # skips unless CLAUDE_ISSUE_HERDR_SMOKE=1
 CLAUDE_ISSUE_BROWSER_SMOKE=1 bash plugins/issue-workflow/tests/test-browser-smoke.sh   # prints "browser smoke: PASS"; skips without the opt-in
 bash plugins/issue-workflow/tests/test-gate-docs.sh
+bash plugins/issue-workflow/tests/test-test-inventory.sh
 bash plugins/issue-workflow/tests/test-neutrality-matrix.sh
 bash plugins/issue-workflow/tests/test-evidence-impact.sh
 bash plugins/issue-workflow/tests/test-evidence-reuse-contract.sh

@@ -1,0 +1,59 @@
+{
+  "format": "issue-workflow.test-inventory",
+  "schemaVersion": 1,
+  "domains": [
+    {
+      "id": "java-core",
+      "paths": ["core/src/main/java"],
+      "configPaths": ["core/build.gradle"],
+      "testPaths": ["core/src/test/java"],
+      "interfaces": ["com.acme.core"],
+      "consumes": []
+    },
+    {
+      "id": "java-service",
+      "paths": ["service/src/main/java"],
+      "configPaths": ["service/build.gradle"],
+      "testPaths": ["service/src/test/java"],
+      "interfaces": ["com.acme.service"],
+      "consumes": ["java-core"]
+    }
+  ],
+  "tests": [
+    {
+      "id": "java-core-unit",
+      "domain": "java-core",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "java",
+      "command": {
+        "capability": "verify.focused",
+        "args": ":core:test --tests com.acme.core.ModelTest"
+      }
+    },
+    {
+      "id": "java-service-integration",
+      "domain": "java-service",
+      "class": "integration",
+      "cost": "high",
+      "adapter": "java",
+      "command": {
+        "capability": "verify.focused",
+        "args": ":service:test --tests com.acme.service.ServiceIntegrationTest"
+      }
+    }
+  ],
+  "sharedPaths": [
+    {
+      "path": "settings.gradle",
+      "reason": "Gradle module settings affect both Java domains."
+    }
+  ],
+  "overrides": [
+    {
+      "path": "core/src/main/java/com/acme/compat",
+      "domain": "java-service",
+      "reason": "Service compatibility code is owned by the service domain."
+    }
+  ]
+}

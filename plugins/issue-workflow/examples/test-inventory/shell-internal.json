@@ -1,0 +1,59 @@
+{
+  "format": "issue-workflow.test-inventory",
+  "schemaVersion": 1,
+  "domains": [
+    {
+      "id": "shell-core",
+      "paths": ["plugins/issue-workflow/scripts/capabilities.sh"],
+      "configPaths": ["plugins/issue-workflow/capabilities.json"],
+      "testPaths": ["plugins/issue-workflow/tests/test-capabilities.sh"],
+      "interfaces": ["capability.registry"],
+      "consumes": []
+    },
+    {
+      "id": "shell-impact",
+      "paths": ["plugins/issue-workflow/scripts/evidence-impact.sh"],
+      "configPaths": ["plugins/issue-workflow/scripts/config.sh"],
+      "testPaths": ["plugins/issue-workflow/tests/test-evidence-impact.sh"],
+      "interfaces": ["evidence.impact"],
+      "consumes": ["shell-core"]
+    }
+  ],
+  "tests": [
+    {
+      "id": "shell-capabilities",
+      "domain": "shell-core",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-capabilities.sh"
+      }
+    },
+    {
+      "id": "shell-evidence-impact",
+      "domain": "shell-impact",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-evidence-impact.sh"
+      }
+    }
+  ],
+  "sharedPaths": [
+    {
+      "path": "plugins/issue-workflow/shared",
+      "reason": "Shared shell fixtures can affect both domains."
+    }
+  ],
+  "overrides": [
+    {
+      "path": "plugins/issue-workflow/scripts/legacy-impact",
+      "domain": "shell-impact",
+      "reason": "Legacy impact fixtures belong to the impact domain."
+    }
+  ]
+}

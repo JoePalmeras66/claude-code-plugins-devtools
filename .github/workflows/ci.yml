@@ -51,6 +51,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-capabilities.sh
       - name: Capability adapter mapping tests (stack-proposals.sh -> capabilities.sh map; temp dir)
         run: bash plugins/issue-workflow/tests/test-capability-adapters.sh
+      - name: Test inventory contract tests (test-inventory.sh validate/graph/resolve, fixtures and example adapters; jq required)
+        run: bash plugins/issue-workflow/tests/test-test-inventory.sh
       - name: Stack-neutrality matrix tests (neutrality-matrix.sh check/render/remote-check with fake gh; jq required)
         run: bash plugins/issue-workflow/tests/test-neutrality-matrix.sh
       - name: Gate timing tests (gate-timing.sh; temp dir)
