@@ -73,7 +73,9 @@ criteria_count() {
     BEGIN { found=0; active=0; count=0 }
     tolower($0) ~ /^#{2,3} +(akzeptanzkriterien|acceptance criteria)[[:space:]]*$/ { if (!found) { found=1; active=1; next } }
     active && /^#{1,3} / { active=0 }
-    active && /^[[:space:]]*[-*] \[[ xX]\] / { count++ }
+    # Count - [ ] … / - [x] …, - AC-<n>…, and - [ ] AC-<n>… once each.
+    # workflow-summary.sh unfulfillable must use the same rule.
+    active && /^[[:space:]]*[-*] (\[[ xX]\] |AC-[0-9]+)/ { count++ }
     END { if (found && count > 0) print count; else exit 1 }
   ' | tr -d '\r'
 }

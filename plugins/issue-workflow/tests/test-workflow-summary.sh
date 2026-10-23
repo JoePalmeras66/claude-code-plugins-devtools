@@ -11,6 +11,7 @@ plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
 . "$plugin_root/tests/lib/clean-env.sh"
 summary_sh="$plugin_root/scripts/workflow-summary.sh"
+verify_sh="$plugin_root/scripts/verify-recovery.sh"
 atomic_sh="$plugin_root/scripts/atomic-pr.sh"
 taxonomy="$plugin_root/failure-taxonomy.json"
 [[ -x "$summary_sh" ]] || { echo "$summary_sh must exist and be executable" >&2; exit 1; }
@@ -299,6 +300,47 @@ expect 0 unfulfillable 84 AC-2 attempts=2 detectedBy=acceptance-verifier evidenc
 jq -e '.status == "stopped" and .stopReason == "acceptance_unfulfillable" and .failureClass == "ACCEPTANCE_UNFULFILLABLE" and .finalOutcome == "acceptance-unfulfillable" and .acceptanceUnfulfillable == {criterion:"AC-2",reason:"not_verifiable",evidence:"evidence/proof.txt",detectedBy:"acceptance-verifier",attempts:2}' "$(file_of 84)" >/dev/null || fail "unfulfillable record wrong"
 ! grep -q 'ghp_secret' "$(file_of 84)" || fail "criterion text leaked into summary"
 assert_clean 84
+
+# AC-prefixed bullets count as criteria even when they are not checkboxes.
+expect 0 start 86 AUTO
+issue86="$(dirname "$(file_of 86)")"
+jq -cn --arg body $'## Akzeptanzkriterien\n- AC-1: a\n- AC-2: b\n- AC-3: c\n- AC-4: d\n- AC-5: e\n- AC-6 (nach dem Merge, manuell): f' '{body:$body}' >"$issue86/issue.json"
+mkdir -p "$issue86/evidence"
+printf 'PASS\n' >"$issue86/evidence/proof.txt"
+expect 0 unfulfillable 86 AC-6 reason=not_verifiable evidence=evidence/proof.txt detectedBy=issue-planner attempts=1
+cp "$(file_of 86)" "$tmp/before"
+expect 3 unfulfillable 86 AC-7 reason=not_verifiable evidence=evidence/proof.txt detectedBy=issue-planner attempts=1
+[[ "$out" == '{"error":"unknown_criterion"}' ]] || fail "AC-7 error wrong: $out"
+same_bytes "$(file_of 86)" "$tmp/before" || fail "AC-7 changed the file"
+
+# The summary boundary agrees with verify-recovery.sh for every supported line form.
+for spec in \
+  '90 6' \
+  '91 3' \
+  '92 2' \
+  '93 3'; do
+  read -r n expected <<<"$spec"
+  case "$n" in
+    90) body=$'## Akzeptanzkriterien\n- AC-1: a\n- AC-2: b\n- AC-3: c\n- AC-4: d\n- AC-5: e\n- AC-6 (nach dem Merge, manuell): f' ;;
+    91) body=$'## Acceptance criteria\n- [ ] One\n- [x] Two\n* [X] Three' ;;
+    92) body=$'## Acceptance criteria\n- [ ] AC-1: a\n- [x] AC-2: b' ;;
+    93) body=$'## Acceptance criteria\n- [ ] A\n- AC-2: b\n- [x] AC-3: c\n- note\n1. AC-4\n### Notes\n- AC-9: x' ;;
+  esac
+  expect 0 start "$n" AUTO
+  issue_dir="$(dirname "$(file_of "$n")")"
+  jq -cn --arg body "$body" '{body:$body}' >"$issue_dir/issue.json"
+  mkdir -p "$issue_dir/plan" "$issue_dir/evidence"
+  printf '%s\n' '| Criterion | Test |' '| AC-1 | check |' >"$issue_dir/plan/acceptance-matrix.md"
+  printf 'PASS\n' >"$issue_dir/evidence/proof.txt"
+  verify_out="$(cd "$repo" && bash "$verify_sh" begin "$n")" || fail "verify begin failed for issue $n"
+  count="$(jq -er '.criteriaCount' <<<"$verify_out")" || fail "verify criteriaCount missing for issue $n"
+  [[ "$count" == "$expected" ]] || fail "issue $n: expected $expected criteria, got $count"
+  cp "$(file_of "$n")" "$tmp/before"
+  expect 3 unfulfillable "$n" "AC-$((count + 1))" reason=not_verifiable evidence=evidence/proof.txt detectedBy=issue-planner attempts=1
+  [[ "$out" == '{"error":"unknown_criterion"}' ]] || fail "issue $n: unknown criterion error wrong: $out"
+  same_bytes "$(file_of "$n")" "$tmp/before" || fail "issue $n: unknown criterion changed file"
+  expect 0 unfulfillable "$n" "AC-$count" reason=not_verifiable evidence=evidence/proof.txt detectedBy=issue-planner attempts=1
+done
 
 # Schema 1 remains readable, show never migrates, and each write path upgrades
 # while preserving the old audit values.
