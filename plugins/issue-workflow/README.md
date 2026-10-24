@@ -140,6 +140,8 @@ Scripts: `auto-worktree.sh ensure <n> issue/<n>-<slug> <base-ref>` creates or re
 
 `scripts/test-inventory.sh validate <inventory.json>` checks the shared test inventory; `graph <inventory.json>` prints provider-to-consumer edges and a stable domain order; `resolve <inventory.json> --changes <file>` selects domains and candidate tests for `A|M|D <path>` or `R <old> <new>` changes. It prints `SELECTION=selective|all` and diagnostic, domain, and test lines; invalid inventories exit 3 and usage errors exit 64. See [test-inventory-contract.md](./test-inventory-contract.md) for the format and diagnostic codes. This defines selection data, adds no test runner, and leaves consumer migration to #206 and #172.
 
+`scripts/change-impact.sh [-C repo] select --inventory <file> [--base <rev>] [--head <rev>] [--no-worktree] [--out <file>]` selects candidate tests for a first run from Git changes and the shared inventory. See the [change-impact selector contract](./test-inventory-contract.md#change-impact-selector) for change sources, escalation, and output. `not_selected` is never a PASS; no workflow consumer uses the selector yet.
+
 Reuse fails closed: a missing `PREVIOUS_VERIFICATION` or `FIX_REPORT`, any missing referenced file, a nonzero resolver exit, or `CLAUDE_ISSUE_EVIDENCE_REUSE` set to `off` (or any value other than `on`) means verify everything. The fresh verifier confirms each `reuse` row against its own `git diff HEAD --stat`; it may narrow but never widen reuse, and keeps the original `Head` and `Source: verification-<n>` for reused rows. It re-runs the test-integrity check and every `Always: yes` row on each attempt; the full gate is never skipped because of reuse, whether run locally or left `CI_PENDING` for the required PR-CI check. The verifier report counts rows as `REUSED` and `REVERIFIED`; the run summary records `evidenceReused` and `evidenceReverified`.
 
 Parallel verification tasks: the acceptance-verifier classifies its verification tasks with `verify-tasks.sh` (`classify --tasks <f>`, `run --tasks <f> --out-dir <d> [--jobs N]`, `aggregate --tasks <f> --out-dir <d>`). Independent tasks run in parallel up to the job limit. Browser tasks, the complete verification gate, tasks that read or change Git state, and tasks marked serial-only always run serially. Aggregation writes `aggregate.md` with precedence FAIL > BLOCKED > PASS. The verifier remains the single PASS authority: only its central verdict sets PASS, never an individual task.
@@ -334,6 +336,7 @@ bash plugins/issue-workflow/tests/test-herdr-smoke.sh      # skips unless CLAUDE
 CLAUDE_ISSUE_BROWSER_SMOKE=1 bash plugins/issue-workflow/tests/test-browser-smoke.sh   # prints "browser smoke: PASS"; skips without the opt-in
 bash plugins/issue-workflow/tests/test-gate-docs.sh
 bash plugins/issue-workflow/tests/test-test-inventory.sh
+bash plugins/issue-workflow/tests/test-change-impact.sh
 bash plugins/issue-workflow/tests/test-neutrality-matrix.sh
 bash plugins/issue-workflow/tests/test-evidence-impact.sh
 bash plugins/issue-workflow/tests/test-evidence-reuse-contract.sh

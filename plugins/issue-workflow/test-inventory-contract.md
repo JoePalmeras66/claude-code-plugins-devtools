@@ -71,3 +71,48 @@ The following codes are the closed set emitted by the script. All inventory vali
 | `invalid_change` | Change input is unreadable or a line has invalid syntax/path; select all. An unreadable change file exits 3. |
 
 This contract defines selection data only. It adds no runner, and migration of consumers remains follow-up work in #206 and #172.
+
+## Change-impact selector
+
+`scripts/change-impact.sh` uses the inventory resolver to choose candidate tests for a first run. Run it with `jq` available from the repository root, or use `-C repo` to change to another repository before reading the inventory:
+
+```text
+change-impact.sh [-C repo] select --inventory <file> [--base <rev>] [--head <rev>] [--no-worktree] [--out <file>]
+```
+
+`--head` defaults to `HEAD`; `--base` defaults to the resolved head, so an omitted base gives an empty committed diff. The selector reads the committed `base..head` diff with Git rename detection. Unless `--no-worktree` is set, it also reads staged, unstaged, and untracked changes **when the resolved head equals the repository's current `HEAD`**; otherwise `WORKTREE: excluded` and those changes are omitted. `.claude/worktrees` and its descendants are excluded from change collection. The selector keeps Git `A` as `A`, `M` as `M`, and `D` as `D`, converts `T` to `M`, and converts detected `R` or `C` statuses to `R <old> <new>`. For a rename or copy crossing the excluded boundary it records only the included side as `D` or `A`. A rename counts both paths for ownership and fingerprinting. Change records are deduplicated and sorted.
+
+The selector passes those records to `test-inventory.sh resolve`. It also escalates for these conditions:
+
+| Code | Condition |
+|---|---|
+| `repo_shared_path` | A changed root-level path or a path under a repository-wide shared prefix: `CLAUDE.md`, `.claude/settings.json`, `.github`, or a configured `CLAUDE_ISSUE_IMPACT_SHARED_PATHS` prefix. |
+| `untracked_path` | A valid, included untracked path; it is also recorded as an `A` change. |
+| `unresolved_ref` | The requested base or head cannot be resolved to a commit. |
+| `git_failure` | A Git diff or untracked-file query fails, or a changed-path blob cannot be hashed. |
+| `shared_change` | A changed path matches an inventory `sharedPaths` prefix. |
+| Resolver codes | Every `DIAG` from `test-inventory.sh resolve` is passed through, including inventory validation and change-mapping codes in the table above. |
+
+Any `DIAG` makes `SELECTION=all` and selects every listed test. The decision reason is `escalated:<first code>`, where the first code comes from the sorted, deduplicated diagnostic lines; if that code is `shared_change`, each test instead gets `shared_change:<domain>`. A resolver result of `SELECTION=all` also widens selection. Without escalation, a changed domain selects its tests and its transitive consumers' tests; other tests are `not_selected`.
+
+Output goes to stdout and, with `--out <file>`, is also copied to that file. Its ordered, LF-terminated grammar is:
+
+```text
+SELECTION=selective|all
+BASE: <40-hex commit or zero hash>
+HEAD: <40-hex commit or zero hash>
+WORKTREE: included|excluded
+FINGERPRINT: <40 hex>
+DIAG <code> <subject>                         # zero or more
+CHANGE A|M|D <path> | CHANGE R <old> <new>    # zero or more
+DOMAIN <id> changed|consumer|shared           # zero or more, from the resolver
+DECISION <test-id> selected|not_selected <reason> <test-fingerprint>
+SELECTED: <n>
+NOT_SELECTED: <n>
+```
+
+`DECISION` has one line per distinct inventory test id/domain pair where both are strings. Its reasons are `not_impacted`, `domain_changed:<domain>`, `consumer_of_changed:<domain>`, `shared_change:<domain>`, or `escalated:<code>`. `DOMAIN` lines are passed through from the resolver; an additional selector diagnostic can widen decisions without changing those domain lines. `not_selected` is never a PASS.
+
+The 40-hex `FINGERPRINT` is `git hash-object` of a canonical LF-terminated record: the inventory file's blob hash (or a zero hash if unavailable), resolved base, resolved head, worktree mode, then each sorted change record (`A|M|D <path>` or `R <old> <new>`, without the output's `CHANGE ` prefix) followed by a space and the blob hash of its first path or `deleted`; a rename has one further `<new> <blob-or-deleted>` line. In included worktree mode blobs come from current files; in excluded mode they come from the selected head. Each test fingerprint is `git hash-object` of `<fingerprint> <test-id>` without a trailing newline.
+
+Exit 0 means selection completed, including an escalation that did not fail Git or the resolver. Exit 3 means an unresolved ref, Git failure, or resolver failure; selection output is still written. Exit 64 means usage or prerequisites are invalid. Reuse/reverify of `evidence-impact.sh` stays separate from first-run selection. Workflow consumers still migrate in #206 and #172.

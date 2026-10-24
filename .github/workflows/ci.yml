@@ -55,6 +55,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-capability-adapters.sh
       - name: Test inventory contract tests (test-inventory.sh validate/graph/resolve, fixtures and example adapters; jq required)
         run: bash plugins/issue-workflow/tests/test-test-inventory.sh
+      - name: Change-impact selector tests (change-impact.sh first-run selection in a temp git repo; jq required)
+        run: bash plugins/issue-workflow/tests/test-change-impact.sh
       - name: Stack-neutrality matrix tests (neutrality-matrix.sh check/render/remote-check with fake gh; jq required)
         run: bash plugins/issue-workflow/tests/test-neutrality-matrix.sh
       - name: Gate timing tests (gate-timing.sh; temp dir)
