@@ -4,8 +4,9 @@
 # branch per work package, an integration branch that merges the packages, and
 # a squash (without commit) of the integrated result into the issue branch.
 # waves can inspect the issue's AUTO worktree, rebuild recreates integration from
-# a new base without changing packages, and finalize can squash into the issue's
-# AUTO worktree. Run from the main working tree.
+# a new base without changing packages, merging wave by wave; ownership and
+# readiness use each package's recorded create base. finalize can squash into
+# the issue's AUTO worktree. Run from the main working tree.
 #
 # Exit codes: 64 usage, 2 precondition (not main worktree, wrong branch, missing
 # ref or manifest, invalid size cap), 3 invalid package manifest (including a
@@ -15,8 +16,9 @@
 # state), 6 merge conflict, 7 target working tree has changes that block the
 # squash or touch owned paths, or a package branch changes paths outside its owns.
 # merge requires the parallel package manifest (exit 2 missing, 3 unknown package).
-# On merge exit 7, outOfScopePaths is keyed by package id: nothing is merged,
-# the integration branch is untouched, and the merger reports MERGE_STATUS: BLOCKED.
+# On merge or rebuild exit 7, outOfScopePaths is keyed by package id after
+# checking against its recorded create base: nothing is merged, the integration
+# branch is untouched, and the merger reports MERGE_STATUS: BLOCKED.
 #
 # commit stages and commits the work of one package inside its worktree on
 # behalf of an implementer that does not commit itself. Only owned paths are
@@ -647,6 +649,7 @@ cmd_create() {
     branch="issue/$issue-wp-$id"
     path="$worktree_root/wp-$id"
     git worktree add --quiet "$path" -b "$branch" "$base_ref"
+    git config "branch.$branch.issueWorkflowBase" "$(git rev-parse "$base_ref^{commit}")"
     entries+="${entries:+,}{\"id\":\"$id\",\"branch\":\"$branch\",\"path\":\"$path\"}"
   done
   printf '{"issue":%s,"baseRef":"%s","baseCommit":"%s","packages":[%s]}\n' \
@@ -659,6 +662,38 @@ package_lookup() {
   WP_MANIFEST="$manifest" WP_SPEC_DIR="$(dirname "$manifest")/packages" WP_PACKAGE="$id" \
     WP_MAX_PATHS="${CLAUDE_ISSUE_MAX_PACKAGE_PATHS:-8}" WP_MAX_STEPS="${CLAUDE_ISSUE_MAX_PACKAGE_STEPS:-4}" \
     awk -v issue="$issue" "$waves_awk" "$manifest" - </dev/null
+}
+
+# Use the create base only while it remains in the package branch's history.
+package_base() {
+  local base_ref="$1" branch="$2" recorded
+  recorded="$(git config --get "branch.$branch.issueWorkflowBase" || true)"
+  if [[ -n "$recorded" ]] && git rev-parse --verify --quiet "$recorded^{commit}" >/dev/null \
+    && git merge-base --is-ancestor "$recorded" "$branch"; then
+    printf '%s\n' "$recorded"
+  else
+    printf '%s\n' "$base_ref"
+  fi
+}
+
+# The manifest's waves already preserve package order inside each wave.
+order_by_waves() {
+  local manifest=".claude/worktrees/workflow/issue-$issue/packages.ini" id branch selected waves
+  waves="$(WP_MANIFEST="$manifest" WP_SPEC_DIR="$(dirname "$manifest")/packages" \
+    WP_MAX_PATHS="${CLAUDE_ISSUE_MAX_PACKAGE_PATHS:-8}" WP_MAX_STEPS="${CLAUDE_ISSUE_MAX_PACKAGE_STEPS:-4}" \
+    awk -v issue="$issue" "$waves_awk" "$manifest" - </dev/null)" || return 3
+  while IFS= read -r id; do
+    branch="issue/$issue-wp-$id"
+    for selected in "$@"; do
+      if [[ "$selected" == "$branch" ]]; then printf '%s\n' "$branch"; break; fi
+    done
+  done < <(printf '%s\n' "$waves" | awk -F '"' '{
+    tail = index($0, "],\"waves\":")
+    if (tail) {
+      n = split(substr($0, tail + 10), parts, "\"")
+      for (i = 2; i <= n; i += 2) print parts[i]
+    }
+  }')
 }
 
 path_is_owned() {
@@ -682,7 +717,7 @@ validate_package_ownership() {
   local base_ref="$1" branch
   shift
   local manifest=".claude/worktrees/workflow/issue-$issue/packages.ini"
-  local id lookup owns=() out_of_scope=() p list violations=""
+  local id lookup owns=() out_of_scope=() p list violations="" own_base
   [[ -f "$manifest" ]] || fail 2 "package manifest $manifest not found"
   for branch in "$@"; do
     branch_exists "$branch" || fail 2 "branch $branch not found"
@@ -690,11 +725,12 @@ validate_package_ownership() {
       || fail 2 "branch $branch is not a package branch of issue $issue"
     id="${BASH_REMATCH[1]}"
     lookup="$(package_lookup "$manifest" "$id")" || exit 3
+    own_base="$(package_base "$base_ref" "$branch")"
     mapfile -t owns < <(printf '%s\n' "$lookup" | tail -n +2 | sed '/^$/d')
     out_of_scope=()
     while IFS= read -r -d '' p; do
       out_of_scope+=("$p")
-    done < <(git diff --name-only --no-renames -z "$base_ref...$branch" -- | out_of_scope_paths "${owns[@]}")
+    done < <(git diff --name-only --no-renames -z "$own_base...$branch" -- | out_of_scope_paths "${owns[@]}")
     if [[ ${#out_of_scope[@]} -gt 0 ]]; then
       list=""
       for p in "${out_of_scope[@]}"; do list+="${list:+,}$(json_str "$p")"; done
@@ -708,7 +744,7 @@ validate_package_ownership() {
 }
 
 validate_package_readiness() {
-  local base_ref="$1" branch path
+  local base_ref="$1" branch path own_base
   shift
   for branch in "$@"; do
     branch_exists "$branch" || fail 2 "branch $branch not found"
@@ -716,7 +752,8 @@ validate_package_readiness() {
     if [[ -n "$path" ]] && ! worktree_is_clean "$path"; then
       fail 5 "package worktree $path ($branch) has uncommitted changes; commit them first"
     fi
-    [[ "$(git rev-list --count "$base_ref..$branch")" -gt 0 ]] || fail 5 "package branch $branch has no commits on top of $base_ref"
+    own_base="$(package_base "$base_ref" "$branch")"
+    [[ "$(git rev-list --count "$own_base..$branch")" -gt 0 ]] || fail 5 "package branch $branch has no commits on top of $own_base"
   done
 }
 
@@ -767,12 +804,14 @@ cmd_merge() {
 }
 
 cmd_rebuild() {
-  local base_ref="${1:-}" old_path
+  local base_ref="${1:-}" old_path ordered_text ordered=()
   [[ -n "$base_ref" && $# -ge 2 ]] || usage
   shift
   git rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null || fail 2 "base ref $base_ref not found"
   validate_package_ownership "$base_ref" "$@"
   validate_package_readiness "$base_ref" "$@"
+  ordered_text="$(order_by_waves "$@")" || exit 3
+  mapfile -t ordered <<<"$ordered_text"
 
   old_path="$(worktree_of_branch "$integration_branch")"
   [[ "$old_path" != "$root" ]] || fail 2 "integration branch $integration_branch is checked out in the main working tree"
@@ -782,7 +821,7 @@ cmd_rebuild() {
   mkdir -p "$worktree_root"
   git worktree add --quiet "$integration_path" -b "$integration_branch" "$base_ref"
   integration_path="$(worktree_of_branch "$integration_branch")"
-  merge_packages true "$@"
+  merge_packages true "${ordered[@]}"
   printf '{"issue":%s,"rebuilt":true,"integrationBranch":"%s","path":"%s","merged":%s,"head":"%s","base":"%s"}\n' \
     "$issue" "$integration_branch" "$integration_path" "$merged_packages" "$(git rev-parse "$integration_branch")" "$(git rev-parse "$base_ref^{commit}")"
 }
