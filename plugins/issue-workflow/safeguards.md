@@ -58,7 +58,7 @@ Rows S4–S11 and S14 stay in `work-packages.sh`; ISSUE-004 may only replace one
 |---|---|---|---|
 | AUTO 1 | `auto-worktree.sh ensure` checks out the AUTO issue branch in `.claude/worktrees/issue-<n>/auto`. Main-tree dirt is never an AUTO question; `remove` is clean-only after confirmed merge. APPROVE keeps its main-tree path. | `scripts/auto-worktree.sh`; `skills/develop-issue/SKILL.md`; `auto-completion.md` | ISSUE-102 |
 | AUTO 2 | `work-packages.sh waves --worktree <auto>` checks AUTO ownership and `finalize` stages the integrated result in the AUTO worktree. Ownership exit 7 still stops. | `scripts/work-packages.sh`; `skills/develop-issue/SKILL.md` | ISSUE-102 |
-| AUTO 3 | A partial AUTO integration is never continued. `work-packages.sh rebuild` recreates it from the wave base and all package branches merged so far; a fresh merger gets `REPAIR`. | `scripts/work-packages.sh`; `skills/develop-issue/SKILL.md` | ISSUE-102 |
+| AUTO 3 | A partial AUTO integration is never continued. `work-packages.sh rebuild` recreates it from the wave base and all package branches merged so far, checks each package against its own create base, and merges wave by wave; a fresh merger gets `REPAIR`. | `scripts/work-packages.sh`; `skills/develop-issue/SKILL.md`; `tests/test-work-packages-rebuild.sh` | ISSUE-102; ISSUE-149 |
 | AUTO 4 | AUTO replans and repairs are bounded by `CLAUDE_ISSUE_MAX_REPLANS` (2) and `CLAUDE_ISSUE_MAX_MERGE_REPAIRS` (2), with distinct stop reasons and a fresh verifier attempt after repair. | `skills/develop-issue/SKILL.md`; `scripts/workflow-summary.sh` | ISSUE-102 |
 
 ## Not mechanically testable

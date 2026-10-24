@@ -23,6 +23,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-auto-worktree.sh
       - name: AUTO recovery tests (AUTO chain, invalid manifest, merge conflict, rebuild, atomic-pr in a temp git repo; jq required)
         run: bash plugins/issue-workflow/tests/test-auto-recovery.sh
+      - name: Work-package rebuild tests (work-packages.sh rebuild for waves 2+ against the own package base in a temp git repo; jq required)
+        run: bash plugins/issue-workflow/tests/test-work-packages-rebuild.sh
       - name: Role recovery chain tests (decisions and fake Herdr; jq required)
         run: bash plugins/issue-workflow/tests/test-role-recovery.sh
       - name: Verifier/fixer recovery loop tests (verify-recovery.sh decisions in a temp git repo; jq required)
