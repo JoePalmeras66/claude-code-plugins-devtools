@@ -132,8 +132,8 @@ fi
 record_dir="$workflow_dir/herdr"
 
 check_ctx() {
-  [[ "$1" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single|role-[a-z]+)$ ]] \
-    || fail 64 "context '$1' must be wp-<id> (id matching [a-z0-9]+(-[a-z0-9]+)*), single or role-<short> (short matching [a-z]+)"
+  [[ "$1" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single|role-[a-z]+(-[a-z]+)*)$ ]] \
+    || fail 64 "context '$1' must be wp-<id> (id matching [a-z0-9]+(-[a-z0-9]+)*), single or role-<short> (short matching [a-z]+(-[a-z]+)*)"
   [[ "$issue" != select || "$1" == role-sel ]] \
     || fail 64 "the issue 'select' runs only the selection role: context '$1' needs an issue number"
 }
@@ -306,7 +306,7 @@ cmd_cleanup() {
       [[ -f "$file" ]] || continue
       ctx="$(basename "$file" .json)"
       # Only context records: herdr-result.sh keeps <ctx>.result.json next to them.
-      [[ "$ctx" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single|role-[a-z]+)$ ]] || continue
+      [[ "$ctx" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single|role-[a-z]+(-[a-z]+)*)$ ]] || continue
       close_record "$ctx"
       closed=$((closed + 1))
     done

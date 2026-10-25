@@ -352,7 +352,7 @@ created_sel='{"type":"workspace_created","workspace":{"workspace_id":"ws-sel","n
 
 # Invalid role contexts and the misuse of `select` are refused with 64, before any Herdr call.
 reset_fake
-for bad in role- role-Sel role-plan1 role-a_b ROLE-sel; do
+for bad in role- role-Sel role-plan1 role-a_b ROLE-sel role-browser- role--probe role-browser-probe1; do
   run_ctx open 9 "$bad"; [[ $rc -eq 64 ]] || { echo "context '$bad' must be rejected with 64, got $rc" >&2; exit 1; }
 done
 run_ctx open select wp-a; [[ $rc -eq 64 ]] || { echo "the issue 'select' must be refused with a package context, got $rc" >&2; exit 1; }
@@ -370,6 +370,18 @@ call_n 1 | jq -e --arg root "$root" '. == ["workspace","create","--cwd",$root,"-
   || { echo "role-plan must open a workspace on the repository root: $(call_n 1)" >&2; exit 1; }
 jq -e --arg root "$root" '.issue == 9 and .ctx == "role-plan" and .kind == "workspace" and .path == $root and .workspaceId == "ws-plan" and .label == "issue-9/role-plan"' \
   "$role_records/role-plan.json" >/dev/null || { echo "the role-plan record is wrong: $(cat "$role_records/role-plan.json")" >&2; exit 1; }
+
+# A hyphenated <short> is a role context too: step 5 runs the browser probe in role-browser-probe.
+reset_fake
+scenario 'workspace create *' 0 '{"type":"workspace_created","workspace":{"workspace_id":"ws-probe","number":5,"label":"issue-9/role-browser-probe","focused":false,"pane_count":1,"tab_count":1,"active_tab_id":"tab-probe","agent_status":"unknown"},"tab":{"tab_id":"tab-probe"},"root_pane":{"pane_id":"pane-probe"},"already_open":false}\n'
+run_ctx open 9 role-browser-probe
+[[ $rc -eq 0 ]] || { echo "open 9 role-browser-probe must succeed: $err" >&2; exit 1; }
+jq -e '.ctx == "role-browser-probe" and .workspaceId == "ws-probe"' "$role_records/role-browser-probe.json" >/dev/null \
+  || { echo "the role-browser-probe record is wrong: $(cat "$role_records/role-browser-probe.json")" >&2; exit 1; }
+reset_fake
+scenario 'workspace close ws-probe' 0 '{"type":"workspace_closed","workspace_id":"ws-probe"}\n'
+run_ctx close 9 role-browser-probe
+[[ $rc -eq 0 && ! -f "$role_records/role-browser-probe.json" ]] || { echo "close 9 role-browser-probe must close the workspace and delete the record: $rc $err" >&2; exit 1; }
 
 # open select role-sel: the selection role before an issue number exists, under workflow/select/.
 reset_fake
