@@ -42,19 +42,20 @@ Restart the session afterwards so the `env` block is active. Run `/issue-workflo
 
 | Key | Meaning |
 |---|---|
-| `CLAUDE_ISSUE_VERIFY_CMD` | complete verification command (the gate the verifier runs exactly once, only after all acceptance and focused checks pass; otherwise `FULL_GATE: SKIPPED`). Progressive verification: with `CLAUDE_ISSUE_CI_CHECK` unset (`FULL_GATE_MODE: local`, the default) the verifier runs it locally as today; with `CLAUDE_ISSUE_CI_CHECK` configured (`FULL_GATE_MODE: ci`) the verifier skips it (`FULL_GATE: CI_PENDING`, `VERIFICATION: READY_FOR_CI`) and the full gate runs once as that required PR-CI check. `issue-implementer` and `implementation-fixer` (and their delegates) are blocked from running it by the `no-full-gate` checker `scripts/hooks/deny-full-gate.sh`; only `acceptance-verifier` runs it |
+| `CLAUDE_ISSUE_VERIFY_CMD` | complete verification command (the gate the verifier runs exactly once when phase 1 passes and the policy requires a local gate; otherwise `FULL_GATE: SKIPPED` or `CI_PENDING`). Local mode always requires it. In ci mode, the policy usually defers it to the required PR-CI check, but unreliable CI configuration or runner changes require a local run too. `issue-implementer` and `implementation-fixer` (and their delegates) are blocked from running it by `scripts/hooks/deny-full-gate.sh`; only `acceptance-verifier` runs it |
 | `CLAUDE_ISSUE_BUILD_PATTERN` | ERE of build/test commands that must go through `run-quiet.sh` (hook-enforced) |
 | `CLAUDE_ISSUE_SIGNAL_PATTERN` | ERE of the log lines `run-quiet.sh` surfaces |
 | `CLAUDE_ISSUE_SOURCE_EXT` | source file extensions, space-separated, no dot |
 | `CLAUDE_ISSUE_SOURCE_ROOTS` | directories that hold source, tests, docs, scripts |
 | `CLAUDE_ISSUE_IGNORE_DIRS` | build-output directories agents never read |
 | `CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX` | example of a focused test command |
-| `CLAUDE_ISSUE_CI_CHECK` | optional exact name of the required PR-CI check; when configured, the verifier leaves the full gate to that check |
+| `CLAUDE_ISSUE_CI_CHECK` | optional exact name of the required PR-CI check; when configured, the verifier leaves the final full-gate verdict to that check, even if policy requires a local gate first |
 | `CLAUDE_ISSUE_CI_WORKFLOW` | optional workflow file name for that check (for example `ci.yml`), used by `ci-workflow.sh status|disable|enable` |
-| `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` | optional, opt-in parallel full gate: in local mode the verifier runs it instead of `CLAUDE_ISSUE_VERIFY_CMD`, exactly once and through `run-quiet.sh`; a failing parallel gate is `FULL_GATE: FAIL`, never retried serially. Unset (`None`, the default) is the fallback to the serial `CLAUDE_ISSUE_VERIFY_CMD`; ci mode is unchanged. Setup proposes `python -m pytest -n auto` for `pytest` only when pytest-xdist is declared (`stack-proposals.sh parallel <stack> [<repo dir>]`) and never guesses it. With `scripts/parallel-gate.sh`, a test file carrying the line `# issue-workflow: serial-only` runs after the parallel group, one at a time |
+| `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` | optional, opt-in parallel full gate: when policy requires a local gate, the verifier runs it instead of `CLAUDE_ISSUE_VERIFY_CMD`, exactly once and through `run-quiet.sh`; a failing parallel gate is `FULL_GATE: FAIL`, never retried serially. Unset (`None`, the default) falls back to the serial `CLAUDE_ISSUE_VERIFY_CMD`. Setup proposes `python -m pytest -n auto` for `pytest` only when pytest-xdist is declared (`stack-proposals.sh parallel <stack> [<repo dir>]`) and never guesses it. With `scripts/parallel-gate.sh`, a test file carrying the line `# issue-workflow: serial-only` runs after the parallel group, one at a time |
 | `CLAUDE_ISSUE_VERIFY_TASK_PARALLEL` | optional `on|off`; default `on`. `off` or any invalid value runs all verification tasks serially (maximum concurrency 1) for projects that are not parallel-safe |
 | `CLAUDE_ISSUE_VERIFY_TASK_JOBS` | optional maximum concurrent independent verification tasks; default `4` |
 | `CLAUDE_ISSUE_TEST_INVENTORY` | path to the test-inventory JSON, resolved by `test_inventory_path()` |
+| `CLAUDE_ISSUE_RISK_PATHS` | optional `;`-separated `ci|runner|security=<glob>` entries added to built-in full-gate risk patterns; malformed entries require a local gate in ci mode (`required_ci_unreliable:risk_paths_malformed`) |
 | `CLAUDE_ISSUE_EVIDENCE_REUSE` | optional `on|off`; default `on`. Any other value counts as `off` and verifies everything. Setup does not ask for it |
 | `CLAUDE_ISSUE_IMPACT_SHARED_PATHS` | optional space-separated repository paths/prefixes added to built-ins `CLAUDE.md .claude/settings.json .github`; root files are always shared. A change to a shared path invalidates all reuse. Default: no extra paths; setup does not ask for it |
 | `CLAUDE_ISSUE_IMPACT_UI_PATHS` | optional space-separated repository paths/prefixes; a change under these paths invalidates browser evidence rows. Default: empty; setup does not ask for it |
@@ -75,7 +76,7 @@ With slow test files keep `CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS` low (for exam
 
 ### Recommended full-gate mode and local runtimes
 
-When the repository has a required PR-CI check, configure `CLAUDE_ISSUE_CI_CHECK` and use the `ci` mode (`FULL_GATE_MODE: ci`) as the default. Then the full gate runs once in CI instead of locally.
+When the repository has a required PR-CI check, configure `CLAUDE_ISSUE_CI_CHECK` and use `FULL_GATE_MODE: ci` as the default. After selection, `full-gate-policy.sh decide` classifies change risk as `isolated`, `domain`, `cross-domain`, or `full` and writes the HEAD-bound decision to `full-gate.md`. It normally returns `deferred_to_ci`; CI configuration or runner changes, or malformed risk paths, return `local_required` with reason `required_ci_unreliable:<code>`. After a required local gate passes, the verifier records `LOCAL_FULL_GATE: PASS` but keeps `FULL_GATE: CI_PENDING` and `VERIFICATION: READY_FOR_CI`. The required PR-CI check on the exact head remains required in every case; there is no bypass. See [Full-gate policy](test-inventory-contract.md#full-gate-policy).
 Local runtimes are platform-specific. For example, this repository's suite takes about 1 min in CI and 30–50 min under Git Bash on Windows, mostly spent on process starts. These numbers are examples, not guarantees. Measure your own machine with `tests/timing/profile-tests.sh` (see [Test](#test)) and do not transfer numbers across platforms.
 
 #### CI unavailable (spending limit)

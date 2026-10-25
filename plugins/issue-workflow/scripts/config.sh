@@ -75,6 +75,10 @@
 #   CLAUDE_ISSUE_IMPACT_SHARED_PATHS         space-separated repository paths/prefixes added to
 #                                            CLAUDE.md .claude/settings.json .github
 #   CLAUDE_ISSUE_IMPACT_UI_PATHS             space-separated shared UI paths/prefixes, default empty
+#   CLAUDE_ISSUE_RISK_PATHS                  optional `;`-separated ci|runner|security=<glob>
+#                                            entries added to built-in risk paths; malformed entries
+#                                            fail closed. config_fingerprint binds gate evidence to
+#                                            these settings and repository dependency files.
 
 ISSUE_WORKFLOW_CONFIG_KEYS=(
   CLAUDE_ISSUE_VERIFY_CMD
@@ -221,4 +225,88 @@ impact_ui_paths() {
 test_inventory_path() {
   load_settings_env CLAUDE_ISSUE_TEST_INVENTORY || true
   printf '%s\n' "${CLAUDE_ISSUE_TEST_INVENTORY:-}"
+}
+
+# Hash the effective gate settings and current worktree dependency inputs.
+config_fingerprint() (
+  local top key path blob inventory base manifest_file name
+  local -a manifest_names=()
+  local -a keys=(
+    CLAUDE_ISSUE_VERIFY_CMD CLAUDE_ISSUE_VERIFY_PARALLEL_CMD
+    CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX CLAUDE_ISSUE_CI_CHECK
+    CLAUDE_ISSUE_CI_WORKFLOW CLAUDE_ISSUE_TEST_INVENTORY
+    CLAUDE_ISSUE_IMPACT_SHARED_PATHS CLAUDE_ISSUE_IMPACT_UI_PATHS
+    CLAUDE_ISSUE_RISK_PATHS CLAUDE_ISSUE_EVIDENCE_REUSE
+    CLAUDE_ISSUE_VERIFY_TASK_PARALLEL CLAUDE_ISSUE_VERIFY_TASK_JOBS
+  )
+  manifest_file="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/dependency-manifests.txt" || return 1
+  [[ -f "$manifest_file" && -r "$manifest_file" ]] || return 1
+  while IFS= read -r name || [[ -n "$name" ]]; do
+    name="${name%$'\r'}"
+    [[ -z "$name" || "$name" == \#* ]] && continue
+    manifest_names+=("$name")
+  done < "$manifest_file"
+  [[ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" == true ]] || return 1
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 1
+  cd -- "$top" || return 1
+  load_settings_env "${keys[@]}" || return 1
+  inventory="${CLAUDE_ISSUE_TEST_INVENTORY:-}"
+  local scratch canonical
+  scratch="$(mktemp -d)" || return 1
+  canonical="$scratch/canonical"
+  trap 'rm -rf -- "$scratch"' EXIT
+  for key in "${keys[@]}"; do
+    printf '%s=%s\n' "$key" "${!key:-}" >> "$canonical" || return 1
+  done
+  local -a paths=(CLAUDE.md .claude/settings.json)
+  [[ -z "$inventory" ]] || paths+=("$inventory")
+  git ls-files -co --exclude-standard -z > "$scratch/list" || return 1
+  LC_ALL=C sort -z "$scratch/list" > "$scratch/sorted" || return 1
+  while IFS= read -r -d '' path; do
+    [[ "$path" == .claude/worktrees/* ]] && continue
+    base="${path##*/}"
+    for name in "${manifest_names[@]}"; do
+      if [[ "$base" == "$name" ]]; then
+        paths+=("$path")
+        break
+      fi
+    done
+  done < "$scratch/sorted"
+  for path in "${paths[@]}"; do
+    blob=absent
+    if [[ -e "$path" ]]; then
+      blob="$(git hash-object -- "$path" 2>/dev/null)" || return 1
+      [[ "$blob" =~ ^[0-9a-f]{40}$ ]] || return 1
+    fi
+    printf 'file %s %s\n' "$path" "$blob" >> "$canonical" || return 1
+  done
+  git hash-object --stdin < "$canonical" || return 1
+)
+
+risk_paths() {
+  local configured entry category glob
+  local -a extra=()
+  load_settings_env CLAUDE_ISSUE_RISK_PATHS || return 1
+  configured="${CLAUDE_ISSUE_RISK_PATHS:-}"
+  if [[ -n "$configured" ]]; then
+    IFS=';' read -r -a extra <<< "$configured"
+    [[ "$configured" != *';' ]] || return 1
+    for entry in "${extra[@]}"; do
+      [[ "$entry" == *=* ]] || return 1
+      category="${entry%%=*}"; glob="${entry#*=}"
+      [[ "$category" == ci || "$category" == runner || "$category" == security ]] || return 1
+      [[ -n "$glob" ]] || return 1
+    done
+  fi
+  printf '%s\n' \
+    'ci=.github/*' 'ci=.gitlab-ci.yml' 'ci=.circleci/*' 'ci=Jenkinsfile' 'ci=azure-pipelines.yml' \
+    'runner=*/scripts/run-quiet.sh' 'runner=*/scripts/parallel-gate.sh' \
+    'runner=*/scripts/verify-tasks.sh' 'runner=*/scripts/selective-tasks.sh' \
+    'runner=*/scripts/change-impact.sh' 'runner=*/scripts/test-inventory.sh' \
+    'runner=*/scripts/full-gate-policy.sh' 'runner=*/scripts/evidence-impact.sh' \
+    'runner=*/scripts/config.sh' 'runner=*/tests/lib/*' \
+    'security=*/hooks/*' 'security=*/permissions.sh' 'security=*/permissions.md' \
+    'security=*/safeguards.md' 'security=.claude/settings.json' \
+    'security=*/codex-auth.sh' 'security=SECURITY.md'
+  ((${#extra[@]} == 0)) || printf '%s\n' "${extra[@]}"
 }
