@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
+plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
+. "$plugin_root/tests/lib/clean-env.sh"
+
+tmp="$(fixture_tmpdir selective-tasks)"
+trap 'rm -rf -- "$tmp"' EXIT
+repo="$tmp/repo"
+mkdir -p "$repo/src/a" "$repo/src/b"
+selector="$plugin_root/scripts/change-impact.sh"
+builder="$plugin_root/scripts/selective-tasks.sh"
+runner="$plugin_root/scripts/verify-tasks.sh"
+evidence_script="$plugin_root/scripts/evidence-impact.sh"
+inventory="$tmp/inventory.json"
+selection="$tmp/selection.raw"
+mandatory="$tmp/mandatory.md"
+tasks="$tmp/tasks.md"
+decisions="$tmp/selection.md"
+out_dir="$tmp/verification"
+mkdir -p "$out_dir"
+
+atomic() { local target="$1" scratch; scratch="$(mktemp "$(dirname "$target")/.fixture.XXXXXX")"; cat > "$scratch"; mv -f "$scratch" "$target"; }
+ok() { printf 'ok - %s\n' "$1"; }
+die() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
+contains() { grep -Fqx -- "$2" "$1" || die "$3: missing $2"; }
+absent() { ! grep -Fq -- "$2" "$1" || die "$3: unexpected $2"; }
+invoke() {
+  local expected="$1"; shift
+  local rc=0
+  output="$("$@" 2>&1)" || rc=$?
+  [[ $rc == "$expected" ]] || die "exit code for $*: expected $expected, got $rc ($output)"
+}
+row() { printf '| %s | %s | %s | %s | %s | %s |\n' "$@"; }
+table() {
+  local target="$1"; shift
+  { printf '| Id | Criterion | Kind | Command | Depends | Mutates |\n|---|---|---|---|---|---|\n'; printf '%s\n' "$@"; } | atomic "$target"
+}
+build() { invoke "$1" bash "$builder" build --selection "$selection" --inventory "$inventory" --mandatory "$mandatory" --out "$tasks" --decisions "$decisions"; }
+check_tasks() {
+  local expected="$1" verdict="$2"; shift 2
+  invoke "$expected" bash "$builder" check --tasks "$tasks" --out-dir "$out_dir" --criteria-count 2 --decisions "$decisions" "$@"
+  contains "$out_dir/selection-check.md" "SELECTION_VERDICT: $verdict" "check $verdict"
+  [[ $output == *"SELECTION_VERDICT: $verdict"* ]] || die "stdout verdict $verdict"
+}
+run_tasks() { invoke "$1" bash "$runner" run --tasks "$tasks" --out-dir "$out_dir" --jobs 2; }
+
+cat <<'JSON' | atomic "$inventory"
+{
+  "format":"issue-workflow.test-inventory","schemaVersion":1,
+  "domains":[
+    {"id":"a","paths":["src/a"],"configPaths":[],"testPaths":[],"interfaces":["a.api"],"consumes":[]},
+    {"id":"b","paths":["src/b"],"configPaths":[],"testPaths":[],"interfaces":["b.api"],"consumes":["a"]}
+  ],
+  "tests":[
+    {"id":"a-test","domain":"a","class":"unit","cost":"low","adapter":"shell-internal","command":{"explicit":"exit 0"}},
+    {"id":"b-test","domain":"b","class":"unit","cost":"low","adapter":"shell-internal","command":{"explicit":"true"}}
+  ],
+  "sharedPaths":[],"overrides":[]
+}
+JSON
+printf 'original\n' | atomic "$repo/src/a/code"
+printf 'original\n' | atomic "$repo/src/b/code"
+git -C "$repo" init -q
+git -C "$repo" config core.autocrlf false
+git -C "$repo" config core.excludesfile /dev/null
+{
+  printf 'commit refs/heads/master\nauthor Test <test@example.com> 1 +0000\ncommitter Test <test@example.com> 1 +0000\ndata 8\ninitial\n'
+  for path in src/a/code src/b/code; do printf 'M 100644 inline %s\ndata 9\noriginal\n' "$path"; done
+  printf '\n'
+} | git -C "$repo" fast-import --quiet
+git -C "$repo" read-tree HEAD
+
+table "$mandatory" \
+  "$(row AC-1 AC-1 command true - no)" \
+  "$(row AC-2 AC-2 command true - no)" \
+  "$(row ALWAYS-integrity integrity command true - no)"
+printf 'changed b\n' | atomic "$repo/src/b/code"
+invoke 0 bash "$selector" -C "$repo" select --inventory "$inventory" --out "$selection"
+contains "$selection" 'SELECTION=selective' first
+grep -Eq '^DECISION a-test not_selected not_impacted [0-9a-f]{40}$' "$selection" || die 'a not selected'
+grep -Eq '^DECISION b-test selected domain_changed:b [0-9a-f]{40}$' "$selection" || die 'b selected'
+fp="$(sed -n 's/^FINGERPRINT: //p' "$selection")"
+contains "$selection" "DECISION b-test selected domain_changed:b $(printf '%s %s' "$fp" b-test | git hash-object --stdin)" first
+build 0
+contains "$tasks" '| SEL-b-test | selected:domain_changed:b | test | true | - | no |' first
+absent "$tasks" 'SEL-a-test' first
+for id in AC-1 AC-2 ALWAYS-integrity; do
+  grep -Fqx -- "$(grep -F "| $id |" "$mandatory")" "$tasks" || die "mandatory row changed: $id"
+done
+grep -Eq '^\| a-test \| not_selected \| not_impacted \| [0-9a-f]{40} \| - \| not_selected \|$' "$decisions" || die 'not_selected decision row'
+absent "$decisions" 'PASS' first
+absent "$decisions" 'reused' first
+run_tasks 0
+check_tasks 0 PASS
+contains "$out_dir/selection-check.md" 'NOT_SELECTED: 1' first
+[[ ! -e "$out_dir/tasks/SEL-a-test.md" ]] || die 'not_selected evidence created'
+ok 'first run selects only b and preserves mandatory rows'
+
+printf 'changed a\n' | atomic "$repo/src/a/code"
+invoke 0 bash "$selector" -C "$repo" select --inventory "$inventory" --out "$selection"
+contains "$selection" 'SELECTED: 2' fix_loop
+table "$mandatory" "$(row AC-2 AC-2 command true - no)" "$(row ALWAYS-integrity integrity command true - no)"
+build 0
+contains "$tasks" '| SEL-a-test | selected:domain_changed:a | test | exit 0 | - | no |' fix_loop
+contains "$tasks" '| SEL-b-test | selected:domain_changed:b | test | true | - | no |' fix_loop
+run_tasks 0
+check_tasks 7 BLOCKED
+contains "$out_dir/selection-check.md" '| criterion | AC-1 | BLOCKED missing_criterion AC-1 |' fix_loop
+check_tasks 0 PASS --reused AC-1
+contains "$out_dir/selection-check.md" '| criterion | AC-1 | reused |' fix_loop
+contains "$out_dir/selection-check.md" '| always | ALWAYS-integrity | PASS |' fix_loop
+ok 'second selection requires explicit AC-1 reuse and ALWAYS row'
+
+table "$mandatory" \
+  "$(row AC-1 AC-1 command true - no)" "$(row AC-2 AC-2 command true - no)" \
+  "$(row ALWAYS-integrity integrity command true - no)" "$(row BROWSER-ui visual browser manual - no)"
+build 0
+invoke 0 bash "$runner" classify --tasks "$tasks"
+grep -Fqx 'serial BROWSER-ui reason=kind' <<< "$output" || die 'browser classification'
+run_tasks 7
+check_tasks 7 BLOCKED
+grep -Fq '| BROWSER-ui | BLOCKED |' "$out_dir/aggregate.md" || die 'browser aggregate'
+ok 'browser task stays serial and needs verifier evidence'
+
+serial_script="$tmp/serial-only.sh"
+printf '# issue-workflow: serial-only\ntrue\n' | atomic "$serial_script"
+table "$mandatory" \
+  "$(row AC-1 AC-1 command true - no)" "$(row AC-2 AC-2 command true - no)" \
+  "$(row ALWAYS-integrity integrity command true - no)" \
+  "$(row MUTATE-safe safety command true - yes)" \
+  "$(row GIT-mutating safety command 'git commit --help' - no)" \
+  "$(row SCRIPT-serial safety command "bash $serial_script" - no)" \
+  "$(row DEP-parent safety command true - no)" \
+  "$(row DEP-child safety command true DEP-parent no)"
+build 0
+invoke 0 bash "$runner" classify --tasks "$tasks"
+for line in 'serial MUTATE-safe reason=mutates' 'serial GIT-mutating reason=mutating-command' \
+  'serial SCRIPT-serial reason=serial-only' 'serial DEP-parent reason=depends' \
+  'serial DEP-child reason=depends'; do
+  grep -Fqx "$line" <<< "$output" || die "classification $line"
+done
+order_script="$tmp/order.sh"
+cat <<'SH' | atomic "$order_script"
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $1 == parent ]]; then
+  scratch="$(mktemp "$2/.order.XXXXXX")"
+  printf 'parent\n' > "$scratch"
+  mv -f "$scratch" "$2/order"
+else
+  [[ $(cat "$2/order") == parent ]]
+fi
+SH
+table "$mandatory" \
+  "$(row DEP-child safety command "bash $order_script child $tmp" DEP-parent no)" \
+  "$(row DEP-parent safety command "bash $order_script parent $tmp" - no)" \
+  "$(row AC-1 AC-1 command true - no)" "$(row AC-2 AC-2 command true - no)" \
+  "$(row ALWAYS-integrity integrity command true - no)"
+build 0
+run_tasks 0
+grep -Fq '| DEP-child | PASS |' "$out_dir/aggregate.md" || die 'dependency execution order'
+ok 'mutating commands and serial marker classify serial; Depends runs in order'
+table "$mandatory" \
+  "$(row AC-1 AC-1 command true - no)" "$(row AC-2 AC-2 command true - no)" \
+  "$(row ALWAYS-integrity integrity command true - no)"
+build 0
+run_tasks 0
+
+rm -f -- "$out_dir/tasks/SEL-a-test.md"
+check_tasks 7 BLOCKED
+grep -Fq '| SEL-a-test | BLOCKED |' "$out_dir/aggregate.md" || die 'missing evidence aggregate'
+ok 'missing task evidence blocks selection'
+run_tasks 0
+grep -Fv '| SEL-a-test |' "$tasks" | atomic "$tmp/missing-selected.md"
+cat "$tmp/missing-selected.md" | atomic "$tasks"
+check_tasks 7 BLOCKED
+contains "$out_dir/selection-check.md" '| selected | SEL-a-test | BLOCKED missing_selected |' missing_selected
+ok 'missing selected task row blocks selection'
+build 0
+
+table "$tmp/no-ac2.md" "$(row AC-1 AC-1 command true - no)" "$(row ALWAYS-integrity integrity command true - no)"
+cat "$tmp/no-ac2.md" | atomic "$mandatory"
+build 0
+check_tasks 7 BLOCKED
+contains "$out_dir/selection-check.md" '| criterion | AC-2 | BLOCKED missing_criterion AC-2 |' missing_ac2
+ok 'missing AC-2 blocks selection'
+
+table "$mandatory" "$(row AC-1 AC-1 command true - no)" "$(row AC-2 AC-2 command true - no)"
+build 0
+check_tasks 7 BLOCKED
+contains "$out_dir/selection-check.md" '| always | - | BLOCKED missing_always |' missing_always
+ok 'missing ALWAYS row blocks selection'
+
+table "$mandatory" \
+  "$(row AC-1 AC-1 command true - no)" "$(row AC-2 AC-2 command true - no)" \
+  "$(row ALWAYS-integrity integrity command true - no)"
+printf 'changed b again\n' | atomic "$repo/src/b/code"
+invoke 0 bash "$selector" -C "$repo" select --inventory "$inventory" --out "$selection"
+# A first-run not_selected decision is needed for planted evidence checks.
+printf 'original\n' | atomic "$repo/src/a/code"
+invoke 0 bash "$selector" -C "$repo" select --inventory "$inventory" --out "$selection"
+build 0
+run_tasks 0
+printf 'planted\n' | atomic "$out_dir/tasks/SEL-a-test.md"
+check_tasks 7 BLOCKED
+contains "$out_dir/selection-check.md" '| not_selected | SEL-a-test | BLOCKED not_selected_evidence |' planted
+rm -f -- "$out_dir/tasks/SEL-a-test.md"
+{ cat "$tasks"; row SEL-a-test planted test true - no; } | atomic "$tmp/planted-tasks.md"
+cat "$tmp/planted-tasks.md" | atomic "$tasks"
+check_tasks 7 BLOCKED
+contains "$out_dir/selection-check.md" '| not_selected | SEL-a-test | BLOCKED not_selected_evidence |' planted
+ok 'planted not_selected task or evidence blocks selection'
+
+build 0
+first_char="$(sed -n 's/^FINGERPRINT: \(.*\)/\1/p' "$selection" | cut -c1)"
+if [[ $first_char == f ]]; then replacement=e; else replacement=f; fi
+sed "s/^FINGERPRINT: ./FINGERPRINT: $replacement/" "$selection" | atomic "$tmp/tampered.raw"
+cat "$tmp/tampered.raw" | atomic "$selection"
+build 3
+ok 'tampered fingerprint is malformed'
+invoke 0 bash "$selector" -C "$repo" select --inventory "$inventory" --out "$selection"
+sed 's/^SELECTED: 1$/SELECTED: 2/' "$selection" | atomic "$tmp/tampered.raw"
+cat "$tmp/tampered.raw" | atomic "$selection"
+build 3
+ok 'wrong selected count is malformed'
+invoke 0 bash "$selector" -C "$repo" select --inventory "$inventory" --out "$selection"
+table "$mandatory" \
+  "$(row AC-1 AC-1 command true - no)" "$(row AC-2 AC-2 command true - no)" \
+  "$(row ALWAYS-integrity integrity command true - no)" "$(row SEL-rogue rogue test true - no)"
+build 3
+ok 'SEL id in mandatory table is malformed'
+table "$mandatory" \
+  "$(row AC-1 AC-1 command true - no)" "$(row AC-2 AC-2 command true - no)" \
+  "$(row ALWAYS-integrity integrity command true - no)"
+jq '.tests |= map(if .id == "b-test" then .command.explicit = "true | false" else . end)' "$inventory" | atomic "$tmp/invalid.json"
+cat "$tmp/invalid.json" | atomic "$inventory"
+build 3
+ok 'pipe in selected command is malformed'
+jq '.tests |= map(if .id == "b-test" then .command.explicit = "false" else . end)' "$inventory" | atomic "$tmp/failing.json"
+cat "$tmp/failing.json" | atomic "$inventory"
+build 0
+run_tasks 1
+check_tasks 1 FAIL
+grep -Fq '| SEL-b-test | FAIL |' "$out_dir/aggregate.md" || die 'selected fail aggregate'
+grep -Fq '| AC-1 | PASS |' "$out_dir/aggregate.md" || die 'passing task aggregate'
+ok 'selected task FAIL overrides other PASS tasks'
+
+snapshot="$tmp/snapshot.md"
+prior="$tmp/evidence.md"
+invoke 0 bash "$evidence_script" -C "$repo" snapshot --out "$snapshot"
+head="$(git -C "$repo" rev-parse HEAD)"
+printf '| Criterion | Kind | Paths | Evidence | Head | Result | Reusable | Always | Source |\n|---|---|---|---|---|---|---|---|---|\n| AC-1 | test | `src/a` | prior.md | %s | NOT_SELECTED | yes | no | verifier |\n' "$head" | atomic "$prior"
+invoke 0 bash "$evidence_script" -C "$repo" resolve --evidence "$prior" --snapshot "$snapshot"
+grep -Fqx "| AC-1 | reverify | previous_not_pass | verifier | $head |" <<< "$output" || die 'NOT_SELECTED reuse separation'
+ok 'NOT_SELECTED previous evidence requires reverify'
+
+invoke 64 bash "$builder" build --selection "$selection"
+invoke 64 bash "$builder" check --tasks "$tasks" --out-dir "$out_dir" --criteria-count nope
+ok 'usage errors return 64'
+printf 'test-selective-tasks: all tests passed\n'

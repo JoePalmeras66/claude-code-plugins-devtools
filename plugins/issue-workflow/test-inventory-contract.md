@@ -1,6 +1,6 @@
 # Test inventory contract (format v1)
 
-`scripts/test-inventory.sh` reads a repository's test inventory. The inventory describes ownership, dependency direction, and candidate tests; it does not run tests or add a test runner. Existing consumers do not use it yet. Consumer migration is follow-up work in #206 and #172.
+`scripts/test-inventory.sh` reads a repository's test inventory. The inventory describes ownership, dependency direction, and candidate tests; it does not run tests or add a test runner. The acceptance-verifier now consumes the selection in phase 1 step 3 through `selective-tasks.sh build` then `check`; other consumers still migrate under #172.
 
 ## Format
 
@@ -70,7 +70,7 @@ The following codes are the closed set emitted by the script. All inventory vali
 | `unmapped_path` | No owner matches a changed path; select all. |
 | `invalid_change` | Change input is unreadable or a line has invalid syntax/path; select all. An unreadable change file exits 3. |
 
-This contract defines selection data only. It adds no runner, and migration of consumers remains follow-up work in #206 and #172.
+This contract defines selection data and adds no runner; other consumers still migrate under #172.
 
 ## Change-impact selector
 
@@ -115,4 +115,31 @@ NOT_SELECTED: <n>
 
 The 40-hex `FINGERPRINT` is `git hash-object` of a canonical LF-terminated record: the inventory file's blob hash (or a zero hash if unavailable), resolved base, resolved head, worktree mode, then each sorted change record (`A|M|D <path>` or `R <old> <new>`, without the output's `CHANGE ` prefix) followed by a space and the blob hash of its first path or `deleted`; a rename has one further `<new> <blob-or-deleted>` line. In included worktree mode blobs come from current files; in excluded mode they come from the selected head. Each test fingerprint is `git hash-object` of `<fingerprint> <test-id>` without a trailing newline.
 
-Exit 0 means selection completed, including an escalation that did not fail Git or the resolver. Exit 3 means an unresolved ref, Git failure, or resolver failure; selection output is still written. Exit 64 means usage or prerequisites are invalid. Reuse/reverify of `evidence-impact.sh` stays separate from first-run selection. Workflow consumers still migrate in #206 and #172.
+Exit 0 means selection completed, including an escalation that did not fail Git or the resolver. Exit 3 means an unresolved ref, Git failure, or resolver failure; selection output is still written. Exit 64 means usage or prerequisites are invalid. Reuse/reverify of `evidence-impact.sh` stays separate from first-run selection. The acceptance-verifier consumes this selection in phase 1 step 3 through `selective-tasks.sh build` then `check`; other consumers still migrate under #172.
+
+## Selective verifier tasks
+
+`CLAUDE_ISSUE_TEST_INVENTORY` names the test-inventory JSON and is resolved by `test_inventory_path()`. In phase 1 step 3, the acceptance-verifier runs `selective-tasks.sh build` then `check`:
+
+```text
+selective-tasks.sh build --selection <file> --inventory <json> --mandatory <tasks table> --out <tasks.md> --decisions <selection.md>
+selective-tasks.sh check --tasks <tasks.md> --out-dir <dir> --criteria-count <n> [--decisions <selection.md>] [--reused AC-<k>[,AC-<k>]...]
+```
+
+`build` exits 0 on success, 3 for an input or inventory problem, and 64 for a usage error. `check` exits 0/1/7 for its verdict, 3 for an input or inventory problem, and 64 for a usage error.
+
+`selection.md` contains these lines and table header:
+
+```text
+SELECTION: <mode>
+FINGERPRINT: <fp>
+| Test | Decision | Reason | Fingerprint | Task | Evidence |
+```
+
+`selection-check.md` contains this table header and these lines:
+
+```text
+| Check | Subject | Result |
+NOT_SELECTED: <n>
+SELECTION_VERDICT: PASS|FAIL|BLOCKED
+```

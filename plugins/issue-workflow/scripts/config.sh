@@ -70,6 +70,8 @@
 #                                            verification tasks (fail closed to serial)
 #   CLAUDE_ISSUE_VERIFY_TASK_JOBS            positive integer upper bound of concurrent verification
 #                                            tasks, default 4; 1 = serial; invalid = usage error, never unbounded
+#   CLAUDE_ISSUE_TEST_INVENTORY              repository-relative path of the test inventory JSON;
+#                                            empty or unset = selection unavailable
 #   CLAUDE_ISSUE_IMPACT_SHARED_PATHS         space-separated repository paths/prefixes added to
 #                                            CLAUDE.md .claude/settings.json .github
 #   CLAUDE_ISSUE_IMPACT_UI_PATHS             space-separated shared UI paths/prefixes, default empty
@@ -214,4 +216,9 @@ impact_shared_paths() {
 impact_ui_paths() {
   load_settings_env CLAUDE_ISSUE_IMPACT_UI_PATHS || true
   printf '%s\n' "${CLAUDE_ISSUE_IMPACT_UI_PATHS:-}"
+}
+
+test_inventory_path() {
+  load_settings_env CLAUDE_ISSUE_TEST_INVENTORY || true
+  printf '%s\n' "${CLAUDE_ISSUE_TEST_INVENTORY:-}"
 }

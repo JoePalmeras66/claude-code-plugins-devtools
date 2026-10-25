@@ -57,6 +57,10 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-test-inventory.sh
       - name: Change-impact selector tests (change-impact.sh first-run selection in a temp git repo; jq required)
         run: bash plugins/issue-workflow/tests/test-change-impact.sh
+      - name: Selective verification task tests (selector, task evidence and reuse in a temp git repo; jq required)
+        run: bash plugins/issue-workflow/tests/test-selective-tasks.sh
+      - name: Selective verifier contract tests (role, adapter, configuration and documentation)
+        run: bash plugins/issue-workflow/tests/test-selective-verifier-contract.sh
       - name: Stack-neutrality matrix tests (neutrality-matrix.sh check/render/remote-check with fake gh; jq required)
         run: bash plugins/issue-workflow/tests/test-neutrality-matrix.sh
       - name: Gate timing tests (gate-timing.sh; temp dir)
