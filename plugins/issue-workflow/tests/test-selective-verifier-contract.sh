@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LC_ALL=C
+
+plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$plugin_root/tests/lib/tmpdir.sh"
+. "$plugin_root/tests/lib/clean-env.sh"
+
+failures=0
+has() {
+  local file="$1" needle="$2"
+  if grep -Fq -- "$needle" "$file"; then
+    printf 'ok - %s: %s\n' "${file#"$plugin_root/"}" "$needle"
+  else
+    printf 'not ok - %s lacks %s\n' "${file#"$plugin_root/"}" "$needle" >&2
+    failures=$((failures + 1))
+  fi
+}
+
+for verifier in "$plugin_root/roles/acceptance-verifier.md" "$plugin_root/agents/acceptance-verifier.md"; do
+  for needle in 'change-impact.sh select' 'selective-tasks.sh build' 'selective-tasks.sh check' \
+    'SELECTION_VERDICT: PASS' 'selection.md' 'not_selected' 'ALWAYS-'; do
+    has "$verifier" "$needle"
+  done
+done
+has "$plugin_root/scripts/config.sh" 'CLAUDE_ISSUE_TEST_INVENTORY'
+has "$plugin_root/README.md" 'CLAUDE_ISSUE_TEST_INVENTORY'
+
+if bash "$plugin_root/scripts/roles.sh" check-sync >/dev/null; then
+  printf 'ok - roles.sh check-sync\n'
+else
+  printf 'not ok - roles.sh check-sync\n' >&2
+  failures=$((failures + 1))
+fi
+
+(( failures == 0 )) || exit 1
+printf 'test-selective-verifier-contract: all tests passed\n'

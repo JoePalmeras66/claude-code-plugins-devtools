@@ -54,6 +54,7 @@ Restart the session afterwards so the `env` block is active. Run `/issue-workflo
 | `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` | optional, opt-in parallel full gate: in local mode the verifier runs it instead of `CLAUDE_ISSUE_VERIFY_CMD`, exactly once and through `run-quiet.sh`; a failing parallel gate is `FULL_GATE: FAIL`, never retried serially. Unset (`None`, the default) is the fallback to the serial `CLAUDE_ISSUE_VERIFY_CMD`; ci mode is unchanged. Setup proposes `python -m pytest -n auto` for `pytest` only when pytest-xdist is declared (`stack-proposals.sh parallel <stack> [<repo dir>]`) and never guesses it. With `scripts/parallel-gate.sh`, a test file carrying the line `# issue-workflow: serial-only` runs after the parallel group, one at a time |
 | `CLAUDE_ISSUE_VERIFY_TASK_PARALLEL` | optional `on|off`; default `on`. `off` or any invalid value runs all verification tasks serially (maximum concurrency 1) for projects that are not parallel-safe |
 | `CLAUDE_ISSUE_VERIFY_TASK_JOBS` | optional maximum concurrent independent verification tasks; default `4` |
+| `CLAUDE_ISSUE_TEST_INVENTORY` | path to the test-inventory JSON, resolved by `test_inventory_path()` |
 | `CLAUDE_ISSUE_EVIDENCE_REUSE` | optional `on|off`; default `on`. Any other value counts as `off` and verifies everything. Setup does not ask for it |
 | `CLAUDE_ISSUE_IMPACT_SHARED_PATHS` | optional space-separated repository paths/prefixes added to built-ins `CLAUDE.md .claude/settings.json .github`; root files are always shared. A change to a shared path invalidates all reuse. Default: no extra paths; setup does not ask for it |
 | `CLAUDE_ISSUE_IMPACT_UI_PATHS` | optional space-separated repository paths/prefixes; a change under these paths invalidates browser evidence rows. Default: empty; setup does not ask for it |
@@ -138,9 +139,11 @@ Scripts: `auto-worktree.sh ensure <n> issue/<n>-<slug> <base-ref>` creates or re
 
 `scripts/evidence-impact.sh snapshot --out <file>` records the current HEAD and changed-path blobs; `resolve --evidence <file> --snapshot <file> [--changed <file>]... [--out <file>]` checks which earlier evidence rows can be reused. It exits 0 when resolved, 3 for missing or malformed evidence, and 64 for invalid usage.
 
-`scripts/test-inventory.sh validate <inventory.json>` checks the shared test inventory; `graph <inventory.json>` prints provider-to-consumer edges and a stable domain order; `resolve <inventory.json> --changes <file>` selects domains and candidate tests for `A|M|D <path>` or `R <old> <new>` changes. It prints `SELECTION=selective|all` and diagnostic, domain, and test lines; invalid inventories exit 3 and usage errors exit 64. See [test-inventory-contract.md](./test-inventory-contract.md) for the format and diagnostic codes. This defines selection data, adds no test runner, and leaves consumer migration to #206 and #172.
+`scripts/test-inventory.sh validate <inventory.json>` checks the shared test inventory; `graph <inventory.json>` prints provider-to-consumer edges and a stable domain order; `resolve <inventory.json> --changes <file>` selects domains and candidate tests for `A|M|D <path>` or `R <old> <new>` changes. It prints `SELECTION=selective|all` and diagnostic, domain, and test lines; invalid inventories exit 3 and usage errors exit 64. See [test-inventory-contract.md](./test-inventory-contract.md) for the format and diagnostic codes. This defines selection data and adds no test runner; other consumers still migrate under #172.
 
-`scripts/change-impact.sh [-C repo] select --inventory <file> [--base <rev>] [--head <rev>] [--no-worktree] [--out <file>]` selects candidate tests for a first run from Git changes and the shared inventory. See the [change-impact selector contract](./test-inventory-contract.md#change-impact-selector) for change sources, escalation, and output. `not_selected` is never a PASS; no workflow consumer uses the selector yet.
+`scripts/change-impact.sh [-C repo] select --inventory <file> [--base <rev>] [--head <rev>] [--no-worktree] [--out <file>]` selects candidate tests for a first run from Git changes and the shared inventory. See the [change-impact selector contract](./test-inventory-contract.md#change-impact-selector) for change sources, escalation, and output. `not_selected` is never a PASS. The acceptance-verifier now consumes the selection: phase 1 step 3 runs `scripts/selective-tasks.sh build` then `check`; other consumers still migrate under #172.
+
+`scripts/selective-tasks.sh build --selection <file> --inventory <json> --mandatory <tasks table> --out <tasks.md> --decisions <selection.md>` builds the verifier's task table and selection decisions (exit 0, 3, 64). `scripts/selective-tasks.sh check --tasks <tasks.md> --out-dir <dir> --criteria-count <n> [--decisions <selection.md>] [--reused AC-<k>[,AC-<k>]...]` writes `selection-check.md` (exit 0/1/7, 3, 64). The [selection report contract](./test-inventory-contract.md#selective-verifier-tasks) defines both report grammars.
 
 Reuse fails closed: a missing `PREVIOUS_VERIFICATION` or `FIX_REPORT`, any missing referenced file, a nonzero resolver exit, or `CLAUDE_ISSUE_EVIDENCE_REUSE` set to `off` (or any value other than `on`) means verify everything. The fresh verifier confirms each `reuse` row against its own `git diff HEAD --stat`; it may narrow but never widen reuse, and keeps the original `Head` and `Source: verification-<n>` for reused rows. It re-runs the test-integrity check and every `Always: yes` row on each attempt; the full gate is never skipped because of reuse, whether run locally or left `CI_PENDING` for the required PR-CI check. The verifier report counts rows as `REUSED` and `REVERIFIED`; the run summary records `evidenceReused` and `evidenceReverified`.
 
@@ -337,6 +340,11 @@ CLAUDE_ISSUE_BROWSER_SMOKE=1 bash plugins/issue-workflow/tests/test-browser-smok
 bash plugins/issue-workflow/tests/test-gate-docs.sh
 bash plugins/issue-workflow/tests/test-test-inventory.sh
 bash plugins/issue-workflow/tests/test-change-impact.sh
+
+bash plugins/issue-workflow/tests/test-selective-tasks.sh
+
+bash plugins/issue-workflow/tests/test-selective-verifier-contract.sh
+
 bash plugins/issue-workflow/tests/test-neutrality-matrix.sh
 bash plugins/issue-workflow/tests/test-evidence-impact.sh
 bash plugins/issue-workflow/tests/test-evidence-reuse-contract.sh

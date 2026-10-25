@@ -209,7 +209,9 @@ sequenceDiagram
     end
     O->>H: 5. context open n role-verify → agent start --role acceptance-verifier → prompt → wait
     H->>VER: REPO, ISSUE, ISSUE_JSON, PLAN, IMPLEMENTATION_REPORT, REPORT verification-1.md, FULL_GATE_MODE ci|local (config.sh full_gate_mode)
-    VER->>VER: phase 1: git diff HEAD · acceptance, focused and browser checks to completion → phase 2 (FULL_GATE_MODE local only): complete verification command exactly once, only when every phase-1 result is PASS, else FULL_GATE: SKIPPED; FULL_GATE_MODE ci: no local full gate, FULL_GATE: CI_PENDING
+    VER->>VER: phase 1: git diff HEAD · acceptance, focused and browser checks to completion
+    VER->>VER: phase 1 step 3: selective-tasks.sh build → check → selection.md and selection-check.md
+    VER->>VER: phase 2 (FULL_GATE_MODE local only): complete verification command exactly once, only when every phase-1 result is PASS, else FULL_GATE: SKIPPED; FULL_GATE_MODE ci: no local full gate, FULL_GATE: CI_PENDING
     Note over VER: verify-tasks.sh runs independent tasks in parallel → aggregate.md → central verdict; browser, full gate and Git state tasks run serially
     VER->>VER: writes verification-1.md with VERIFICATION as its last line
     O->>H: herdr-result.sh role n role-verify --status-key VERIFICATION --accept 'PASS|READY_FOR_CI|FAIL'
@@ -238,7 +240,7 @@ sequenceDiagram
 
 On re-verification after a fix, `develop-issue` passes `PREVIOUS_VERIFICATION` (the previous verifier report) and `FIX_REPORT` (the fixer report) to the fresh `acceptance-verifier`. The fixer's `.d/changed-paths.md` lists one ``- `<path>` `` line per changed repository path. The verifier runs `evidence-impact.sh resolve` and reuses only rows it confirms against its own `git diff HEAD --stat`; the final full gate remains mandatory.
 
-The shared test inventory and `test-inventory.sh` selection CLI are defined in [test-inventory-contract.md](./test-inventory-contract.md), but workflow consumers do not yet use them; migration is follow-up work in #206 and #172, and no test runner is added. The first-run selector `scripts/change-impact.sh` now exists for Git changes, but workflow consumers still migrate in #206 and #172.
+The shared test inventory and `test-inventory.sh` selection CLI are defined in [test-inventory-contract.md](./test-inventory-contract.md); no test runner is added. The first-run selector `scripts/change-impact.sh` reads Git changes. The acceptance-verifier now consumes its selection in phase 1 step 3: `selective-tasks.sh build` writes `tasks.md` and `selection.md`, then `selective-tasks.sh check` writes `selection-check.md`. Other consumers still migrate under #172.
 
 Progressive verification (ISSUE-080): the orchestrator decides once per run with `config.sh` `full_gate_mode` where the full gate runs and passes `FULL_GATE_MODE: ci|local` to every verifier attempt. `local` (`CLAUDE_ISSUE_CI_CHECK` unset, the fail-closed default and today's behaviour) keeps phase 2 inside the verifier: `FULL_GATE: PASS` and `VERIFICATION: PASS`. `ci` (`CLAUDE_ISSUE_CI_CHECK` configured) runs phase 1 only and ends with `FULL_GATE: CI_PENDING` and `VERIFICATION: READY_FOR_CI`, which is no PASS: the run reports `WORKFLOW_RESULT: READY_FOR_CI`, the full gate runs exactly once as the named required PR-CI check, and only `atomic-pr.sh wait-ci` observing that check green on the exact pushed PR head turns it into `FULL_GATE: PASS` and `WORKFLOW_RESULT: PASS`. `atomic-pr.sh verified` accepts `PASS` with `FULL_GATE: PASS`, or `READY_FOR_CI` with `FULL_GATE: CI_PENDING` and a configured check; everything else is exit 7 (`not_verified`, `full_gate_missing`). `workflow-summary.json` records `fullGate` (`CI_PENDING|PASS|FAIL`) and `fullGateHead`; under `READY_FOR_CI`, `complete` refuses unless `fullGate` is `PASS` and `fullGateHead` equals the recorded `commit`.
 

@@ -1,0 +1,238 @@
+#!/usr/bin/env bash
+# Build selected verification tasks and check their evidence and criterion coverage.
+# Usage: selective-tasks.sh build --selection FILE --inventory JSON --mandatory FILE --out FILE --decisions FILE
+#        selective-tasks.sh check --tasks FILE --out-dir DIR --criteria-count N [--decisions FILE] [--reused AC-1,AC-2]
+set -euo pipefail
+export LC_ALL=C
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$script_dir/config.sh"
+
+usage() { printf '%s\n' 'usage: selective-tasks.sh build --selection FILE --inventory JSON --mandatory FILE --out FILE --decisions FILE | check --tasks FILE --out-dir DIR --criteria-count N [--decisions FILE] [--reused AC-1,AC-2]' >&2; exit 64; }
+malformed() { printf 'malformed %s\n' "$1" >&2; exit 3; }
+trim() { local v="$1"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; printf '%s' "$v"; }
+atomic_temp() { local dir; dir="$(dirname "$1")"; mktemp "$dir/.selective-tasks.XXXXXX"; }
+valid_id() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; }
+valid_hash() { [[ $1 =~ ^[0-9a-fA-F]{40}$ ]]; }
+
+[[ $# -gt 0 ]] || usage
+action="$1"; shift
+case "$action" in build|check) ;; *) usage ;; esac
+selection='' inventory='' mandatory='' out='' decisions='' tasks='' out_dir='' criteria_count='' reused=''
+declare -A supplied=()
+while (( $# )); do
+  opt="$1"
+  case "$action:$opt" in
+    build:--selection|build:--inventory|build:--mandatory|build:--out|build:--decisions|check:--tasks|check:--out-dir|check:--criteria-count|check:--decisions|check:--reused) ;;
+    *) usage ;;
+  esac
+  (( $# >= 2 )) && [[ -n $2 && -z ${supplied[$opt]+x} ]] || usage
+  supplied[$opt]=1
+  case "$opt" in
+    --selection) selection="$2";; --inventory) inventory="$2";; --mandatory) mandatory="$2";;
+    --out) out="$2";; --decisions) decisions="$2";; --tasks) tasks="$2";;
+    --out-dir) out_dir="$2";; --criteria-count) criteria_count="$2";; --reused) reused="$2";;
+  esac
+  shift 2
+done
+if [[ $action == build ]]; then
+  [[ -n $selection && -n $inventory && -n $mandatory && -n $out && -n $decisions ]] || usage
+else
+  [[ -n $tasks && -n $out_dir && -n $criteria_count ]] || usage
+fi
+command -v jq >/dev/null 2>&1 || usage
+
+declare -a test_ids=() test_decisions=() reasons=() test_hashes=()
+declare -A seen=()
+
+parse_selection() {
+  local file="$1" line state=0 id decision reason hash expected selected=0 not_selected=0 decisions_started=false
+  [[ -r $file ]] || malformed selection
+  while IFS= read -r line || [[ -n $line ]]; do
+    case "$state" in
+      0) [[ $line == SELECTION=selective || $line == SELECTION=all ]] || malformed selection
+         mode="${line#SELECTION=}"; state=1 ;;
+      1) [[ $line =~ ^BASE:\ [0-9a-fA-F]{40}$ ]] || malformed selection; state=2 ;;
+      2) [[ $line =~ ^HEAD:\ [0-9a-fA-F]{40}$ ]] || malformed selection; state=3 ;;
+      3) [[ $line == 'WORKTREE: included' || $line == 'WORKTREE: excluded' ]] || malformed selection; state=4 ;;
+      4) [[ $line == 'FINGERPRINT: '* ]] || malformed selection
+         fp="${line#FINGERPRINT: }"; valid_hash "$fp" || malformed selection; state=5 ;;
+      5)
+        if [[ $line =~ ^DECISION\ ([^[:space:]]+)\ (selected|not_selected)\ ([^[:space:]]+)\ ([0-9a-fA-F]{40})$ ]]; then
+          id="${BASH_REMATCH[1]}"; decision="${BASH_REMATCH[2]}"; reason="${BASH_REMATCH[3]}"; hash="${BASH_REMATCH[4]}"
+          valid_id "$id" && [[ -z ${seen[$id]+x} && $reason != *'|'* ]] || malformed selection
+          expected="$(printf '%s %s' "$fp" "$id" | git hash-object --stdin 2>/dev/null)" || malformed selection
+          [[ $hash == "$expected" ]] || malformed selection
+          decisions_started=true
+          seen[$id]=1; test_ids+=("$id"); test_decisions+=("$decision"); reasons+=("$reason"); test_hashes+=("$hash")
+          if [[ $decision == selected ]]; then selected=$((selected+1)); else not_selected=$((not_selected+1)); fi
+        elif [[ $line == DIAG\ * || $line == CHANGE\ * || $line == DOMAIN\ * ]]; then
+          [[ $decisions_started == false ]] || malformed selection
+        elif [[ $line =~ ^SELECTED:\ ([0-9]+)$ ]]; then
+          [[ ${BASH_REMATCH[1]} == "$selected" ]] || malformed selection; state=6
+        else malformed selection; fi ;;
+      6) [[ $line =~ ^NOT_SELECTED:\ ([0-9]+)$ && ${BASH_REMATCH[1]} == "$not_selected" ]] || malformed selection; state=7 ;;
+      *) malformed selection ;;
+    esac
+  done < "$file"
+  [[ $state == 7 ]] || malformed selection
+}
+
+parse_task_ids() {
+  local file="$1" line id n=0
+  [[ -r $file ]] || malformed tasks
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line == '|'* ]] || continue
+    n=$((n+1)); (( n > 2 )) || continue
+    [[ $line =~ ^\|[[:space:]]*([A-Za-z0-9][A-Za-z0-9_.-]*)[[:space:]]*\| ]] || malformed tasks
+    id="${BASH_REMATCH[1]}"; task_ids[$id]=1
+  done < "$file"
+}
+
+parse_decisions() {
+  local file="$1" line state=0 id decision reason hash task evidence bars decisions_fp value
+  local -a cells=()
+  [[ -r $file ]] || malformed decisions
+  while IFS= read -r line || [[ -n $line ]]; do
+    case "$state" in
+      0) [[ $line == 'SELECTION: selective' || $line == 'SELECTION: all' ]] || malformed decisions; state=1 ;;
+      1) [[ $line == 'FINGERPRINT: '* ]] && valid_hash "${line#FINGERPRINT: }" || malformed decisions
+         decisions_fp="${line#FINGERPRINT: }"; state=2 ;;
+      2) [[ -z $line ]] || malformed decisions; state=3 ;;
+      3) [[ $line == '| Test | Decision | Reason | Fingerprint | Task | Evidence |' ]] || malformed decisions; state=4 ;;
+      4)
+        bars="${line//[^|]/}"; [[ ${#bars} == 7 && $line == '|'* && $line == *'|' ]] || malformed decisions
+        IFS='|' read -r -a cells <<< "$line"
+        for value in "${cells[@]:1:6}"; do
+          value="$(trim "$value")"; [[ $value =~ ^:?-+:?$ ]] || malformed decisions
+        done
+        state=5 ;;
+      5)
+        bars="${line//[^|]/}"; [[ ${#bars} == 7 && $line == '|'* && $line == *'|' ]] || malformed decisions
+        IFS='|' read -r -a cells <<< "$line"
+        id="$(trim "${cells[1]:-}")"; decision="$(trim "${cells[2]:-}")"; reason="$(trim "${cells[3]:-}")"
+        hash="$(trim "${cells[4]:-}")"; task="$(trim "${cells[5]:-}")"; evidence="$(trim "${cells[6]:-}")"
+        valid_id "$id" && [[ -z ${seen[$id]+x} && -n $reason && $reason != *'|'* ]] && valid_hash "$hash" || malformed decisions
+        [[ $hash == "$(printf '%s %s' "$decisions_fp" "$id" | git hash-object --stdin 2>/dev/null)" ]] || malformed decisions
+        if [[ $decision == selected && $task == "SEL-$id" && $evidence == executed ]]; then :
+        elif [[ $decision == not_selected && $task == - && $evidence == not_selected ]]; then :
+        else malformed decisions; fi
+        seen[$id]=1; test_ids+=("$id"); test_decisions+=("$decision"); reasons+=("$reason"); test_hashes+=("$hash")
+        : ;;
+    esac
+  done < "$file"
+  [[ $state == 5 ]] || malformed decisions
+}
+
+if [[ $action == build ]]; then
+  bash "$script_dir/verify-tasks.sh" classify --tasks "$mandatory" >/dev/null 2>&1 || malformed tasks
+  declare -A task_ids=()
+  parse_task_ids "$mandatory"
+  for id in "${!task_ids[@]}"; do [[ $id != SEL-* ]] || malformed tasks; done
+  parse_selection "$selection"
+  jq -e '(.tests | type) == "array"' "$inventory" >/dev/null 2>&1 || malformed inventory
+  declare -a selected_rows=()
+  for i in "${!test_ids[@]}"; do
+    [[ ${test_decisions[$i]} == selected ]] || continue
+    id="${test_ids[$i]}"
+    [[ -z ${task_ids[SEL-$id]+x} ]] || malformed tasks
+    entry="$(jq -ce --arg id "$id" '[.tests[] | select(.id == $id)] | if length == 1 then .[0] else error("missing or duplicate test") end' "$inventory" 2>/dev/null)" || malformed inventory
+    jq -e '
+      (.command | if has("explicit") then .explicit else .args end) as $value
+      | ($value | type) == "string" and (($value | test("[|\\r\\n]")) | not)
+    ' <<< "$entry" >/dev/null 2>&1 || malformed inventory
+    command="$(jq -er '.command.explicit // empty | select(type == "string")' <<< "$entry" 2>/dev/null)" || command=''
+    kind=test
+    if [[ -z $command ]]; then
+      args="$(jq -er '.command.args | select(type == "string")' <<< "$entry" 2>/dev/null)" || malformed inventory
+      adapter="$(jq -r '.adapter // empty' <<< "$entry")"
+      capability="$(jq -r '.command.capability // empty' <<< "$entry")"
+      if [[ $capability == verify.focused && $adapter == shell-internal ]]; then command="bash $args"
+      else kind=subagent; command="capability:$id $args"; fi
+    fi
+    [[ -n $command && $command != *'|'* && $command != *$'\r'* && $command != *$'\n'* ]] || malformed inventory
+    selected_rows+=("| SEL-$id | selected:${reasons[$i]} | $kind | $command | - | no |")
+  done
+  tmp_out="$(atomic_temp "$out")" || exit 3
+  tmp_decisions="$(atomic_temp "$decisions")" || { rm -f "$tmp_out"; exit 3; }
+  trap 'rm -f "$tmp_out" "$tmp_decisions"' EXIT
+  {
+    cat "$mandatory"
+    for row in "${selected_rows[@]}"; do printf '%s\n' "$row"; done
+  } > "$tmp_out"
+  {
+    printf 'SELECTION: %s\nFINGERPRINT: %s\n\n' "$mode" "$fp"
+    printf '| Test | Decision | Reason | Fingerprint | Task | Evidence |\n|---|---|---|---|---|---|\n'
+    for i in "${!test_ids[@]}"; do
+      if [[ ${test_decisions[$i]} == selected ]]; then task="SEL-${test_ids[$i]}"; evidence=executed
+      else task=-; evidence=not_selected; fi
+      printf '| %s | %s | %s | %s | %s | %s |\n' "${test_ids[$i]}" "${test_decisions[$i]}" "${reasons[$i]}" "${test_hashes[$i]}" "$task" "$evidence"
+    done
+  } > "$tmp_decisions"
+  mv -f "$tmp_out" "$out"
+  mv -f "$tmp_decisions" "$decisions"
+  trap - EXIT
+  exit 0
+fi
+
+[[ $criteria_count =~ ^[0-9]+$ ]] || usage
+declare -A reused_ids=() task_ids=()
+if [[ -n $reused ]]; then
+  [[ $reused =~ ^AC-[1-9][0-9]*(,AC-[1-9][0-9]*)*$ ]] || usage
+  IFS=, read -r -a reuse_list <<< "$reused"
+  for id in "${reuse_list[@]}"; do
+    number="${id#AC-}"
+    (( 10#$number >= 1 && 10#$number <= 10#$criteria_count )) || usage
+    [[ -z ${reused_ids[$id]+x} ]] || usage
+    reused_ids[$id]=1
+  done
+fi
+parse_task_ids "$tasks"
+[[ -z $decisions ]] || parse_decisions "$decisions"
+declare -a check_rows=()
+blocked=false not_selected_count=0
+for (( c=1; c<=10#$criteria_count; c++ )); do
+  criterion="AC-$c"; covered=false
+  for id in "${!task_ids[@]}"; do
+    if [[ $id == "$criterion" || $id == "$criterion".* ]]; then covered=true; break; fi
+  done
+  if [[ $covered == true ]]; then result=PASS
+  elif [[ -n ${reused_ids[$criterion]+x} ]]; then result=reused
+  else result="BLOCKED missing_criterion $criterion"; blocked=true; fi
+  check_rows+=("| criterion | $criterion | $result |")
+done
+always=''
+for id in "${!task_ids[@]}"; do [[ $id == ALWAYS-* ]] && { always="$id"; break; }; done
+if [[ -n $always ]]; then check_rows+=("| always | $always | PASS |")
+else check_rows+=("| always | - | BLOCKED missing_always |"); blocked=true; fi
+for i in "${!test_ids[@]}"; do
+  id="SEL-${test_ids[$i]}"
+  if [[ ${test_decisions[$i]} == selected ]]; then
+    if [[ -n ${task_ids[$id]+x} ]]; then result=PASS
+    else result='BLOCKED missing_selected'; blocked=true; fi
+    check_rows+=("| selected | $id | $result |")
+  else
+    not_selected_count=$((not_selected_count+1))
+    if [[ -n ${task_ids[$id]+x} || -e $out_dir/tasks/$id.md ]]; then result='BLOCKED not_selected_evidence'; blocked=true
+    else result=not_selected; fi
+    check_rows+=("| not_selected | $id | $result |")
+  fi
+done
+aggregate_rc=0
+bash "$script_dir/verify-tasks.sh" aggregate --tasks "$tasks" --out-dir "$out_dir" >/dev/null || aggregate_rc=$?
+case "$aggregate_rc" in 0) aggregate_result=PASS;; 1) aggregate_result=FAIL;; 7) aggregate_result=BLOCKED;; *) malformed tasks;; esac
+check_rows+=("| tasks | aggregate | $aggregate_result |")
+verdict=PASS
+[[ $blocked == false && $aggregate_result != BLOCKED ]] || verdict=BLOCKED
+[[ $aggregate_result != FAIL ]] || verdict=FAIL
+tmp_check="$(atomic_temp "$out_dir/selection-check.md")" || exit 3
+trap 'rm -f "$tmp_check"' EXIT
+{
+  printf '| Check | Subject | Result |\n|---|---|---|\n'
+  for row in "${check_rows[@]}"; do printf '%s\n' "$row"; done
+  printf 'NOT_SELECTED: %s\nSELECTION_VERDICT: %s\n' "$not_selected_count" "$verdict"
+} > "$tmp_check"
+mv -f "$tmp_check" "$out_dir/selection-check.md"
+trap - EXIT
+printf 'SELECTION_VERDICT: %s\n' "$verdict"
+case "$verdict" in PASS) exit 0;; FAIL) exit 1;; BLOCKED) exit 7;; esac
