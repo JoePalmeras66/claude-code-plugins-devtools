@@ -210,8 +210,9 @@ sequenceDiagram
     O->>H: 5. context open n role-verify → agent start --role acceptance-verifier → prompt → wait
     H->>VER: REPO, ISSUE, ISSUE_JSON, PLAN, IMPLEMENTATION_REPORT, REPORT verification-1.md, FULL_GATE_MODE ci|local (config.sh full_gate_mode)
     VER->>VER: phase 1: git diff HEAD · acceptance, focused and browser checks to completion
-    VER->>VER: phase 1 step 3: selective-tasks.sh build → check → selection.md and selection-check.md
-    VER->>VER: phase 2 (FULL_GATE_MODE local only): complete verification command exactly once, only when every phase-1 result is PASS, else FULL_GATE: SKIPPED; FULL_GATE_MODE ci: no local full gate, FULL_GATE: CI_PENDING
+    VER->>VER: phase 1 step 3: selective-tasks.sh build → check → selection.md and selection-check.md; full-gate-policy.sh decide → full-gate.md (HEAD, risk, FULL_GATE_DECISION)
+    VER->>VER: phase 2: phase-1 failure → FULL_GATE: SKIPPED; local_required → local gate exactly once; deferred_to_ci → FULL_GATE: CI_PENDING
+    Note over VER: In ci mode, a required local gate PASS adds LOCAL_FULL_GATE: PASS but keeps FULL_GATE: CI_PENDING and READY_FOR_CI; the exact-head required PR-CI check remains owed
     Note over VER: verify-tasks.sh runs independent tasks in parallel → aggregate.md → central verdict; browser, full gate and Git state tasks run serially
     VER->>VER: writes verification-1.md with VERIFICATION as its last line
     O->>H: herdr-result.sh role n role-verify --status-key VERIFICATION --accept 'PASS|READY_FOR_CI|FAIL'
@@ -379,7 +380,7 @@ Work-package specs and role reports follow the plan's shape (section 6c): a smal
 
 | Report index | Fields | Status line | Detail files |
 |---|---|---|---|
-| `verification-<n>.md` | `CRITERIA`, `FULL_GATE` (`SKIPPED` on fail-fast: any phase-1 FAIL or BLOCKED skips the complete verification command; `CI_PENDING` in `FULL_GATE_MODE: ci` when phase 1 is fully green, the full gate is owed by the required PR-CI check), `BLOCKER`, `REUSED`, `REVERIFIED` | `VERIFICATION:` | `verification-<n>.d/criteria.md` (evidence per criterion), `snapshot.md`, `evidence.md`, `impact.md`, `failures.md`, `commands.md`, `risks.md` |
+| `verification-<n>.md` | `CRITERIA`, `FULL_GATE` (`SKIPPED` on phase-1 fail-fast; `CI_PENDING` on ci-mode success until the required PR-CI check), `FULL_GATE_DECISION` (decision, risk, reason), `LOCAL_FULL_GATE: PASS` (ci mode after a required local gate passes), `BLOCKER`, `REUSED`, `REVERIFIED` | `VERIFICATION:` | `verification-<n>.d/criteria.md` (evidence per criterion), `snapshot.md`, `evidence.md`, `impact.md`, `full-gate.md` (HEAD-bound decision), `failures.md`, `commands.md`, `risks.md` |
 | `full-gate-<commit>.json` | `issue`, `pr`, `commit`, `command`, `exitCode`, `result` (`PASS` or `FAIL`), `startedAt`, `finishedAt`, `log` | local full-gate evidence for the exact PR head | `logs/local-gate-<commit>.log` |
 | `fix-<n>.md` | `CHANGED_PATHS`, `ROOT_CAUSE`, `BLOCKER` | `FIX_STATUS:` | `fix-<n>.d/root-causes.md`, `changed-paths.md`, `commands.md` |
 | `merge-<k>.md` | `MERGED`, `CONFLICTS`, `INTEGRATION_FIXES`, `BLOCKER` | `MERGE_STATUS:` | `merge-<k>.d/conflicts.md`, `commands.md`, `integration-fixes.md`, `leftovers.md` |

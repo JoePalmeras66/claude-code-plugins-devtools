@@ -17,15 +17,16 @@ check() {
 tmp="$(fixture_tmpdir evidence-impact)"
 trap 'rm -rf -- "$tmp"' EXIT
 repo="$tmp/repo"
-mkdir -p "$repo/src/a" "$repo/src/b" "$repo/tests" "$repo/.claude/worktrees/ignored"
+mkdir -p "$repo/src/a" "$repo/src/b" "$repo/tests" "$repo/sub" "$repo/.claude/worktrees/ignored"
 printf 'a\n' > "$repo/src/a/main.txt"
 printf 'b\n' > "$repo/src/b/main.txt"
 printf 'test\n' > "$repo/tests/main.txt"
 printf '{}\n' > "$repo/config.json"
+printf '{}\n' > "$repo/sub/package-lock.json"
 git -C "$repo" init -q
 git -C "$repo" config core.autocrlf false
 git -C "$repo" config core.excludesfile /dev/null
-for path in src/a/main.txt src/b/main.txt tests/main.txt config.json; do
+for path in src/a/main.txt src/b/main.txt tests/main.txt config.json sub/package-lock.json; do
   hash="$(git -C "$repo" hash-object -w -- "$repo/$path")"
   git -C "$repo" update-index --add --cacheinfo "100644,$hash,$path"
 done
@@ -37,6 +38,11 @@ snapshot="$tmp/snapshot.md"
 evidence="$tmp/evidence.md"
 out="$tmp/impact.md"
 bash "$resolver" -C "$repo" snapshot --out "$snapshot"
+if [[ "$(grep -Ec '^CONFIG: [0-9a-f]{40}$' "$snapshot")" == 1 && "$(grep -c '^CONFIG:' "$snapshot")" == 1 ]]; then
+  pass 'snapshot has one config fingerprint'
+else
+  fail 'snapshot has one config fingerprint'
+fi
 printf 'ignored\n' > "$repo/.claude/worktrees/ignored/changed.txt"
 bash "$resolver" -C "$repo" snapshot --out "$tmp/excluded.md"
 if ! grep -Fq '.claude/worktrees' "$tmp/excluded.md"; then pass 'snapshot excludes worktrees'; else fail 'snapshot excludes worktrees'; fi
@@ -52,6 +58,25 @@ resolve() { bash "$resolver" -C "$repo" resolve --evidence "$evidence" --snapsho
 row() { printf '| %s | %s | %s | verifier | %s |' "$1" "$2" "$3" "$head"; }
 
 write_evidence
+result="$(resolve)"
+check 'unchanged configuration reuses' "$(row B reuse unchanged)" "$result"
+result="$(CLAUDE_ISSUE_VERIFY_CMD='alternate verifier' resolve)"
+check 'verify command change' "$(row B reverify config_changed)" "$result"
+printf '{"changed":true}\n' > "$repo/sub/package-lock.json"
+result="$(resolve)"
+check 'nested lockfile before unmapped change' "$(row B reverify config_changed)" "$result"
+printf '{}\n' > "$repo/sub/package-lock.json"
+printf 'changed\n' > "$repo/sub/Cargo.lock"
+result="$(resolve)"
+check 'nested second manifest before unmapped change' "$(row B reverify config_changed)" "$result"
+rm -- "$repo/sub/Cargo.lock"
+sed '/^CONFIG: /d' "$snapshot" > "$tmp/old-snapshot.md"
+result="$(bash "$resolver" -C "$repo" resolve --evidence "$evidence" --snapshot "$tmp/old-snapshot.md")"
+check 'old snapshot without config' "$(row B reverify config_changed)" "$result"
+sed '/^CONFIG: /p' "$snapshot" > "$tmp/duplicate-config.md"
+result="$(bash "$resolver" -C "$repo" resolve --evidence "$evidence" --snapshot "$tmp/duplicate-config.md")"
+check 'duplicate config is stale' "$(row B reverify stale_snapshot)" "$result"
+
 printf 'changed\n' > "$repo/src/a/main.txt"
 result="$(resolve --out "$out")"
 check 'isolated module affected' "$(row A reverify path_changed:src/a/main.txt)" "$result"
@@ -65,10 +90,16 @@ check 'shared change root config' "$(row A reverify shared_change:config.json)" 
 check 'shared change root config all' "$(row B reverify shared_change:config.json)" "$result"
 printf '{}\n' > "$repo/config.json"
 printf 'claude\n' > "$repo/CLAUDE.md"
-result="$(resolve)"
+cp "$snapshot" "$tmp/base-snapshot.md"
+bash "$resolver" -C "$repo" snapshot --out "$snapshot"
+printf '%s\n' '- `CLAUDE.md`' > "$tmp/changed-claude.md"
+result="$(resolve --changed "$tmp/changed-claude.md")"
 check 'shared change built-in' "$(row B reverify shared_change:CLAUDE.md)" "$result"
 rm "$repo/CLAUDE.md"
-result="$(CLAUDE_ISSUE_IMPACT_SHARED_PATHS=src/a resolve)"
+cp "$tmp/base-snapshot.md" "$snapshot"
+CLAUDE_ISSUE_IMPACT_SHARED_PATHS=src/a bash "$resolver" -C "$repo" snapshot --out "$tmp/shared-config.md"
+printf '%s\n' '- `src/a/main.txt`' > "$tmp/changed-shared.md"
+result="$(CLAUDE_ISSUE_IMPACT_SHARED_PATHS=src/a bash "$resolver" -C "$repo" resolve --evidence "$evidence" --snapshot "$tmp/shared-config.md" --changed "$tmp/changed-shared.md")"
 check 'shared change configured' "$(row B reverify shared_change:src/a/main.txt)" "$result"
 
 printf '| Unknown | test | unknown | command | %s | PASS | yes | no | verifier |\n' "$head" >> "$evidence"
@@ -103,9 +134,10 @@ sed "s/^HEAD: .*/HEAD: $orphan/" "$snapshot" > "$tmp/stale.md"
 result="$(bash "$resolver" -C "$repo" resolve --evidence "$evidence" --snapshot "$tmp/stale.md")"
 check 'stale snapshot' "$(row B reverify stale_snapshot)" "$result"
 
+CLAUDE_ISSUE_IMPACT_UI_PATHS=src/ui.css bash "$resolver" -C "$repo" snapshot --out "$tmp/ui-config.md"
 printf 'css\n' > "$repo/src/ui.css"
 printf '| Browser | browser | `src/b` `src/ui.css` | command | %s | PASS | yes | no | verifier |\n' "$head" >> "$evidence"
-result="$(CLAUDE_ISSUE_IMPACT_UI_PATHS=src/ui.css resolve)"
+result="$(CLAUDE_ISSUE_IMPACT_UI_PATHS=src/ui.css bash "$resolver" -C "$repo" resolve --evidence "$evidence" --snapshot "$tmp/ui-config.md")"
 check 'browser UI change' "$(row Browser reverify ui_change:src/ui.css)" "$result"
 rm "$repo/src/ui.css"
 

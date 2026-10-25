@@ -143,3 +143,35 @@ FINGERPRINT: <fp>
 NOT_SELECTED: <n>
 SELECTION_VERDICT: PASS|FAIL|BLOCKED
 ```
+
+## Full-gate policy
+
+After selection, the verifier runs `full-gate-policy.sh decide --mode ci|local (--selection <selection-raw.md> | --no-selection <reason-token>) --out <full-gate.md>`. It writes `full-gate.md` on every attempt, including attempts whose phase 1 fails. The record has this format:
+
+```text
+FULL_GATE_POLICY: 1
+HEAD: <git commit>
+CONFIG_FINGERPRINT: <40-hex hash or unavailable>
+FULL_GATE_MODE: ci|local
+RISK: isolated|domain|cross-domain|full
+TRIGGER: <code> <subject>                   # one or more, sorted and unique
+FULL_GATE_DECISION: local_required|deferred_to_ci
+REASON: no_required_ci|required_ci_on_head|required_ci_unreliable:<code>
+```
+
+| Risk | Trigger codes | Meaning |
+|---|---|---|
+| `isolated` | `no_changes`, `single_domain` | No changed paths, or one changed domain with no consumers. |
+| `domain` | `consumer_domains` | One changed domain also affects consumer domains. |
+| `cross-domain` | `multiple_domains` | More than one changed domain. |
+| `full` | `shared_change`, `stale_selection`, `selection_all`, `unknown_impact`, `ci_config_change`, `runner_change`, `security_change` | Shared paths, stale/widened/malformed or unavailable selection, unmapped changes, or a matched CI, runner or security path. `unknown_impact` subjects include `risk_paths_malformed`, `malformed_selection`, `unmapped_change`, or the supplied no-selection reason token. |
+
+| Mode and condition | Decision | Reason |
+|---|---|---|
+| `local`, any risk | `local_required` | `no_required_ci` |
+| `ci`, no `ci_config_change`, `runner_change`, or `unknown_impact risk_paths_malformed` trigger | `deferred_to_ci` | `required_ci_on_head` |
+| `ci`, one of those unreliable-CI triggers | `local_required` | `required_ci_unreliable:ci_config_change`, `required_ci_unreliable:runner_change`, or `required_ci_unreliable:risk_paths_malformed` (in that precedence) |
+
+`CLAUDE_ISSUE_RISK_PATHS` adds `;`-separated `ci|runner|security=<glob>` entries to the built-in path patterns; malformed entries cause `unknown_impact risk_paths_malformed`. `full-gate.md` binds the decision to `HEAD:` and `CONFIG_FINGERPRINT:`. Before writing the report, the verifier compares its `HEAD:` with `git rev-parse HEAD` and reruns a stale decision. A failed or unreadable decision fails closed to `local_required`. Evidence reuse separately requires an unchanged snapshot `CONFIG:` fingerprint; `evidence-impact.sh` marks changed configuration `config_changed` for reverification. Reuse never skips a new full-gate decision.
+
+In ci mode, `deferred_to_ci` leaves `FULL_GATE: CI_PENDING`. If the decision is `local_required` and phase 1 passes, the verifier runs the local full gate exactly once; a pass adds `LOCAL_FULL_GATE: PASS` while `FULL_GATE: CI_PENDING` and `VERIFICATION: READY_FOR_CI` remain. A failed local gate is `FULL_GATE: FAIL` and `VERIFICATION: FAIL`. Both `commands.md` and the report index carry `FULL_GATE_DECISION: <decision> | risk: <RISK> | reason: <REASON>` even when phase 1 fails and the gate is skipped. The required PR-CI check on the exact head remains required in every ci-mode case: there is no bypass.

@@ -2,6 +2,7 @@
 # Usage: evidence-impact.sh [-C repo] snapshot --out file
 #        evidence-impact.sh [-C repo] resolve --evidence file --snapshot file
 #          [--changed file]... [--out file]
+# Snapshot format: HEAD, optional CONFIG fingerprint, then the Path/Blob table.
 # Exit 0: resolved; 3: evidence missing/malformed; 64: invalid usage.
 set -euo pipefail
 
@@ -55,13 +56,14 @@ collect_dirty() {
   done < <(dirty_paths)
 }
 emit_snapshot() {
-  local head path
+  local head config path
   head="$(git rev-parse --verify HEAD 2>/dev/null)" || return 1
   head="${head%$'\r'}"
   hash40 "$head" || return 1
   declare -A dirty=()
   collect_dirty || return 1
-  printf 'HEAD: %s\n| Path | Blob |\n|---|---|\n' "$head"
+  config="$(config_fingerprint)" || config=unavailable
+  printf 'HEAD: %s\nCONFIG: %s\n| Path | Blob |\n|---|---|\n' "$head" "$config"
   for path in "${!dirty[@]}"; do
     printf '| `%s` | %s |\n' "$path" "$(blob_now "$path")"
   done | LC_ALL=C sort
@@ -75,9 +77,10 @@ parse_table() {
       n=split(line,a,"|"); if (trim(a[1])!="" || trim(a[n])!="") return 0
       for(i=2;i<n;i++) a[i-1]=trim(a[i]); return n-2
     }
-    BEGIN { header=(mode=="snapshot" ? "Path Blob" : "Criterion Kind Paths Evidence Head Result Reusable Always Source"); seen=0; sep=0; head_seen=0; rows=0 }
+    BEGIN { header=(mode=="snapshot" ? "Path Blob" : "Criterion Kind Paths Evidence Head Result Reusable Always Source"); seen=0; sep=0; head_seen=0; config_seen=0; rows=0 }
     { sub(/\r$/, ""); line=trim($0)
       if(mode=="snapshot" && !seen && line ~ /^HEAD: /) { if(head_seen++) exit 3; print "HEAD\t" substr(line,7); next }
+      if(mode=="snapshot" && !seen && line ~ /^CONFIG: /) { if(config_seen++) exit 3; print "CONFIG\t" substr(line,9); next }
       if(line !~ /^\|/) next
       n=fields(line,a)
       if(!seen) {
@@ -142,15 +145,18 @@ while IFS= read -r line; do [[ -n "$line" ]] && rows+=("$line"); done <<<"$parse
 stale=false
 if [[ ! -r "$snapshot" ]] || ! parsed_snapshot="$(parse_table snapshot "$snapshot")"; then stale=true; fi
 declare -A snapshot_blobs=() dirty=() changes=()
-s0=''
+s0=''; s_config=''
 if [[ "$stale" == false ]]; then
   while IFS=$'\t' read -r type key value; do
     if [[ "$type" == HEAD ]]; then s0="$key"; continue; fi
+    if [[ "$type" == CONFIG ]]; then s_config="$key"; continue; fi
     [[ "$type" == ROW ]] || { stale=true; continue; }
     valid_path "$key" && ! excluded "$key" && [[ -z "${snapshot_blobs[$key]+x}" ]] && { hash40 "$value" || [[ "$value" == deleted ]]; } || { stale=true; continue; }
     snapshot_blobs["$key"]="$value"
   done <<<"$parsed_snapshot"
 fi
+config_changed=true
+if current_config="$(config_fingerprint)" && [[ -n "$s_config" && "$s_config" != unavailable && "$s_config" == "$current_config" ]]; then config_changed=false; fi
 h1="$(git rev-parse --verify HEAD 2>/dev/null || true)"; h1="${h1%$'\r'}"
 if ! hash40 "$s0" || ! hash40 "$h1" || ! git cat-file -e "$s0^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$s0" "$h1"; then stale=true; fi
 unknown=false
@@ -230,6 +236,7 @@ for row in "${rows[@]}"; do
     for prefix in "${path_list[@]}"; do valid_path "$prefix" || { reason=malformed_row; break; }; done
     if [[ -z "$reason" && "$stale" == true ]]; then reason=stale_snapshot
     elif [[ -z "$reason" ]] && { ! hash40 "$row_head" || ! git cat-file -e "$row_head^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$row_head" "$s0"; }; then reason=stale_head
+    elif [[ -z "$reason" && "$config_changed" == true ]]; then reason=config_changed
     elif [[ -z "$reason" && "$unknown" == true ]]; then reason=unknown_changes
     elif [[ -z "$reason" && -n "$impact_shared" ]]; then reason="shared_change:$impact_shared"
     elif [[ -z "$reason" && -n "$impact_unmapped" ]]; then reason="unmapped_change:$impact_unmapped"

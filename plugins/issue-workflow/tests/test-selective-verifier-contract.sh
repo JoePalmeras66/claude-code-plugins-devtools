@@ -19,12 +19,17 @@ has() {
 
 for verifier in "$plugin_root/roles/acceptance-verifier.md" "$plugin_root/agents/acceptance-verifier.md"; do
   for needle in 'change-impact.sh select' 'selective-tasks.sh build' 'selective-tasks.sh check' \
-    'SELECTION_VERDICT: PASS' 'selection.md' 'not_selected' 'ALWAYS-'; do
+    'SELECTION_VERDICT: PASS' 'selection.md' 'not_selected' 'ALWAYS-' \
+    'full-gate-policy.sh decide' 'full-gate.md' 'FULL_GATE_DECISION:' \
+    'LOCAL_FULL_GATE: PASS' 'required_ci_unreliable' 'config_changed'; do
     has "$verifier" "$needle"
   done
 done
 has "$plugin_root/scripts/config.sh" 'CLAUDE_ISSUE_TEST_INVENTORY'
 has "$plugin_root/README.md" 'CLAUDE_ISSUE_TEST_INVENTORY'
+has "$plugin_root/scripts/config.sh" 'CLAUDE_ISSUE_RISK_PATHS'
+has "$plugin_root/README.md" 'CLAUDE_ISSUE_RISK_PATHS'
+has "$plugin_root/test-inventory-contract.md" '## Full-gate policy'
 
 if bash "$plugin_root/scripts/roles.sh" check-sync >/dev/null; then
   printf 'ok - roles.sh check-sync\n'
