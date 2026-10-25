@@ -159,7 +159,7 @@ cmd_role() {
   issue="${1:-}"
   ctx="${2:-}"
   [[ "$issue" =~ ^([1-9][0-9]*|select)$ ]] || usage
-  [[ "$ctx" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single|role-[a-z]+)$ ]] || usage
+  [[ "$ctx" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single|role-[a-z]+(-[a-z]+)*)$ ]] || usage
   [[ "$issue" != select || "$ctx" == role-sel ]] || usage
   shift 2
   while [[ $# -gt 0 ]]; do

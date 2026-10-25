@@ -1363,7 +1363,7 @@ for needle in '--status-key' '--accept' 'MALFORMED' 'MISSING'; do
 done
 # role-<short> contexts and the literal issue `select` exist in all three scripts.
 for f in $scripts/herdr-context.sh $scripts/herdr-agent.sh "$result_sh"; do
-  grep -Fq 'role-[a-z]+' "$f" || { echo "$f must accept role-<short> contexts (ISSUE-017)" >&2; exit 1; }
+  grep -Fq 'role-[a-z]+(-[a-z]+)*' "$f" || { echo "$f must accept role-<short> contexts, hyphenated ones like role-browser-probe included (ISSUE-017)" >&2; exit 1; }
   grep -Fq '|select)$' "$f" || { echo "$f must accept the literal issue select (ISSUE-017)" >&2; exit 1; }
 done
 
@@ -1877,7 +1877,7 @@ grep -Fq 'codex:codex-rescue (background subagent)' README.md || { echo "README.
 grep -Fq 'codex:codex-rescue (background) -> Codex' workflow-architecture.md || { echo "workflow-architecture.md must document the rescue bridge ([S32], ISSUE-026)" >&2; exit 1; }
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the rescue bridge rules ([S32], ISSUE-026)" >&2; exit 1; }
 # The released version.
-grep -Fq '"version": "0.10.5"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.10.5" >&2; exit 1; }
+grep -Fq '"version": "0.10.6"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.10.6" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }

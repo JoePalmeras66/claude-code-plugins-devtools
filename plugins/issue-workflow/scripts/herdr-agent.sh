@@ -414,7 +414,7 @@ issue="${2:-}"
 ctx="${3:-}"
 [[ -n "$command_name" ]] || usage
 [[ "$issue" =~ ^([1-9][0-9]*|select)$ ]] || usage
-[[ "$ctx" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single|role-[a-z]+)$ ]] || usage
+[[ "$ctx" =~ ^(wp-[a-z0-9]+(-[a-z0-9]+)*|single|role-[a-z]+(-[a-z]+)*)$ ]] || usage
 # The literal issue `select` belongs to the selection role, which runs before an
 # issue number exists; its workflow directory is .claude/worktrees/workflow/select/.
 [[ "$issue" != select || "$ctx" == role-sel ]] || usage
