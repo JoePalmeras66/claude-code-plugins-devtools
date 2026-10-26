@@ -175,3 +175,43 @@ REASON: no_required_ci|required_ci_on_head|required_ci_unreliable:<code>
 `CLAUDE_ISSUE_RISK_PATHS` adds `;`-separated `ci|runner|security=<glob>` entries to the built-in path patterns; malformed entries cause `unknown_impact risk_paths_malformed`. `full-gate.md` binds the decision to `HEAD:` and `CONFIG_FINGERPRINT:`. Before writing the report, the verifier compares its `HEAD:` with `git rev-parse HEAD` and reruns a stale decision. A failed or unreadable decision fails closed to `local_required`. Evidence reuse separately requires an unchanged snapshot `CONFIG:` fingerprint; `evidence-impact.sh` marks changed configuration `config_changed` for reverification. Reuse never skips a new full-gate decision.
 
 In ci mode, `deferred_to_ci` leaves `FULL_GATE: CI_PENDING`. If the decision is `local_required` and phase 1 passes, the verifier runs the local full gate exactly once; a pass adds `LOCAL_FULL_GATE: PASS` while `FULL_GATE: CI_PENDING` and `VERIFICATION: READY_FOR_CI` remain. A failed local gate is `FULL_GATE: FAIL` and `VERIFICATION: FAIL`. Both `commands.md` and the report index carry `FULL_GATE_DECISION: <decision> | risk: <RISK> | reason: <REASON>` even when phase 1 fails and the gate is skipped. The required PR-CI check on the exact head remains required in every ci-mode case: there is no bypass.
+
+## Shadow mode and rollout
+
+`selective_mode()` in `scripts/config.sh` reads `CLAUDE_ISSUE_SELECTIVE_MODE`. `off` runs no selection and keeps the pre-#208 behaviour. `shadow` is the default: selection is computed and compared, but the full gate still decides verification. Only the explicit value `active` activates task selection. Unset or any other value is treated as `shadow`. In shadow mode, the verifier writes selection decisions to `selection.md` and the unexecuted selected task table to `shadow-tasks.md`; it keeps the planned focused tests in `tasks.md`.
+
+`scripts/selective-shadow.sh compare --decisions FILE [--actual FILE] --full-gate PASS|FAIL|BLOCKED --out FILE` writes `shadow.md` with this exact layout (the rows are sorted by test ID):
+
+```text
+SHADOW: 1
+HEAD: <40-hex commit>
+FINGERPRINT: <40-hex hash>
+SELECTION: selective|all
+FULL_GATE: PASS|FAIL|BLOCKED
+
+| Test | Predicted | Actual | Outcome |
+|---|---|---|---|
+| <test-id> | selected|not_selected | PASS|FAIL|FLAKY|MISSING | caught|extra|saved|false_negative|escalate |
+TESTS: <n>
+SELECTED: <n>
+FALSE_NEGATIVES: <n>
+ESCALATIONS: <n>
+SHADOW_VERDICT: PASS|FAIL|ESCALATE
+```
+
+With `--actual FILE`, actual results come from that file; an absent test result is `MISSING`. Without it, a passing full gate gives every test `PASS`, while a failed or blocked full gate gives `MISSING`. Per row, `FAIL` + `selected` is `caught`, `PASS` + `selected` is `extra`, `PASS` + `not_selected` is `saved`, and `FAIL` + `not_selected` is `false_negative`; every other valid combination is `escalate`. The verdict is `FAIL` if any row is a false negative, otherwise `ESCALATE` if any row escalates, otherwise `PASS`.
+
+`scripts/selective-shadow.sh aggregate SHADOW...` validates and sums one or more `shadow.md` files, then prints:
+
+```text
+SHADOW_RUNS: <n>
+TESTS: <n>
+SELECTED: <n>
+NOT_SELECTED: <n>
+FALSE_NEGATIVES: <n>
+ESCALATIONS: <n>
+FULL_GATE_RUNS: <n>
+SHADOW_AGGREGATE: PASS|FAIL|ESCALATE
+```
+
+`FULL_GATE_RUNS` counts records whose `FULL_GATE` is `PASS` or `FAIL`. The aggregate verdict uses the same false-negative, escalation, then pass precedence. Both commands exit 0 for `PASS`, 1 for `FAIL`, 7 for `ESCALATE`, 3 for malformed input, and 64 for usage errors. Keep the default at `shadow`; opt in with `CLAUDE_ISSUE_SELECTIVE_MODE=active` only after your own shadow runs produce `SHADOW_AGGREGATE: PASS` and exit 0 from `selective-shadow.sh aggregate`. To roll back, set the mode to `shadow` or `off`.

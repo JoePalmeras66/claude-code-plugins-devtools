@@ -55,6 +55,7 @@ Restart the session afterwards so the `env` block is active. Run `/issue-workflo
 | `CLAUDE_ISSUE_VERIFY_TASK_PARALLEL` | optional `on|off`; default `on`. `off` or any invalid value runs all verification tasks serially (maximum concurrency 1) for projects that are not parallel-safe |
 | `CLAUDE_ISSUE_VERIFY_TASK_JOBS` | optional maximum concurrent independent verification tasks; default `4` |
 | `CLAUDE_ISSUE_TEST_INVENTORY` | path to the test-inventory JSON, resolved by `test_inventory_path()` |
+| `CLAUDE_ISSUE_SELECTIVE_MODE` | optional `off|shadow|active`; default `shadow`. `off` disables selection, `shadow` records and compares selection while the full gate decides, and only explicit `active` activates task selection. Any other value is treated as `shadow` |
 | `CLAUDE_ISSUE_RISK_PATHS` | optional `;`-separated `ci|runner|security=<glob>` entries added to built-in full-gate risk patterns; malformed entries require a local gate in ci mode (`required_ci_unreliable:risk_paths_malformed`) |
 | `CLAUDE_ISSUE_EVIDENCE_REUSE` | optional `on|off`; default `on`. Any other value counts as `off` and verifies everything. Setup does not ask for it |
 | `CLAUDE_ISSUE_IMPACT_SHARED_PATHS` | optional space-separated repository paths/prefixes added to built-ins `CLAUDE.md .claude/settings.json .github`; root files are always shared. A change to a shared path invalidates all reuse. Default: no extra paths; setup does not ask for it |
@@ -145,6 +146,8 @@ Scripts: `auto-worktree.sh ensure <n> issue/<n>-<slug> <base-ref>` creates or re
 `scripts/change-impact.sh [-C repo] select --inventory <file> [--base <rev>] [--head <rev>] [--no-worktree] [--out <file>]` selects candidate tests for a first run from Git changes and the shared inventory. See the [change-impact selector contract](./test-inventory-contract.md#change-impact-selector) for change sources, escalation, and output. `not_selected` is never a PASS. The acceptance-verifier now consumes the selection: phase 1 step 3 runs `scripts/selective-tasks.sh build` then `check`; other consumers still migrate under #172.
 
 `scripts/selective-tasks.sh build --selection <file> --inventory <json> --mandatory <tasks table> --out <tasks.md> --decisions <selection.md>` builds the verifier's task table and selection decisions (exit 0, 3, 64). `scripts/selective-tasks.sh check --tasks <tasks.md> --out-dir <dir> --criteria-count <n> [--decisions <selection.md>] [--reused AC-<k>[,AC-<k>]...]` writes `selection-check.md` (exit 0/1/7, 3, 64). The [selection report contract](./test-inventory-contract.md#selective-verifier-tasks) defines both report grammars.
+
+`scripts/selective-shadow.sh compare --decisions FILE [--actual FILE] --full-gate PASS|FAIL|BLOCKED --out FILE` writes a report-only `shadow.md` comparison; `scripts/selective-shadow.sh aggregate SHADOW...` summarizes shadow runs. See [Shadow mode and rollout](./test-inventory-contract.md#shadow-mode-and-rollout) for the record format, verdicts, and rollout rule.
 
 Reuse fails closed: a missing `PREVIOUS_VERIFICATION` or `FIX_REPORT`, any missing referenced file, a nonzero resolver exit, or `CLAUDE_ISSUE_EVIDENCE_REUSE` set to `off` (or any value other than `on`) means verify everything. The fresh verifier confirms each `reuse` row against its own `git diff HEAD --stat`; it may narrow but never widen reuse, and keeps the original `Head` and `Source: verification-<n>` for reused rows. It re-runs the test-integrity check and every `Always: yes` row on each attempt; the full gate is never skipped because of reuse, whether run locally or left `CI_PENDING` for the required PR-CI check. The verifier report counts rows as `REUSED` and `REVERIFIED`; the run summary records `evidenceReused` and `evidenceReverified`.
 
@@ -343,6 +346,8 @@ bash plugins/issue-workflow/tests/test-test-inventory.sh
 bash plugins/issue-workflow/tests/test-change-impact.sh
 
 bash plugins/issue-workflow/tests/test-selective-tasks.sh
+bash plugins/issue-workflow/tests/test-selective-shadow.sh
+bash plugins/issue-workflow/tests/test-selective-eval.sh
 
 bash plugins/issue-workflow/tests/test-selective-verifier-contract.sh
 

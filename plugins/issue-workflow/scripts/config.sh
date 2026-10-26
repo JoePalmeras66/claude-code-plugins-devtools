@@ -72,6 +72,10 @@
 #                                            tasks, default 4; 1 = serial; invalid = usage error, never unbounded
 #   CLAUDE_ISSUE_TEST_INVENTORY              repository-relative path of the test inventory JSON;
 #                                            empty or unset = selection unavailable
+#   CLAUDE_ISSUE_SELECTIVE_MODE              off = no selection (pre-#208 behaviour);
+#                                            shadow = report-only default; active = selected
+#                                            SEL- tasks replace blanket regression tests (#209).
+#                                            Switch back to shadow/off to roll back.
 #   CLAUDE_ISSUE_IMPACT_SHARED_PATHS         space-separated repository paths/prefixes added to
 #                                            CLAUDE.md .claude/settings.json .github
 #   CLAUDE_ISSUE_IMPACT_UI_PATHS             space-separated shared UI paths/prefixes, default empty
@@ -227,6 +231,14 @@ test_inventory_path() {
   printf '%s\n' "${CLAUDE_ISSUE_TEST_INVENTORY:-}"
 }
 
+selective_mode() {
+  load_settings_env CLAUDE_ISSUE_SELECTIVE_MODE || true
+  case "${CLAUDE_ISSUE_SELECTIVE_MODE:-}" in
+    off|shadow|active) printf '%s\n' "$CLAUDE_ISSUE_SELECTIVE_MODE" ;;
+    *) printf 'shadow\n' ;;
+  esac
+}
+
 # Hash the effective gate settings and current worktree dependency inputs.
 config_fingerprint() (
   local top key path blob inventory base manifest_file name
@@ -234,7 +246,7 @@ config_fingerprint() (
   local -a keys=(
     CLAUDE_ISSUE_VERIFY_CMD CLAUDE_ISSUE_VERIFY_PARALLEL_CMD
     CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX CLAUDE_ISSUE_CI_CHECK
-    CLAUDE_ISSUE_CI_WORKFLOW CLAUDE_ISSUE_TEST_INVENTORY
+    CLAUDE_ISSUE_CI_WORKFLOW CLAUDE_ISSUE_TEST_INVENTORY CLAUDE_ISSUE_SELECTIVE_MODE
     CLAUDE_ISSUE_IMPACT_SHARED_PATHS CLAUDE_ISSUE_IMPACT_UI_PATHS
     CLAUDE_ISSUE_RISK_PATHS CLAUDE_ISSUE_EVIDENCE_REUSE
     CLAUDE_ISSUE_VERIFY_TASK_PARALLEL CLAUDE_ISSUE_VERIFY_TASK_JOBS

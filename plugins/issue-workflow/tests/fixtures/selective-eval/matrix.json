@@ -1,0 +1,32 @@
+{
+  "durationsMs": {
+    "python-core-unit": 180, "python-api-integration": 420,
+    "java-core-unit": 310, "java-service-integration": 780,
+    "rust-core-unit": 150, "rust-cli-integration": 390,
+    "js-core-unit": 170, "js-web-integration": 460,
+    "shell-capabilities": 124, "shell-evidence-impact": 236302,
+    "custom-core-unknown": 240, "custom-api-explicit": 440
+  },
+  "cases": [
+    {"id":"python-direct","family":"python","inventory":"examples/test-inventory/python.json","kind":"direct","critical":true,"changes":["M src/acme/api/routes.py"],"actual":{"python-core-unit":"PASS","python-api-integration":"FAIL"},"expect":"PASS"},
+    {"id":"python-transitive","family":"python","inventory":"examples/test-inventory/python.json","kind":"transitive","critical":true,"changes":["M src/acme/core/model.py"],"actual":{"python-core-unit":"FAIL","python-api-integration":"FAIL"},"expect":"PASS","mutations":["drop_consumes:python-api"]},
+    {"id":"python-negative","family":"python","inventory":"examples/test-inventory/python.json","kind":"negative","critical":true,"changes":["M src/acme/api/routes.py"],"actual":{"python-core-unit":"PASS","python-api-integration":"PASS"},"expect":"PASS"},
+    {"id":"python-shared","family":"python","inventory":"examples/test-inventory/python.json","kind":"shared","critical":true,"changes":["M pyproject.toml"],"actual":{"python-core-unit":"FAIL","python-api-integration":"FAIL"},"expect":"PASS"},
+    {"id":"java-direct","family":"java","inventory":"examples/test-inventory/java.json","kind":"direct","critical":true,"changes":["M service/src/main/java/Service.java"],"actual":{"java-core-unit":"PASS","java-service-integration":"FAIL"},"expect":"PASS"},
+    {"id":"java-transitive","family":"java","inventory":"examples/test-inventory/java.json","kind":"transitive","critical":true,"changes":["M core/src/main/java/Model.java"],"actual":{"java-core-unit":"FAIL","java-service-integration":"FAIL"},"expect":"PASS","mutations":["drop_consumes:java-service"]},
+    {"id":"java-negative","family":"java","inventory":"examples/test-inventory/java.json","kind":"negative","critical":true,"changes":["M service/src/main/java/Service.java"],"actual":{"java-core-unit":"PASS","java-service-integration":"PASS"},"expect":"PASS"},
+    {"id":"java-missing-metadata","family":"java","inventory":"examples/test-inventory/java.json","kind":"missing-metadata","critical":true,"changes":["M core/src/main/java/Model.java"],"actual":{"java-core-unit":"MISSING","java-service-integration":"PASS"},"expect":"ESCALATE"},
+    {"id":"rust-direct","family":"rust","inventory":"examples/test-inventory/rust.json","kind":"direct","critical":true,"changes":["M crates/cli/src/main.rs"],"actual":{"rust-core-unit":"PASS","rust-cli-integration":"FAIL"},"expect":"PASS"},
+    {"id":"rust-transitive","family":"rust","inventory":"examples/test-inventory/rust.json","kind":"transitive","critical":true,"changes":["M crates/core/src/lib.rs"],"actual":{"rust-core-unit":"FAIL","rust-cli-integration":"FAIL"},"expect":"PASS","mutations":["drop_consumes:rust-cli"]},
+    {"id":"rust-negative","family":"rust","inventory":"examples/test-inventory/rust.json","kind":"negative","critical":true,"changes":["M crates/cli/src/main.rs"],"actual":{"rust-core-unit":"PASS","rust-cli-integration":"PASS"},"expect":"PASS"},
+    {"id":"rust-flake","family":"rust","inventory":"examples/test-inventory/rust.json","kind":"flake","critical":true,"changes":["M crates/core/src/lib.rs"],"actual":{"rust-core-unit":"FLAKY","rust-cli-integration":"PASS"},"expect":"ESCALATE"},
+    {"id":"js-ts-direct","family":"js-ts","inventory":"examples/test-inventory/js-ts.json","kind":"direct","critical":true,"changes":["M packages/web/src/app.ts"],"actual":{"js-core-unit":"PASS","js-web-integration":"FAIL"},"expect":"PASS"},
+    {"id":"js-ts-transitive","family":"js-ts","inventory":"examples/test-inventory/js-ts.json","kind":"transitive","critical":true,"changes":["M packages/core/src/model.ts"],"actual":{"js-core-unit":"FAIL","js-web-integration":"FAIL"},"expect":"PASS","mutations":["drop_consumes:js-web"]},
+    {"id":"js-ts-negative","family":"js-ts","inventory":"examples/test-inventory/js-ts.json","kind":"negative","critical":true,"changes":["M packages/web/src/app.ts"],"actual":{"js-core-unit":"PASS","js-web-integration":"PASS"},"expect":"PASS"},
+    {"id":"js-ts-unknown","family":"js-ts","inventory":"examples/test-inventory/unknown-command.json","kind":"unknown","critical":true,"changes":["M src/custom/core/model.py"],"actual":{"custom-core-unknown":"MISSING","custom-api-explicit":"PASS"},"expect":"ESCALATE"},
+    {"id":"shell-internal-direct","family":"shell-internal","inventory":"examples/test-inventory/shell-internal.json","kind":"direct","critical":true,"changes":["M plugins/issue-workflow/scripts/evidence-impact.sh"],"actual":{"shell-capabilities":"PASS","shell-evidence-impact":"FAIL"},"expect":"PASS"},
+    {"id":"shell-internal-transitive","family":"shell-internal","inventory":"examples/test-inventory/shell-internal.json","kind":"transitive","critical":true,"changes":["M plugins/issue-workflow/scripts/capabilities.sh"],"actual":{"shell-capabilities":"FAIL","shell-evidence-impact":"FAIL"},"expect":"PASS","mutations":["drop_consumes:shell-impact"]},
+    {"id":"shell-internal-negative","family":"shell-internal","inventory":"examples/test-inventory/shell-internal.json","kind":"negative","critical":true,"changes":["M plugins/issue-workflow/scripts/evidence-impact.sh"],"actual":{"shell-capabilities":"PASS","shell-evidence-impact":"PASS"},"expect":"PASS"},
+    {"id":"shell-internal-cross-domain","family":"shell-internal","inventory":"examples/test-inventory/shell-internal.json","kind":"cross-domain","critical":true,"changes":["M plugins/issue-workflow/scripts/capabilities.sh","M plugins/issue-workflow/scripts/evidence-impact.sh"],"actual":{"shell-capabilities":"FAIL","shell-evidence-impact":"FAIL"},"expect":"PASS"}
+  ]
+}

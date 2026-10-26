@@ -210,7 +210,7 @@ sequenceDiagram
     O->>H: 5. context open n role-verify → agent start --role acceptance-verifier → prompt → wait
     H->>VER: REPO, ISSUE, ISSUE_JSON, PLAN, IMPLEMENTATION_REPORT, REPORT verification-1.md, FULL_GATE_MODE ci|local (config.sh full_gate_mode)
     VER->>VER: phase 1: git diff HEAD · acceptance, focused and browser checks to completion
-    VER->>VER: phase 1 step 3: selective-tasks.sh build → check → selection.md and selection-check.md; full-gate-policy.sh decide → full-gate.md (HEAD, risk, FULL_GATE_DECISION)
+    VER->>VER: phase 1 step 3: selective-tasks.sh build → check → selection.md and selection-check.md; CLAUDE_ISSUE_SELECTIVE_MODE off/shadow/active; in shadow, selective-shadow.sh compare records selection in shadow.md after the full-gate result is known, while the full gate decides; full-gate-policy.sh decide → full-gate.md (HEAD, risk, FULL_GATE_DECISION)
     VER->>VER: phase 2: phase-1 failure → FULL_GATE: SKIPPED; local_required → local gate exactly once; deferred_to_ci → FULL_GATE: CI_PENDING
     Note over VER: In ci mode, a required local gate PASS adds LOCAL_FULL_GATE: PASS but keeps FULL_GATE: CI_PENDING and READY_FOR_CI; the exact-head required PR-CI check remains owed
     Note over VER: verify-tasks.sh runs independent tasks in parallel → aggregate.md → central verdict; browser, full gate and Git state tasks run serially
