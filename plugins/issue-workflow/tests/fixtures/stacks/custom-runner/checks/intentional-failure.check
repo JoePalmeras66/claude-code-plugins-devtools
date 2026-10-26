@@ -1,0 +1,2 @@
+# Skipped unless ISSUE_WORKFLOW_FIXTURE_FAIL=1.
+expect lib/greeting.txt This text is intentionally absent

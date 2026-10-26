@@ -1,0 +1,25 @@
+{
+  "id": "js-ts-jest",
+  "stack": "npm",
+  "family": "js-ts",
+  "env": {
+    "CLAUDE_ISSUE_VERIFY_CMD": "npm run verify",
+    "CLAUDE_ISSUE_BUILD_PATTERN": "npm (run|test|ci)|npx (jest|vitest|tsc|eslint)|make +verify",
+    "CLAUDE_ISSUE_SIGNAL_PATTERN": "npm ERR!|error TS[0-9]+|ERROR|FAIL |✕|✖|Tests: .*failed|Test Suites: .*failed|Error:|error:",
+    "CLAUDE_ISSUE_SOURCE_EXT": "ts tsx js jsx mjs cjs",
+    "CLAUDE_ISSUE_SOURCE_ROOTS": "src test",
+    "CLAUDE_ISSUE_TEST_ROOTS": "test",
+    "CLAUDE_ISSUE_IGNORE_DIRS": "node_modules dist build coverage .next",
+    "CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX": "npm test -- --testPathPattern 'src/foo' -t 'does x'"
+  },
+  "commands": {
+    "focused": "npm test -- --testPathPattern 'test/sum' -t 'adds'",
+    "failing": "npm test -- --testPathPattern 'test/intentional-failure'"
+  },
+  "runners": ["npm"],
+  "stub": {
+    "full": {"pass": "Test Suites: 0 failed, 2 passed, 2 total", "fail": "Test Suites: 1 failed, 1 passed, 2 total"},
+    "focused": {"pass": "Tests:       0 failed, 1 passed, 1 total", "fail": "Tests:       1 failed, 1 total"},
+    "failing": {"pass": "Tests:       0 failed, 1 skipped, 1 total", "fail": "FAIL test/intentional-failure.test.ts"}
+  }
+}

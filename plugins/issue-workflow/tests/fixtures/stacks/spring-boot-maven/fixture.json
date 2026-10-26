@@ -1,0 +1,25 @@
+{
+  "id": "spring-boot-maven",
+  "stack": "maven",
+  "family": "java",
+  "env": {
+    "CLAUDE_ISSUE_VERIFY_CMD": "./mvnw --batch-mode verify",
+    "CLAUDE_ISSUE_BUILD_PATTERN": "mvnw|mvn |make +verify|scripts/verify\\.sh",
+    "CLAUDE_ISSUE_SIGNAL_PATTERN": "BUILD SUCCESS|BUILD FAILURE|\\[ERROR\\]|Tests run:.*Failures: [1-9]|Tests run:.*Errors: [1-9]|Caused by:|[A-Za-z0-9_.$]+(Exception|Error): ",
+    "CLAUDE_ISSUE_SOURCE_EXT": "java kt",
+    "CLAUDE_ISSUE_SOURCE_ROOTS": "src",
+    "CLAUDE_ISSUE_TEST_ROOTS": "src/test",
+    "CLAUDE_ISSUE_IGNORE_DIRS": "target",
+    "CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX": "./mvnw --batch-mode test -Dtest=FooTest"
+  },
+  "commands": {
+    "focused": "./mvnw --batch-mode test -Dtest=DemoApplicationTests",
+    "failing": "./mvnw --batch-mode test -Dtest=IntentionalFailureTest"
+  },
+  "runners": ["mvnw"],
+  "stub": {
+    "full":    {"pass": "[INFO] BUILD SUCCESS", "fail": "[ERROR] Tests run: 2, Failures: 1, Errors: 0, Skipped: 0"},
+    "focused": {"pass": "[INFO] BUILD SUCCESS", "fail": "[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0"},
+    "failing": {"pass": "[INFO] BUILD SUCCESS", "fail": "[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0"}
+  }
+}

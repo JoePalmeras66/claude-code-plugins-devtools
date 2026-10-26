@@ -1,0 +1,36 @@
+{
+  "id": "spring-boot-gradle",
+  "stack": "gradle",
+  "family": "java",
+  "env": {
+    "CLAUDE_ISSUE_VERIFY_CMD": "./gradlew --console=plain build",
+    "CLAUDE_ISSUE_BUILD_PATTERN": "gradlew|make +verify|scripts/verify\\.sh",
+    "CLAUDE_ISSUE_SIGNAL_PATTERN": "BUILD SUCCESSFUL|BUILD FAILED|What went wrong|Execution failed|> Task .* FAILED|tests completed|FAILED$|error:|warning:|\\[ant:checkstyle\\]|SpotBugs|Caused by:|^e: |[A-Za-z0-9_.$]+(Exception|Error): ",
+    "CLAUDE_ISSUE_SOURCE_EXT": "java kt",
+    "CLAUDE_ISSUE_SOURCE_ROOTS": "src",
+    "CLAUDE_ISSUE_TEST_ROOTS": "src/test",
+    "CLAUDE_ISSUE_IGNORE_DIRS": "build .gradle",
+    "CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX": "./gradlew test --tests 'a.b.FooTest'"
+  },
+  "commands": {
+    "focused": "./gradlew test --tests 'com.example.demo.DemoApplicationTests'",
+    "failing": "./gradlew test --tests 'com.example.demo.IntentionalFailureTest'"
+  },
+  "runners": [
+    "gradlew"
+  ],
+  "stub": {
+    "full": {
+      "pass": "BUILD SUCCESSFUL in 4s",
+      "fail": "BUILD FAILED in 4s"
+    },
+    "focused": {
+      "pass": "BUILD SUCCESSFUL in 2s",
+      "fail": "> Task :test FAILED"
+    },
+    "failing": {
+      "pass": "BUILD SUCCESSFUL in 2s",
+      "fail": "IntentionalFailureTest > intentionalFailure() FAILED"
+    }
+  }
+}
