@@ -70,6 +70,12 @@ has "$skill" 'setup: confirm table shows the parallel key' 'plus `CLAUDE_ISSUE_V
 has "$skill" 'setup: write removes the key on None' 'Apply it to `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` as well'
 has "$skill" 'setup: build pattern extended for the parallel command' 'When `CLAUDE_ISSUE_BUILD_PATTERN` does not match the parallel command'
 has "$skill" 'setup: CLAUDE.md line' '- Parallel verification command: `<CLAUDE_ISSUE_VERIFY_PARALLEL_CMD>` (only when set; the verifier runs it instead of the complete verification command)'
+has "$skill" 'setup: evidence runs stack-proposals.sh detect' 'stack-proposals.sh" detect .`'
+has "$skill" 'setup: detected evidence table' 'Detected evidence and proposed capabilities'
+has "$skill" 'setup: detection only proposes values' 'They are proposals only: detection never writes a value'
+has "$skill" 'setup: monorepo directory question' 'When `detect` prints `MONOREPO: yes`, ask in the same call which detected directory and stack the complete verification command covers (or `Other`); the roots of the chosen directory become the source-root proposals.'
+has "$skill" 'setup: unknown stack uses free text' 'When `detect` prints `DETECTED: unknown`, continue without proposals and ask for every value as an explicit free-text command (the `Other` path); nothing is guessed.'
+has "$skill" 'setup: pytest proposal requires detection' 'Never apply a Python/pytest proposal unless pytest was detected'
 
 readme="$plugin_root/README.md"
 has "$readme" 'README: config row' '| `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` | optional, opt-in parallel full gate'

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Test of scripts/stack-proposals.sh (issue #117): the `parallel` subcommand
 # proposes CLAUDE_ISSUE_VERIFY_PARALLEL_CMD for pytest only with pytest-xdist
-# evidence in the repository, never guessed; `list` and `<stack>` stay
-# unchanged. Fixtures live in a temporary directory outside the repository.
+# evidence in the repository, never guessed; `list` includes yarn and every
+# `<stack>` still emits seven keys. Fixtures live outside the repository.
 # No network. Run from anywhere:
 #   bash plugins/issue-workflow/tests/test-stack-proposals.sh
 set -euo pipefail
@@ -94,9 +94,9 @@ run list extra
 [[ $rc -eq 64 ]] || fail "list with extra arg: rc=$rc"
 pass "unknown stack and bad usage exit 64"
 
-# 6. `list` and `<stack>` stay unchanged: seven keys, no parallel key.
+# 6. `list` includes yarn; every `<stack>` has seven keys and no parallel key.
 run list
-[[ $rc -eq 0 && "$(printf '%s' "$out" | tr -d '\r')" == $'gradle\nmaven\nnpm\npnpm\npytest\ngo\ncargo\ndotnet' ]] \
+[[ $rc -eq 0 && "$(printf '%s' "$out" | tr -d '\r')" == $'gradle\nmaven\nnpm\npnpm\nyarn\npytest\ngo\ncargo\ndotnet' ]] \
   || fail "list changed: rc=$rc out='$out'"
 run pytest
 # The signal pattern ends in "E" plus three spaces (pytest's assertion lines).

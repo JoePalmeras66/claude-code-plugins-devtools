@@ -310,7 +310,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    S1["/issue-workflow:setup"] --> S2["evidence: Makefile targets, build files,<br/>package.json scripts, CI run: lines"]
+    S1["/issue-workflow:setup"] --> S2["stack-proposals.sh detect: Makefile targets, build files,<br/>package.json scripts, CI run: lines"]
     S2 --> S3["AskUserQuestion: stack<br/>(options = stack-proposals.sh list + evidence)"]
     S3 --> S4["stack-proposals.sh <stack> → proposals"]
     S4 --> S5["AskUserQuestion ×4: verify cmd, focused test,<br/>roots + extensions, ignore dirs"]
