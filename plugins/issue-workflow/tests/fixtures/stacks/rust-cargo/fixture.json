@@ -1,0 +1,34 @@
+{
+  "id": "rust-cargo",
+  "stack": "cargo",
+  "family": "rust",
+  "env": {
+    "CLAUDE_ISSUE_VERIFY_CMD": "cargo test --all-targets",
+    "CLAUDE_ISSUE_BUILD_PATTERN": "cargo (build|test|clippy|check)|make +verify",
+    "CLAUDE_ISSUE_SIGNAL_PATTERN": "error(\\[E[0-9]+\\])?:|warning:|test result:|FAILED|panicked at|failures:",
+    "CLAUDE_ISSUE_SOURCE_EXT": "rs",
+    "CLAUDE_ISSUE_SOURCE_ROOTS": "src tests",
+    "CLAUDE_ISSUE_TEST_ROOTS": "tests",
+    "CLAUDE_ISSUE_IGNORE_DIRS": "target",
+    "CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX": "cargo test foo::bar_test"
+  },
+  "commands": {
+    "focused": "cargo test --test ops",
+    "failing": "cargo test --test intentional_failure"
+  },
+  "runners": ["cargo"],
+  "stub": {
+    "full": {
+      "pass": "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+      "fail": "test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+    },
+    "focused": {
+      "pass": "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+      "fail": "test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+    },
+    "failing": {
+      "pass": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+      "fail": "thread 'intentional_failure' panicked at tests/intentional_failure.rs:4:9:"
+    }
+  }
+}

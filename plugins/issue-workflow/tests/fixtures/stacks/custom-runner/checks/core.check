@@ -1,0 +1,2 @@
+# The custom runner verifies the greeting.
+expect lib/greeting.txt Hello from the custom runner

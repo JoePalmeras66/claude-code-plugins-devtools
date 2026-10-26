@@ -1,0 +1,38 @@
+{
+  "format": "issue-workflow.test-inventory",
+  "schemaVersion": 1,
+  "domains": [
+    {
+      "id": "custom-runner",
+      "paths": ["lib"],
+      "configPaths": ["fixture.json", "verify.sh"],
+      "testPaths": ["checks"],
+      "interfaces": ["custom.runner"],
+      "consumes": []
+    }
+  ],
+  "tests": [
+    {
+      "id": "custom-runner-core",
+      "domain": "custom-runner",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "unknown",
+      "command": {
+        "explicit": "bash verify.sh checks/core.check"
+      }
+    },
+    {
+      "id": "custom-runner-intentional-failure",
+      "domain": "custom-runner",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "unknown",
+      "command": {
+        "explicit": "bash verify.sh checks/intentional-failure.check"
+      }
+    }
+  ],
+  "sharedPaths": [],
+  "overrides": []
+}

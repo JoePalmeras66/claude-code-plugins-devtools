@@ -1,0 +1,40 @@
+{
+  "id": "python-pytest",
+  "stack": "pytest",
+  "family": "python",
+  "env": {
+    "CLAUDE_ISSUE_VERIFY_CMD": "make verify",
+    "CLAUDE_ISSUE_BUILD_PATTERN": "pytest|python -m pytest|tox|nox|make +verify",
+    "CLAUDE_ISSUE_SIGNAL_PATTERN": "FAILED|ERROR|passed|failed|error:|Error:|Traceback|E   ",
+    "CLAUDE_ISSUE_SOURCE_EXT": "py",
+    "CLAUDE_ISSUE_SOURCE_ROOTS": "src tests",
+    "CLAUDE_ISSUE_TEST_ROOTS": "tests",
+    "CLAUDE_ISSUE_IGNORE_DIRS": ".venv venv __pycache__ .pytest_cache .mypy_cache dist build",
+    "CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX": "python -m pytest tests/test_foo.py::test_bar -q",
+    "CLAUDE_ISSUE_VERIFY_PARALLEL_CMD": "python -m pytest -n auto"
+  },
+  "commands": {
+    "focused": "python -m pytest tests/test_ops.py::test_add -q",
+    "failing": "python -m pytest tests/test_intentional_failure.py -q",
+    "parallel": "python -m pytest -n auto"
+  },
+  "runners": ["make", "python"],
+  "stub": {
+    "full": {
+      "pass": "2 passed, 1 skipped in 0.02s",
+      "fail": "1 failed, 2 passed in 0.03s"
+    },
+    "focused": {
+      "pass": "1 passed in 0.02s",
+      "fail": "1 failed in 0.02s"
+    },
+    "failing": {
+      "pass": "1 passed, 1 skipped in 0.02s",
+      "fail": "1 failed, 1 passed in 0.03s"
+    },
+    "parallel": {
+      "pass": "2 passed, 1 skipped in 0.04s",
+      "fail": "1 failed, 2 passed in 0.05s"
+    }
+  }
+}

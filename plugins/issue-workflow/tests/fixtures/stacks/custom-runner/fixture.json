@@ -1,0 +1,20 @@
+{
+  "id": "custom-runner",
+  "stack": "custom",
+  "family": "unknown",
+  "env": {
+    "CLAUDE_ISSUE_VERIFY_CMD": "bash verify.sh",
+    "CLAUDE_ISSUE_BUILD_PATTERN": "verify\\.sh",
+    "CLAUDE_ISSUE_SIGNAL_PATTERN": "^CHECK (PASS|FAIL)|^VERIFY (OK|FAILED)",
+    "CLAUDE_ISSUE_SOURCE_EXT": "txt check",
+    "CLAUDE_ISSUE_SOURCE_ROOTS": "lib checks",
+    "CLAUDE_ISSUE_TEST_ROOTS": "checks",
+    "CLAUDE_ISSUE_IGNORE_DIRS": "out",
+    "CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX": "bash verify.sh checks/core.check"
+  },
+  "commands": {
+    "focused": "bash verify.sh checks/core.check",
+    "failing": "bash verify.sh checks/intentional-failure.check"
+  },
+  "runners": []
+}
