@@ -40,13 +40,17 @@ The two CI rows and the parallel row are optional; the seven preceding keys rema
 
 ## 2. Evidence from the repository (read-only)
 
-Run one Bash call that checks, without failing on absence: `ls` of the root; `grep -E '^[a-zA-Z_-]+:' Makefile` (targets); presence of `build.gradle`, `build.gradle.kts`, `settings.gradle*`, `pom.xml`, `package.json` (print its `"scripts"` block with `grep -A 20 '"scripts"' package.json`), `pnpm-lock.yaml`, `pyproject.toml`, `setup.cfg`, `tox.ini`, `go.mod`, `Cargo.toml`, `*.sln`, `*.csproj`; `.github/workflows/*.yml` lines containing `run:`. Also run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/stack-proposals.sh" list`.
+Run one Bash call that checks, without failing on absence: `ls` of the root; `grep -E '^[a-zA-Z_-]+:' Makefile` (targets); presence of `build.gradle`, `build.gradle.kts`, `settings.gradle*`, `pom.xml`, `package.json` (print its `"scripts"` block with `grep -A 20 '"scripts"' package.json`), `pnpm-lock.yaml`, `pyproject.toml`, `setup.cfg`, `tox.ini`, `go.mod`, `Cargo.toml`, `*.sln`, `*.csproj`; `.github/workflows/*.yml` lines containing `run:`. Also run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/stack-proposals.sh" list` and `bash "${CLAUDE_PLUGIN_ROOT}/scripts/stack-proposals.sh" detect .`.
 
 This is evidence for the options you offer, never a decision. Do not read source files.
+
+`detect` prints records `DETECTED: <stack> dir=<d> family=<...>`, `EVIDENCE: <stack> dir=<d> <text>`, and `CAPABILITY: <stack> dir=<d> <cap>=<value>`; it may also print `MONOREPO: yes detected=<n>` or, for an unrecognized repository, `DETECTED: unknown` with a `NEXT:` line. Show the DETECTED/EVIDENCE/CAPABILITY lines to the user as a table titled "Detected evidence and proposed capabilities" before round 1. They are proposals only: detection never writes a value, and the user's answers and the project configuration stay authoritative.
 
 ## 3. Ask (round 1: the stack)
 
 `AskUserQuestion` with one question: "Which build/test stack does this project use?" Offer at most four options: the stacks from `stack-proposals.sh list` whose evidence was found (put the strongest match first and mark it `(Recommended)` only when its build file exists), padded with the most common remaining stacks; the user can always answer `Other` with a free-text stack name. For `Other`, or a stack that `stack-proposals.sh` does not know, continue without proposals and ask for every value in round 2 as free text.
+
+List the `DETECTED` stacks first in the options; use `(Recommended)` only for a `DETECTED` stack whose build file exists. When `detect` prints `MONOREPO: yes`, ask in the same call which detected directory and stack the complete verification command covers (or `Other`); the roots of the chosen directory become the source-root proposals. When `detect` prints `DETECTED: unknown`, continue without proposals and ask for every value as an explicit free-text command (the `Other` path); nothing is guessed. Never apply a Python/pytest proposal unless pytest was detected; the only parallel proposal stays the evidence-gated `stack-proposals.sh" parallel <stack> .` line.
 
 If a known stack was chosen, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/stack-proposals.sh" <stack>` and keep its `KEY=value` lines as the proposals. Then, as evidence for the parallel full gate of question 8, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/stack-proposals.sh" parallel <stack> .` (read-only); keep its `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD=<command>` line as the parallel proposal only when it prints one (for `pytest` only when pytest-xdist is declared). No line means no proposal.
 

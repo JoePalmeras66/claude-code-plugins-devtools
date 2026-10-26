@@ -30,7 +30,7 @@ Columns: role, Claude tools (`agents/<role>.md`), concrete command shapes, rule 
 
 | Role | Claude tools | Command shapes | Rule id + tier | Interactive? | Enforcement point |
 |---|---|---|---|---|---|
-| main session (`/issue-workflow:setup`) | Read, Write, Edit, Bash, AskUserQuestion | `ls`, `grep`, `stack-proposals.sh list\|<stack>`, `permissions.sh plan\|apply`, `herdr.sh probe` | `stack-proposals` base, `herdr` base; `permissions.sh` none | yes: every write, `permissions.sh apply` | AskUserQuestion confirmations; `permissions.sh` exit 65 on malformed JSON |
+| main session (`/issue-workflow:setup`) | Read, Write, Edit, Bash, AskUserQuestion | `ls`, `grep`, `stack-proposals.sh list\|<stack>\|detect`, `permissions.sh plan\|apply`, `herdr.sh probe` | `stack-proposals` base, `herdr` base; `permissions.sh` none | yes: every write, `permissions.sh apply` | AskUserQuestion confirmations; `permissions.sh` exit 65 on malformed JSON |
 
 ### Select / create issue
 

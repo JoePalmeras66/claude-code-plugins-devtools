@@ -16,7 +16,7 @@ failures=0
 pass() { printf 'ok - %s\n' "$1"; }
 fail() { printf 'not ok - %s\n' "$1" >&2; failures=$((failures + 1)); }
 
-for stack in pytest gradle maven cargo npm pnpm; do
+for stack in pytest gradle maven cargo npm pnpm yarn; do
   proposal="$(cd "$tmp/norepo" && bash "$adapter" "$stack")"
   mapped="$(cd "$tmp/norepo" && printf '%s\n' "$proposal" | bash "$resolver" map)"
   verify="$(printf '%s\n' "$proposal" | sed -n 's/^CLAUDE_ISSUE_VERIFY_CMD=//p')"
@@ -39,7 +39,7 @@ EOF
 parallel="$(cd "$tmp/norepo" && bash "$adapter" parallel pytest "$tmp/xdist" | bash "$resolver" map)"
 [[ "$parallel" == 'verify.parallel=python -m pytest -n auto' ]] && pass 'xdist proposal maps to parallel capability' || fail "xdist parallel mapping (got '$parallel')"
 
-for stack in gradle maven cargo npm pnpm; do
+for stack in gradle maven cargo npm pnpm yarn; do
   custom="acme-tool check --workers 3 --adapter=$stack"
   mapped="$(cd "$tmp/norepo" && printf 'CLAUDE_ISSUE_VERIFY_PARALLEL_CMD=%s\n' "$custom" | bash "$resolver" map)"
   [[ "$mapped" == "verify.parallel=$custom" ]] && pass "$stack custom parallel value maps opaquely" || fail "$stack custom parallel mapping (got '$mapped')"

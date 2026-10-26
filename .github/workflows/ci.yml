@@ -49,6 +49,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-parallel-gate.sh
       - name: Stack proposal tests (stack-proposals.sh parallel proposals; temp dir)
         run: bash plugins/issue-workflow/tests/test-stack-proposals.sh
+      - name: Stack detection tests (stack-proposals.sh detect; temp dirs)
+        run: bash plugins/issue-workflow/tests/test-stack-detect.sh
       - name: Capability contract tests (capabilities.sh resolve/map, fallbacks, token scan; jq required)
         run: bash plugins/issue-workflow/tests/test-capabilities.sh
       - name: Capability adapter mapping tests (stack-proposals.sh -> capabilities.sh map; temp dir)
