@@ -4,6 +4,8 @@ How the skills, agents, scripts, hooks and project artifacts of the plugin inter
 
 ## 1. Component map
 
+<!-- ask-scope: approve-only -->
+
 Skills are what the user invokes (`/issue-workflow:<skill>`); they orchestrate and never do the work themselves. Roles are the eight logical units of work, each defined by its gates, its writes, its status key and its report file — never by a provider, a model or an execution mode. Each role calls the bundled scripts and writes its full report to a file under the project's `.claude/worktrees/workflow/issue-<n>/`, returning at most ten lines to the orchestrator. Every one of them runs on [Herdr](https://herdr.dev): the selector, the planner and the work-package planner in their `role-<short>` contexts, `issue-implementer` (one fresh process per execution context), `implementation-merger` (context `role-merge`), and `acceptance-verifier`, `implementation-fixer` and `issue-close` (contexts `role-verify`, `role-fix` and `role-close`). Each of them is started, prompted and observed through the `herdr-*.sh` scripts, and which runtime it gets — agent kind, model, execution mode, start arguments and, on a kind this plugin ships no adapter for, the `gates = hooks` assertion that confirms its mechanical gates — is resolved by the role's Herdr profile alone, never by this plugin. One workflow may therefore mix kinds across its roles. Their results are collected from their report files and (for the implementer) the worktree, never from a terminal state.
 
 ```mermaid
@@ -117,6 +119,9 @@ flowchart LR
 Legend: green = Herdr runtime (its kind, model and execution mode come from the role's Herdr profile, never from this plugin). Dotted lines are hooks attached to an agent's `PreToolUse`; every hook and every script that depends on the tech stack refuses to run (exit 64) until `/issue-workflow:setup` has written the project's `CLAUDE_ISSUE_*` values. `herdr.sh` is the only place that talks to the `herdr` binary; the implementer runtime additionally needs `jq` and a running Herdr server (`herdr.sh probe` in step 0), reported as its own failure domain (section 7).
 
 ## 2. `develop-issue` sequence
+
+<!-- /ask-scope -->
+<!-- ask-scope: approve-only -->
 
 ```mermaid
 sequenceDiagram
@@ -253,6 +258,8 @@ For `wait` or `observe`, an idle or done agent whose pane bottom matches the scr
 
 ## 3. Git flow of the work packages
 
+<!-- /ask-scope -->
+
 ```mermaid
 flowchart LR
     H["issue/n-slug @ HEAD"] -- "create n HEAD a b" --> WA["worktree wp-a<br/>branch issue/n-wp-a"]
@@ -274,6 +281,8 @@ Exit codes of `work-packages.sh` that the agents react to: 3 invalid manifest, 5
 Who commits on a package branch follows from the implementer's Herdr profile, recorded as `commit` in its context record. `commit = self` (the default): the implementer commits itself (checkpoints plus the final commit). `commit = orchestrator` (a runtime whose sandbox keeps `.git` read-only, e.g. Codex `workspace-write`): the implementer never commits, `herdr-result.sh collect` reports `READY_FOR_COMMIT` for its dirty worktree, and the orchestrator runs `work-packages.sh commit <n> <id> --report <path> --trailer <attribution>` from the main working tree. It stages only the owned paths (`add -A -- <owns>`) and commits with the report's `COMMIT_MESSAGE:` line (fallback `feat(wp-<id>): <goal>`); a changed path outside the owned paths is exit 7 with `outOfScopePaths` and nothing staged — the package is then `BLOCKED`. Exit 5 means the report is not `READY_FOR_MERGE` or `git commit` failed, exit 2 a precondition (worktree, branch, report), exit 3 an unknown package; a second call without changes prints `"committed":false` (idempotent). The merger and `finalize` see the same committed package branch either way.
 
 ## 4. `atomic-commits-and-open-PR`, `close-issue` and `github-issue-creator`
+
+<!-- ask-scope: approve-only -->
 
 ```mermaid
 flowchart TD
@@ -308,6 +317,9 @@ flowchart TD
 
 ## 5. Setup flow (once per project)
 
+<!-- /ask-scope -->
+<!-- ask-scope: approve-only -->
+
 ```mermaid
 flowchart LR
     S1["/issue-workflow:setup"] --> S2["stack-proposals.sh detect: Makefile targets, build files,<br/>package.json scripts, CI run: lines"]
@@ -324,6 +336,8 @@ flowchart LR
 No value is applied without the user choosing it; the proposals are options, not defaults. The Herdr runtime is probed, never configured or started, by the setup skill: a failing probe is reported with the missing piece (binary, `jq`, server) and the workflow later stops at the same probe in step 0 of `develop-issue`.
 
 ## 6. Agent contract
+
+<!-- /ask-scope -->
 
 ### 6a. Portable role contracts (roles/)
 
@@ -396,6 +410,8 @@ Run state: `.claude/worktrees/workflow/issue-<n>/workflow-summary.json` is the i
 
 ## 7. Herdr script chain and failure domains
 
+<!-- ask-scope: approve-only -->
+
 Every role (`role-plan`, `role-wpp`, `role-merge`, `role-verify`, `role-fix`, `role-close` and the implementer contexts) runs outside the Claude Code session, on whichever kind its profile resolves. The issue selection is no role run: `develop-issue` calls `scripts/select-issue-save.sh` directly (deterministic, no Herdr agent, no context). Everything the orchestrator does with them goes through one fixed chain of plugin scripts; the skill never calls the `herdr` binary, never sends keys or text to a pane and never answers a dialog without the user. Each script prints one JSON line and a fixed exit code, and every script reaches Herdr only through `herdr.sh`, so binary resolution (`CLAUDE_ISSUE_HERDR_BIN`, then `herdr` on the PATH), session scoping (`CLAUDE_ISSUE_HERDR_SESSION`) and reply validation exist exactly once.
 
 ```mermaid
@@ -441,9 +457,17 @@ What Herdr owns after the migration: terminal, pane and agent lifecycle (workspa
 
 ### AUTO script chain
 
+<!-- /ask-scope -->
+
+<!-- ask-scope: acceptance-unfulfillable -->
+The [AUTO contract](auto-contract.md) permits a user question only for `ACCEPTANCE_UNFULFILLABLE`; every other domain ends in success, a `STALLED` restart, or `AUTO_TECHNICAL_FAILED`. The attempt fencing, Execution Ledger and circuit breaker use `CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES`; the named E2E matrix tests are `test-auto-e2e-roles.sh`, `test-auto-e2e-pipeline.sh`, `test-auto-e2e-completion.sh`, `test-auto-e2e-matrix.sh` and `test-auto-e2e-smoke.sh`.
+<!-- /ask-scope -->
+
 Before issue selection, AUTO runs the read-only, non-interactive, fail-closed `auto-preflight.sh global`. After selection and before `auto-worktree.sh ensure`, it runs `auto-preflight.sh issue <number>`; exit 7 stops as `AUTO_PRECONDITION_FAILED` (`preflight_failed`).
 
+<!-- ask-scope: acceptance-unfulfillable -->
 In explicit `mode=AUTO`, `auto-worktree.sh ensure n issue/n-slug <default base branch>` creates `.claude/worktrees/issue-n/auto` and leaves the main working tree alone. The planner receives `MODE: AUTO`; `DECISIONS > 0` does not block, while `ACCEPTANCE_UNFULFILLABLE` stops. The workflow records `worktree=auto` in `workflow-summary.json`. `failure-taxonomy.json` assigns every stop code exactly one failure class and final outcome; `auto-contract.md` governs AUTO recovery and interaction. AUTO permits `AskUserQuestion` only in the validated `ACCEPTANCE_UNFULFILLABLE` handler, after `workflow-summary.sh unfulfillable` records the criterion and evidence.
+<!-- /ask-scope -->
 
 The AUTO path is `auto-preflight.sh global` → issue selection → `auto-preflight.sh issue <number>` → `auto-worktree.sh ensure` → `work-packages.sh route n` → `work-packages.sh waves n --worktree <auto>` → package worktrees based on the issue branch → merger → `work-packages.sh finalize` into `<auto>` → fresh `role-verify` in `<auto>` → `atomic-pr.sh` from `<auto>` → clean-only `auto-worktree.sh remove n` after confirmed merge → close from the main repository. Single mode skips packages and uses `herdr-context.sh open n single --worktree <auto>`; merger, verifier and fixer contexts also open with `--worktree <auto>`. APPROVE retains the main-tree chain above.
 

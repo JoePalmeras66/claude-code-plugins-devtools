@@ -27,6 +27,8 @@ Run summary: record the decisions of this run in `.claude/worktrees/workflow/iss
 
 Phase timings: the steps below also record how long each phase ran, only through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <number> start|finish|skip <phase> [<attempt>] [at=<YYYY-MM-DDTHH:MM:SSZ>]`, with the phases `preflight`, `selection`, `planning`, `packagePlanning`, `implementation`, `integration`, `acceptanceVerification <attempt>` and `fix <attempt>`. Timing calls are bookkeeping only, exactly like every other summary call: a timing call that exits non-zero is reported (command and exit code) in the final summary and never changes a gate, a verdict, the mode, a retry or the next step. A `stop <number> <reason>` aborts whatever phase is still running, and `complete <number>` finishes the total, so no step closes a phase on a stop path.
 
+In `AUTO`, the Execution Ledger in `auto-contract.md` is the persisted resume authority. On resume, read its records before any irreversible action and check external merge or close state before repeating one; this AUTO resume read applies even though the ordinary run summary above is only an audit index.
+
 ## 0. Configuration gate
 
 Before anything else, capture the preflight start time with `date -u +%Y-%m-%dT%H:%M:%SZ` and keep it as `<preflight-at>`; the summary does not exist yet, so it is recorded in step 1.
@@ -44,6 +46,8 @@ Then run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/roles.sh" profiles`; it must exit 
 Codex auth preflight, a fourth and separate failure domain named exactly `Codex authentication missing`: once the profiles resolve, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/roles.sh" codex-required`. It prints `{"required":true|false,"roles":[...]}` — true when any role, or the fallback profile of any role, runs on kind `codex` or has a `delegate.agent` starting with `codex:`; its non-zero exits are those of `roles.sh profiles` above. When `required` is false, there is no Codex preflight and Codex need not be installed. When it is true, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/codex-auth.sh" ensure` in the foreground with Bash `timeout: 600000` (the ChatGPT sign-in in the browser waits for the user). It reuses an existing ChatGPT login without any action, otherwise runs `codex login` exactly once and checks `codex login status` again. Exit 0 → continue; only then open any Herdr context or start any agent. Any other exit → stop with `BLOCKED` (a precondition, not a configuration error), relay the script's stderr verbatim — including its final lines `Run manually:` and `! codex login --device-auth` — and open no Herdr context and start no agent; the user logs in and reruns `/issue-workflow:develop-issue`. Never retry the login, never run `codex login --device-auth` yourself, never ask for, read or store an API key, access token or password, and never touch the Codex credential files.
 
 ## R. Role lifecycle
+
+In `AUTO`, For `fallback` (`role-recovery.sh begin` returns `useFallback:true`), make the first `herdr-agent.sh start` for that chain with `--fallback`; this includes a circuit breaker that is already OPEN. Carry the attempt number returned by the recovery chain with each agent invocation. Before accepting any role report or result, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/role-recovery.sh" fence <number> <ctx> --attempt <attempt>` for the attempt that produced it. On exit 5, discard that output and await the current attempt without asking a question. On resuming AUTO, read the Execution Ledger in `auto-contract.md` before any irreversible step, including merge or close.
 
 The planning, merge, verification, fixing and close roles do not run as subagents. Each of them runs as a Herdr agent in its own execution context `role-<short>` — a Herdr workspace on the repository root, opened and closed like `single`, whose agent is named `iw<number>-<short>`. The scripts below are the only way you touch Herdr: you never call the `herdr` binary, never send keys or text to a pane, and never answer a dialog without the user (step 4c). Each script prints one JSON line; read its exit code and the named fields, nothing else.
 
@@ -183,6 +187,8 @@ A dialog is a decision of the user, never yours. The implementer's `claude` proc
 
 ### 4d. Collecting implementer results
 
+In `AUTO`, before accepting a collected implementer report or result, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/role-recovery.sh" fence <number> <ctx> --attempt <attempt>` with the attempt that produced it. Exit 5 discards that output; await the current attempt without asking the user.
+
 A settled agent is not a result: idle or done never proves correctness, and nothing the agent printed in its pane is a status. The status of an implementation comes from evidence only — the `IMPLEMENTATION_STATUS:` line of the report file and the git state of the worktree — through one Bash call per context after the lifecycle wait settled:
 
 `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-result.sh" collect <number> <ctx> --report <absolute report path> [--base <baseCommit>]` (pass the package's `baseCommit` of step 4b.1 as `--base`; it resolves in the main repository). Read only its exit code and the `status` of its one JSON line; the full evidence is in `.claude/worktrees/workflow/issue-<number>/herdr/<ctx>.result.json` and the agent's pane text in `.claude/worktrees/workflow/issue-<number>/logs/<ctx>/herdr-agent.txt` — name those paths, never read them.
@@ -198,6 +204,8 @@ A settled agent is not a result: idle or done never proves correctness, and noth
 The verifier/fixer loop (steps 5 and 6) runs on Herdr like every other role and remains the only PASS authority; a collected `READY_*` status only decides that there is something to verify.
 
 ### 4e. Implementer lifecycle of one context
+
+In `AUTO`, before the first start of an implementer chain run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/role-recovery.sh" begin <number> <ctx> --role issue-implementer`. For `fallback` (`role-recovery.sh begin` returns `useFallback:true`), append `--fallback` to that first `herdr-agent.sh start`; do not repeat `begin` for a restart or continuation.
 
 The same four phases for `single` and every `wp-<id>`; the context is open (step 4a.1 or 4b.2) and the prompt file written.
 

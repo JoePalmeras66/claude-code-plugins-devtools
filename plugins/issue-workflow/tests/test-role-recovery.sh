@@ -20,6 +20,7 @@ git -C "$repo" init -q
 export HERDR_FAKE_DIR="$tmp/fake" CLAUDE_ISSUE_HERDR_BIN="$fake" CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS=0
 unset CLAUDE_PLUGIN_ROOT
 file="$repo/.claude/worktrees/workflow/issue-9/recovery/role-test.json"
+circuits="$repo/.claude/worktrees/workflow/issue-9/recovery/circuits.json"
 herdr_record="$repo/.claude/worktrees/workflow/issue-9/herdr/role-test.json"
 run() {
   set +e
@@ -31,7 +32,7 @@ run() {
 }
 assert() { [[ "$1" == "$2" ]] || { echo "expected $2, got $1: ${3:-$out} $err" >&2; exit 1; }; }
 field() { jq -r "$1" "$file" | tr -d '\r'; }
-begin() { run "$chain" begin 9 role-test --role issue-implementer; assert "$rc" 0; }
+begin() { rm -f "$circuits"; run "$chain" begin 9 role-test --role issue-implementer; assert "$rc" 0; }
 next() { run "$chain" next 9 role-test --event "$1"; }
 expect() {
   local event="$1" code="$2" action="$3" stage="$4" class="$5" stop="$6" signal="$7"
@@ -49,6 +50,9 @@ rewrite_deadline() {
 run "$chain" check 9 role-test; assert "$rc" 3; assert "$out" '{"error":"no_chain"}'
 run "$chain" next 9 role-test --event stalled; assert "$rc" 3
 run "$chain" show 9 role-test; assert "$rc" 3
+run "$chain" fence 9 role-test --attempt 1; assert "$rc" 3
+run "$chain" fence 9 role-test --attempt 0; assert "$rc" 64
+run "$chain" fence 9 role-test --attempt abc; assert "$rc" 64
 for knob in CLAUDE_ISSUE_MAX_STALL_RESTARTS CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES CLAUDE_ISSUE_MAX_SAFE_CONTINUES CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES; do
   for bad in 0 -1 abc 1.5; do
     export "$knob=$bad"
@@ -63,7 +67,21 @@ for bad in 0 -1 abc 1.5; do
   assert "$rc" 4; assert "$out" '{"error":"invalid_configuration"}'
 done
 unset CLAUDE_ISSUE_AUTO_DENY_GRACE_SECONDS
+for bad in 0 abc; do
+  export "CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES=$bad"
+  run "$chain" begin 9 role-test --role issue-implementer
+  assert "$rc" 4; assert "$out" '{"error":"invalid_configuration"}'
+done
+unset CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES
 begin
+jq -e '.circuit=="CLOSED" and .useFallback==false' <<<"$out" >/dev/null
+cp "$file" "$tmp/chain-before-fence"
+run "$chain" fence 9 role-test --attempt 1; assert "$rc" 0
+assert "$out" '{"fence":"current","attempt":1}'
+cmp -s "$tmp/chain-before-fence" "$file"
+run "$chain" fence 9 role-test --attempt 2; assert "$rc" 5
+assert "$out" '{"error":"stale_attempt","attempt":2,"current":1}'
+cmp -s "$tmp/chain-before-fence" "$file"
 [[ "$(field .schema)" == 1 && "$(field .attempt)" == 1 && "$(field .stage)" == primary ]] || exit 1
 [[ $(( $(field .deadlineAt) - $(field .startedAt) )) -eq 10800 ]] || exit 1
 run "$chain" check 9 role-test; assert "$rc" 0
@@ -72,11 +90,29 @@ run "$chain" show 9 role-test; assert "$rc" 0
 expect stalled 0 restart primary STALLED '' ''
 assert "$(field .stallRestarts)" 1
 assert "$(field .attempt)" 2
+cp "$file" "$tmp/chain-before-fence"
+run "$chain" fence 9 role-test --attempt 1; assert "$rc" 5
+assert "$out" '{"error":"stale_attempt","attempt":1,"current":2}'
+cmp -s "$tmp/chain-before-fence" "$file"
 expect stalled 0 fallback fallback STALLED '' ''
 assert "$(field .fallbackUsed)" true
 assert "$(field .attempt)" 3
 expect stalled 7 fail fallback STALLED stalled stall_budget_exceeded
 assert "$(field '.events | length')" 3
+begin; expect exhausted 0 fallback fallback AUTO_RECOVERABLE '' ''
+jq -e '.schema==1 and .roles["issue-implementer"].state=="OPEN" and
+  (.roles["issue-implementer"].openedAt | type)=="number" and
+  (.roles["issue-implementer"].until - .roles["issue-implementer"].openedAt)==1800' "$circuits" >/dev/null
+run "$chain" begin 9 role-test --role issue-implementer; assert "$rc" 0
+jq -e '.stage=="fallback" and .fallbackUsed==true and .circuit=="OPEN" and .useFallback==true' <<<"$out" >/dev/null
+assert "$(field .attempt)" 1
+run "$chain" begin 9 other-role --role acceptance-verifier; assert "$rc" 0
+jq -e '.stage=="primary" and .fallbackUsed==false and .circuit=="CLOSED" and .useFallback==false' <<<"$out" >/dev/null
+temp="$(mktemp "$(dirname "$circuits")/.expired.XXXXXX")"
+jq -c '.roles["issue-implementer"].until=0' "$circuits" | tr -d '\r' >"$temp"
+mv "$temp" "$circuits"
+run "$chain" begin 9 role-test --role issue-implementer; assert "$rc" 0
+jq -e '.stage=="primary" and .fallbackUsed==false and .circuit=="CLOSED" and .useFallback==false' <<<"$out" >/dev/null
 begin; expect exhausted 0 fallback fallback AUTO_RECOVERABLE '' ''
 expect exhausted 7 fail fallback AUTO_TECHNICAL_FAILED provider_exhausted ''
 begin; expect transient 0 restart primary AUTO_RECOVERABLE '' ''

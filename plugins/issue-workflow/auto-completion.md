@@ -79,6 +79,8 @@ Run summary: record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" se
 
 ## Restart
 
+In AUTO, on resume between merge and close, read the Execution Ledger in `auto-contract.md` before any irreversible step, then confirm external merge and close state before repeating either action. For a resumed `role-close` attempt, use `--fallback` on the first `herdr-agent.sh start` when `role-recovery.sh begin` returns `useFallback:true`; before accepting its report or result, run `role-recovery.sh fence <issue> role-close --attempt <attempt>`. Exit 5 means discard the stale output and await the current attempt without asking the user.
+
 After a process abort, first run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/completion-state.sh" <issue> <pr>` from the main repository. On exit 6 `github_transient`, retry within `CLAUDE_ISSUE_MAX_GH_RETRIES`; never infer completion from a failed query. For `next:"gate"`, rerun A1 prepare idempotently, then A2. For `next:"close"`, run A4. For `next:"cleanup"`, perform best-effort worktree and Herdr cleanup, then `complete <issue>`. For `next:"done"`, run `complete <issue>`. For `next:"stop"`, stop as `merge_failed`.
 
 ## Outcomes

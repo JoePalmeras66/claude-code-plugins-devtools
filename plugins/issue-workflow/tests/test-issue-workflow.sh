@@ -1877,7 +1877,7 @@ grep -Fq 'codex:codex-rescue (background subagent)' README.md || { echo "README.
 grep -Fq 'codex:codex-rescue (background) -> Codex' workflow-architecture.md || { echo "workflow-architecture.md must document the rescue bridge ([S32], ISSUE-026)" >&2; exit 1; }
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the rescue bridge rules ([S32], ISSUE-026)" >&2; exit 1; }
 # The released version.
-grep -Fq '"version": "0.10.9"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.10.9" >&2; exit 1; }
+grep -Fq '"version": "0.10.10"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.10.10" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }
@@ -4046,7 +4046,7 @@ rm -rf "$fx_base" || true
       || { echo "ISSUE-104: $(basename "$test_file") must source clean-env immediately after tmpdir" >&2; exit 1; }
   done
 
-  expected_allowlist='clean_env_allowlist=(CLAUDE_ISSUE_HERDR_SMOKE CLAUDE_ISSUE_HERDR_SMOKE_CLAUDE CLAUDE_ISSUE_HERDR_SMOKE_KINDS CLAUDE_ISSUE_HERDR_BIN CLAUDE_ISSUE_BROWSER_SMOKE CLAUDE_ISSUE_BROWSER_SMOKE_TIMEOUT_S CLAUDE_ISSUE_BROWSER_SMOKE_DIR)'
+  expected_allowlist='clean_env_allowlist=(CLAUDE_ISSUE_HERDR_SMOKE CLAUDE_ISSUE_HERDR_SMOKE_CLAUDE CLAUDE_ISSUE_HERDR_SMOKE_KINDS CLAUDE_ISSUE_HERDR_BIN CLAUDE_ISSUE_BROWSER_SMOKE CLAUDE_ISSUE_BROWSER_SMOKE_TIMEOUT_S CLAUDE_ISSUE_BROWSER_SMOKE_DIR CLAUDE_ISSUE_AUTO_E2E_LIVE)'
   [[ "$(grep -cxF "$expected_allowlist" "$helper" || true)" -eq 1 && \
      "$(grep -Ec '^[[:space:]]*clean_env_allowlist=' "$helper" || true)" -eq 1 ]] \
     || { echo "ISSUE-104: clean-env allowlist changed" >&2; exit 1; }

@@ -5,7 +5,7 @@ plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
 . "$plugin_root/tests/lib/clean-env.sh"
 tmp="$(fixture_tmpdir auto-contract-test)"
-trap 'rm -rf "$tmp" || true' EXIT
+trap 'rm -rf "${tmp:?}" || true' EXIT
 
 failures=0
 pass() { printf 'ok - %s\n' "$1"; }
@@ -19,13 +19,16 @@ skill="$plugin_root/skills/develop-issue/SKILL.md"
 completion="$plugin_root/auto-completion.md"
 contract="$plugin_root/auto-contract.md"
 taxonomy="$plugin_root/failure-taxonomy.json"
+readme="$plugin_root/README.md"
+architecture="$plugin_root/workflow-architecture.md"
+safeguards="$plugin_root/safeguards.md"
 
 # Print every forbidden question and every malformed scope, with its line number.
 ask_violations() {
   local file="$1" allow_acceptance=0 require_acceptance=0
   case "$file" in
     */skills/develop-issue/SKILL.md) allow_acceptance=1; require_acceptance=1 ;;
-    */auto-contract.md) allow_acceptance=1 ;;
+    */auto-contract.md|*/README.md|*/workflow-architecture.md|*/safeguards.md) allow_acceptance=1 ;;
   esac
   tr -d '\r' <"$file" | awk -v allow="$allow_acceptance" -v required="$require_acceptance" '
     /<!--[[:space:]]*ask-scope: (approve-only|acceptance-unfulfillable)[[:space:]]*-->/ {
@@ -65,12 +68,27 @@ auto_answer_violations() {
   '
 }
 
-docs=("$skill" "$completion" "$contract" "$plugin_root"/roles/*.md "$plugin_root"/agents/*.md)
+docs=("$skill" "$completion" "$contract" "$readme" "$architecture" "$safeguards" "$plugin_root"/roles/*.md "$plugin_root"/agents/*.md)
 for file in "${docs[@]}"; do
   if [[ ! -f "$file" ]]; then fail "missing document: $file"; continue; fi
   violations="$(ask_violations "$file")"
   if [[ -z "$violations" ]]; then pass "ask scopes: ${file#"$plugin_root/"}"
   else fail "ask scopes: ${file#"$plugin_root/"}: $violations"; fi
+done
+
+# Keep each public AUTO overview aligned with the single contract source.
+doc_contract_pins() {
+  local file="$1" pin
+  for pin in 'auto-contract.md' 'ACCEPTANCE_UNFULFILLABLE' 'AUTO_TECHNICAL_FAILED' 'STALLED' 'attempt fenc' 'Execution Ledger' 'circuit breaker' 'CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES'; do
+    grep -Fq -- "$pin" "$file" || return 1
+  done
+}
+for file in "$readme" "$architecture" "$safeguards"; do
+  if doc_contract_pins "$file"; then pass "AUTO contract overview: ${file#"$plugin_root/"}"
+  else fail "AUTO contract overview missing term: ${file#"$plugin_root/"}"; fi
+  sed 's/attempt fencing/removed fencing/g' "$file" >"$tmp/contract-copy.md"
+  if doc_contract_pins "$tmp/contract-copy.md"; then fail "removed AUTO contract term undetected: ${file#"$plugin_root/"}"
+  else pass "removed AUTO contract term detected: ${file#"$plugin_root/"}"; fi
 done
 
 mkdir -p "$tmp/skills/develop-issue"
@@ -212,6 +230,16 @@ for pin in \
   'In `APPROVE` mode, obtain explicit user approval exactly as before.'; do
   if [[ "$skill_body" == *"$pin"* ]]; then pass "SKILL pin: $pin"
   else fail "SKILL lacks: $pin"; fi
+done
+
+for context in 'first `herdr-agent.sh start` for that chain' 'to that first `herdr-agent.sh start`'; do
+  mapfile -t fallback_lines < <(grep -F 'useFallback:true' "$skill" | grep -F "$context" || true)
+  if (( ${#fallback_lines[@]} == 1 )) &&
+     [[ "${fallback_lines[0]}" == *--fallback* && "${fallback_lines[0]}" == *role-recovery.sh* && "${fallback_lines[0]}" == *'For `fallback`'* ]]; then
+    pass "SKILL role recovery fallback decision: $context"
+  else
+    fail "SKILL role recovery fallback decision missing or malformed: $context (requires useFallback:true, --fallback, role-recovery.sh, and For \`fallback\`)"
+  fi
 done
 
 unbound_escalations="$(tr -d '\r' <"$skill" | awk 'tolower($0) ~ /escalate/ && $0 !~ /verify-recovery[.]sh/ { print NR ": " $0 }')"

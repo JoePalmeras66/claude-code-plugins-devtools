@@ -68,6 +68,7 @@ stops=(
   runtime_failure:RUNTIME_TRANSIENT verifier_no_verdict:RUNTIME_TRANSIENT stalled:STALLED
 )
 signals=(
+  stale_attempt:AUTO_RECOVERABLE circuit_open:AUTO_RECOVERABLE
   runtime_missing:RUNTIME_TRANSIENT provider_outage:RUNTIME_TRANSIENT github_transient:RUNTIME_TRANSIENT transient_retries_exhausted:RUNTIME_TRANSIENT
   timeout:STALLED wait_budget_exceeded:STALLED stall_budget_exceeded:STALLED recovery_deadline_exceeded:STALLED
   ci_failure:CI_DEFECT head_drift:CI_DEFECT base_drift:CI_DEFECT review_changes:CI_DEFECT merge_conflict:IMPLEMENTATION_DEFECT

@@ -27,7 +27,9 @@ Install at **user** scope so the skills and agents are available in every projec
 /issue-workflow:setup
 ```
 
+<!-- ask-scope: approve-only -->
 The skill inspects the repository for evidence (Makefile targets, build files, `package.json` scripts, CI commands), asks for the tech stack and the verification facts with `AskUserQuestion`, shows the result and – only after confirmation – writes:
+<!-- /ask-scope -->
 
 - `.claude/settings.json` → `"env"` with the seven `CLAUDE_ISSUE_*` keys (see below);
 - `.gitignore` → `.claude/worktrees/` (covers `.claude/worktrees/workflow/`);
@@ -121,6 +123,12 @@ Explicit `mode=AUTO` creates `.claude/worktrees/issue-<n>/auto` on `issue/<n>-<s
 
 AUTO retry knobs: `CLAUDE_ISSUE_MAX_REPLANS` (2; positive integer, maximum fresh work-package planner runs after invalid `waves` results), `CLAUDE_ISSUE_MAX_MERGE_REPAIRS` (2; positive integer, maximum integration rebuilds and fresh merger runs after a blocked or missing verdict), `CLAUDE_ISSUE_MAX_FIX_ATTEMPTS` (default 5), `CLAUDE_ISSUE_MAX_VERIFIER_RETRIES` (default 2), `CLAUDE_ISSUE_MAX_ENV_RECOVERIES` (default 2), `CLAUDE_ISSUE_MAX_FIX_REPLANS` (default 1), and `CLAUDE_ISSUE_MAX_STALL_RESTARTS` (1; positive integer, maximum fresh starts per stalled context). Exhaustion stops with `replan_budget_exhausted` or `merge_repair_exhausted`; `ACCEPTANCE_UNFULFILLABLE` stops with `acceptance_unfulfillable`. The run summary records `worktree`, `replans` and `mergeRepairs`. AUTO classifies each stop with [`failure-taxonomy.json`](failure-taxonomy.json) and follows the single interaction rule in [`auto-contract.md`](auto-contract.md); a stalled context records `recover <n> STALLED`, then stops with `stalled` when the restart budget is exhausted.
 
+AUTO circuit breaker knob: `CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES` (default `30`; positive integer, length of an OPEN provider circuit).
+
+<!-- ask-scope: acceptance-unfulfillable -->
+The [AUTO contract](auto-contract.md) makes `ACCEPTANCE_UNFULFILLABLE` the only AUTO user question; every other domain ends in success, a `STALLED` restart, or `AUTO_TECHNICAL_FAILED`. It requires attempt fencing, the Execution Ledger and a circuit breaker. The E2E matrix names `test-auto-e2e-roles.sh`, `test-auto-e2e-pipeline.sh`, `test-auto-e2e-completion.sh`, `test-auto-e2e-matrix.sh` and `test-auto-e2e-smoke.sh`. The circuit window uses `CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES` (default `30`).
+<!-- /ask-scope -->
+
 `scripts/verify-recovery.sh` decides the AUTO verifier/fixer loop. It classifies blockers as `ENVIRONMENT`, `RUNTIME`, `DEPENDENCY`, or `ACCEPTANCE_UNFULFILLABLE`: environment, runtime, and dependency blockers enter bounded environment recovery or fresh verifier retries; failed verification can proceed through a fixer and fix replan within the retry knobs above. Only a valid `ACCEPTANCE_UNFULFILLABLE` blocker naming a concrete acceptance criterion escalates out of AUTO. See [Verifier and fixer loop](auto-contract.md#verifier-and-fixer-loop) for the decision rules.
 
 `scripts/ci-recovery.sh` drives the AUTO CI, review and gate repair loop. Run `ci-recovery.sh begin <issue> <pr> <head>` to bind the PR head, `ci-recovery.sh show <issue>` to inspect the state, or `ci-recovery.sh next <issue> --event <e> [--head <sha>] [--local-head <sha>] [--reviews <id,...>]` to advance it. `next` returns JSON `{action,head,attempt,useFallback,backoffSeconds,evidenceKind,stopReason,signal,class}` for events `ci_success`, `ci_pending`, `ci_failure`, `changes_requested`, `head_changed`, `transient`, `gate_pass`, `gate_blocked`, `fix_ready`, `fix_blocked`, `verified` and `pushed`; actions are `wait`, `requery`, `gate`, `fix`, `verify`, `prepare`, `merge` and `fail`. Exit codes are `0` (action), `7` (fail), `3` (missing chain, invalid transition or input), `4` (invalid configuration) and `64` (usage). The `head_drift` signal is `CI_DEFECT`; `github_transient` is `RUNTIME_TRANSIENT`. CI and review evidence is bound to the exact PR head SHA and treated as untrusted data; after each new head, the full `wait-ci` and `gate` sequence runs again. Pending checks remain `ci_pending`, and budget exhaustion stops with `ci_recovery_exhausted` (`AUTO_TECHNICAL_FAILED`) without interaction. No required check, review or ruleset is bypassed: an unsuperseded `CHANGES_REQUESTED` review (latest review per author) still fails the gate, and merge re-runs it with `--match-head-commit`. See [CI, review and gate repair loop](auto-contract.md#ci-review-and-gate-repair-loop) for the event/action table.
@@ -164,6 +172,7 @@ Herdr is the runtime dependency of `develop-issue`; its prerequisites are checke
 - `jq` on the PATH (the boundary validates and normalizes every reply; hard prerequisite, no awk fallback); the pre-existing scripts and hooks stay jq-free;
 - the project's `.claude/settings.json` committed, because the implementer's process reads it from the worktree it runs in (an unconfigured worktree fails closed: the hook exits 64 on every build command).
 
+<!-- ask-scope: approve-only -->
 | Variable | Default | Meaning |
 |---|---|---|
 | `CLAUDE_ISSUE_HERDR_BIN` | `herdr` on the PATH | Herdr binary (0.9.1 or later); must be executable when set |
@@ -181,6 +190,7 @@ Herdr is the runtime dependency of `develop-issue`; its prerequisites are checke
 | `CLAUDE_ISSUE_HERDR_ANSWER_SETTLE_MS` | `2000` | pause between the keys of `answer` and the re-read |
 | `CLAUDE_ISSUE_MAX_CONTINUATIONS` | `2` | fresh agents started for a cut-off implementer (shared with the planner) |
 | `CLAUDE_ISSUE_INVENTORY_MAX_PATHS` | `1500` | most entries of the path index of `repo-inventory.sh` (the planner's `INVENTORY`); more paths set `TRUNCATED: yes`; positive integer, otherwise exit 64; part of the inventory fingerprint |
+<!-- /ask-scope -->
 
 The agent-kind knob of earlier releases was removed in ISSUE-014: a role's runtime is resolved by Herdr alone (see [Profiles](#profiles)), and a start that still finds the variable set is refused with exit 64 `kind_override_removed` instead of silently ignoring it.
 
