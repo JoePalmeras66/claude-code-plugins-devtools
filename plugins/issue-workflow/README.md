@@ -333,6 +333,8 @@ Diagnostics: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr.sh" probe` answers "is H
 
 The read-only [neutrality matrix](audit/neutrality-matrix.json) classifies every open and closed GitHub issue; [the Markdown view](audit/neutrality-matrix.md) is generated from it. `scripts/neutrality-matrix.sh` provides `check`, `render`, `scan`, and `remote-check`. Its GitHub calls only read issues.
 
+The [compliance matrix JSON](audit/compliance-matrix.json) is the source of truth; [the Markdown view](audit/compliance-matrix.md) is generated from it. `plugins/issue-workflow/scripts/compliance-matrix.sh check|render|inventory|links [matrix.json]` provides four operations: `check` validates schema, enums, traceability, and sources; `inventory` compares skills, agents, and roles on disk against the artifacts; `links` checks source URLs read-only with `curl -sSIL`; and `render` prints the Markdown view. To re-run it, edit the rows in the JSON, bump `verified_at` to an ISO date, run `check`, `inventory`, and `links`, then render into the Markdown view with `bash plugins/issue-workflow/scripts/compliance-matrix.sh render > plugins/issue-workflow/audit/compliance-matrix.md`.
+
 ## Test
 
 ```
@@ -362,6 +364,7 @@ bash plugins/issue-workflow/tests/test-selective-eval.sh
 bash plugins/issue-workflow/tests/test-selective-verifier-contract.sh
 
 bash plugins/issue-workflow/tests/test-neutrality-matrix.sh
+bash plugins/issue-workflow/tests/test-compliance-matrix.sh
 bash plugins/issue-workflow/tests/test-evidence-impact.sh
 bash plugins/issue-workflow/tests/test-evidence-reuse-contract.sh
 bash plugins/issue-workflow/tests/test-verify-tasks.sh
