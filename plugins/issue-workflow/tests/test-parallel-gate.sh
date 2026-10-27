@@ -128,15 +128,15 @@ rc="$(gate "$tmp/list.out" --list "$fx/pass_a.sh" "$fx/serial_one.sh")"
 [[ $(runs pass_a) == 0 && $(runs serial_one) == 0 ]] && pass "--list ran nothing" || fail "--list ran a file"
 
 # A5/A6: --list of the real test-*.sh set (never run) covers every file, with
-# test-browser-smoke.sh, test-herdr-smoke.sh and test-verify-tasks-timing.sh as
-# the only serial-only files.
+# test-auto-e2e-smoke.sh, test-browser-smoke.sh, test-herdr-smoke.sh and
+# test-verify-tasks-timing.sh as the only serial-only files.
 real=("$plugin_root"/tests/test-*.sh)
 rc="$(gate "$tmp/real.out" --list "${real[@]}")"
 [[ $rc == 0 ]] && pass "real --list exit 0" || fail "real --list exit $rc"
 [[ $(wc -l <"$tmp/real.out" | tr -d ' ') == "${#real[@]}" ]] && pass "real --list covers all ${#real[@]} files" || fail "real --list lines: $(cat "$tmp/real.out")"
-[[ "$(grep '^serial ' "$tmp/real.out" | sort)" == "$(printf 'serial %s\nserial %s\nserial %s' "$plugin_root/tests/test-browser-smoke.sh" "$plugin_root/tests/test-herdr-smoke.sh" "$plugin_root/tests/test-verify-tasks-timing.sh")" ]] \
-  && pass "real --list: only the two smoke tests and the timing test are serial" || fail "real serial: $(grep '^serial ' "$tmp/real.out" || true)"
-[[ $(grep -c '^parallel ' "$tmp/real.out") == $(( ${#real[@]} - 3 )) ]] && pass "real --list: every other file parallel" || fail "real parallel count"
+[[ "$(grep '^serial ' "$tmp/real.out" | sort)" == "$(printf 'serial %s\nserial %s\nserial %s\nserial %s' "$plugin_root/tests/test-auto-e2e-smoke.sh" "$plugin_root/tests/test-browser-smoke.sh" "$plugin_root/tests/test-herdr-smoke.sh" "$plugin_root/tests/test-verify-tasks-timing.sh")" ]] \
+  && pass "real --list: only the three smoke tests and the timing test are serial" || fail "real serial: $(grep '^serial ' "$tmp/real.out" || true)"
+[[ $(grep -c '^parallel ' "$tmp/real.out") == $(( ${#real[@]} - 4 )) ]] && pass "real --list: every other file parallel" || fail "real parallel count"
 for f in "${real[@]}"; do
   grep -qE "^(parallel|serial) $f$" "$tmp/real.out" || fail "real --list misses $f"
 done

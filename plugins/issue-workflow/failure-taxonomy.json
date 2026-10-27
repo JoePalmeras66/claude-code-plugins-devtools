@@ -129,6 +129,8 @@
     "ACCEPTANCE_UNFULFILLABLE": "ACCEPTANCE_UNFULFILLABLE"
   },
   "technicalSignals": {
+    "stale_attempt": "AUTO_RECOVERABLE",
+    "circuit_open": "AUTO_RECOVERABLE",
     "runtime_missing": "RUNTIME_TRANSIENT",
     "provider_outage": "RUNTIME_TRANSIENT",
     "github_transient": "RUNTIME_TRANSIENT",

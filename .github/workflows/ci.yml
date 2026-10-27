@@ -43,6 +43,16 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-failure-taxonomy.sh
       - name: AUTO interaction contract test (AskUserQuestion scope, stop codes vs failure taxonomy)
         run: bash plugins/issue-workflow/tests/test-auto-contract.sh
+      - name: AUTO E2E completion tests
+        run: bash plugins/issue-workflow/tests/test-auto-e2e-completion.sh
+      - name: AUTO E2E matrix tests
+        run: bash plugins/issue-workflow/tests/test-auto-e2e-matrix.sh
+      - name: AUTO E2E pipeline tests
+        run: bash plugins/issue-workflow/tests/test-auto-e2e-pipeline.sh
+      - name: AUTO E2E roles tests
+        run: bash plugins/issue-workflow/tests/test-auto-e2e-roles.sh
+      - name: AUTO E2E smoke tests
+        run: bash plugins/issue-workflow/tests/test-auto-e2e-smoke.sh
       - name: AUTO capability preflight tests (auto-preflight.sh global/issue in a temp git repo; jq required)
         run: bash plugins/issue-workflow/tests/test-auto-preflight.sh
       - name: AUTO capability preflight GitHub tests (auto-preflight.sh and merge-strategy.sh against the fake gh; jq required)

@@ -6,6 +6,7 @@ Identifiers: safeguards are `S<n>`; backlog items use the `ISSUE-NNN` domain ID 
 
 ## Matrix
 
+<!-- ask-scope: approve-only -->
 | ID | Safeguard | Implementation | Regression test | Preserved by |
 |---|---|---|---|---|
 | S1 | Bounded planner inspection: no patch, whole file or unbounded `git log/show/diff` reaches the planner's context | `scripts/hooks/require-bounded-inspection.sh` – a mechanical checker with two call modes: the Claude `PreToolUse` hook JSON on stdin and the standalone argv form `--command '<command>'` (exit 2 blocks, 0 allows); the Claude adapter `agents/issue-planner.md` registers it as a Bash `PreToolUse` hook, and an agent kind without such an adapter is refused for this role with exit 64 `gates_unenforceable` instead of running it unguarded; `scripts/outline.sh` as the bounded alternative | `[S1]` block/allow lists of the hook, planner hook registration | ISSUE-010 (accounted for: the planner stays a Claude Code subagent with this hook; only the implementers moved to Herdr); Preserved by ISSUE-017 (the planner now runs as the Herdr role context `role-plan`; on kind `claude` the same adapter and the same hook apply, and a kind without them is refused with `gates_unenforceable` instead of running the planner unguarded) |
@@ -47,10 +48,15 @@ Identifiers: safeguards are `S<n>`; backlog items use the `ISSUE-NNN` domain ID 
 | S36 | Repository inventory is cache, never evidence: `develop-issue` step 2 runs `repo-inventory.sh ensure` and passes the optional `INVENTORY` path to the planner; the inventory `.claude/worktrees/workflow/inventory/inventory.md` is bound to `HEAD` and a fingerprint of the settings it uses and of the tracked-file status, holds only paths and metadata from `git ls-tree` (never a blob, the issue or a plan), excludes ignored, `.claude/worktrees` and secret-like paths, and is rebuilt by `ensure` when stale or malformed; the planner reads it first, ignores a stale or malformed one without asking, and never takes it as a requirements source or as a replacement for its issue-specific Grep, Read and outline evidence; an `ensure` failure records `inventory=unavailable` and never stops the run | `scripts/repo-inventory.sh` (`ensure`/`check`), `skills/develop-issue/SKILL.md` (step 2, `INVENTORY:` line, `inventory=<state>`), `roles/issue-planner.md` and `agents/issue-planner.md` (`## Repository inventory`) | `tests/test-repo-inventory.sh` (reuse on one HEAD, rebuild when stale or malformed, no issue or secret data); `[S36]` of `tests/test-issue-workflow.sh` (planner contract, SKILL step 2 and plan-quality pins) | ISSUE-065 |
 | S37 | AUTO interaction contract: in `AUTO`, `AskUserQuestion` is permitted only in the validated `ACCEPTANCE_UNFULFILLABLE` handler; every stop code belongs to exactly one failure class, and AUTO classifies, recovers or stops other failures under `failure-taxonomy.json` and `auto-contract.md` | `skills/develop-issue/SKILL.md` (AUTO handler and bounded `STALLED` restart), `auto-contract.md`, `failure-taxonomy.json`, `scripts/workflow-summary.sh` (`classify`, `recover`, `unfulfillable`) | `tests/test-auto-contract.sh` (single AUTO question scope and contract mapping); `tests/test-failure-taxonomy.sh` (stop-code classification and summary behavior); `[S37]` of `tests/test-issue-workflow.sh` (matrix anchor) | ISSUE-099 |
 | S38 | AUTO capability preflight is read-only, non-interactive and fail-closed before issue selection and AUTO worktree creation; failed prerequisites stop as `AUTO_PRECONDITION_FAILED` | `scripts/auto-preflight.sh`; `skills/develop-issue/SKILL.md` (AUTO steps 0 and 3) | `tests/test-auto-preflight.sh`; `tests/test-auto-preflight-github.sh` | ISSUE-044 |
+<!-- /ask-scope -->
 
 Rows S4–S11 and S14 stay in `work-packages.sh`; ISSUE-004 may only replace one of them with a Herdr-native guarantee after an equivalent regression test proves it. ISSUE-004 replaced none of them: `scripts/herdr-context.sh` only opens and closes Herdr workspaces on the worktrees that `work-packages.sh create` made (`tests/test-herdr-context.sh` pins that it never runs a git worktree or branch command and leaves dirty package work untouched). Blocked/approval handling had no current implementation to characterize before the migration (subagents answer permission prompts inside the harness); ISSUE-007 introduced it on Herdr as S18 while keeping S12/S13 intact. ISSUE-006 added the delivery side (`scripts/herdr-agent.sh prompt|wait|observe`, pinned by `tests/test-herdr-prompt.sh`): a blocked agent is never prompted, a stalled or timed-out delivery is never treated as undelivered and never resent until `observe` has proved it from the pane output, and a settled lifecycle state is never treated as a result. ISSUE-008 added the result side as S19 (`scripts/herdr-result.sh collect`, pinned by `tests/test-herdr-result.sh`): what an implementer achieved is read from its report line and its worktree, never from Herdr's agent state or pane text, and the verifier/fixer loop of S12/S13 stays untouched as the only PASS authority. ISSUE-009 cut `develop-issue` over to that path as S20: the implementers no longer run as subagents; every other agent (selector, planner, work-package planner, merger, verifier, fixer) still does.
 
 ### AUTO safeguards
+
+<!-- ask-scope: acceptance-unfulfillable -->
+The [AUTO contract](auto-contract.md) permits a user question only for `ACCEPTANCE_UNFULFILLABLE`; every other domain ends in success, a `STALLED` restart, or `AUTO_TECHNICAL_FAILED`. The attempt fencing, Execution Ledger and circuit breaker use `CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES`; the named E2E matrix tests are `test-auto-e2e-roles.sh`, `test-auto-e2e-pipeline.sh`, `test-auto-e2e-completion.sh`, `test-auto-e2e-matrix.sh` and `test-auto-e2e-smoke.sh`.
+<!-- /ask-scope -->
 
 - `auto-preflight.sh global` before issue selection and `auto-preflight.sh issue <number>` before `auto-worktree.sh ensure` are read-only, non-interactive checks; any failed prerequisite stops the run, fail-closed.
 
@@ -65,12 +71,14 @@ Rows S4–S11 and S14 stay in `work-packages.sh`; ISSUE-004 may only replace one
 
 The following safeguards live in orchestrator prose (`skills/develop-issue/SKILL.md`) and are executed by the model, not by a script. They are pinned as string contracts in `tests/test-issue-workflow.sh` (the exact phrases the test greps), which detects accidental deletion or rewording but cannot prove runtime behavior:
 
+<!-- ask-scope: approve-only -->
 - plan approval gate: no source change before the user approved the plan; autonomous runs count as approval only with an explicit issue number (step 2);
 - continuation and fix bounds and the "never call the work complete" rule (S12);
 - never reading report, spec, plan or log files into the orchestrator context (S16);
 - never pushing, committing, closing the issue or creating a pull request without an explicit request (S17);
 - stopping at a blocked or dialog-showing implementer, asking the user with AskUserQuestion and calling `answer` only with their decision (S18 — the script side is mechanically tested, the asking is prose);
 - leaving worktrees in place for inspection on `IMPLEMENTATION_STATUS: BLOCKED` and printing the `status`/`cleanup` commands instead of running them (step 4b.4).
+<!-- /ask-scope -->
 
 Runtime enforcement of these lines stays with the model; what a script can enforce is exercised end to end by `tests/test-herdr-workflow.sh` (ISSUE-009), which runs the exact script chain the skill prescribes (S20) against a disposable repository and the fake Herdr. The list above is the complete set of prose-only rules after ISSUE-010.
 

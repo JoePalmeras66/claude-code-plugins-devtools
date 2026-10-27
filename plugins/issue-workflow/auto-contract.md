@@ -75,6 +75,31 @@ When `herdr-agent.sh wait` returns a blocked outcome with `reasonCode: auto_deny
 
 The recovery knobs are `CLAUDE_ISSUE_MAX_STALL_RESTARTS` (default `1`, fresh restarts before fallback), `CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES` (default `2`, fresh transient retries), `CLAUDE_ISSUE_MAX_SAFE_CONTINUES` (default `3`, safe dialog continuations), `CLAUDE_ISSUE_AUTO_DENY_GRACE_SECONDS` (default `30`, seconds of grace after the auto-deny countdown), and `CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES` (default `180`, absolute deadline for the entire role recovery chain). Exceeding the deadline records `stop <n> stalled` with signal `recovery_deadline_exceeded`, regardless of remaining restart, retry, fallback, or continuation budget.
 
+## Attempt fencing
+
+In AUTO, call `role-recovery.sh fence <issue> <ctx> --attempt <n>` before accepting any role report or result. The attempt number belongs to the agent invocation that produced the output. Exit 0 confirms the current attempt. Exit 5 with `stale_attempt` means discard the output, including any verdict or proposed action, and continue from the current persisted chain. A stale attempt is handled without seeking input; AUTO continues from the persisted chain.
+
+## Execution ledger
+
+The authoritative persisted ledger consists of the workflow summary, `recovery/*.json` role and verification chains, `recovery/circuits.json`, the CI recovery state, and merge and close readback. On resume, read these records before deciding the next action. Re-check irreversible merge and close steps through readback of the external state instead of repeating them from an uncertain local state.
+
+## Circuit breaker
+
+`CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES` is a positive integer (default `30`). A provider exhaustion event opens the role's circuit in `recovery/circuits.json` until the recorded UTC epoch time. While that OPEN window remains, `role-recovery.sh begin` starts the chain at `stage:"fallback"` and returns `useFallback:true`; start the agent with `herdr-agent.sh start --fallback`. An expired window is CLOSED and starts at the primary profile. A second exhaustion on the fallback still fails with `provider_exhausted`.
+
+## AUTO E2E matrix
+
+The harness is `plugins/issue-workflow/tests/test-auto-e2e-roles.sh`. It covers 28 cases. For every case, assert `userQuestions == 0`, except case 23, which asserts `userQuestions == 1` and that the question type is `ACCEPTANCE_UNFULFILLABLE`.
+
+| Cases | Coverage | `userQuestions` |
+|---|---|---|
+| 1-7 | Role start, success, stale result, restart, fallback, open circuit, expired circuit | 0 |
+| 8-14 | Stall, deadline, transient, dialog, auto-deny, invariant, provider exhaustion | 0 |
+| 15-21 | Verifier, fixer, environment, replan, CI wait, CI fix, review repair | 0 |
+| 22 | Merge readback after resume | 0 |
+| 23 | Validated acceptance unfulfillable | 1 `ACCEPTANCE_UNFULFILLABLE` |
+| 24-28 | Close readback, head drift, base sync, gate failure, terminal recovery | 0 |
+
 ## Verifier and fixer loop
 
 `verify-recovery.sh begin <issue>` records `criteriaCount` and `acceptanceDigest`: SHA-256 of the issue's acceptance-criteria and tests/verification sections plus `plan/acceptance-matrix.md`. Before every `next` decision the digest is recomputed. A mismatch fails with `verification_blocked`, signal `acceptance_integrity_violation`; no changed criterion can be silently accepted. `next <issue> --event <event> [--criteria <p>/<f>/<b>] [--blocker-type <T>] [--criterion AC-<k>] [--reason <code>]` returns `action`, `attempt`, `useFallback`, `replan`, `criterion`, `reason`, `stopReason`, `signal`, and `class`. Exit 0 covers nonterminal actions, `complete`, and `escalate`; exit 7 is `fail`; exit 3 is `no_chain` or `invalid_transition` after an escalation or terminal action; exit 4 is `invalid_configuration`; exit 64 is usage. Nonterminal actions have class `AUTO_RECOVERABLE`, `escalate` has class `ACCEPTANCE_UNFULFILLABLE`, and terminal actions have the stop reason's taxonomy class.
@@ -137,6 +162,8 @@ Signals are diagnostic classifications, never `ACCEPTANCE_UNFULFILLABLE`. They c
 
 | Signal | Class |
 |---|---|
+| `stale_attempt` | `AUTO_RECOVERABLE` |
+| `circuit_open` | `AUTO_RECOVERABLE` |
 | `runtime_missing` | `RUNTIME_TRANSIENT` |
 | `provider_outage` | `RUNTIME_TRANSIENT` |
 | `github_transient` | `RUNTIME_TRANSIENT` |
