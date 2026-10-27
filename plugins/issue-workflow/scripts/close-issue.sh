@@ -14,6 +14,22 @@ if [[ -n "$pr_selector" && ! "$pr_selector" =~ ^[1-9][0-9]*$ ]]; then
   exit 64
 fi
 
+max_gh_retries="${CLAUDE_ISSUE_MAX_GH_RETRIES:-3}"
+retry_seconds="${CLAUDE_ISSUE_CLOSE_RETRY_SECONDS:-5}"
+[[ "$max_gh_retries" =~ ^[1-9][0-9]*$ && "$retry_seconds" =~ ^[0-9]+$ ]] || {
+  echo "invalid GitHub retry configuration" >&2
+  exit 64
+}
+
+gh_retry() {
+  local attempt
+  for ((attempt = 1; attempt <= max_gh_retries; attempt++)); do
+    if gh "$@"; then return 0; fi
+    if (( attempt < max_gh_retries )); then sleep "$retry_seconds"; fi
+  done
+  return 1
+}
+
 repo="${CLAUDE_ISSUE_REPO:-}"
 if [[ -z "$repo" ]]; then
   repo="$(gh repo view --json nameWithOwner --jq '.nameWithOwner')"
@@ -24,18 +40,26 @@ if [[ -z "$base_branch" ]]; then
   base_branch="$(gh repo view "$repo" --json defaultBranchRef --jq '.defaultBranchRef.name')"
 fi
 
-issue_info="$(
-  gh issue view "$issue" \
+if ! issue_info="$(
+  gh_retry issue view "$issue" \
     --repo "$repo" \
     --json number,state,url \
-    --jq '"\(.state)\t\(.url)"' 2>/dev/null || true
-)"
+    --jq '"\(.state)\t\(.url)"' 2>&1
+)"; then
+  if [[ "$issue_info" == *"Could not resolve to an Issue"* || "$issue_info" == *"could not resolve to an issue"* ]]; then
+    echo "issue #$issue does not exist in $repo" >&2
+    exit 4
+  fi
+  echo "cannot read issue #$issue in $repo: $issue_info" >&2
+  exit 6
+fi
 
 if [[ -z "$issue_info" ]]; then
-  echo "issue #$issue does not exist in $repo" >&2
-  exit 4
+  echo "empty issue response for #$issue in $repo" >&2
+  exit 6
 fi
 IFS=$'\t' read -r issue_state issue_url <<< "$issue_info"
+[[ "$issue_state" == "OPEN" || "$issue_state" == "CLOSED" ]] || { echo "invalid issue state for #$issue" >&2; exit 6; }
 
 # One candidate per line: number<TAB>state<TAB>baseRefName<TAB>headRefName<TAB>mergedAt<TAB>url
 pr_line='"\(.number)\t\(.state)\t\(.baseRefName)\t\(.headRefName)\t\(.mergedAt // "")\t\(.url)"'
@@ -86,42 +110,82 @@ if [[ -z "$merged_pr" ]]; then
   exit 5
 fi
 
-# Local feature branch: delete only when it matches the pushed state, so unpushed work is never lost.
-local_branch="absent"
-if git show-ref --verify --quiet "refs/heads/$head_branch"; then
-  local_sha="$(git rev-parse "refs/heads/$head_branch")"
-  remote_sha="$(git rev-parse --verify --quiet "refs/remotes/origin/$head_branch" || true)"
-  if [[ -n "$remote_sha" && "$local_sha" == "$remote_sha" ]]; then
-    if [[ "$(git rev-parse --abbrev-ref HEAD)" == "$head_branch" ]]; then
-      git switch "$base_branch"
-    fi
-    git branch -D "$head_branch"
-    local_branch="deleted"
-  else
-    echo "keeping local branch $head_branch: it differs from origin/$head_branch or has no remote-tracking ref" >&2
-    local_branch="kept"
-  fi
-fi
+# GitHub state is authoritative; reconcile it before touching local refs.
+remote_check() {
+  local response attempt
+  for ((attempt = 1; attempt <= max_gh_retries; attempt++)); do
+    if response="$(gh api "repos/$repo/branches/$head_branch" --silent 2>&1)"; then return 0; fi
+    # Some gh versions return an empty error for a missing branch.
+    if [[ -z "$response" || "$response" == *"404"* || "$response" == *"Not Found"* ]]; then return 1; fi
+    if (( attempt < max_gh_retries )); then sleep "$retry_seconds"; fi
+  done
+  return 2
+}
 
-# Remote feature branch.
 remote_branch="absent"
-if gh api "repos/$repo/branches/$head_branch" --silent >/dev/null 2>&1; then
-  gh api --method DELETE "repos/$repo/git/refs/heads/$head_branch" --silent
-  remote_branch="deleted"
+if remote_check; then
+  if gh api --method DELETE "repos/$repo/git/refs/heads/$head_branch" --silent; then
+    remote_branch="deleted"
+  else
+    if remote_check; then
+      echo "remote branch $head_branch still exists after failed deletion" >&2
+      exit 6
+    else
+      check_status=$?
+      (( check_status == 1 )) || { echo "cannot verify remote branch $head_branch" >&2; exit 6; }
+    fi
+  fi
+else
+  check_status=$?
+  (( check_status == 1 )) || { echo "cannot verify remote branch $head_branch" >&2; exit 6; }
 fi
-git fetch --prune origin
 
 # An issue already closed (e.g. by a "Closes #<n>" keyword on merge) only needs the branch cleanup.
 if [[ "$issue_state" == "OPEN" ]]; then
-  gh issue close "$issue" \
-    --repo "$repo" \
-    --reason completed \
-    --comment "Closed via pull request #$merged_pr merged into $base_branch ($merged_url)."
+  closed=false
+  for ((attempt = 1; attempt <= max_gh_retries; attempt++)); do
+    if gh issue close "$issue" \
+      --repo "$repo" \
+      --reason completed \
+      --comment "Closed via pull request #$merged_pr merged into $base_branch ($merged_url)."; then
+      closed=true
+      break
+    fi
+    if state_after="$(gh_retry issue view "$issue" --repo "$repo" --json state --jq '.state' 2>/dev/null)" && [[ "$state_after" == "CLOSED" ]]; then
+      closed=true
+      break
+    fi
+    if (( attempt < max_gh_retries )); then sleep "$retry_seconds"; fi
+  done
+  [[ "$closed" == true ]] || { echo "cannot close issue #$issue" >&2; exit 6; }
   action="closed"
 else
   echo "issue #$issue is already closed; only cleaning up branch $head_branch" >&2
   action="branch-cleanup"
 fi
+
+# Local cleanup is best effort. Never lose the successful GitHub reconciliation.
+local_sync="ok"
+local_branch="absent"
+if git show-ref --verify --quiet "refs/heads/$head_branch"; then
+  local_sha="$(git rev-parse "refs/heads/$head_branch" 2>/dev/null || true)"
+  remote_sha="$(git rev-parse --verify --quiet "refs/remotes/origin/$head_branch" 2>/dev/null || true)"
+  if [[ -n "$local_sha" && -n "$remote_sha" && "$local_sha" == "$remote_sha" ]]; then
+    if [[ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)" == "$head_branch" ]]; then
+      if ! git switch "$base_branch"; then local_sync="failed"; fi
+    fi
+    if [[ "$local_sync" == ok ]] && git branch -D "$head_branch"; then
+      local_branch="deleted"
+    else
+      local_sync="failed"
+      local_branch="kept"
+    fi
+  else
+    echo "keeping local branch $head_branch: it differs from origin/$head_branch or has no remote-tracking ref" >&2
+    local_branch="kept"
+  fi
+fi
+if ! git fetch --prune origin; then local_sync="failed"; fi
 
 # Local base branch: fast-forward to origin so the merged pull request is present locally.
 # A diverged local base branch is never rewritten.
@@ -129,21 +193,25 @@ local_base_branch="kept"
 base_local_sha="$(git rev-parse --verify --quiet "refs/heads/$base_branch" || true)"
 base_remote_sha="$(git rev-parse --verify --quiet "refs/remotes/origin/$base_branch" || true)"
 if [[ -z "$base_remote_sha" ]]; then
+  local_sync="failed"
   echo "keeping local $base_branch: origin/$base_branch not found" >&2
 elif [[ "$base_local_sha" == "$base_remote_sha" ]]; then
   local_base_branch="up-to-date"
-elif [[ "$(git rev-parse --abbrev-ref HEAD)" == "$base_branch" ]]; then
+elif [[ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)" == "$base_branch" ]]; then
   if git merge --ff-only "origin/$base_branch"; then
     local_base_branch="updated"
   else
+    local_sync="failed"
     echo "keeping local $base_branch: it cannot be fast-forwarded to origin/$base_branch" >&2
   fi
 elif git fetch origin "$base_branch:$base_branch"; then
   # Not checked out: the refspec update is fast-forward-only by default.
   local_base_branch="updated"
 else
+  local_sync="failed"
   echo "keeping local $base_branch: it cannot be fast-forwarded to origin/$base_branch" >&2
 fi
 
-printf '{"issue":%s,"issueUrl":"%s","pr":%s,"prUrl":"%s","baseBranch":"%s","headBranch":"%s","mergedAt":"%s","localBranch":"%s","remoteBranch":"%s","localBaseBranch":"%s","action":"%s"}\n' \
-  "$issue" "$issue_url" "$merged_pr" "$merged_url" "$base_branch" "$head_branch" "$merged_at" "$local_branch" "$remote_branch" "$local_base_branch" "$action"
+if [[ "$local_sync" == failed ]]; then echo "warning: local sync was incomplete" >&2; fi
+printf '{"issue":%s,"issueUrl":"%s","pr":%s,"prUrl":"%s","baseBranch":"%s","headBranch":"%s","mergedAt":"%s","localBranch":"%s","remoteBranch":"%s","localBaseBranch":"%s","action":"%s","localSync":"%s"}\n' \
+  "$issue" "$issue_url" "$merged_pr" "$merged_url" "$base_branch" "$head_branch" "$merged_at" "$local_branch" "$remote_branch" "$local_base_branch" "$action" "$local_sync"

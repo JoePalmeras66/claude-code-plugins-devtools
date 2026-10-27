@@ -71,13 +71,13 @@ run "$chain" show 9; check 3 '.error=="no_chain"'
 run "$chain" next 9 --event ci_pending; check 3 '.error=="no_chain"'
 run "$chain" begin 9; [[ "$rc" == 64 ]]
 run "$chain" next 9 --event bogus; [[ "$rc" == 64 ]]
-for knob in CLAUDE_ISSUE_MAX_CI_FIXES CLAUDE_ISSUE_MAX_CI_WAIT_ROUNDS CLAUDE_ISSUE_MAX_GH_RETRIES CLAUDE_ISSUE_MAX_HEAD_DRIFTS CLAUDE_ISSUE_CI_POLL_SECONDS; do
+for knob in CLAUDE_ISSUE_MAX_CI_FIXES CLAUDE_ISSUE_MAX_CI_WAIT_ROUNDS CLAUDE_ISSUE_MAX_GH_RETRIES CLAUDE_ISSUE_MAX_HEAD_DRIFTS CLAUDE_ISSUE_MAX_BASE_SYNCS CLAUDE_ISSUE_MAX_MERGE_ATTEMPTS CLAUDE_ISSUE_CI_POLL_SECONDS; do
   for bad in 0 x; do export "$knob=$bad"; run "$chain" begin 9 10 "$sha1"; check 4 '.error=="invalid_configuration"'; done
   unset "$knob"
 done
 export CLAUDE_ISSUE_CI_POLL_SECONDS=1
 begin
-jq -e '.pr==10 and .head=="1111111111111111111111111111111111111111" and .fixes==0 and .waitRounds==0 and .transientRetries==0 and .headDrifts==0' "$state_file" >/dev/null
+jq -e '.pr==10 and .head=="1111111111111111111111111111111111111111" and .fixes==0 and .waitRounds==0 and .transientRetries==0 and .headDrifts==0 and .baseSyncs==0 and .mergeAttempts==0' "$state_file" >/dev/null
 next ci_pending; check 0 '.action=="wait" and .backoffSeconds==1 and .attempt==1 and .class=="AUTO_RECOVERABLE"'
 next ci_pending; check 0 '.action=="wait" and .backoffSeconds==2 and .attempt==2'
 next ci_pending; check 7 '.action=="fail" and .stopReason=="ci_recovery_exhausted" and .signal=="wait_budget_exceeded" and .class=="AUTO_TECHNICAL_FAILED"'
@@ -90,6 +90,8 @@ next gate_pass --head "$sha2"; check 0 '.action=="requery"'
 jq -e '.greenHead==null' "$state_file" >/dev/null
 next ci_success --head "$sha1"; check 0 '.action=="gate"'
 next gate_pass --head "$sha1"; check 0 '.action=="merge"'
+jq -e '.expect=="merge"' "$state_file" >/dev/null
+next merged --head "$sha1"; check 0 '.action=="close"'
 next ci_pending; check 3 '.error=="invalid_transition"'
 begin; next gate_pass --head "$sha1"; check 3 '.error=="invalid_transition"'
 begin; next ci_success --head "$sha1"; check 0 '.action=="gate"'
@@ -129,6 +131,72 @@ export CLAUDE_ISSUE_CI_POLL_SECONDS=200
 begin; next transient; check 0 '.backoffSeconds==200'
 next transient; check 0 '.backoffSeconds==300'
 export CLAUDE_ISSUE_CI_POLL_SECONDS=1
+
+# Base sync, merge confirmation, and bounded recovery.
+begin; next ci_success --head "$sha1"; check 0 '.action=="gate"'
+next base_drift; check 0 '.action=="sync" and .attempt==1'
+jq -e '.expect=="sync" and .baseSyncs==1' "$state_file" >/dev/null
+next synced; check 3 '.error=="missing_input"'
+next synced --head "$sha2"; check 0 '.action=="verify" and .head=="2222222222222222222222222222222222222222"'
+jq -e '.expect=="verify" and .greenHead==null' "$state_file" >/dev/null
+next verified; check 0 '.action=="prepare"'
+next pushed --head "$sha3"; check 0 '.action=="wait"'
+next ci_success --head "$sha3"; check 0 '.action=="gate"'
+next gate_pass --head "$sha3"; check 0 '.action=="merge"'
+next merged; check 3 '.error=="missing_input"'
+next merged --head "$sha3"; check 0 '.action=="close"'
+jq -e '.expect=="terminal"' "$state_file" >/dev/null
+next ci_pending; check 3 '.error=="invalid_transition"'
+
+export CLAUDE_ISSUE_MAX_BASE_SYNCS=1
+begin; next ci_success --head "$sha1"; check 0 '.action=="gate"'
+next base_drift; check 0 '.action=="sync" and .attempt==1'
+next synced --head "$sha2"; check 0 '.action=="verify"'
+next verified; check 0 '.action=="prepare"'
+next pushed --head "$sha3"; check 0 '.action=="wait"'
+next ci_success --head "$sha3"; check 0 '.action=="gate"'
+next base_drift; check 7 '.action=="fail" and .stopReason=="ci_recovery_exhausted" and .signal=="base_drift"'
+unset CLAUDE_ISSUE_MAX_BASE_SYNCS
+
+begin; next ci_success --head "$sha1"; check 0 '.action=="gate"'
+next base_drift; check 0 '.action=="sync"'
+next sync_conflict; check 7 '.action=="fail" and .stopReason=="gate_failed" and .signal=="merge_conflict"'
+begin; next ci_success --head "$sha1"; check 0 '.action=="gate"'
+next gate_pass --head "$sha1"; check 0 '.action=="merge"'
+next transient; check 0 '.action=="merge" and .attempt==1 and .backoffSeconds==1'
+jq -e '.expect=="merge" and .transientRetries==1' "$state_file" >/dev/null
+next merged --head "$sha2"; check 0 '.action=="requery"'
+jq -e '.expect=="wait" and .greenHead==null' "$state_file" >/dev/null
+
+begin
+for i in 1 2; do
+  next ci_success --head "$sha1"; check 0 '.action=="gate"'
+  next gate_pass --head "$sha1"; check 0 '.action=="merge"'
+  next merge_rejected; check 0 ".action==\"requery\" and .attempt==$i"
+  jq -e ".expect==\"wait\" and .greenHead==null and .mergeAttempts==$i" "$state_file" >/dev/null
+done
+next ci_success --head "$sha1"; check 0 '.action=="gate"'
+next gate_pass --head "$sha1"; check 0 '.action=="merge"'
+next merge_rejected; check 7 '.action=="fail" and .stopReason=="merge_failed"'
+
+begin; next ci_success --head "$sha1"; check 0 '.action=="gate"'
+next gate_pass --head "$sha1"; check 0 '.action=="merge"'
+next ci_pending; check 0 '.action=="wait" and .attempt==1 and .backoffSeconds==1'
+jq -e '.expect=="wait"' "$state_file" >/dev/null
+next ci_success --head "$sha1"; check 0 '.action=="gate"'
+
+begin
+jq 'del(.baseSyncs, .mergeAttempts)' "$state_file" >"$tmp/old-state.json"
+cp "$tmp/old-state.json" "$state_file"
+next ci_success --head "$sha1"; check 0 '.action=="gate"'
+next base_drift; check 0 '.action=="sync" and .attempt==1'
+next synced --head "$sha2"; check 0 '.action=="verify"'
+next verified; check 0 '.action=="prepare"'
+next pushed --head "$sha3"; check 0 '.action=="wait"'
+next ci_success --head "$sha3"; check 0 '.action=="gate"'
+next gate_pass --head "$sha3"; check 0 '.action=="merge"'
+next merge_rejected; check 0 '.action=="requery" and .attempt==1'
+jq -e '.baseSyncs==1 and .mergeAttempts==1' "$state_file" >/dev/null
 
 # Pending -> Success through the mocked remote and clock.
 begin; fixture "$sha1" pending

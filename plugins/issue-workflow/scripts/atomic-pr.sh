@@ -6,6 +6,7 @@ usage() {
 usage:
   atomic-pr.sh verified <issue-number>
   atomic-pr.sh prepare <issue-number>
+  atomic-pr.sh sync-base <issue-number> <pr-number>
   atomic-pr.sh wait-ci <issue-number> <pr-number> <expected-head-sha> [--backoff <positive-seconds>]
   atomic-pr.sh evidence <issue-number> <pr-number> <expected-head-sha> ci|review
   atomic-pr.sh local-gate <issue-number> <pr-number> <commit-sha>
@@ -22,6 +23,9 @@ CI keys (environment, else .claude/settings.json "env"):
 
 wait-ci exit 5: ci_unavailable (workflow_disabled or billing_refused).
 exit 6: github_transient (a GitHub read failed, or gate mergeability is UNKNOWN).
+merge exit 0: merged (including a reconciled prior merge).
+merge exit 6: merge_state_unknown or a transient GitHub read failure.
+merge exit 7: gate rejection, closed_unmerged, or merge_rejected.
 EOF
   exit 64
 }
@@ -227,6 +231,41 @@ EOF
       | jq -c --arg commit "$commit" --argjson commitCreated "$commit_created" '. + {commit:$commit,commitCreated:$commitCreated}'
     ;;
 
+  sync-base)
+    [[ "$pr" =~ ^[1-9][0-9]*$ ]] || usage
+    if [[ "$(git rev-parse --git-dir)" != "$(git rev-parse --git-common-dir)" ]]; then
+      resolve_main_root
+      auto_root="$main_root/.claude/worktrees/issue-$issue/auto"
+      [[ "$(pwd -P)" == "$auto_root" ]] \
+        || fail 2 "sync-base requires the main or AUTO worktree of issue $issue"
+    fi
+    if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
+      jq -cn '{result:"dirty"}'
+      exit 7
+    fi
+    if ! git fetch origin "$base"; then
+      jq -cn '{result:"github_transient"}'
+      exit 6
+    fi
+    base_head="$(git rev-parse "origin/$base")" || fail 6 "cannot resolve fetched base"
+    base_head="${base_head//$'\r'/}"
+    if git merge-base --is-ancestor "origin/$base" HEAD; then
+      head="$(git rev-parse HEAD)"
+      jq -cn --arg head "${head//$'\r'/}" '{result:"up_to_date",head:$head}'
+      exit 0
+    fi
+    if git merge --no-edit "origin/$base"; then
+      head="$(git rev-parse HEAD)"
+      jq -cn --arg head "${head//$'\r'/}" --arg base "$base" --arg baseHead "$base_head" \
+        '{result:"synced",head:$head,base:$base,baseHead:$baseHead}'
+      exit 0
+    fi
+    files="$(git diff --name-only --diff-filter=U | jq -R . | jq -sc .)"
+    git merge --abort
+    jq -cn --argjson files "$files" '{result:"conflict",files:$files}'
+    exit 7
+    ;;
+
   wait-ci)
     # Read-only: only `gh pr view` snapshots, a sleep between polls, bounded by the timeout.
     # Wall mode uses max(wall clock, requested sleeps); virtual mode uses only
@@ -390,7 +429,8 @@ EOF
       --argjson refusedFailed "$refused_failed" "$ci_jq_defs"'
       if $expected != "" and (.headRefOid // "") != $expected then "head_mismatch"
       elif .state != "OPEN" or .isDraft != false or .headRefName != $branch
-        or .baseRefName != $base or .mergeable == "CONFLICTING" then "blocked"
+        or .baseRefName != $base then "blocked"
+      elif .mergeable == "CONFLICTING" or .mergeStateStatus == "BEHIND" then "base_drift"
       elif (blocking_reviews | length) > 0 then "changes_requested"
       elif (($localMode | not) or ($refusedFailed | not)) and
         ([(.statusCheckRollup // [])[]? | select(ci_gate_failure)] | length > 0) then "ci_failure"
@@ -505,7 +545,29 @@ EOF
 
   merge)
     [[ "$pr" =~ ^[1-9][0-9]*$ ]] || usage
-    gate_out="$("$0" gate "$issue" "$pr")"
+    merge_info="$(gh pr view "$pr" --repo "$repo" --json number,state,mergedAt,url,mergeCommit,headRefOid)" || {
+      jq -cn --argjson pr "$pr" '{pr:$pr,result:"github_transient"}'
+      exit 6
+    }
+    if jq -e '.state == "MERGED" and .mergedAt != null and .mergedAt != ""' <<<"$merge_info" >/dev/null; then
+      strategy="$(merge_strategy_method "$repo" "$base")" || strategy=""
+      jq -c --arg strategy "$strategy" \
+        '{merged:true,pr:.number,url,mergedAt,mergeCommit:(.mergeCommit.oid // null),
+          mergeStrategy:(if $strategy == "" then null else $strategy end),
+          head:(.headRefOid // null),reconciled:true}' <<<"$merge_info"
+      exit 0
+    fi
+    if jq -e '.state == "CLOSED"' <<<"$merge_info" >/dev/null; then
+      jq -c '{pr:.number,result:"closed_unmerged"}' <<<"$merge_info"
+      exit 7
+    fi
+    if gate_out="$("$0" gate "$issue" "$pr")"; then
+      :
+    else
+      gate_status=$?
+      printf '%s\n' "$gate_out"
+      exit "$gate_status"
+    fi
     merge_head="$(jq -r '.head // ""' <<<"$gate_out")"
     merge_head="${merge_head//$'\r'/}"
     # Pin the merge to the gated head: GitHub rejects it if the PR head moved since the gate.
@@ -517,9 +579,33 @@ EOF
       exit "$status"
     }
     method="--$strategy"
-    gh pr merge "$pr" --repo "$repo" "$method" ${match_head[@]+"${match_head[@]}"} --delete-branch
-    gh pr view "$pr" --repo "$repo" --json number,mergedAt,url,mergeCommit       --jq '{merged:(.mergedAt != null),pr:.number,url,mergedAt,mergeCommit:(.mergeCommit.oid // null)}' \
-      | jq -c --arg mergeStrategy "${method#--}" '. + {mergeStrategy:$mergeStrategy}'
+    max_retries="${CLAUDE_ISSUE_MAX_GH_RETRIES:-3}"
+    ci_poll="${CLAUDE_ISSUE_CI_POLL_SECONDS:-30}"
+    [[ "$max_retries" =~ ^[1-9][0-9]*$ ]] || fail 64 "CLAUDE_ISSUE_MAX_GH_RETRIES must be a positive integer"
+    [[ "$ci_poll" =~ ^[1-9][0-9]*$ ]] || fail 64 "CLAUDE_ISSUE_CI_POLL_SECONDS must be a positive integer"
+    merge_exit=0
+    gh pr merge "$pr" --repo "$repo" "$method" ${match_head[@]+"${match_head[@]}"} --delete-branch || merge_exit=$?
+    reconciled=false
+    [[ "$merge_exit" -eq 0 ]] || reconciled=true
+    for (( attempt=1; attempt<=max_retries; attempt++ )); do
+      if merge_info="$(gh pr view "$pr" --repo "$repo" --json number,state,mergedAt,url,mergeCommit,headRefOid,mergeStateStatus)"; then
+        if jq -e '.mergedAt != null and .mergedAt != ""' <<<"$merge_info" >/dev/null; then
+          jq -c --arg strategy "$strategy" --arg head "$merge_head" \
+            --argjson reconciled "$reconciled" \
+            --argjson mergeExit "$merge_exit" \
+            '{merged:true,pr:.number,url,mergedAt,mergeCommit:(.mergeCommit.oid // null),
+              mergeStrategy:$strategy,head:$head,reconciled:$reconciled,mergeExit:$mergeExit}' <<<"$merge_info"
+          exit 0
+        fi
+        if [[ "$merge_exit" -ne 0 ]] && jq -e '.state == "OPEN"' <<<"$merge_info" >/dev/null; then
+          jq -c '{result:"merge_rejected",state,mergeStateStatus}' <<<"$merge_info"
+          exit 7
+        fi
+      fi
+      if (( attempt < max_retries )); then sleep "$ci_poll"; fi
+    done
+    jq -cn --argjson pr "$pr" '{pr:$pr,result:"merge_state_unknown"}'
+    exit 6
     ;;
 
   *) usage ;;

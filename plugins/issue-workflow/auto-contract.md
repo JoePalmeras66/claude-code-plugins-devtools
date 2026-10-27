@@ -99,9 +99,9 @@ The bounds are `CLAUDE_ISSUE_MAX_VERIFIER_RETRIES` (default `2`), `CLAUDE_ISSUE_
 
 ## CI, review and gate repair loop
 
-`scripts/ci-recovery.sh begin <issue> <pr> <head>` atomically writes `.claude/worktrees/workflow/issue-<n>/recovery/ci-loop.json` with schema `1`, `pr`, bound `head`, `greenHead:null`, `expect:"wait"`, counters `fixes`, `fixRetries`, `waitRounds`, `transientRetries`, and `headDrifts` initialized to `0`, plus `addressedReviews:[]` and `events:[]`. `show <issue>` displays that state. `next <issue> --event <e> [--head <sha>] [--local-head <sha>] [--reviews <id,...>]` atomically advances it, using the same state-write discipline as `verify-recovery.sh`, and prints `action`, `head`, `attempt`, `useFallback`, `backoffSeconds`, `evidenceKind`, `stopReason`, `signal`, and `class`. Exit `0` returns an action, exit `7` returns `fail`, exit `3` means `no_chain`, `invalid_transition`, or `missing_input`, exit `4` means `invalid_configuration`, and exit `64` means usage. Nonterminal actions have class `AUTO_RECOVERABLE`; failures take their class from `failure-taxonomy.json`.
+`scripts/ci-recovery.sh begin <issue> <pr> <head>` atomically writes `.claude/worktrees/workflow/issue-<n>/recovery/ci-loop.json` with schema `1`, `pr`, bound `head`, `greenHead:null`, `expect:"wait"`, counters `fixes`, `fixRetries`, `waitRounds`, `transientRetries`, `headDrifts`, `baseSyncs`, and `mergeAttempts` initialized to `0`, plus `addressedReviews:[]` and `events:[]`. `show <issue>` displays that state. `next <issue> --event <e> [--head <sha>] [--local-head <sha>] [--reviews <id,...>]` atomically advances it, using the same state-write discipline as `verify-recovery.sh`, and prints `action`, `head`, `attempt`, `useFallback`, `backoffSeconds`, `evidenceKind`, `stopReason`, `signal`, and `class`. Exit `0` returns an action, exit `7` returns `fail`, exit `3` means `no_chain`, `invalid_transition`, or `missing_input`, exit `4` means `invalid_configuration`, and exit `64` means usage. Nonterminal actions have class `AUTO_RECOVERABLE`; failures take their class from `failure-taxonomy.json`.
 
-All four limits are positive integers: `CLAUDE_ISSUE_MAX_CI_FIXES` (default `3`, shared by CI and review fixes), `CLAUDE_ISSUE_MAX_CI_WAIT_ROUNDS` (default `2`), `CLAUDE_ISSUE_MAX_GH_RETRIES` (default `3`), and `CLAUDE_ISSUE_MAX_HEAD_DRIFTS` (default `2`). Wait and transient requery backoff is `CLAUDE_ISSUE_CI_POLL_SECONDS * 2^(n-1)`, capped at `300` seconds. Budget exhaustion ends as `AUTO_TECHNICAL_FAILED` without escalation.
+All six limits are positive integers: `CLAUDE_ISSUE_MAX_CI_FIXES` (default `3`, shared by CI and review fixes), `CLAUDE_ISSUE_MAX_CI_WAIT_ROUNDS` (default `2`), `CLAUDE_ISSUE_MAX_GH_RETRIES` (default `3`), `CLAUDE_ISSUE_MAX_HEAD_DRIFTS` (default `2`), `CLAUDE_ISSUE_MAX_BASE_SYNCS` (default `2`), and `CLAUDE_ISSUE_MAX_MERGE_ATTEMPTS` (default `2`). Wait and transient requery backoff is `CLAUDE_ISSUE_CI_POLL_SECONDS * 2^(n-1)`, capped at `300` seconds. Budget exhaustion ends as `AUTO_TECHNICAL_FAILED` without escalation.
 
 | Event | Action and bound |
 |---|---|
@@ -111,15 +111,25 @@ All four limits are positive integers: `CLAUDE_ISSUE_MAX_CI_FIXES` (default `3`,
 | `ci_failure` | `fix` with `evidenceKind:"ci"` while the shared fix budget remains; otherwise `fail` with `ci_recovery_exhausted`, signal `ci_failure` |
 | `changes_requested --reviews <id,...>` | `fix` with `evidenceKind:"review"` for unaddressed IDs while fixes remain; if those fixes are exhausted, `fail` with `ci_recovery_exhausted`, signal `review_changes`. If every ID was addressed by a pushed fix, `wait` within the wait budget, then `fail` with `ci_recovery_exhausted`, signal `review_changes` |
 | `head_changed --head H --local-head L` | If H equals L and head drifts remain, rebind to H, clear `greenHead`, and `wait`; for a foreign head or exhausted drift budget, `fail` with `ci_wait_failed`, signal `head_drift` |
+| `base_drift` (gate event, also accepted while expecting `merge`) | `sync` while base syncs remain; otherwise `fail` with `ci_recovery_exhausted`, signal `base_drift` |
 | `transient` | `requery` with backoff while GitHub retries remain; otherwise `fail` with `ci_recovery_exhausted`, signal `transient_retries_exhausted` |
-| `gate_pass --head H` | `merge` only when H equals both the bound head and `greenHead`; otherwise `requery` |
+| `gate_pass --head H` | `merge (expect merge)` only when H equals both the bound head and `greenHead`; otherwise `requery` |
 | `gate_blocked` | `fail` with `gate_failed` |
 | `fix_ready` | `verify` |
 | `fix_blocked` | First `fix` in a fresh context, then `fix` with `useFallback:true`, then `fail` with `ci_recovery_exhausted` |
 | `verified` | `prepare` |
 | `pushed --head H` | If H differs from the bound head, rebind to H, clear `greenHead`, reset `waitRounds` and `transientRetries`, mark the fix's review IDs addressed, then `wait`; if H equals the bound head, `fail` with `ci_recovery_exhausted`, signal `unknown_runtime_state` |
+| `synced --head H` while expecting `sync` | `verify` |
+| `sync_conflict` while expecting `sync` | `fail` with `gate_failed`, signal `merge_conflict` |
+| `transient` while expecting `sync` | `requery` |
+| `merged --head H` while expecting `merge` | `close` (terminal) when H equals the bound head; otherwise `requery` |
+| `merge_rejected` while expecting `merge` | `requery` while merge attempts remain; otherwise `fail` with `merge_failed` |
+| `transient` while expecting `merge` | `merge` with backoff while retries remain; otherwise `fail` with `ci_recovery_exhausted`, signal `transient_retries_exhausted` |
+| `ci_pending`, `ci_failure`, `changes_requested`, `head_changed`, `gate_blocked`, or `base_drift` while expecting `merge` | Apply the corresponding gate event action above |
 
-`merge` and every `fail` are terminal. A later `next` returns `invalid_transition`.
+Expected actions include `sync` and `merge`; for example, `base_drift->sync->synced->verify->verified->prepare->pushed->wait->...->merge->merged->close`.
+
+`close` and every `fail` are terminal. A later `next` returns `invalid_transition`.
 
 ## Technical signals
 
@@ -137,6 +147,7 @@ Signals are diagnostic classifications, never `ACCEPTANCE_UNFULFILLABLE`. They c
 | `recovery_deadline_exceeded` | `STALLED` |
 | `ci_failure` | `CI_DEFECT` |
 | `head_drift` | `CI_DEFECT` |
+| `base_drift` | `CI_DEFECT` |
 | `review_changes` | `CI_DEFECT` |
 | `merge_conflict` | `IMPLEMENTATION_DEFECT` |
 | `acceptance_integrity_violation` | `VERIFICATION_DEFECT` |

@@ -29,9 +29,9 @@ None. No mechanical gate is required for this role, so any runtime may run it; e
 
 Write the script's JSON unchanged to the `CLOSE_JSON` path — that file is the script's stdout and nothing else, never a rewritten or summarized version of it. Then write `REPORT` with the exact command and its exit code, the path of `CLOSE_JSON`, and a short summary naming the pull request and the branch cleanup result. The last line of `REPORT` is exactly one of:
 
-- `ISSUE_CLOSE: CLOSED` when the script exits 0 (`"action":"closed"` or `"action":"branch-cleanup"`);
+- `ISSUE_CLOSE: CLOSED` when the script exits 0 (`"action":"closed"` or `"action":"branch-cleanup"`), including an already-closed issue or already-deleted remote branch;
 - `ISSUE_CLOSE: SKIPPED` when the script exits 3 or 5 (no pull request, or none merged into the default branch); name the listed candidates and their states;
-- `ISSUE_CLOSE: BLOCKED` for any other exit code.
+- `ISSUE_CLOSE: BLOCKED` for any other exit code; exit 6 means bounded GitHub retries were exhausted, so report `github_transient` as the cause.
 
 Above the status line, add the fields the orchestrator reads, one `KEY: value` per line: `CLOSE_JSON: <path>`, `EXIT: <the script's exit code>`, `PR: <number or none>`, `ACTION: <the JSON's action or none>`, and `BLOCKER: <one line>` only when `BLOCKED`. Then return to the orchestrator at most ten lines and nothing else: the status line, `REPORT: <path>` and `CLOSE_JSON: <path>`. Never return the JSON itself.
 
@@ -43,7 +43,7 @@ Run exactly once, with the script's stdout redirected to the `CLOSE_JSON` path a
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/close-issue.sh" "<ISSUE>" ["<PR>"] >"<CLOSE_JSON>"; echo "EXIT: $?"
 ```
 
-The script acts only when a pull request whose head branch starts with `issue/<number>-` (or the explicitly named pull request) is `MERGED` into the repository's default branch. It deletes the remote feature branch, deletes the local feature branch only when it exactly matches its pushed state, prunes stale remote-tracking refs, closes the issue, and finally fast-forwards the local default branch to `origin/<base>` so the merged pull request is present locally. A diverged local default branch is never rewritten; the JSON reports `"localBaseBranch"` as `updated`, `up-to-date`, or `kept` (with the reason on stderr). An issue that is already closed (for example by a `Closes #<number>` keyword on merge) is not touched; only the branch cleanup and the default-branch update run and the JSON reports `"action":"branch-cleanup"`.
+The script acts only when a pull request whose head branch starts with `issue/<number>-` (or the explicitly named pull request) is `MERGED` into the repository's default branch. It closes the issue first and deletes the remote feature branch through GitHub; an already-closed issue reports `"action":"branch-cleanup"`, and an already-deleted remote branch reports `"remoteBranch":"absent"`. Both count as success. Local sync then runs best effort: it deletes the local feature branch only when it exactly matches its pushed state, prunes stale remote-tracking refs, and fast-forwards the local default branch to `origin/<base>` when possible. A diverged local default branch is never rewritten; the JSON reports `"localBaseBranch"` as `updated`, `up-to-date`, or `kept` and `"localSync"` as `"ok"` or `"failed"`. Local sync failure does not undo a successful GitHub close.
 
 1. Close, delete branches, update the default branch, and comment only through the script. Never run `gh issue close`, `git branch -D`, `git push --delete`, `git pull`, or `git merge` yourself.
 2. Never close an issue whose pull request is open, closed without merge, or merged into a branch other than the default branch.

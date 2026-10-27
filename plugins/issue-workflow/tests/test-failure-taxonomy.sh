@@ -70,7 +70,7 @@ stops=(
 signals=(
   runtime_missing:RUNTIME_TRANSIENT provider_outage:RUNTIME_TRANSIENT github_transient:RUNTIME_TRANSIENT transient_retries_exhausted:RUNTIME_TRANSIENT
   timeout:STALLED wait_budget_exceeded:STALLED stall_budget_exceeded:STALLED recovery_deadline_exceeded:STALLED
-  ci_failure:CI_DEFECT head_drift:CI_DEFECT review_changes:CI_DEFECT merge_conflict:IMPLEMENTATION_DEFECT
+  ci_failure:CI_DEFECT head_drift:CI_DEFECT base_drift:CI_DEFECT review_changes:CI_DEFECT merge_conflict:IMPLEMENTATION_DEFECT
   acceptance_integrity_violation:VERIFICATION_DEFECT
   close_failure:AUTO_TECHNICAL_FAILED unknown_runtime_state:AUTO_TECHNICAL_FAILED
 )

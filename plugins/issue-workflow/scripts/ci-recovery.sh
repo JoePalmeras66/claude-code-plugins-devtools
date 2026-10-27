@@ -2,7 +2,7 @@
 # Deterministic, head-bound CI and review recovery. Remote evidence is data only.
 set -euo pipefail
 
-usage() { echo 'usage: ci-recovery.sh begin <issue> <pr> <head> | show <issue> | next <issue> --event <event> [--head <sha>] [--local-head <sha>] [--reviews <id,...>]' >&2; exit 64; }
+usage() { echo 'usage: ci-recovery.sh begin <issue> <pr> <head> | show <issue> | next <issue> --event <ci_success|ci_pending|ci_failure|changes_requested|head_changed|transient|gate_pass|gate_blocked|fix_ready|fix_blocked|verified|pushed|base_drift|synced|sync_conflict|merged|merge_rejected> [--head <sha>] [--local-head <sha>] [--reviews <id,...>]' >&2; exit 64; }
 error() { printf '{"error":"%s"}\n' "$1"; exit "$2"; }
 command -v jq >/dev/null 2>&1 || usage
 cmd="${1:-}" issue="${2:-}"
@@ -24,16 +24,16 @@ case "$cmd" in
       esac
       shift 2
     done
-    [[ "$event" =~ ^(ci_success|ci_pending|ci_failure|changes_requested|head_changed|transient|gate_pass|gate_blocked|fix_ready|fix_blocked|verified|pushed)$ ]] || usage
+    [[ "$event" =~ ^(ci_success|ci_pending|ci_failure|changes_requested|head_changed|transient|gate_pass|gate_blocked|fix_ready|fix_blocked|verified|pushed|base_drift|synced|sync_conflict|merged|merge_rejected)$ ]] || usage
     case "$event" in
-      ci_success|gate_pass|pushed) [[ -n "$head" ]] || error missing_input 3 ;;
+      ci_success|gate_pass|pushed|synced|merged) [[ -n "$head" ]] || error missing_input 3 ;;
       head_changed) [[ -n "$head" && -n "$local_head" ]] || error missing_input 3 ;;
       changes_requested) [[ "$reviews" =~ ^[0-9]+(,[0-9]+)*$ ]] || error missing_input 3 ;;
     esac
     ;;
   *) usage ;;
 esac
-for var in CLAUDE_ISSUE_MAX_CI_FIXES CLAUDE_ISSUE_MAX_CI_WAIT_ROUNDS CLAUDE_ISSUE_MAX_GH_RETRIES CLAUDE_ISSUE_MAX_HEAD_DRIFTS CLAUDE_ISSUE_CI_POLL_SECONDS; do
+for var in CLAUDE_ISSUE_MAX_CI_FIXES CLAUDE_ISSUE_MAX_CI_WAIT_ROUNDS CLAUDE_ISSUE_MAX_GH_RETRIES CLAUDE_ISSUE_MAX_HEAD_DRIFTS CLAUDE_ISSUE_MAX_BASE_SYNCS CLAUDE_ISSUE_MAX_MERGE_ATTEMPTS CLAUDE_ISSUE_CI_POLL_SECONDS; do
   case "$var" in
     CLAUDE_ISSUE_MAX_CI_FIXES|CLAUDE_ISSUE_MAX_GH_RETRIES) default=3 ;;
     CLAUDE_ISSUE_CI_POLL_SECONDS) default=30 ;;
@@ -58,7 +58,7 @@ write() {
 }
 if [[ "$cmd" == begin ]]; then
   state="$(jq -cn --argjson pr "$3" --arg head "$4" \
-    '{schema:1,pr:$pr,head:$head,greenHead:null,expect:"wait",fixes:0,fixRetries:0,waitRounds:0,transientRetries:0,headDrifts:0,addressedReviews:[],events:[]}' | tr -d '\r')"
+    '{schema:1,pr:$pr,head:$head,greenHead:null,expect:"wait",fixes:0,fixRetries:0,waitRounds:0,transientRetries:0,headDrifts:0,baseSyncs:0,mergeAttempts:0,addressedReviews:[],events:[]}' | tr -d '\r')"
   write "$state"; printf '%s\n' "$state"; exit 0
 fi
 [[ -f "$file" ]] || error no_chain 3
@@ -67,8 +67,14 @@ if [[ "$cmd" == show ]]; then printf '%s\n' "$state"; exit 0; fi
 expect="$(jq -r '.expect' <<<"$state")"
 [[ "$expect" != terminal ]] || error invalid_transition 3
 case "$event" in
-  ci_success|ci_pending|ci_failure|head_changed|transient) [[ "$expect" == wait || "$expect" == gate ]] || error invalid_transition 3 ;;
-  changes_requested|gate_pass|gate_blocked) [[ "$expect" == gate ]] || error invalid_transition 3 ;;
+  ci_success) [[ "$expect" == wait || "$expect" == gate ]] || error invalid_transition 3 ;;
+  ci_pending|ci_failure|head_changed) [[ "$expect" == wait || "$expect" == gate || "$expect" == merge ]] || error invalid_transition 3 ;;
+  transient) [[ "$expect" == wait || "$expect" == gate || "$expect" == sync || "$expect" == merge ]] || error invalid_transition 3 ;;
+  changes_requested|gate_blocked) [[ "$expect" == gate || "$expect" == merge ]] || error invalid_transition 3 ;;
+  gate_pass) [[ "$expect" == gate ]] || error invalid_transition 3 ;;
+  base_drift) [[ "$expect" == gate || "$expect" == merge ]] || error invalid_transition 3 ;;
+  synced|sync_conflict) [[ "$expect" == sync ]] || error invalid_transition 3 ;;
+  merged|merge_rejected) [[ "$expect" == merge ]] || error invalid_transition 3 ;;
   fix_ready|fix_blocked) [[ "$expect" == fix ]] || error invalid_transition 3 ;;
   verified) [[ "$expect" == verify ]] || error invalid_transition 3 ;;
   pushed) [[ "$expect" == prepare ]] || error invalid_transition 3 ;;
@@ -80,6 +86,8 @@ retries="$(jq -r '.fixRetries' <<<"$state")"
 rounds="$(jq -r '.waitRounds' <<<"$state")"
 transients="$(jq -r '.transientRetries' <<<"$state")"
 drifts="$(jq -r '.headDrifts' <<<"$state")"
+base_syncs="$(jq -r '.baseSyncs // 0' <<<"$state")"
+merge_attempts="$(jq -r '.mergeAttempts // 0' <<<"$state")"
 action='' new_expect="$expect" new_head="$bound" new_green="$green" attempt=0 fallback=false backoff=0 evidence='' stop='' signal='' counter=''
 review_json='[]'
 if [[ -n "$reviews" ]]; then review_json="$(jq -cn --arg ids "$reviews" '$ids | split(",") | unique')"; fi
@@ -90,7 +98,7 @@ backoff_for() {
   while (( n > 1 && value < 300 )); do value=$((value * 2)); (( value > 300 )) && value=300; n=$((n - 1)); done
   backoff="$value"
 }
-if [[ -n "$head" && "$head" != "$bound" && "$event" != head_changed && "$event" != pushed ]]; then
+if [[ -n "$head" && "$head" != "$bound" && "$event" != head_changed && "$event" != pushed && "$event" != synced ]]; then
   action=requery new_expect=wait new_green=''
 else
   case "$event" in
@@ -118,12 +126,25 @@ else
       else action=fail stop=ci_wait_failed signal=head_drift; fi ;;
     transient)
       if (( transients < CLAUDE_ISSUE_MAX_GH_RETRIES )); then
-        action=requery new_expect=wait counter=transientRetries attempt=$((transients + 1)); backoff_for "$attempt"
+        if [[ "$expect" == merge ]]; then action=merge new_expect=merge
+        else action=requery new_expect=wait; fi
+        counter=transientRetries attempt=$((transients + 1)); backoff_for "$attempt"
       else action=fail stop=ci_recovery_exhausted signal=transient_retries_exhausted; fi ;;
     gate_pass)
-      if [[ "$head" == "$bound" && "$green" == "$bound" ]]; then action=merge
+      if [[ "$head" == "$bound" && "$green" == "$bound" ]]; then action=merge new_expect=merge
       else action=requery new_expect=wait new_green=''; fi ;;
     gate_blocked) action=fail stop=gate_failed ;;
+    base_drift)
+      if (( base_syncs < CLAUDE_ISSUE_MAX_BASE_SYNCS )); then
+        action=sync new_expect=sync counter=baseSyncs attempt=$((base_syncs + 1))
+      else action=fail stop=ci_recovery_exhausted signal=base_drift; fi ;;
+    synced) action=verify new_expect=verify new_head="$head" new_green='' ;;
+    sync_conflict) action=fail stop=gate_failed signal=merge_conflict ;;
+    merged) action=close new_expect=terminal ;;
+    merge_rejected)
+      if (( merge_attempts < CLAUDE_ISSUE_MAX_MERGE_ATTEMPTS )); then
+        action=requery new_expect=wait new_green='' counter=mergeAttempts attempt=$((merge_attempts + 1))
+      else action=fail stop=merge_failed; fi ;;
     fix_ready) action=verify new_expect=verify ;;
     fix_blocked)
       if (( retries < 2 )); then
@@ -138,7 +159,7 @@ else
       else action=fail stop=ci_recovery_exhausted signal=unknown_runtime_state; fi ;;
   esac
 fi
-[[ "$action" != fail && "$action" != merge ]] || new_expect=terminal
+[[ "$action" != fail && "$action" != close ]] || new_expect=terminal
 result="$(jq -cn --arg action "$action" --arg head "$new_head" --argjson attempt "$attempt" \
   --argjson fallback "$fallback" --argjson backoff "$backoff" --arg evidence "$evidence" \
   --arg stop "$stop" --arg signal "$signal" --argjson tax "$taxonomy" \
@@ -149,7 +170,7 @@ result="$(jq -cn --arg action "$action" --arg head "$new_head" --argjson attempt
 state="$(jq -c --argjson result "$result" --arg event "$event" --arg expect "$new_expect" \
   --arg head "$new_head" --arg green "$new_green" --arg counter "$counter" --argjson reviews "$review_json" \
   '.expect=$expect | .head=$head | .greenHead=(if $green=="" then null else $green end)
-   | if $counter!="" then .[$counter] += 1 else . end
+   | if $counter!="" then .[$counter] = ((.[$counter] // 0) + 1) else . end
    | if $event=="pushed" and $result.action=="wait" then
        .waitRounds=0 | .transientRetries=0 | .fixRetries=0
        | .addressedReviews += ([.events[] | select(.event=="changes_requested" and .decision.action=="fix") | .reviews[]] | unique)
