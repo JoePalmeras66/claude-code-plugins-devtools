@@ -19,8 +19,26 @@ set -euo pipefail
 case "$*" in
   'rev-parse --show-toplevel') printf '%s\n' "$MOCK_DIR" ;;
   'rev-parse --path-format=absolute --git-common-dir') printf '%s/.git\n' "$MOCK_DIR" ;;
-  'rev-parse HEAD') printf '%s\n' "$MOCK_HEAD" ;;
+  'rev-parse HEAD')
+    if [[ -f "$MOCK_DIR/synced" ]]; then
+      printf '%s\n' 4444444444444444444444444444444444444444
+    else
+      printf '%s\n' "$MOCK_HEAD"
+    fi ;;
+  'rev-parse --git-dir'|'rev-parse --git-common-dir') printf '%s/.git\n' "$MOCK_DIR" ;;
+  'rev-parse origin/master') printf '%s\n' 3333333333333333333333333333333333333333 ;;
   'branch --show-current') echo issue/79-ci ;;
+  'status --porcelain --untracked-files=all')
+    [[ ! -f "$MOCK_DIR/dirty" ]] || echo ' M dirty-file' ;;
+  'fetch origin master')
+    [[ ! -f "$MOCK_DIR/fail-fetch" ]] ;;
+  'merge-base --is-ancestor origin/master HEAD')
+    [[ ! -f "$MOCK_DIR/needs-sync" ]] ;;
+  'merge --no-edit origin/master')
+    [[ ! -f "$MOCK_DIR/merge-conflict" ]] || exit 1
+    touch "$MOCK_DIR/synced" ;;
+  'diff --name-only --diff-filter=U') echo conflicted-file ;;
+  'merge --abort') touch "$MOCK_DIR/merge-aborted" ;;
   *) printf 'unexpected git: %s\n' "$*" >&2; exit 99 ;;
 esac
 EOF
@@ -31,12 +49,17 @@ printf '%s\n' "$*" >>"$MOCK_DIR/calls"
 case "$1 $2" in
   'pr view')
     [[ ! -f "$MOCK_DIR/fail-view" ]] || exit 1
-    if [[ "$*" == *'--jq'* ]]; then
-      printf '{"merged":true,"pr":10,"url":"https://example/pr/10"}\n'
+    if [[ -f "$MOCK_DIR/merged-at" ]]; then
+      jq --arg mergedAt "$(cat "$MOCK_DIR/merged-at")" \
+        '. + {state:"MERGED",mergedAt:$mergedAt,mergeCommit:{oid:.headRefOid}}' "$MOCK_DIR/pr.json" \
+        | { if [[ "$*" == *'--jq'* ]]; then jq -c "${@: -1}"; else cat; fi; }
     else
-      cat "$MOCK_DIR/pr.json"
+      if [[ "$*" == *'--jq'* ]]; then jq -c "${@: -1}" "$MOCK_DIR/pr.json"; else cat "$MOCK_DIR/pr.json"; fi
     fi ;;
-  'pr merge') printf '%s\n' "$*" >"$MOCK_DIR/merged" ;;
+  'pr merge')
+    printf '%s\n' "$*" >"$MOCK_DIR/merged"
+    printf '%s\n' '2026-01-01T00:00:00Z' >"$MOCK_DIR/merged-at"
+    [[ ! -f "$MOCK_DIR/merge-exit-1" ]] ;;
   'repo view') printf '%s\n' '{"mergeCommitAllowed":true,"squashMergeAllowed":false,"rebaseMergeAllowed":false}' ;;
   'run view')
     [[ ! -f "$MOCK_DIR/fail-run" ]] || exit 1
@@ -112,7 +135,8 @@ change_fixture ".headRefOid = \"$other\""
 TEST_CI_CHECK='' run_atomic gate 79 10
 assert_json 0 ".ready == true and .head == \"$other\"" 'different head without CI check'
 gate_case '.isDraft = true' blocked 7 'draft'
-gate_case '.mergeable = "CONFLICTING"' blocked 7 'conflict'
+gate_case '.mergeable = "CONFLICTING"' base_drift 7 'conflict'
+gate_case '.mergeStateStatus = "BEHIND"' base_drift 7 'behind base'
 gate_case '.reviews = [
   {id:101,author:{login:"alice"},state:"CHANGES_REQUESTED",commit:"old",submittedAt:"2026-01-01T00:00:00Z",body:"fix"},
   {id:102,author:{login:"alice"},state:"COMMENTED",submittedAt:"2026-01-02T00:00:00Z"}]' changes_requested 7 'current review'
@@ -133,6 +157,37 @@ base_fixture
 run_atomic merge 79 10
 assert_json 0 '.merged == true' 'merge'
 grep -Fq -- "--match-head-commit $sha" "$mock_dir/merged" || { echo 'merge must pin the head' >&2; exit 1; }
+
+rm "$mock_dir/merged"
+base_fixture
+run_atomic merge 79 10
+assert_json 0 '.merged == true and .reconciled == true' 'already merged'
+[[ ! -e "$mock_dir/merged" ]] || { echo 'already merged must not call pr merge' >&2; exit 1; }
+
+rm "$mock_dir/merged-at"
+touch "$mock_dir/merge-exit-1"
+base_fixture
+run_atomic merge 79 10
+assert_json 0 '.merged == true and .reconciled == true and .mergeExit == 1' 'merge exit reconciled'
+grep -Fq -- "--match-head-commit $sha" "$mock_dir/merged" || { echo 'reconciled merge must pin the head' >&2; exit 1; }
+rm "$mock_dir/merge-exit-1" "$mock_dir/merged-at" "$mock_dir/merged"
+
+base_fixture
+run_atomic sync-base 79 10
+assert_json 0 ".result == \"up_to_date\" and .head == \"$sha\"" 'base up to date'
+touch "$mock_dir/needs-sync"
+run_atomic sync-base 79 10
+assert_json 0 '.result == "synced" and .base == "master" and .baseHead == "3333333333333333333333333333333333333333" and .head == "4444444444444444444444444444444444444444"' 'base synced'
+rm "$mock_dir/synced"
+touch "$mock_dir/merge-conflict"
+run_atomic sync-base 79 10
+assert_json 7 '.result == "conflict" and .files == ["conflicted-file"]' 'base conflict'
+[[ -e "$mock_dir/merge-aborted" ]] || { echo 'conflicted merge must be aborted' >&2; exit 1; }
+rm "$mock_dir/merge-conflict" "$mock_dir/needs-sync"
+touch "$mock_dir/dirty"
+run_atomic sync-base 79 10
+assert_json 7 '.result == "dirty"' 'dirty base sync'
+rm "$mock_dir/dirty"
 
 base_fixture
 change_fixture '.statusCheckRollup = [{name:"required",status:"COMPLETED",conclusion:"FAILURE",

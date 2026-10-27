@@ -1877,7 +1877,7 @@ grep -Fq 'codex:codex-rescue (background subagent)' README.md || { echo "README.
 grep -Fq 'codex:codex-rescue (background) -> Codex' workflow-architecture.md || { echo "workflow-architecture.md must document the rescue bridge ([S32], ISSUE-026)" >&2; exit 1; }
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the rescue bridge rules ([S32], ISSUE-026)" >&2; exit 1; }
 # The released version.
-grep -Fq '"version": "0.10.8"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.10.8" >&2; exit 1; }
+grep -Fq '"version": "0.10.9"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.10.9" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }
@@ -2430,6 +2430,9 @@ case "\$1 \$2" in
   "pr view")
     if [[ "\$*" == *--jq* ]]; then
       printf '{"merged":true,"pr":%s,"url":"https://example/pr/%s"}\n' "\$3" "\$3"
+    elif [[ -f "\$marker_dir/merged-\$3" ]]; then
+      # After `pr merge` the PR reads as merged (atomic-pr.sh merge confirms via mergedAt).
+      jq -c '. + {state:"MERGED",mergedAt:"2026-01-01T00:00:00Z",mergeCommit:{oid:"2222222222222222222222222222222222222222"}}' "\$marker_dir/pr-\$3.json"
     else
       cat "\$marker_dir/pr-\$3.json"
     fi ;;
@@ -2532,6 +2535,9 @@ case "\$1 \$2" in
       cat "\$d/ci-\$3-\$k.json"
     elif [[ "\$*" == *--jq* ]]; then
       printf '{"merged":true,"pr":%s,"url":"https://example/pr/%s"}\n' "\$3" "\$3"
+    elif [[ -f "\$d/merged-\$3" ]]; then
+      # After `pr merge` the PR reads as merged (atomic-pr.sh merge confirms via mergedAt).
+      jq -c '. + {state:"MERGED",mergedAt:"2026-01-01T00:00:00Z",mergeCommit:{oid:"2222222222222222222222222222222222222222"}}' "\$d/pr-\$3.json"
     else
       cat "\$d/pr-\$3.json"
     fi ;;
@@ -3909,7 +3915,13 @@ i102_need "$auto_doc" "$(cat "$auto_doc")" \
   '`<auto>` its `.claude/worktrees/issue-<issue>/auto` worktree. Run A0 through A3 from `<auto>`' \
   'auto-worktree.sh" remove <issue>` from the main repository before A4' \
   'never by force' \
-  'record `stop <issue> runtime_failure` and stop before close'
+  'Worktree cleanup is best effort: on failure rerun removal once, report a second failure and continue with A4 without asking the user.' \
+  'completion-state.sh' \
+  '## Restart' \
+  'sync-base' \
+  'reconciled:true' \
+  'never a blind merge'
+i102_need auto-contract.md "$(cat auto-contract.md)" 'base_drift'
 # The APPROVE wording stays: the merger is never re-run there and plan approval stays the user's.
 i102_need SKILL.md "$i102_skill_text" \
   'a merger is never continued and never re-run' \

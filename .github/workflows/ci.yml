@@ -31,6 +31,10 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-verify-recovery.sh
       - name: Atomic PR recovery tests (jq required, gh mocked)
         run: bash plugins/issue-workflow/tests/test-atomic-pr-recovery.sh
+      - name: Idempotent close and completion-state tests (close-issue.sh, completion-state.sh with fake gh/git; no network, jq required)
+        run: bash plugins/issue-workflow/tests/test-close-reconcile.sh
+      - name: Merge reconciliation and base sync tests (atomic-pr.sh merge/sync-base with fake gh/git; no network, jq required)
+        run: bash plugins/issue-workflow/tests/test-merge-reconcile.sh
       - name: CI recovery loop tests (jq required, gh mocked)
         run: bash plugins/issue-workflow/tests/test-ci-recovery.sh
       - name: Herdr policy resume tests (fake Herdr; jq required)

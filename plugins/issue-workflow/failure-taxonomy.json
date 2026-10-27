@@ -139,6 +139,7 @@
     "recovery_deadline_exceeded": "STALLED",
     "ci_failure": "CI_DEFECT",
     "head_drift": "CI_DEFECT",
+    "base_drift": "CI_DEFECT",
     "review_changes": "CI_DEFECT",
     "merge_conflict": "IMPLEMENTATION_DEFECT",
     "acceptance_integrity_violation": "VERIFICATION_DEFECT",
