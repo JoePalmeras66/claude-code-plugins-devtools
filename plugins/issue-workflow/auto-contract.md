@@ -22,7 +22,7 @@ Every stop code has exactly one class. The producer column identifies the workfl
 | Stop reason | Class | Producer |
 |---|---|---|
 | `acceptance_unfulfillable` | `ACCEPTANCE_UNFULFILLABLE` | develop-issue step 2, via `unfulfillable` |
-| `awaiting_manual_merge` | `USER_DECISION` | `atomic-commits-and-open-PR` |
+| `awaiting_manual_merge` | `USER_DECISION` | `atomic-commits-and-open-pr` |
 | `awaiting_manual_pr` | `USER_DECISION` | develop-issue Completion |
 | `ci_recovery_exhausted` | `AUTO_TECHNICAL_FAILED` | auto-completion step A2 via `ci-recovery.sh` |
 | `ci_unavailable` | `CI_DEFECT` | auto-completion step A2 |

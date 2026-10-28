@@ -1,9 +1,8 @@
 ---
 name: close-issue
-description: Close one GitHub issue after its pull request was merged into the default branch, delete the merged feature branch, and fast-forward the local default branch.
+description: Closes one GitHub issue after its pull request was merged into the default branch, deletes the merged feature branch and fast-forwards the local default branch. Use when the user asks to close or clean up an issue whose pull request is already merged.
 argument-hint: "[issue-number] [pr-number]"
-disable-model-invocation: false
-model: inherit
+disable-model-invocation: true
 ---
 
 # Close one GitHub issue

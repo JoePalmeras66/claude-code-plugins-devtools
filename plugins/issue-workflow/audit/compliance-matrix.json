@@ -78,7 +78,7 @@
   ],
   "artifacts": [
     {
-      "path": "skills/atomic-commits-and-open-PR/SKILL.md",
+      "path": "skills/atomic-commits-and-open-pr/SKILL.md",
       "kind": "skill"
     },
     {
@@ -1420,8 +1420,8 @@
       "target_issue": null
     },
     {
-      "id": "skills-atomic-commits-and-open-PR-SKILL-md-degrees_of_freedom-1",
-      "artifact": "skills/atomic-commits-and-open-PR/SKILL.md",
+      "id": "skills-atomic-commits-and-open-pr-SKILL-md-degrees_of_freedom-1",
+      "artifact": "skills/atomic-commits-and-open-pr/SKILL.md",
       "dimension": "degrees_of_freedom",
       "scope": "agent-skills-standard",
       "guidance_rule": "Use exact steps for fragile actions and judgment for flexible work.",
@@ -1434,8 +1434,8 @@
       "target_issue": null
     },
     {
-      "id": "skills-atomic-commits-and-open-PR-SKILL-md-discovery_invocation-1",
-      "artifact": "skills/atomic-commits-and-open-PR/SKILL.md",
+      "id": "skills-atomic-commits-and-open-pr-SKILL-md-discovery_invocation-1",
+      "artifact": "skills/atomic-commits-and-open-pr/SKILL.md",
       "dimension": "discovery_invocation",
       "scope": "claude-code-extension",
       "guidance_rule": "Control invocation of side-effecting skills explicitly.",
@@ -1443,13 +1443,13 @@
       "source_checked_at": "2026-10-27",
       "secondary_urls": [],
       "status": "COMPLIANT",
-      "evidence": "disable-model-invocation: false; argument-hint: \"<issue-number> [mode=APPROVE|mode=AUTO]\"",
+      "evidence": "disable-model-invocation: true; argument-hint: \"<issue-number> [mode=APPROVE|mode=AUTO]\"",
       "recommended_action": "Keep and re-audit as guidance changes.",
       "target_issue": null
     },
     {
-      "id": "skills-atomic-commits-and-open-PR-SKILL-md-eval_coverage-1",
-      "artifact": "skills/atomic-commits-and-open-PR/SKILL.md",
+      "id": "skills-atomic-commits-and-open-pr-SKILL-md-eval_coverage-1",
+      "artifact": "skills/atomic-commits-and-open-pr/SKILL.md",
       "dimension": "eval_coverage",
       "scope": "anthropic-engineering",
       "guidance_rule": "Evaluate representative skill outcomes across trials and models.",
@@ -1457,27 +1457,27 @@
       "source_checked_at": "2026-10-27",
       "secondary_urls": [],
       "status": "UPDATE_REQUIRED",
-      "evidence": "skills/atomic-commits-and-open-PR/SKILL.md: workflow instructions; tests/fixtures/selective-eval/matrix.json covers stack cases, not skill multi-model/multi-trial behavior.",
+      "evidence": "skills/atomic-commits-and-open-pr/SKILL.md: workflow instructions; tests/fixtures/selective-eval/matrix.json covers stack cases, not skill multi-model/multi-trial behavior.",
       "recommended_action": "Add repeated, cross-model skill eval cases.",
       "target_issue": 113
     },
     {
-      "id": "skills-atomic-commits-and-open-PR-SKILL-md-frontmatter-1",
-      "artifact": "skills/atomic-commits-and-open-PR/SKILL.md",
+      "id": "skills-atomic-commits-and-open-pr-SKILL-md-frontmatter-1",
+      "artifact": "skills/atomic-commits-and-open-pr/SKILL.md",
       "dimension": "frontmatter",
       "scope": "agent-skills-standard",
       "guidance_rule": "Use a concise name and third-person description for discovery.",
       "source_url": "https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices",
       "source_checked_at": "2026-10-27",
       "secondary_urls": [],
-      "status": "UPDATE_REQUIRED",
-      "evidence": "name='atomic-commits-and-open-PR' (26 chars); description=190 chars, starts 'After issue-workflow verification passes, atomically commit the verified is'. Imperative wording rather than third-person form.",
-      "recommended_action": "Rewrite description in third person; use lowercase name for atomic-commits-and-open-PR.",
-      "target_issue": 109
+      "status": "COMPLIANT",
+      "evidence": "name='atomic-commits-and-open-pr' (26 chars); description=329 chars, starts 'Commits a verified issue-workflow branch atomically, pushes it, opens or re'; third-person description with a 'Use when' clause.",
+      "recommended_action": "Keep and re-audit as guidance changes.",
+      "target_issue": null
     },
     {
-      "id": "skills-atomic-commits-and-open-PR-SKILL-md-progressive_disclosure-1",
-      "artifact": "skills/atomic-commits-and-open-PR/SKILL.md",
+      "id": "skills-atomic-commits-and-open-pr-SKILL-md-progressive_disclosure-1",
+      "artifact": "skills/atomic-commits-and-open-pr/SKILL.md",
       "dimension": "progressive_disclosure",
       "scope": "agent-skills-standard",
       "guidance_rule": "Keep the entry skill concise and load details on demand.",
@@ -1485,13 +1485,13 @@
       "source_checked_at": "2026-10-27",
       "secondary_urls": [],
       "status": "UPDATE_REQUIRED",
-      "evidence": "skills/atomic-commits-and-open-PR/SKILL.md: 152 lines, 17461 bytes; no references/ directory.",
+      "evidence": "skills/atomic-commits-and-open-pr/SKILL.md: 152 lines, 17461 bytes; no references/ directory.",
       "recommended_action": "Extract detailed procedures into references/.",
       "target_issue": 110
     },
     {
-      "id": "skills-atomic-commits-and-open-PR-SKILL-md-reference_structure-1",
-      "artifact": "skills/atomic-commits-and-open-PR/SKILL.md",
+      "id": "skills-atomic-commits-and-open-pr-SKILL-md-reference_structure-1",
+      "artifact": "skills/atomic-commits-and-open-pr/SKILL.md",
       "dimension": "reference_structure",
       "scope": "agent-skills-standard",
       "guidance_rule": "Put extensive reference material in referenced files.",
@@ -1499,13 +1499,13 @@
       "source_checked_at": "2026-10-27",
       "secondary_urls": [],
       "status": "UPDATE_REQUIRED",
-      "evidence": "skills/atomic-commits-and-open-PR/SKILL.md: 152 lines, 17461 bytes; no references/ directory.",
+      "evidence": "skills/atomic-commits-and-open-pr/SKILL.md: 152 lines, 17461 bytes; no references/ directory.",
       "recommended_action": "Extract detailed procedures into references/.",
       "target_issue": 110
     },
     {
-      "id": "skills-atomic-commits-and-open-PR-SKILL-md-safety_workflow_exception-1",
-      "artifact": "skills/atomic-commits-and-open-PR/SKILL.md",
+      "id": "skills-atomic-commits-and-open-pr-SKILL-md-safety_workflow_exception-1",
+      "artifact": "skills/atomic-commits-and-open-pr/SKILL.md",
       "dimension": "safety_workflow_exception",
       "scope": "anthropic-engineering",
       "guidance_rule": "Gate irreversible workflow actions.",
@@ -1518,8 +1518,8 @@
       "target_issue": null
     },
     {
-      "id": "skills-atomic-commits-and-open-PR-SKILL-md-script_dependency-1",
-      "artifact": "skills/atomic-commits-and-open-PR/SKILL.md",
+      "id": "skills-atomic-commits-and-open-pr-SKILL-md-script_dependency-1",
+      "artifact": "skills/atomic-commits-and-open-pr/SKILL.md",
       "dimension": "script_dependency",
       "scope": "agent-skills-standard",
       "guidance_rule": "Use scripts for deterministic operations.",
@@ -1555,7 +1555,7 @@
       "source_checked_at": "2026-10-27",
       "secondary_urls": [],
       "status": "COMPLIANT",
-      "evidence": "disable-model-invocation: false; argument-hint: \"[issue-number] [pr-number]\"",
+      "evidence": "disable-model-invocation: true; argument-hint: \"[issue-number] [pr-number]\"",
       "recommended_action": "Keep and re-audit as guidance changes.",
       "target_issue": null
     },
@@ -1582,10 +1582,10 @@
       "source_url": "https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices",
       "source_checked_at": "2026-10-27",
       "secondary_urls": [],
-      "status": "UPDATE_REQUIRED",
-      "evidence": "name='close-issue' (11 chars); description=158 chars, starts 'Close one GitHub issue after its pull request was merged into the default b'. Imperative wording rather than third-person form.",
-      "recommended_action": "Rewrite description in third person while retaining discovery terms.",
-      "target_issue": 109
+      "status": "COMPLIANT",
+      "evidence": "name='close-issue' (11 chars); description=251 chars, starts 'Closes one GitHub issue after its pull request was merged into the default '; third-person description with a 'Use when' clause.",
+      "recommended_action": "Keep and re-audit as guidance changes.",
+      "target_issue": null
     },
     {
       "id": "skills-close-issue-SKILL-md-progressive_disclosure-1",
@@ -1694,10 +1694,10 @@
       "source_url": "https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices",
       "source_checked_at": "2026-10-27",
       "secondary_urls": [],
-      "status": "UPDATE_REQUIRED",
-      "evidence": "name='develop-issue' (13 chars); description=217 chars, starts 'Run the guarded end-to-end workflow for one GitHub issue: select, plan, spl'. Imperative wording rather than third-person form.",
-      "recommended_action": "Rewrite description in third person while retaining discovery terms.",
-      "target_issue": 109
+      "status": "COMPLIANT",
+      "evidence": "name='develop-issue' (13 chars); description=348 chars, starts 'Runs the guarded end-to-end workflow for one GitHub issue, which selects an'; third-person description with a 'Use when' clause.",
+      "recommended_action": "Keep and re-audit as guidance changes.",
+      "target_issue": null
     },
     {
       "id": "skills-develop-issue-SKILL-md-progressive_disclosure-1",
@@ -1806,10 +1806,10 @@
       "source_url": "https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices",
       "source_checked_at": "2026-10-27",
       "secondary_urls": [],
-      "status": "UPDATE_REQUIRED",
-      "evidence": "name='github-issue-creator' (20 chars); description=238 chars, starts 'Turn a short to-do description into one implementation-ready GitHub issue w'. Imperative wording rather than third-person form.",
-      "recommended_action": "Rewrite description in third person while retaining discovery terms.",
-      "target_issue": 109
+      "status": "COMPLIANT",
+      "evidence": "name='github-issue-creator' (20 chars); description=339 chars, starts 'Turns a short to-do description into one implementation-ready GitHub issue '; third-person description with a 'Use when' clause.",
+      "recommended_action": "Keep and re-audit as guidance changes.",
+      "target_issue": null
     },
     {
       "id": "skills-github-issue-creator-SKILL-md-progressive_disclosure-1",
@@ -1918,10 +1918,10 @@
       "source_url": "https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices",
       "source_checked_at": "2026-10-27",
       "secondary_urls": [],
-      "status": "UPDATE_REQUIRED",
-      "evidence": "name='setup' (5 chars); description=414 chars, starts 'Configure the issue-workflow plugin for the current project by asking for i'. Imperative wording rather than third-person form.",
-      "recommended_action": "Rewrite description in third person while retaining discovery terms.",
-      "target_issue": 109
+      "status": "COMPLIANT",
+      "evidence": "name='setup' (5 chars); description=396 chars, starts 'Configures the issue-workflow plugin for the current project by asking for '; third-person description with a 'Use when' clause.",
+      "recommended_action": "Keep and re-audit as guidance changes.",
+      "target_issue": null
     },
     {
       "id": "skills-setup-SKILL-md-progressive_disclosure-1",

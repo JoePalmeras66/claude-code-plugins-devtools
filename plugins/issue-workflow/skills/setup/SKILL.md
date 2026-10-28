@@ -1,9 +1,8 @@
 ---
 name: setup
-description: Configure the issue-workflow plugin for the current project by asking for its tech stack, verification entry point, focused-test syntax and source layout, then writing the explicit CLAUDE_ISSUE_* configuration into .claude/settings.json and a Verification section into CLAUDE.md, and finally probing the Herdr runtime the implementers need. No values are assumed; run once per project and again with --reconfigure.
+description: Configures the issue-workflow plugin for the current project by asking for its stack, verification command, focused-test syntax and source layout, then writes the CLAUDE_ISSUE_* settings and a CLAUDE.md Verification section and probes the Herdr runtime. Use when issue-workflow is first used in a project, its scripts refuse to run for missing CLAUDE_ISSUE_* configuration, or with --reconfigure.
 argument-hint: "[--reconfigure]"
 disable-model-invocation: true
-model: inherit
 ---
 
 # Configure issue-workflow for this project
@@ -100,7 +99,7 @@ Show the seven resulting values, plus `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` when th
    - Never read build output: <CLAUDE_ISSUE_IGNORE_DIRS>
    - Parallel verification command: `<CLAUDE_ISSUE_VERIFY_PARALLEL_CMD>` (only when set; the verifier runs it instead of the complete verification command)
    - Dev server for browser verification: `<CLAUDE_ISSUE_DEV_SERVER_CMD>` at `<CLAUDE_ISSUE_DEV_SERVER_URL>` (only when set; started and stopped by `scripts/dev-server.sh`)
-   - Workflow skills: `/issue-workflow:develop-issue [next|issue-number] [mode=APPROVE|mode=AUTO]`, `/issue-workflow:atomic-commits-and-open-PR <issue-number> [mode=APPROVE|mode=AUTO]`, `/issue-workflow:close-issue [issue-number] [pr-number]`, `/issue-workflow:github-issue-creator <to-do>`; runtime artifacts live under `.claude/worktrees/workflow/issue-<number>/` and worktrees under `.claude/worktrees/issue-<number>/` (both git-ignored).
+   - Workflow skills: `/issue-workflow:develop-issue [next|issue-number] [mode=APPROVE|mode=AUTO]`, `/issue-workflow:atomic-commits-and-open-pr <issue-number> [mode=APPROVE|mode=AUTO]`, `/issue-workflow:close-issue [issue-number] [pr-number]`, `/issue-workflow:github-issue-creator <to-do>`; runtime artifacts live under `.claude/worktrees/workflow/issue-<number>/` and worktrees under `.claude/worktrees/issue-<number>/` (both git-ignored).
    <!-- /issue-workflow:verification -->
    ```
 

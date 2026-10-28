@@ -30,12 +30,12 @@ pass 'inventory of committed plugin'
 inventory_root="$tmp/plugin"
 cp -R "$plugin_root" "$inventory_root"
 printf 'extra agent\n' > "$inventory_root/agents/extra.md"
-rm -- "$inventory_root/skills/atomic-commits-and-open-PR/SKILL.md"
+rm -- "$inventory_root/skills/atomic-commits-and-open-pr/SKILL.md"
 rc=0
 COMPLIANCE_PLUGIN_ROOT="$inventory_root" bash "$script" inventory "$matrix" > "$tmp/inventory-bad.out" 2>&1 || rc=$?
 [[ $rc == 1 ]] || fail "inventory mismatch exit $rc"
 grep -Fxq 'EXTRA agents/extra.md' "$tmp/inventory-bad.out" || fail 'extra agent diagnostic'
-grep -Fxq 'MISSING skills/atomic-commits-and-open-PR/SKILL.md' "$tmp/inventory-bad.out" || fail 'missing skill diagnostic'
+grep -Fxq 'MISSING skills/atomic-commits-and-open-pr/SKILL.md' "$tmp/inventory-bad.out" || fail 'missing skill diagnostic'
 pass 'inventory extra and missing artifacts'
 
 jq -e '
@@ -67,7 +67,7 @@ negative 'untracked update' '(.rows[] | select(.status=="UPDATE_REQUIRED") | .ta
 negative 'exception without rationale' '(.rows[] | select(.status=="EXPLICIT_EXCEPTION") | .rationale)=""' exception_fields
 negative 'secondary source as primary' '.rows[0].source_url="https://www.mindstudio.ai/"' source_official
 negative 'unknown artifact' '.rows[0].artifact="agents/unknown.md"' unknown_artifact
-negative 'uncovered artifact' '.rows |= map(select(.artifact!="skills/atomic-commits-and-open-PR/SKILL.md"))' artifact_coverage
+negative 'uncovered artifact' '.rows |= map(select(.artifact!="skills/atomic-commits-and-open-pr/SKILL.md"))' artifact_coverage
 negative 'invalid verification date' '.verified_at="invalid"' verified_at
 pass 'negative check rules'
 
