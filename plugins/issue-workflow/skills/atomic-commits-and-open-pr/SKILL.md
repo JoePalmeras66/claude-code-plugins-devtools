@@ -1,9 +1,8 @@
 ---
-name: atomic-commits-and-open-PR
-description: After issue-workflow verification passes, atomically commit the verified issue branch, push it, open or reuse its pull request, and optionally perform a fail-closed gated merge in AUTO mode.
+name: atomic-commits-and-open-pr
+description: "Commits a verified issue-workflow branch atomically, pushes it, opens or reuses its pull request and, only with explicit mode=AUTO, merges it behind fail-closed GitHub gates. Use when an issue-workflow run reported VERIFICATION: PASS or READY_FOR_CI and the user wants the branch committed, pushed and turned into a pull request."
 argument-hint: "<issue-number> [mode=APPROVE|mode=AUTO]"
-disable-model-invocation: false
-model: inherit
+disable-model-invocation: true
 ---
 
 # Atomic commits, push, pull request and gated merge

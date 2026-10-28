@@ -99,7 +99,7 @@ AUTO requires the user to complete interactive logins and setup for `gh`, Codex,
 | Command | What happens |
 |---|---|
 | `/issue-workflow:develop-issue [next\|<n>] [mode=APPROVE\|mode=AUTO]` | runs the guarded issue workflow. `APPROVE` is the default and preserves the existing manual plan/PR/close interventions. Explicit `mode=AUTO` auto-approves the persisted plan, then after `VERIFICATION: PASS` (or `VERIFICATION: READY_FOR_CI` when `CLAUDE_ISSUE_CI_CHECK` is configured; the required check then runs the full gate and `wait-ci` makes it `FULL_GATE: PASS`) runs the completion itself without invoking another skill (see [auto-completion.md](auto-completion.md)): `atomic-pr.sh prepare` (commit → push → PR) → `atomic-pr.sh wait-ci` (waits for the configured `CLAUDE_ISSUE_CI_CHECK` on the PR's exact HEAD; pending is never a pass, head drift, failure or timeout is exit 7) → `atomic-pr.sh gate` → `atomic-pr.sh merge` (`--match-head-commit`), and the `role-close` lifecycle only after the PR reports a non-empty `mergedAt`; CI/review/gate failures are repaired within bounded budgets; any failed safety gate pauses for human intervention. |
-| `/issue-workflow:atomic-commits-and-open-PR <n> [mode=APPROVE\|mode=AUTO]` | after verification PASS: creates the atomic implementation commit when needed, pushes `issue/<n>-*`, opens/reuses its PR and, only in explicit `AUTO`, merges after fail-closed GitHub gates and then invokes `close-issue`. A `develop-issue` run in `AUTO` does not invoke this skill; it runs the same `atomic-pr.sh` steps directly. |
+| `/issue-workflow:atomic-commits-and-open-pr <n> [mode=APPROVE\|mode=AUTO]` | after verification PASS: creates the atomic implementation commit when needed, pushes `issue/<n>-*`, opens/reuses its PR and, only in explicit `AUTO`, merges after fail-closed GitHub gates and then runs the close role directly. A `develop-issue` run in `AUTO` does not invoke this skill; it runs the same `atomic-pr.sh` steps directly. |
 | `/issue-workflow:close-issue [<n>] [pr]` | after a merged PR: resolves issue/PR from explicit args or the current PR/branch context, closes the issue through the guarded close role, cleans the merged feature branch and fast-forwards the local default branch. |
 | `/issue-workflow:github-issue-creator <to-do>` | drafts an implementation-ready issue in the backlog's language with the next `<CLAUDE_ISSUE_ID_PREFIX>-NNN`, the repository's stable YAML `## Metadata` schema, verifiable acceptance criteria and test gates; creates it only after confirmation. Explicit metadata overrides inference; uncertain taxonomy is omitted. |
 
@@ -116,6 +116,26 @@ Every run, `APPROVE` or `AUTO`, records its decisions (mode, plan approval, veri
 The optional `metrics` key follows `timings` in the summary JSON. `workflow-summary.sh metric <issue> add <counter> [<n>]` increments a counter (default 1), and `workflow-summary.sh metric <issue> set <counter> <n>` sets one. Its schema 1 counters are `waitRounds`, `devServerStarts`, `fullGateRuns`, `fullGateFailures`, `roleFullGateRuns`, `focusedTestRuns`, `criteriaPassed` and `criteriaTotal`.
 
 Runtime artifacts of a run live under `.claude/worktrees/workflow/issue-<n>/` — below `.claude/worktrees/` because Claude Code protects every other path under `.claude/` and would stop each Herdr agent at an approval for every plan, spec or report it writes; `work-packages.sh` removes only git worktrees there, so the artifacts stay until you delete them; a run started before this layout keeps its files in the old `.claude/workflow/` and is not picked up (`issue.json`, `plan.md`, `plan/*.md`, `packages.ini`, `packages/wp-<id>.md` with its detail files `packages/wp-<id>/`, `reports/` with `reports/*.d/`, `logs/`, `merge-<wave>.md` + `merge-<wave>.d/`, `verification-<attempt>.md` + `verification-<attempt>.d/`, `fix-<attempt>.md` + `fix-<attempt>.d/`); temporary worktrees under `.claude/worktrees/issue-<n>/`. Both are git-ignored. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh" status <n>` shows leftovers, `cleanup <n> --force` removes them.
+
+## Skill invocation policy
+
+Every skill of this plugin has a side effect, so each one sets `disable-model-invocation: true` in its `SKILL.md` frontmatter:
+
+| Skill | Side effect that requires explicit invocation |
+|---|---|
+| `atomic-commits-and-open-pr` | commit, push, PR creation and, in `AUTO`, merge |
+| `close-issue` | issue close and merged branch delete |
+| `develop-issue` | workflow run (plan, worktrees, implementation, verification and, in `AUTO`, completion) |
+| `github-issue-creator` | `gh issue create` |
+| `setup` | writes to settings and `CLAUDE.md` |
+
+None of them is loaded for automatic model invocation; each runs only through its explicit `/issue-workflow:<name>` command. AUTO completion runs scripts and roles, never another skill.
+
+### Migration
+
+- `/issue-workflow:atomic-commits-and-open-PR` -> `/issue-workflow:atomic-commits-and-open-pr` (since 0.11.0; the old command no longer exists).
+
+Update the "Workflow skills" line in your project's `CLAUDE.md` to the new name, or re-run `/issue-workflow:setup --reconfigure`. The other four commands keep their names.
 
 ## Conventions the workflow relies on
 

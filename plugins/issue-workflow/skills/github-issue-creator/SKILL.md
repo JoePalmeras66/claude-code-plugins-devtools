@@ -1,9 +1,8 @@
 ---
 name: github-issue-creator
-description: Turn a short to-do description into one implementation-ready GitHub issue with the next sequential domain ID, structured YAML metadata, verifiable acceptance criteria and explicit test gates; drafts first, creates only after confirmation.
+description: Turns a short to-do description into one implementation-ready GitHub issue with the next sequential domain ID, structured YAML metadata, verifiable acceptance criteria and explicit test gates; it drafts first and creates the issue only after confirmation. Use when the user wants a new implementation-ready GitHub issue filed from a to-do.
 argument-hint: "<to-do description>"
 disable-model-invocation: true
-model: inherit
 ---
 
 # Create one implementation-ready GitHub issue

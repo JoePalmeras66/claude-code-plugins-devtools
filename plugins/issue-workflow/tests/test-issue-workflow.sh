@@ -23,7 +23,7 @@ required_agents=(
   implementation-merger
 )
 all_agents=("${required_agents[@]}" issue-close)
-all_skills=(setup develop-issue close-issue github-issue-creator atomic-commits-and-open-PR)
+all_skills=(setup develop-issue close-issue github-issue-creator atomic-commits-and-open-pr)
 
 # Plugin manifests: only plugin.json inside .claude-plugin, forward-slash paths.
 [[ -f .claude-plugin/plugin.json ]] || { echo "missing .claude-plugin/plugin.json" >&2; exit 1; }
@@ -53,16 +53,9 @@ for skill in "${all_skills[@]}"; do
   file="$skills/$skill/SKILL.md"
   [[ -f "$file" ]] || { echo "missing $file" >&2; exit 1; }
   grep -q "^name: $skill$" "$file" || { echo "wrong skill name: $file" >&2; exit 1; }
-  # close-issue and atomic-commits-and-open-PR may be invoked by the model (#86 user decision); every
-  # other workflow skill stays user-invoked only. Both directions are asserted so a future flip is caught.
-  case "$skill" in
-    close-issue|atomic-commits-and-open-PR)
-      grep -q '^disable-model-invocation: false$' "$file" || { echo "$file must carry disable-model-invocation: false" >&2; exit 1; }
-      ;;
-    *)
-      grep -q '^disable-model-invocation: true$' "$file" || { echo "$file must be user-invoked only" >&2; exit 1; }
-      ;;
-  esac
+  # #109 supersedes the #86 decision (close-issue and the atomic PR skill model-invocable): every workflow
+  # skill has Git/GitHub/settings side effects, so every skill stays user-invoked only.
+  grep -q '^disable-model-invocation: true$' "$file" || { echo "$file must be user-invoked only (disable-model-invocation: true, #109)" >&2; exit 1; }
   if grep -Eq 'scripts/claude|JoePalmeras66|personal-knowledgebase|RAG-0' "$file"; then
     echo "$file must not reference the origin repository" >&2
     exit 1
@@ -228,7 +221,7 @@ grep -Fq '${CLAUDE_PLUGIN_ROOT}/scripts/close-issue.sh' $agents/issue-close.md |
 
 
 # [S33] Explicit AUTO mode, guarded PR automation and close context resolution.
-atomic_skill="$skills/atomic-commits-and-open-PR/SKILL.md"
+atomic_skill="$skills/atomic-commits-and-open-pr/SKILL.md"
 for needle in \
   'mode=APPROVE|mode=AUTO' \
   '`AUTO` is opt-in per invocation' \
@@ -1877,7 +1870,7 @@ grep -Fq 'codex:codex-rescue (background subagent)' README.md || { echo "README.
 grep -Fq 'codex:codex-rescue (background) -> Codex' workflow-architecture.md || { echo "workflow-architecture.md must document the rescue bridge ([S32], ISSUE-026)" >&2; exit 1; }
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the rescue bridge rules ([S32], ISSUE-026)" >&2; exit 1; }
 # The released version.
-grep -Fq '"version": "0.10.11"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.10.11" >&2; exit 1; }
+grep -Fq '"version": "0.11.0"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.11.0" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }

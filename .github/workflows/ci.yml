@@ -89,6 +89,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-neutrality-matrix.sh
       - name: Compliance matrix tests (compliance-matrix.sh check/render/inventory/links with fake curl; jq required)
         run: bash plugins/issue-workflow/tests/test-compliance-matrix.sh
+      - name: Skill frontmatter linter tests (skill name syntax, descriptions, invocation policy, supported fields)
+        run: bash plugins/issue-workflow/tests/test-skill-frontmatter.sh
       - name: Gate timing tests (gate-timing.sh; temp dir)
         run: bash plugins/issue-workflow/tests/test-gate-timing.sh
       - name: Parallel full gate documentation tests (verifier, setup, README)

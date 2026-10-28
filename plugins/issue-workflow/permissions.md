@@ -73,7 +73,7 @@ Columns: role, Claude tools (`agents/<role>.md`), concrete command shapes, rule 
 
 | Role | Claude tools | Command shapes | Rule id + tier | Interactive? | Enforcement point |
 |---|---|---|---|---|---|
-| main session (`atomic-commits-and-open-PR`) | Bash | `atomic-pr.sh verified\|wait-ci\|gate`, `gh pr view\|checks` | `atomic-pr-read`, `gh-read` base | no | permission rule; APPROVE/AUTO gate |
+| main session (`atomic-commits-and-open-pr`) | Bash | `atomic-pr.sh verified\|wait-ci\|gate`, `gh pr view\|checks` | `atomic-pr-read`, `gh-read` base | no | permission rule; APPROVE/AUTO gate |
 | same | Bash | `ci-workflow.sh status` | `ci-workflow-status` base | no | reads the configured workflow state |
 | same | Bash | `ci-workflow.sh disable\|enable` | `ci-fallback` opt-in | yes unless opted in | changes the configured workflow state |
 | same | Bash | `atomic-pr.sh local-gate <issue> <pr> <commit>` | `ci-fallback` opt-in | yes unless opted in | runs the full verification command on the PR head and writes evidence |

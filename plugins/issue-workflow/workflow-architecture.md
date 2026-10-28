@@ -19,7 +19,7 @@ flowchart LR
         S1["/issue-workflow:develop-issue"]
         S2["/issue-workflow:close-issue"]
         S3["/issue-workflow:github-issue-creator"]
-        S4["/issue-workflow:atomic-commits-and-open-PR"]
+        S4["/issue-workflow:atomic-commits-and-open-pr"]
     end
 
     subgraph agents["Roles on Herdr (role-&lt;short&gt; contexts)"]
@@ -269,7 +269,7 @@ flowchart LR
     INT -- "create n issue/n-integration c" --> WC["worktree wp-c (wave 2)<br/>branch issue/n-wp-c"]
     WC -- "merge n issue/n-integration …" --> INT
     INT -- "finalize n issue/n-slug<br/>(squash, staged, no commit;<br/>removes worktrees + temp branches)" --> ST["issue/n-slug<br/>staged changes"]
-    ST -- "APPROVE: user invokes PR skill" --> APR["atomic-commits-and-open-PR"]
+    ST -- "APPROVE: user invokes PR skill" --> APR["atomic-commits-and-open-pr"]
     ST -- "AUTO: develop-issue runs atomic-pr.sh prepare<br/>directly (auto-completion.md, no skill)" --> PR
     APR --> PR["commit + push + pull request<br/>head issue/n-slug → default branch"]
     PR -- "APPROVE: manual merge<br/>AUTO: atomic-pr.sh gate → merge" --> DEF["default branch"]
@@ -280,7 +280,7 @@ Exit codes of `work-packages.sh` that the agents react to: 3 invalid manifest, 5
 
 Who commits on a package branch follows from the implementer's Herdr profile, recorded as `commit` in its context record. `commit = self` (the default): the implementer commits itself (checkpoints plus the final commit). `commit = orchestrator` (a runtime whose sandbox keeps `.git` read-only, e.g. Codex `workspace-write`): the implementer never commits, `herdr-result.sh collect` reports `READY_FOR_COMMIT` for its dirty worktree, and the orchestrator runs `work-packages.sh commit <n> <id> --report <path> --trailer <attribution>` from the main working tree. It stages only the owned paths (`add -A -- <owns>`) and commits with the report's `COMMIT_MESSAGE:` line (fallback `feat(wp-<id>): <goal>`); a changed path outside the owned paths is exit 7 with `outOfScopePaths` and nothing staged — the package is then `BLOCKED`. Exit 5 means the report is not `READY_FOR_MERGE` or `git commit` failed, exit 2 a precondition (worktree, branch, report), exit 3 an unknown package; a second call without changes prints `"committed":false` (idempotent). The merger and `finalize` see the same committed package branch either way.
 
-## 4. `atomic-commits-and-open-PR`, `close-issue` and `github-issue-creator`
+## 4. `atomic-commits-and-open-pr`, `close-issue` and `github-issue-creator`
 
 <!-- ask-scope: approve-only -->
 
@@ -406,7 +406,7 @@ Work-package specs and role reports follow the plan's shape (section 6c): a smal
 
 Loading rule: `issue-implementer`, `implementation-merger`, `acceptance-verifier` and `implementation-fixer` read the index first and load a detail file only when their task needs it, one read-only subagent per detail file, which returns only the requested excerpt — the implementer only the current step verbatim, the fixer only the evidence of the failed criteria, the merger only the path lists of `unowned-paths.md` or the entries of `cross-package-needs.md`. None of them reads a detail file in its own context. This is why these four roles and `work-package-planner` list `Agent` in `tools` (section 6b).
 
-Run state: `.claude/worktrees/workflow/issue-<n>/workflow-summary.json` is the index of one run's state (safeguard S34). Only the orchestrator writes it, through `scripts/workflow-summary.sh`: `develop-issue` runs `start` with the mode and records plan approval, verification and every stop reason, `auto-completion.md`, `atomic-commits-and-open-PR` (`ensure`, `awaiting_manual_merge`) and `close-issue` add commit, PR, gate, merge and `closeResult`, and `complete` ends a closed run. The same call sites record phase timings with `timing <issue> <start|finish|skip> <phase>` into the optional `timings` block: `develop-issue` times `preflight`, `selection`, `planning`, `packagePlanning`, `implementation`, `integration`, `acceptanceVerification` and `fix` (the last two per attempt), the completion path `ciWait`, `merge` and `close`, and the script manages `total`; `stop` aborts the running phase (`abortedPhase`), `skipped` and `not_run` keep a null duration unlike a 0 ms run, and timestamps exist only inside `timings`. The optional `metrics` key follows `timings` in the summary JSON and records wait rounds, dev server starts, full gate runs and failures, role full gate runs, focused test runs, and criteria passed and total. It has schema 1 and is written through `workflow-summary.sh metric`. Every value is an enum, a pattern, an int or a bool, never free text; a write is atomic and idempotent, the file stays on a stop, and it only points to the run's artifacts, never replacing the plan, the reports or the logs. No role writes it, so no role contract changes.
+Run state: `.claude/worktrees/workflow/issue-<n>/workflow-summary.json` is the index of one run's state (safeguard S34). Only the orchestrator writes it, through `scripts/workflow-summary.sh`: `develop-issue` runs `start` with the mode and records plan approval, verification and every stop reason, `auto-completion.md`, `atomic-commits-and-open-pr` (`ensure`, `awaiting_manual_merge`) and `close-issue` add commit, PR, gate, merge and `closeResult`, and `complete` ends a closed run. The same call sites record phase timings with `timing <issue> <start|finish|skip> <phase>` into the optional `timings` block: `develop-issue` times `preflight`, `selection`, `planning`, `packagePlanning`, `implementation`, `integration`, `acceptanceVerification` and `fix` (the last two per attempt), the completion path `ciWait`, `merge` and `close`, and the script manages `total`; `stop` aborts the running phase (`abortedPhase`), `skipped` and `not_run` keep a null duration unlike a 0 ms run, and timestamps exist only inside `timings`. The optional `metrics` key follows `timings` in the summary JSON and records wait rounds, dev server starts, full gate runs and failures, role full gate runs, focused test runs, and criteria passed and total. It has schema 1 and is written through `workflow-summary.sh metric`. Every value is an enum, a pattern, an int or a bool, never free text; a write is atomic and idempotent, the file stays on a stop, and it only points to the run's artifacts, never replacing the plan, the reports or the logs. No role writes it, so no role contract changes.
 
 ## 7. Herdr script chain and failure domains
 
