@@ -4,13 +4,17 @@ trap 'echo "test-ci-recovery: failed at line $LINENO" >&2' ERR
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
 . "$plugin_root/tests/lib/clean-env.sh"
+. "$plugin_root/tests/lib/skill-corpus.sh"
+corpus_dir="$(fixture_tmpdir claude-skill-corpus)"
+trap 'rm -rf "$corpus_dir" || true' EXIT
+develop_corpus="$(skill_corpus "$plugin_root" develop-issue "$corpus_dir")"
 chain="$plugin_root/scripts/ci-recovery.sh"
 atomic="$plugin_root/scripts/atomic-pr.sh"
 summary="$plugin_root/scripts/workflow-summary.sh"
 command -v jq >/dev/null || { echo 'jq required' >&2; exit 1; }
 bash -n "$chain"
 tmp="$(fixture_tmpdir ci-recovery)"
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$corpus_dir" "$tmp"' EXIT
 repo="$tmp/repo"; mkdir -p "$repo" "$tmp/bin"
 git -C "$repo" init -q
 export MOCK_DIR="$tmp" MOCK_HEAD=1111111111111111111111111111111111111111
@@ -280,7 +284,7 @@ next transient; check 7 '.stopReason=="ci_recovery_exhausted"'
 unset CLAUDE_ISSUE_MAX_CI_FIXES CLAUDE_ISSUE_MAX_GH_RETRIES
 
 # contract: A2, completion, fixer boundaries, taxonomy, and negative mutations.
-docs="$plugin_root/auto-completion.md"; skill="$plugin_root/skills/develop-issue/SKILL.md"
+docs="$plugin_root/auto-completion.md"; skill="$develop_corpus"
 contract() {
   local a2="$1" token
   for token in ci-recovery.sh ci_recovery_exhausted CI_EVIDENCE: --backoff ci_failure changes_requested head_changed transient; do

@@ -1,0 +1,11 @@
+# APPROVE mode (step 2)
+
+In `APPROVE` mode:
+
+1. After `VERIFICATION: PASS` (local full gate): record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start ciWait`, determine the current gate summary once (no polling or waiting), then record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> finish ciWait` — the same `ciWait` calls as in AUTO, whatever the gate result. Show the PR number/URL and the gate summary.
+1a. After `VERIFICATION: READY_FOR_CI` the full gate is still owed by the required PR-CI check: record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <issue> start ciWait`, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" wait-ci <issue> <pr> <commit>` with `<commit>` from the prepare JSON (read-only; run it as in section 3), then the gate once: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" gate <issue> <pr>`. Only `wait-ci` exit 0 followed by a passing gate records `workflow-summary.sh set <issue> fullGate=PASS fullGateHead=<commit>`, `workflow-summary.sh timing <issue> finish ciWait`, and shows `FULL_GATE: PASS` and `PR_READY_TO_MERGE: <url>`. `wait-ci` exit 7 or 64 records `workflow-summary.sh set <issue> fullGate=FAIL gateResult=FAIL`, then `workflow-summary.sh stop <issue> ci_wait_failed`, runs no gate and never shows `PR_READY_TO_MERGE`; exit 3 `not_configured` records `workflow-summary.sh stop <issue> full_gate_missing` and never shows it either. A failing gate after a green `wait-ci` shows the gate summary without `PR_READY_TO_MERGE`. The CI result belongs to `<commit>` only: a later PR head needs a new `wait-ci`.
+2. Stop before merge. The user merges the PR manually through GitHub; this mode never runs `atomic-pr.sh merge`.
+3. Do not run the close step automatically; the user runs `close-issue` after the merge. The existing manual flow remains unchanged.
+4. Unless a stop of step 1a was already recorded, record the shown gate summary with `workflow-summary.sh set <issue> gateResult=PASS` when it reports a passing gate, `gateResult=FAIL` otherwise (leave `gateResult` unset when no gate result was determined), then `workflow-summary.sh stop <issue> awaiting_manual_merge`. A failing gate does not change this stop: the user decides the merge.
+
+This is the default and preserves the pre-existing workflow behavior.

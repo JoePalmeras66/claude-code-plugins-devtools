@@ -69,6 +69,8 @@ negative 'secondary source as primary' '.rows[0].source_url="https://www.mindstu
 negative 'unknown artifact' '.rows[0].artifact="agents/unknown.md"' unknown_artifact
 negative 'uncovered artifact' '.rows |= map(select(.artifact!="skills/atomic-commits-and-open-PR/SKILL.md"))' artifact_coverage
 negative 'invalid verification date' '.verified_at="invalid"' verified_at
+negative 'missing skill size guideline' 'del(.skillDisclosure)' skill_disclosure
+negative 'invalid skill size guideline' '.skillDisclosure.maxCoreBytes=0' skill_disclosure
 pass 'negative check rules'
 
 mkdir -p "$tmp/bin"

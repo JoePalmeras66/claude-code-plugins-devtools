@@ -1,0 +1,20 @@
+{
+  "before": {
+    "develop-issue": 96342,
+    "setup": 27760,
+    "atomic-commits-and-open-PR": 17461
+  },
+  "scenarios": [
+    { "skill": "develop-issue", "name": "approve-single-pass", "tags": ["always", "approve", "single"] },
+    { "skill": "develop-issue", "name": "auto-single-pass", "tags": ["always", "auto", "single"] },
+    { "skill": "develop-issue", "name": "approve-parallel-fix", "tags": ["always", "approve", "parallel", "fix"] },
+    { "skill": "develop-issue", "name": "auto-parallel-fix", "tags": ["always", "auto", "parallel", "fix"] },
+    { "skill": "develop-issue", "name": "approve-single-blocked", "tags": ["always", "approve", "single", "blocked"] },
+    { "skill": "develop-issue", "name": "auto-single-blocked", "tags": ["always", "auto", "single", "blocked"] },
+    { "skill": "setup", "name": "setup-configured", "tags": ["always"] },
+    { "skill": "setup", "name": "setup-reconfigure", "tags": ["always", "configure"] },
+    { "skill": "setup", "name": "setup-herdr-missing", "tags": ["always", "blocked"] },
+    { "skill": "atomic-commits-and-open-PR", "name": "atomic-approve", "tags": ["always", "approve"] },
+    { "skill": "atomic-commits-and-open-PR", "name": "atomic-auto", "tags": ["always", "auto"] }
+  ]
+}

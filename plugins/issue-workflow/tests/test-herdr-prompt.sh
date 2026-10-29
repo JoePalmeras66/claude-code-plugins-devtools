@@ -12,6 +12,10 @@ set -euo pipefail
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
 . "$plugin_root/tests/lib/clean-env.sh"
+. "$plugin_root/tests/lib/skill-corpus.sh"
+corpus_dir="$(fixture_tmpdir claude-skill-corpus)"
+trap 'rm -rf "$corpus_dir" || true' EXIT
+develop_corpus="$(skill_corpus "$plugin_root" develop-issue "$corpus_dir")"
 cd "$plugin_root"
 agent_sh="$plugin_root/scripts/herdr-agent.sh"
 ctx_sh="$plugin_root/scripts/herdr-context.sh"
@@ -24,7 +28,7 @@ jq --version >/dev/null 2>&1 || { echo "jq is required to run this test" >&2; ex
 bash -n "$agent_sh"
 
 tmp="$(fixture_tmpdir claude-herdr-prompt-test)"
-trap 'rm -rf "$tmp" || true' EXIT
+trap 'rm -rf "$corpus_dir" "$tmp" || true' EXIT
 fake_dir="$tmp/fake"
 mkdir -p "$fake_dir"
 export HERDR_FAKE_DIR="$fake_dir"
@@ -577,8 +581,8 @@ if grep -Eq '\.herdr/|packages/standalone|AppData|CLAUDE_ISSUE_HERDR_BIN|\$CLAUD
 fi
 grep -Fq 'iw-delivery' "$agent_sh" || { echo "herdr-agent.sh must append the iw-delivery marker" >&2; exit 1; }
 grep -Fq 'duplicate_prompt' "$agent_sh" || { echo "herdr-agent.sh must refuse duplicate prompts" >&2; exit 1; }
-grep -Fq 'herdr-agent.sh" start <number> <ctx>' skills/develop-issue/SKILL.md || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
-if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skills/develop-issue/SKILL.md; then
+grep -Fq 'herdr-agent.sh" start <number> <ctx>' "$develop_corpus" || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
+if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' "$develop_corpus"; then
   echo "skills/develop-issue/SKILL.md must not run implementers as subagents after the cutover (ISSUE-009)" >&2; exit 1
 fi
 

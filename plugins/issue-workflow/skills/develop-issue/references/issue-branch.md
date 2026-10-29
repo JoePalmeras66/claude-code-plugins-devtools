@@ -1,0 +1,11 @@
+# Issue branch and split preconditions (step 3)
+
+After the approval: AUTO issue preflight and AUTO worktree, or the APPROVE issue branch; leftover removal; `max_parallel_implementers`.
+
+In `AUTO`, after `planApproval=auto-approved` and before any repository or worktree change, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/auto-preflight.sh" issue <number>`. Exit 0 continues to `auto-worktree.sh ensure`; exit 7 records `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" stop <number> preflight_failed`, names the codes in the JSON `failed` field and stops. Exit 64 stops with the script's usage error. Never bypass rulesets, hooks or permissions.
+
+In `AUTO`, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/auto-worktree.sh" ensure <number> issue/<number>-<short-slug> <default base branch>` from the main repository, take `<auto>` from its returned path (`<repo>/.claude/worktrees/issue-<number>/auto`), and record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <number> worktree=auto replans=0 mergeRepairs=0`. The main working tree stays on its branch; its dirt is never a question or an AUTO gate. The following branch switch applies only to `APPROVE`.
+
+After approval, create or switch to a dedicated branch named `issue/<number>-<short-slug>` unless already on an appropriate issue branch. Do not overwrite unrelated changes. Remove leftovers of earlier runs under `.claude/worktrees/workflow/issue-<number>/`: `packages.ini`, `packages/` (including the spec detail directories `packages/wp-*/`), `reports/` (including the report detail directories `reports/*.d/`), `logs/` except `logs/planner/`, `merge-*.md`, `merge-*.d/`, and — after `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-context.sh" cleanup <number>` closed whatever Herdr still holds — `herdr/`. `workflow-summary.json` is not a leftover: it belongs to this run and stays.
+
+Set `max_parallel_implementers` from `CLAUDE_ISSUE_MAX_PARALLEL_IMPLEMENTERS`, defaulting to `5`. If the value is not a positive integer, record `stop <number> invalid_configuration` and report the invalid configuration. If it is `1`, skip the split and use single mode, recording `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" timing <number> skip packagePlanning`.

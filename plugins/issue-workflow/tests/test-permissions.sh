@@ -12,6 +12,11 @@ set -euo pipefail
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
 . "$plugin_root/tests/lib/clean-env.sh"
+. "$plugin_root/tests/lib/skill-corpus.sh"
+corpus_dir="$(fixture_tmpdir claude-skill-corpus)"
+trap 'rm -rf "$corpus_dir" || true' EXIT
+develop_corpus="$(skill_corpus "$plugin_root" develop-issue "$corpus_dir")"
+setup_corpus="$(skill_corpus "$plugin_root" setup "$corpus_dir")"
 repo_root="$(cd "$plugin_root/../.." && pwd)"
 perm="$plugin_root/scripts/permissions.sh"
 hooks="$plugin_root/scripts/hooks"
@@ -21,7 +26,7 @@ hooks="$plugin_root/scripts/hooks"
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
 
 tmp="$(fixture_tmpdir claude-permissions-test)"
-trap 'rm -rf "$tmp" || true' EXIT
+trap 'rm -rf "$corpus_dir" "$tmp" || true' EXIT
 
 fail() { echo "test-permissions: $*" >&2; exit 1; }
 hash_of() { cksum <"$1" | cut -d' ' -f1-2; }
@@ -296,7 +301,7 @@ for f in "$plugin_root"/roles/*.md "$plugin_root"/agents/*.md; do
   [[ "$(basename "$f")" == acceptance-verifier.md ]] && continue
   grep -Eq -- '--chrome|mcp__claude-in-chrome|BROWSER_PROBE' "$f" && fail "$f must not mention the browser capability; only the verifier gets it"
 done
-probe_par="$(grep -m 1 '^Browser probe, once per run before verifier attempt 1' "$plugin_root/skills/develop-issue/SKILL.md" || true)"
+probe_par="$(grep -m 1 '^Browser probe, once per run before verifier attempt 1' "$develop_corpus" || true)"
 [[ -n "$probe_par" ]] || fail "develop-issue must run the browser probe before verifier attempt 1"
 grep -Eiq 'danger[o]usly|bypassPermissions|--permission-mode' <<<"$probe_par" && fail "the browser probe must not pass a permission bypass"
 grep -Fq 'no site-access change' <<<"$probe_par" || fail "the browser probe must state that it changes no site access"
@@ -307,7 +312,7 @@ for role in "${!tools[@]}"; do
 done
 
 # --- doc assertions -------------------------------------------------------------------
-setup="$plugin_root/skills/setup/SKILL.md"
+setup="$setup_corpus"
 readme="$plugin_root/README.md"
 inv="$plugin_root/permissions.md"
 profiles="$repo_root/herdr-plugins/issue-workflow-profiles/README.md"

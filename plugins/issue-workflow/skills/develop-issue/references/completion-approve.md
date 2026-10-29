@@ -1,0 +1,3 @@
+# Completion in APPROVE mode
+
+3. In `APPROVE` mode, preserve the existing behavior: do not close the issue, push, commit, or create/merge a pull request unless the user explicitly invokes `/issue-workflow:atomic-commits-and-open-PR <number> [mode=APPROVE]` (or otherwise explicitly asks). Do not invoke `close-issue` automatically. Then record the hand-off: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" stop <number> awaiting_manual_pr`. In `ci` mode also show `FULL_GATE: CI_PENDING` and state `WORKFLOW_RESULT: READY_FOR_CI`: the full gate runs in the required PR-CI check once the user invokes the atomic PR skill, which waits for it before it reports the PR ready to merge.

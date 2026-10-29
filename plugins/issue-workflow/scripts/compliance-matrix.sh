@@ -24,6 +24,12 @@ check_matrix() {
       if .statuses!=statuses then bad("statuses";"canonical enum required") else empty end,
       if (.verified_at|date|not) then bad("verified_at";"YYYY-MM-DD required") else empty end,
       if ([$rows[].id]|unique|length)!=($rows|length) then bad("duplicate_id";"row ids must be unique") else empty end,
+      (.skillDisclosure as $g |
+        if ($g|type)!="object" then bad("skill_disclosure";"skillDisclosure guideline required")
+        elif ([$g.maxCoreBytes,$g.maxCoreLines,$g.maxReferenceDepth] | any((type)!="number" or . < 1)) then bad("skill_disclosure";"maxCoreBytes, maxCoreLines and maxReferenceDepth must be positive numbers")
+        elif ($g.triggerPrefix|filled|not) or ($g.loadTags|type)!="array" or ($g.loadTags|index("always"))==null then bad("skill_disclosure";"triggerPrefix and loadTags with always required")
+        elif ([$m.sources[]|select(.authority=="official")|.url]|index($g.source_url))==null then bad("skill_disclosure";"source_url must be an official source")
+        else empty end),
       if ([$rows[].scope]|index("agent-skills-standard"))==null or ([$rows[].scope]|index("claude-code-extension"))==null then bad("scope_split";"standard and extension rows required") else empty end,
       ($arts[] | . as $a | if ([$rows[]|select(.artifact==$a.path)]|length)==0 then bad("artifact_coverage";$a.path) else empty end),
       ($arts[] | select(.kind=="skill") | .path as $p | ["frontmatter","discovery_invocation","progressive_disclosure"][] as $d | if ([$rows[]|select(.artifact==$p and .dimension==$d)]|length)==0 then bad("artifact_coverage";"\($p) \($d)") else empty end),
@@ -78,6 +84,13 @@ render_matrix() {
     (.sources[] | "| \(.url|esc) | \(.authority|esc) | \(.scope|esc) |"), "",
     "## Status legend", "", "- `COMPLIANT`: current artifact follows guidance.", "- `UPDATE_REQUIRED`: tracked by target issue.", "- `EXPLICIT_EXCEPTION`: documented reason, risk, and regression test.", "",
     "## Scope legend", "", "- `agent-skills-standard`: portable Agent Skills guidance.", "- `claude-code-extension`: Claude Code specific behavior.", "- `anthropic-engineering`: Anthropic engineering guidance.", "",
+    (.skillDisclosure as $g | "## Skill size guideline", "",
+     "Source: \($g.source_url|esc)", "",
+     "- Core `SKILL.md`: at most \($g.maxCoreBytes) bytes and \($g.maxCoreLines) lines.",
+     "- References: `skills/<skill>/references/<name>.md`, at most \($g.maxReferenceDepth) level below `SKILL.md`, no link to another reference.",
+     "- Each reference is linked by exactly one trigger line starting with `\($g.triggerPrefix|esc)` and ending in `<!-- load: <tag>[,<tag>] -->`.",
+     "- Load tags: \($g.loadTags|map("`\(.)`")|join(", ")).",
+     "- Enforced by `tests/test-skill-disclosure.sh`.", ""),
     "## Summary", "", "| Kind | COMPLIANT | UPDATE_REQUIRED | EXPLICIT_EXCEPTION |", "|---|---:|---:|---:|",
     (. as $m | ("skill","agent","role") as $kind | "| \($kind) | \($m|countrows($kind;"COMPLIANT")) | \($m|countrows($kind;"UPDATE_REQUIRED")) | \($m|countrows($kind;"EXPLICIT_EXCEPTION")) |"), "",
     table("skill"), table("agent"), table("role")

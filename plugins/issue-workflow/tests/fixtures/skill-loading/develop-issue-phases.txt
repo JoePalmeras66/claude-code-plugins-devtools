@@ -1,0 +1,23 @@
+# Develop one GitHub issue
+## 0. Configuration gate
+## R. Role lifecycle
+## 1. Select
+## 2. Plan gate
+## 3. Split into work packages
+## 4. Implement
+### 4a. Single mode
+### 4b. Parallel mode
+### 4c. Blocked or interactive implementer
+### 4d. Collecting implementer results
+### 4e. Implementer lifecycle of one context
+## 5. Verify independently
+## 6. Fix and re-verify
+## Completion
+preflight
+selection
+planning
+packagePlanning
+implementation
+integration
+acceptanceVerification
+fix

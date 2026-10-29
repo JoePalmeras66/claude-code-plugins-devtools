@@ -8,6 +8,7 @@ set -euo pipefail
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
 . "$plugin_root/tests/lib/clean-env.sh"
+. "$plugin_root/tests/lib/skill-corpus.sh"
 cd "$plugin_root"
 agents=agents
 skills=skills
@@ -24,6 +25,14 @@ required_agents=(
 )
 all_agents=("${required_agents[@]}" issue-close)
 all_skills=(setup develop-issue close-issue github-issue-creator atomic-commits-and-open-PR)
+# Tests read the expanded skill corpus (SKILL.md plus every referenced references/*.md, issue #110);
+# the frontmatter loop below still reads the real SKILL.md.
+corpus_dir="$(fixture_tmpdir claude-skill-corpus)"
+trap 'rm -rf "$corpus_dir" || true' EXIT
+develop_corpus="$(skill_corpus "$plugin_root" develop-issue "$corpus_dir")"
+setup_corpus="$(skill_corpus "$plugin_root" setup "$corpus_dir")"
+atomic_corpus="$(skill_corpus "$plugin_root" atomic-commits-and-open-PR "$corpus_dir")"
+close_corpus="$(skill_corpus "$plugin_root" close-issue "$corpus_dir")"
 
 # Plugin manifests: only plugin.json inside .claude-plugin, forward-slash paths.
 [[ -f .claude-plugin/plugin.json ]] || { echo "missing .claude-plugin/plugin.json" >&2; exit 1; }
@@ -123,7 +132,7 @@ grep -Fq '`APP_URL`' $agents/acceptance-verifier.md || { echo "verifier must tak
 grep -Fq 'Never start, restart or stop a server yourself' $agents/acceptance-verifier.md || { echo "verifier must never start the dev server itself" >&2; exit 1; }
 grep -Fq 'BLOCKER: no dev server for browser verification' $agents/acceptance-verifier.md || { echo "verifier must report a UI criterion without APP_URL as BLOCKED" >&2; exit 1; }
 for needle in 'scripts/dev-server.sh" start <number>' 'scripts/dev-server.sh" stop <number>' '`APP_URL: <url>`' 'dev server did not start'; do
-  grep -Fq "$needle" "$skills/develop-issue/SKILL.md" || { echo "develop-issue step 5 must run the dev server around the verifier: missing '$needle'" >&2; exit 1; }
+  grep -Fq "$needle" "$develop_corpus" || { echo "develop-issue step 5 must run the dev server around the verifier: missing '$needle'" >&2; exit 1; }
 done
 
 # The work-package planner writes the manifest and specs under .claude/worktrees/workflow/ and nothing else.
@@ -140,7 +149,7 @@ if grep -q 'WORK PACKAGES' "$planner"; then
   exit 1
 fi
 
-skill=$skills/develop-issue/SKILL.md
+skill="$develop_corpus"
 for agent in "${required_agents[@]}"; do
   grep -Fq "\`$agent\`" "$skill" || { echo "workflow does not reference $agent" >&2; exit 1; }
 done
@@ -228,7 +237,7 @@ grep -Fq '${CLAUDE_PLUGIN_ROOT}/scripts/close-issue.sh' $agents/issue-close.md |
 
 
 # [S33] Explicit AUTO mode, guarded PR automation and close context resolution.
-atomic_skill="$skills/atomic-commits-and-open-PR/SKILL.md"
+atomic_skill="$atomic_corpus"
 for needle in \
   'mode=APPROVE|mode=AUTO' \
   '`AUTO` is opt-in per invocation' \
@@ -343,31 +352,31 @@ for doc in "$auto_doc" "$skill" "$atomic_skill" README.md workflow-architecture.
     grep -Fq -- "$phrase" "$doc" || { echo "$doc must contain '$phrase' (issue #189)" >&2; exit 1; }
   done
 done
-for doc in "$skill" README.md workflow-architecture.md "$skills/setup/SKILL.md" "$scripts/config.sh"; do
+for doc in "$skill" README.md workflow-architecture.md "$setup_corpus" "$scripts/config.sh"; do
   grep -Fq -- 'CLAUDE_ISSUE_CI_WORKFLOW' "$doc" || { echo "$doc must name CLAUDE_ISSUE_CI_WORKFLOW (issue #189)" >&2; exit 1; }
 done
-for doc in "$skill" README.md workflow-architecture.md "$skills/setup/SKILL.md"; do
+for doc in "$skill" README.md workflow-architecture.md "$setup_corpus"; do
   grep -Fq -- 'ci-workflow.sh disable' "$doc" || { echo "$doc must describe ci-workflow.sh disable (issue #189)" >&2; exit 1; }
 done
 for phrase in ci_unavailable local-gate; do
-  grep -Fq -- "$phrase" "$skills/setup/SKILL.md" || { echo "$skills/setup/SKILL.md must contain '$phrase' (issue #189)" >&2; exit 1; }
+  grep -Fq -- "$phrase" "$setup_corpus" || { echo "setup SKILL.md must contain '$phrase' (issue #189)" >&2; exit 1; }
 done
 # [S33] ISSUE-036: the three optional CI keys are documented in config.sh, the README and setup,
 # stay optional (not part of ISSUE_WORKFLOW_CONFIG_KEYS), and setup never guesses the check name.
 for ci_key in CLAUDE_ISSUE_CI_CHECK CLAUDE_ISSUE_CI_TIMEOUT_SECONDS CLAUDE_ISSUE_CI_POLL_SECONDS; do
-  for doc in "$scripts/config.sh" README.md "$skills/setup/SKILL.md"; do
+  for doc in "$scripts/config.sh" README.md "$setup_corpus"; do
     grep -Fq -- "$ci_key" "$doc" || { echo "$doc must name $ci_key (S33, ISSUE-036)" >&2; exit 1; }
   done
   if bash -c "source '$scripts/config.sh' && printf '%s\n' \"\${ISSUE_WORKFLOW_CONFIG_KEYS[@]}\"" | grep -Fxq -- "$ci_key"; then
     echo "$ci_key must stay optional (not part of ISSUE_WORKFLOW_CONFIG_KEYS) (S33, ISSUE-036)" >&2; exit 1
   fi
 done
-grep -Fq -- 'never guesses a check name' "$skills/setup/SKILL.md" \
+grep -Fq -- 'never guesses a check name' "$setup_corpus" \
   || { echo "setup must state that the plugin never guesses a check name (S33, ISSUE-036)" >&2; exit 1; }
 # Negative cases on scratch copies (S33): the helper must reject a section without `mergedAt`, with
 # role-close before the merge, and with a skill call.
 s33_dir="$(fixture_tmpdir claude-s33-test)"
-trap 'rm -rf "$s33_dir" || true' EXIT
+trap 'rm -rf "$corpus_dir" "$s33_dir" || true' EXIT
 grep -v 'mergedAt' "$atomic_skill" >"$s33_dir/no-merged-at.md"
 grep -Fq 'atomic-pr.sh" merge' "$s33_dir/no-merged-at.md" && grep -Fq 'role-close' "$s33_dir/no-merged-at.md" \
   || { echo "S33 negative case (a) must keep merge and role-close in the mutated copy" >&2; exit 1; }
@@ -411,9 +420,9 @@ if s33_auto_path_ok "$s33_dir/wait-after-gate.md" "$s33_atomic_start" "$s33_atom
   echo "an AUTO section with wait-ci after the gate must be rejected (S33, ISSUE-036)" >&2; exit 1
 fi
 rm -rf "$s33_dir"
-trap - EXIT
+trap 'rm -rf "$corpus_dir" || true' EXIT
 for needle in 'closing reference in the resolved PR body' 'Explicit arguments always win' 'issue/<issue>-*'; do
-  grep -Fq -- "$needle" "$skills/close-issue/SKILL.md" || { echo "close-issue must carry '$needle' (S33)" >&2; exit 1; }
+  grep -Fq -- "$needle" "$close_corpus" || { echo "close-issue must carry '$needle' (S33)" >&2; exit 1; }
 done
 for needle in '## Metadata' 'issue_type:' 'risk_level:' 'verification_type:' 'Explicit user-supplied metadata always wins'; do
   grep -Fq -- "$needle" "$creator" || { echo "github-issue-creator must carry '$needle' metadata contract" >&2; exit 1; }
@@ -423,11 +432,11 @@ bash -n "$scripts/atomic-pr.sh"
 # [S34] Audit summary of a run (ISSUE-029): develop-issue, auto-completion.md, the atomic PR skill and
 # close-issue record the run in workflow-summary.json only through scripts/workflow-summary.sh.
 grep -Eq '^\| S34 \|' safeguards.md || { echo "safeguards.md must carry the S34 row ([S34], ISSUE-029)" >&2; exit 1; }
-for s34_file in "$skills/develop-issue/SKILL.md" auto-completion.md "$atomic_skill" "$skills/close-issue/SKILL.md"; do
+for s34_file in "$develop_corpus" auto-completion.md "$atomic_skill" "$close_corpus"; do
   grep -Fq 'scripts/workflow-summary.sh' "$s34_file" || { echo "$s34_file must call scripts/workflow-summary.sh ([S34])" >&2; exit 1; }
 done
 for needle in 'workflow-summary.sh" start' 'stop <number>' 'complete'; do
-  grep -Fq -- "$needle" "$skills/develop-issue/SKILL.md" || { echo "develop-issue must carry '$needle' ([S34])" >&2; exit 1; }
+  grep -Fq -- "$needle" "$develop_corpus" || { echo "develop-issue must carry '$needle' ([S34])" >&2; exit 1; }
 done
 for needle in 'ensure' 'awaiting_manual_merge'; do
   grep -Fq -- "$needle" "$atomic_skill" || { echo "atomic PR skill must carry '$needle' ([S34])" >&2; exit 1; }
@@ -438,7 +447,7 @@ grep -Fq 'workflow-summary.json' workflow-architecture.md || { echo "workflow-ar
 bash -n "$scripts/workflow-summary.sh"
 # [S34] Phase timings (ISSUE-083): the call sites record each phase with `workflow-summary.sh timing`
 # and the docs name the `timings` block.
-grep -Fq 'workflow-summary.sh" timing' "$skills/develop-issue/SKILL.md" || { echo "develop-issue must call workflow-summary.sh timing ([S34], ISSUE-083)" >&2; exit 1; }
+grep -Fq 'workflow-summary.sh" timing' "$develop_corpus" || { echo "develop-issue must call workflow-summary.sh timing ([S34], ISSUE-083)" >&2; exit 1; }
 s123_step5="$(sed -n '/^## 5\./,/^## 6\./p' "$skill")"
 for needle in \
   'After an exit 0 or exit 7 verdict with `fields`' \
@@ -456,8 +465,8 @@ for needle in \
   grep -Fq -- "$needle" <<<"$s123_step5" || { echo "develop-issue step 5 must state '$needle' (ISSUE-123)" >&2; exit 1; }
 done
 for phase in preflight selection planning packagePlanning implementation integration acceptanceVerification fix; do
-  grep -Fq -- "timing <number> start $phase" "$skills/develop-issue/SKILL.md" || { echo "develop-issue must start the $phase timing ([S34], ISSUE-083)" >&2; exit 1; }
-  grep -Fq -- "timing <number> finish $phase" "$skills/develop-issue/SKILL.md" || { echo "develop-issue must finish the $phase timing ([S34], ISSUE-083)" >&2; exit 1; }
+  grep -Fq -- "timing <number> start $phase" "$develop_corpus" || { echo "develop-issue must start the $phase timing ([S34], ISSUE-083)" >&2; exit 1; }
+  grep -Fq -- "timing <number> finish $phase" "$develop_corpus" || { echo "develop-issue must finish the $phase timing ([S34], ISSUE-083)" >&2; exit 1; }
 done
 for s34_file in auto-completion.md "$atomic_skill"; do
   for phase in ciWait merge close; do
@@ -467,7 +476,7 @@ for s34_file in auto-completion.md "$atomic_skill"; do
   done
 done
 for transition in start finish; do
-  grep -Fq -- "timing <number> $transition close" "$skills/close-issue/SKILL.md" || { echo "close-issue must carry 'timing <number> $transition close' ([S34], ISSUE-083)" >&2; exit 1; }
+  grep -Fq -- "timing <number> $transition close" "$close_corpus" || { echo "close-issue must carry 'timing <number> $transition close' ([S34], ISSUE-083)" >&2; exit 1; }
 done
 for s34_doc in safeguards.md README.md workflow-architecture.md; do
   grep -Fq '`timings`' "$s34_doc" || { echo "$s34_doc must name the timings block ([S34], ISSUE-083)" >&2; exit 1; }
@@ -625,7 +634,7 @@ if grep -rEiq '(^|[^a-z])(haiku|sonnet|opus|gpt-[0-9]|gemini)([^a-z]|$)' "$scrip
 fi
 grep -Fq 'herdr-agent.sh" start <number> <ctx> --role issue-implementer' "$skill" || { echo "the skill must start its implementer by logical role (ISSUE-013)" >&2; exit 1; }
 grep -Fq 'roles.sh' "$skill" || { echo "the skill must name scripts/roles.sh as the role list (ISSUE-013)" >&2; exit 1; }
-for doc in README.md $skills/setup/SKILL.md; do
+for doc in README.md "$setup_corpus"; do
   grep -Fq 'roles.sh' "$doc" || { echo "$doc must name scripts/roles.sh (ISSUE-013)" >&2; exit 1; }
   grep -Fq -- '--role' "$doc" || { echo "$doc must document the --role flag (ISSUE-013)" >&2; exit 1; }
 done
@@ -860,7 +869,7 @@ grep -Eq '^- `VERIFICATION: PASS` only when .*`FULL_GATE: PASS`' "$verifier_cont
 for phrase in 'a fresh `acceptance-verifier` alone decides PASS, FAIL or BLOCKED' 'Do not claim the complete gate passes'; do
   grep -Fq "$phrase" "$roles_dir/implementation-fixer.md" || { echo "$roles_dir/implementation-fixer.md must still contain '$phrase' (issue #78)" >&2; exit 1; }
 done
-grep -Fq 'fresh `acceptance-verifier` context' "$skills/develop-issue/SKILL.md" || { echo "develop-issue must still re-verify in a fresh acceptance-verifier context (issue #78)" >&2; exit 1; }
+grep -Fq 'fresh `acceptance-verifier` context' "$develop_corpus" || { echo "develop-issue must still re-verify in a fresh acceptance-verifier context (issue #78)" >&2; exit 1; }
 # The Claude Code adapter is regenerated from the contract.
 bash "$roles_sh" check-sync >/dev/null || { echo "roles.sh check-sync must exit 0 after the verifier contract change (issue #78)" >&2; exit 1; }
 # Full gate in PR-CI (issue #80): with a configured required CI check (`full_gate_mode` = ci) the
@@ -872,7 +881,7 @@ for f in "$verifier_contract" "$verifier"; do
     grep -Fq -- "$phrase" "$f" || { echo "$f must contain '$phrase' (issue #80)" >&2; exit 1; }
   done
 done
-fg_skill="$skills/develop-issue/SKILL.md"
+fg_skill="$develop_corpus"
 for phrase in \
   'source "${CLAUDE_PLUGIN_ROOT}/scripts/config.sh" && full_gate_mode' \
   '`FULL_GATE_MODE: <full-gate-mode>` in every attempt' \
@@ -958,7 +967,7 @@ grep -Fq 'BLOCKER: planner classified BROWSER_REQUIRED: no' "$agents/acceptance-
 grep -Fq 'BROWSER_REQUIRED: yes | no' "$agents/issue-planner.md" || { echo "$agents/issue-planner.md must carry BROWSER_REQUIRED from the contract (issue #84)" >&2; exit 1; }
 # (d) the skill maps exit 4 not_required and presents BROWSER_REQUIRED.
 for phrase in 'not_required' 'exit 4 (`not_required`' 'BROWSER_REQUIRED' 'fields.BROWSER_REQUIRED'; do
-  grep -Fq -- "$phrase" "$skills/develop-issue/SKILL.md" || { echo "develop-issue SKILL.md must contain '$phrase' (issue #84)" >&2; exit 1; }
+  grep -Fq -- "$phrase" "$develop_corpus" || { echo "develop-issue SKILL.md must contain '$phrase' (issue #84)" >&2; exit 1; }
 done
 # Browser capability probe (issue #176): step 5 proves in a real pane that the verifier can drive the
 # browser before attempt 1 (`--chrome` plus an allowlist is no proof), skips it for BROWSER_REQUIRED: no,
@@ -1063,7 +1072,7 @@ grep -Fq 'profiles' "$roles_sh" || { echo "roles.sh must offer the profiles pref
 # resolver (only the Herdr binary is the fake of tests/fakes/herdr), each entry exactly
 # {kind, model, mode, gates, commit, fallback, delegate}; a delegate on one role, null on the others.
 pf_dir="$(fixture_tmpdir claude-roles-profiles-test)"
-trap 'rm -rf "$pf_dir" || true' EXIT
+trap 'rm -rf "$corpus_dir" "$pf_dir" || true' EXIT
 mkdir -p "$pf_dir/fake" "$pf_dir/config"
 : >"$pf_dir/config/profiles.ini"
 while IFS= read -r pf_role; do
@@ -1125,13 +1134,13 @@ fallback_line_permitted 'Run role-recovery.sh next; For `fallback`, start <numbe
 stalled_line="$(grep -F -- '--event stalled' "$skill" || true)"
 [[ -n "$stalled_line" && "$stalled_line" == *'For `fallback`'* && "$stalled_line" == *--fallback* ]] || { echo "the skill's --event stalled line must include the role-recovery.sh fallback decision and --fallback (ISSUE-045)" >&2; exit 1; }
 # The removed knob is documented nowhere any more.
-for doc in "$skill" "$skills/setup/SKILL.md" README.md; do
+for doc in "$skill" "$setup_corpus" README.md; do
   kind_hits="$(grep -c 'AGENT_KIND' "$doc" || true)"
   [[ "$kind_hits" -eq 0 ]] || { echo "$doc must not document the removed agent-kind knob (ISSUE-014)" >&2; exit 1; }
 done
 # The two new failure domains are documented where the other domains are.
 for domain in 'role runtime resolution' 'provider exhausted'; do
-  for doc in "$arch_doc" README.md "$skills/setup/SKILL.md"; do
+  for doc in "$arch_doc" README.md "$setup_corpus"; do
     grep -Fq "| $domain |" "$doc" || { echo "$doc must document the failure domain '$domain' (ISSUE-014)" >&2; exit 1; }
   done
 done
@@ -1412,7 +1421,7 @@ if grep -Fq 'dangerously' <<<"$codex_hooks_text"; then
 fi
 grep -Fq 'gates = hooks' "$plugin_root/../../herdr-plugins/issue-workflow-profiles/README.md" \
   || { echo "the profile plugin README must document the gates = hooks assertion (ISSUE-018)" >&2; exit 1; }
-grep -Fq 'gate hook adapter' "$skills/setup/SKILL.md" \
+grep -Fq 'gate hook adapter' "$setup_corpus" \
   || { echo "the setup skill must hint at the gate hook adapter for a non-claude kind (ISSUE-018)" >&2; exit 1; }
 
 # [S27] Verification, fixing and close run as Herdr roles (ISSUE-019) without changing their
@@ -1420,7 +1429,7 @@ grep -Fq 'gate hook adapter' "$skills/setup/SKILL.md" \
 # report files by `herdr-result.sh role`, every re-verification gets a fresh verifier context, the
 # fixer never verifies itself, and close still happens only through `close-issue.sh`, with the
 # exits 3 and 5 staying SKIPPED.
-close_skill_text="$(cat "$skills/close-issue/SKILL.md")"
+close_skill_text="$(cat "$close_corpus")"
 for role_id in acceptance-verifier implementation-fixer issue-close; do
   if grep -Fq "Delegate to \`$role_id\`" <<<"$skill_text"; then
     echo "the develop-issue skill must not delegate $role_id to a subagent any more (ISSUE-019)" >&2; exit 1
@@ -1477,7 +1486,7 @@ grep -Fq 'Never verify your own fix' "$plugin_root/roles/implementation-fixer.md
   || { echo "the fixer contract must forbid self-verification (ISSUE-019)" >&2; exit 1; }
 
 # The setup skill is the only source of configuration: it asks, proposes, confirms, then writes.
-setup=$skills/setup/SKILL.md
+setup="$setup_corpus"
 grep -Fq 'AskUserQuestion' "$setup" || { echo "setup must ask the user for the tech stack" >&2; exit 1; }
 grep -Fq 'stack-proposals.sh' "$setup" || { echo "setup must propose values from stack-proposals.sh" >&2; exit 1; }
 grep -Fq '.claude/settings.json' "$setup" && grep -Fq '<!-- issue-workflow:verification -->' "$setup" || { echo "setup must write settings.json and the CLAUDE.md block" >&2; exit 1; }
@@ -1485,7 +1494,7 @@ grep -Fq '.claude/worktrees/' "$setup" || { echo "setup must add the gitignore e
 # ISSUE-033: develop-issue step 0 applies the same gitignore rule as setup: it appends only
 # `.claude/worktrees/` (which covers `.claude/worktrees/workflow/`) and only when the paths are
 # not yet ignored; it never requires the exact line `.claude/worktrees/workflow/`.
-gi_step0="$(sed -n '/^## 0\. Configuration gate/,/^## 1\. Select/p' "$skills/develop-issue/SKILL.md")"
+gi_step0="$(sed -n '/^## 0\. Configuration gate/,/^## 1\. Select/p' "$develop_corpus")"
 [[ -n "$gi_step0" ]] || { echo "develop-issue has no step 0 section (ISSUE-033)" >&2; exit 1; }
 if grep -Eq 'exact lines? `\.claude/worktrees/workflow/`' <<<"$gi_step0" \
   || grep -Fq -- 'append the line `.claude/worktrees/workflow/`' <<<"$gi_step0" \
@@ -1877,7 +1886,7 @@ grep -Fq 'codex:codex-rescue (background subagent)' README.md || { echo "README.
 grep -Fq 'codex:codex-rescue (background) -> Codex' workflow-architecture.md || { echo "workflow-architecture.md must document the rescue bridge ([S32], ISSUE-026)" >&2; exit 1; }
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the rescue bridge rules ([S32], ISSUE-026)" >&2; exit 1; }
 # The released version.
-grep -Fq '"version": "0.10.11"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.10.11" >&2; exit 1; }
+grep -Fq '"version": "0.10.12"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.10.12" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }
@@ -1886,7 +1895,7 @@ fi
 # [S2] run-quiet.sh keeps complete command output in a log and prints only exit code, log path and
 # signal lines; the hook blocks build calls that bypass it.
 rq_dir="$(fixture_tmpdir claude-rq-test)"
-trap 'rm -rf "$rq_dir" || true' EXIT
+trap 'rm -rf "$corpus_dir" "$rq_dir" || true' EXIT
 rq_log="$rq_dir/logs/sub/build.log"
 rq_out="$(bash "$rq" "$rq_log" bash -c 'for i in $(seq 1 200); do echo "line $i"; done; echo "Foo.java:3: error: boom"; printf "BUILD FAILED\r\n"; exit 7'; echo "rc=$?")"
 [[ "$rq_out" == *"rc=7"* ]] || { echo "run-quiet must propagate the exit code" >&2; exit 1; }
@@ -2082,7 +2091,7 @@ done
 # outline.sh prints declaration-level lines of Java files (signatures with continuation lines,
 # fields, nested types) and never bodies, imports, comments or marker annotations.
 ol_dir="$(fixture_tmpdir claude-outline-test)"
-trap 'rm -rf "$rq_dir" "$ol_dir" || true' EXIT
+trap 'rm -rf "$corpus_dir" "$rq_dir" "$ol_dir" || true' EXIT
 mkdir -p "$ol_dir/sub"
 cat > "$ol_dir/Sample.java" <<'EOF'
 package sample;
@@ -2212,7 +2221,7 @@ load_stack gradle
 grep -Fq "sort_by(.number) | .[0]" $scripts/select-issue.sh
 
 mock_dir="$(fixture_tmpdir claude-workflow-test)"
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" || true' EXIT
+trap 'rm -rf "$corpus_dir" "$rq_dir" "$ol_dir" "$mock_dir" || true' EXIT
 
 printf '%s\n' '#!/usr/bin/env bash' > "$mock_dir/gh"
 printf '%s\n' 'set -euo pipefail' >> "$mock_dir/gh"
@@ -2250,7 +2259,7 @@ if grep -Eq '^tools:.*(Write|Edit)' "$close_agent"; then
   exit 1
 fi
 
-close_skill=$skills/close-issue/SKILL.md
+close_skill="$close_corpus"
 grep -Fq '`issue-close`' "$close_skill" || { echo "close-issue skill does not reference issue-close" >&2; exit 1; }
 
 grep -Fq 'gh issue close' $scripts/close-issue.sh
@@ -2259,7 +2268,7 @@ grep -Fq 'git branch -D' $scripts/close-issue.sh
 grep -Fq 'merge --ff-only' $scripts/close-issue.sh
 
 close_mock_dir="$(fixture_tmpdir claude-close-test)"
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" || true' EXIT
+trap 'rm -rf "$corpus_dir" "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" || true' EXIT
 
 cat > "$close_mock_dir/gh" <<EOF
 #!/usr/bin/env bash
@@ -2404,7 +2413,7 @@ fi
 # [S33] ISSUE-032: atomic-pr.sh gate/merge behaviour with a gh mock. An empty or missing
 # statusCheckRollup must fail the gate (exit 7) and must never reach `gh pr merge`.
 gate_mock_dir="$(fixture_tmpdir claude-gate-test)"
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" || true' EXIT
+trap 'rm -rf "$corpus_dir" "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" || true' EXIT
 
 # Fixed local HEAD of the mock git; every fixture's PR head equals it.
 gate_sha=1111111111111111111111111111111111111111
@@ -2503,7 +2512,7 @@ grep -Fq -- "--match-head-commit $gate_sha" "$gate_mock_dir/merged-4" \
 # clock shim tests/fakes/clock/sleep (returns at once, logs each interval to FAKE_SLEEP_LOG), so
 # wait-ci is bounded by its virtual clock; one case marked `# REAL TIMING:` keeps the real sleep.
 ci_mock_dir="$(fixture_tmpdir claude-ci-test)"
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$ci_mock_dir" || true' EXIT
+trap 'rm -rf "$corpus_dir" "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$ci_mock_dir" || true' EXIT
 ci_sha=2222222222222222222222222222222222222222
 ci_other_sha=3333333333333333333333333333333333333333
 ci_ok='{"name":"required","status":"COMPLETED","conclusion":"SUCCESS"}'
@@ -2870,11 +2879,11 @@ fg_report 2 PASS PASS
 fg_verified 7 '"result":"not_verified"' 'highest attempt FAIL after an earlier PASS'
 rm -rf "$ci_mock_dir/.claude"
 rm -rf "$ci_mock_dir"
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" || true' EXIT
+trap 'rm -rf "$corpus_dir" "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" || true' EXIT
 
 # [S4][S8][S14] work-packages.sh against a real temporary repository: create, merge, conflict, finalize, cleanup.
 wp_dir="$(fixture_tmpdir claude-wp-test)"
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$wp_dir" || true' EXIT
+trap 'rm -rf "$corpus_dir" "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$wp_dir" || true' EXIT
 wp_script="$plugin_root/scripts/work-packages.sh"
 git -c init.defaultBranch=master init -q "$wp_dir/repo"
 wp_repo="$wp_dir/repo"
@@ -3575,8 +3584,8 @@ git -C "$wp_g" commit -q -m "move unowned source into owned directory"
 expect_ownership_block '{"issue":13,"blocked":true,"outOfScopePaths":{"g":["a.txt"]}}' issue/13-wp-g
 expect_no_13_integration
 run_wp cleanup 13 --force >/dev/null
-for doc in roles/implementation-merger.md agents/implementation-merger.md skills/develop-issue/SKILL.md; do
-  grep -Fq 'outOfScopePaths' "$plugin_root/$doc" || { echo "$doc must describe ownership blockers" >&2; exit 1; }
+for doc in "$plugin_root/roles/implementation-merger.md" "$plugin_root/agents/implementation-merger.md" "$develop_corpus"; do
+  grep -Fq 'outOfScopePaths' "$doc" || { echo "$doc must describe ownership blockers" >&2; exit 1; }
 done
 
 # [S4] commit: the orchestrator commits a package on behalf of an implementer that does not commit
@@ -3654,7 +3663,7 @@ for tt_file in "$tt_shim" "$tt_profile"; do
     || { echo "$tt_rel must be committed with mode 100755 (issue #119)" >&2; exit 1; }
 done
 tt_dir="$(fixture_tmpdir claude-timing-test)"
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$wp_dir" "$tt_dir" || true' EXIT
+trap 'rm -rf "$corpus_dir" "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$wp_dir" "$tt_dir" || true' EXIT
 # (a) the shim logs each requested interval verbatim, returns 0 at once and rejects a non-number.
 tt_start=$SECONDS
 FAKE_SLEEP_LOG="$tt_dir/sleeps" bash "$tt_shim" 0.100 || { echo "the clock shim must accept 0.100 (issue #119)" >&2; exit 1; }
@@ -3829,7 +3838,7 @@ unset -f perm_section perm_docs_ok
 # Issue #102: AUTO runs in its own issue worktree, resolves implementable planner decisions itself,
 # replans an invalid manifest and repairs a blocked merge by a rebuild, each bounded. Every rule is
 # AUTO-only: the APPROVE wording and the git-safety stops stay asserted next to them.
-i102_skill_text="$(cat "$skills/develop-issue/SKILL.md")"
+i102_skill_text="$(cat "$develop_corpus")"
 i102_need() { # i102_need <file label> <text> <needle...>
   local label="$1" text="$2"; shift 2
   local needle
@@ -3933,7 +3942,7 @@ unset i102_skill_text i102_doc
 # Issue #103: the AUTO verifier/fixer recovery keeps the verifier the only PASS authority. Verifier
 # blockers are typed, criteria integrity is pinned, a replan never edits the plan or a criterion, and
 # the APPROVE stops of steps 5 and 6 stay asserted next to the still-present no-verdict stop.
-i103_skill_text="$(cat "$skills/develop-issue/SKILL.md")"
+i103_skill_text="$(cat "$develop_corpus")"
 i103_need() { # i103_need <file label> <text> <needle...>
   local label="$1" text="$2"; shift 2
   local needle
@@ -4000,7 +4009,7 @@ fx_before="$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$fx_repo" status --short --
   || { echo "ISSUE-101: cannot read initial repository status" >&2; exit 1; }
 fx_base="$(fixture_tmpdir claude-fx-kill-test 2>/dev/null)" \
   || { echo "ISSUE-101: cannot create kill-test base" >&2; exit 1; }
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$wp_dir" "$tt_dir" "$fx_base" || true' EXIT
+trap 'rm -rf "$corpus_dir" "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$wp_dir" "$tt_dir" "$fx_base" || true' EXIT
 env -u TMPDIR TEMP="$fx_base" bash "$plugin_root/tests/test-herdr-agent.sh" >/dev/null 2>&1 </dev/null &
 fx_pid=$!
 fx_fixture=''

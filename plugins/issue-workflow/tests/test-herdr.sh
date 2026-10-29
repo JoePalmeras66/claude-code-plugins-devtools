@@ -9,6 +9,10 @@ set -euo pipefail
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
 . "$plugin_root/tests/lib/clean-env.sh"
+. "$plugin_root/tests/lib/skill-corpus.sh"
+corpus_dir="$(fixture_tmpdir claude-skill-corpus)"
+trap 'rm -rf "$corpus_dir" || true' EXIT
+develop_corpus="$(skill_corpus "$plugin_root" develop-issue "$corpus_dir")"
 cd "$plugin_root"
 herdr_sh="$plugin_root/scripts/herdr.sh"
 fake="$plugin_root/tests/fakes/herdr"
@@ -19,7 +23,7 @@ jq --version >/dev/null 2>&1 || { echo "jq is required to run this test" >&2; ex
 bash -n "$herdr_sh" "$fake"
 
 tmp="$(fixture_tmpdir claude-herdr-test)"
-trap 'rm -rf "$tmp" || true' EXIT
+trap 'rm -rf "$corpus_dir" "$tmp" || true' EXIT
 fake_dir="$tmp/fake"
 mkdir -p "$fake_dir" "$tmp/bin" "$tmp/shim"
 cp "$fake" "$tmp/bin/herdr"
@@ -509,8 +513,8 @@ run_bin probe
 if grep -Eq '\.herdr/|packages/standalone|AppData' "$herdr_sh"; then
   echo "herdr.sh must not hard-code a Herdr install path" >&2; exit 1
 fi
-grep -Fq 'herdr-agent.sh" start <number> <ctx>' skills/develop-issue/SKILL.md || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
-if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skills/develop-issue/SKILL.md; then
+grep -Fq 'herdr-agent.sh" start <number> <ctx>' "$develop_corpus" || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
+if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' "$develop_corpus"; then
   echo "skills/develop-issue/SKILL.md must not run implementers as subagents after the cutover (ISSUE-009)" >&2; exit 1
 fi
 for f in scripts/config.sh scripts/work-packages.sh scripts/run-quiet.sh scripts/outline.sh scripts/hooks/*.sh; do

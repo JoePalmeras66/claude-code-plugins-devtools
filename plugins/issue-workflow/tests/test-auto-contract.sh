@@ -4,8 +4,12 @@ set -euo pipefail
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
 . "$plugin_root/tests/lib/clean-env.sh"
+. "$plugin_root/tests/lib/skill-corpus.sh"
+corpus_dir="$(fixture_tmpdir claude-skill-corpus)"
+trap 'rm -rf "$corpus_dir" || true' EXIT
+develop_corpus="$(skill_corpus "$plugin_root" develop-issue "$corpus_dir")"
 tmp="$(fixture_tmpdir auto-contract-test)"
-trap 'rm -rf "${tmp:?}" || true' EXIT
+trap 'rm -rf "$corpus_dir" "${tmp:?}" || true' EXIT
 
 failures=0
 pass() { printf 'ok - %s\n' "$1"; }
@@ -15,7 +19,7 @@ require() {
 }
 require jq
 
-skill="$plugin_root/skills/develop-issue/SKILL.md"
+skill="$develop_corpus"
 completion="$plugin_root/auto-completion.md"
 contract="$plugin_root/auto-contract.md"
 taxonomy="$plugin_root/failure-taxonomy.json"

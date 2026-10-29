@@ -117,6 +117,22 @@ The optional `metrics` key follows `timings` in the summary JSON. `workflow-summ
 
 Runtime artifacts of a run live under `.claude/worktrees/workflow/issue-<n>/` — below `.claude/worktrees/` because Claude Code protects every other path under `.claude/` and would stop each Herdr agent at an approval for every plan, spec or report it writes; `work-packages.sh` removes only git worktrees there, so the artifacts stay until you delete them; a run started before this layout keeps its files in the old `.claude/workflow/` and is not picked up (`issue.json`, `plan.md`, `plan/*.md`, `packages.ini`, `packages/wp-<id>.md` with its detail files `packages/wp-<id>/`, `reports/` with `reports/*.d/`, `logs/`, `merge-<wave>.md` + `merge-<wave>.d/`, `verification-<attempt>.md` + `verification-<attempt>.d/`, `fix-<attempt>.md` + `fix-<attempt>.d/`); temporary worktrees under `.claude/worktrees/issue-<n>/`. Both are git-ignored. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh" status <n>` shows leftovers, `cleanup <n> --force` removes them.
 
+## Skill reference architecture
+
+The workflow skills load their instructions in three levels (progressive disclosure):
+
+1. Frontmatter (`name`, `description`) — always visible, decides when a skill is used.
+2. Core `skills/<skill>/SKILL.md` — mode parsing, orchestrator and safety rules, every step heading with a short summary. It stays within the size guideline `skillDisclosure` of `audit/compliance-matrix.json` (at most 16384 bytes and 500 lines).
+3. References `skills/<skill>/references/<name>.md` — the detail of one step, exactly one level below `SKILL.md`. A reference starts with `# <title>`, has no frontmatter, no `## ` heading and no link to another reference, so the chain stays flat.
+
+Each reference is linked from its core by exactly one trigger line inside the step it details:
+
+```
+Read when <condition>: [references/<name>.md](references/<name>.md) <!-- load: <tag>[,<tag>] -->
+```
+
+A reference that holds safety-critical rules says `(required before <step>)` in its condition: the orchestrator reads it before that step, never after. The load tags (`always`, `approve`, `auto`, `single`, `parallel`, `blocked`, `fix`, `configure`) say which runs need it, so an APPROVE single-pass run of `develop-issue` loads neither the parallel, fix, AUTO-completion nor stop-reason detail. `tests/test-skill-disclosure.sh` enforces the size, the trigger and link integrity, the coverage of every `develop-issue` phase, and prints before/after dry runs of the instruction bytes per scenario (`tests/fixtures/skill-loading/scenarios.json`); tests that pin skill text read the expanded corpus of `tests/lib/skill-corpus.sh` (core plus each reference inserted at its trigger line).
+
 ## Conventions the workflow relies on
 
 Explicit `mode=AUTO` creates `.claude/worktrees/issue-<n>/auto` on `issue/<n>-<slug>` from the default base branch. The main working tree stays on its current branch, even when dirty. Single implementation, merger, verifier, fixer and the atomic PR steps run from the AUTO worktree; `work-packages.sh` plumbing is invoked from the main repository. After a confirmed merge, `auto-worktree.sh remove` removes the AUTO worktree only if clean and reports a failure without force; then the close role runs from the main repository. `APPROVE` keeps the main-tree path.

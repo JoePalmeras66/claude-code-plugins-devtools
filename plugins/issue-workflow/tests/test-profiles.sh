@@ -19,6 +19,10 @@ set -euo pipefail
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
 . "$plugin_root/tests/lib/clean-env.sh"
+. "$plugin_root/tests/lib/skill-corpus.sh"
+corpus_dir="$(fixture_tmpdir claude-skill-corpus)"
+trap 'rm -rf "$corpus_dir" || true' EXIT
+setup_corpus="$(skill_corpus "$plugin_root" setup "$corpus_dir")"
 cd "$plugin_root"
 repo_root="$(cd "$plugin_root/../.." && pwd)"
 profiles_sh="$repo_root/herdr-plugins/issue-workflow-profiles/bin/profiles.sh"
@@ -33,7 +37,7 @@ eval_hits="$(grep -c -w eval <<<"$code" || true)"
 [[ "$eval_hits" -eq 0 ]] || { echo "profiles.sh must never use eval on an owner-supplied value" >&2; exit 1; }
 
 tmp="$(fixture_tmpdir claude-profiles-test)"
-trap 'rm -rf "$tmp" || true' EXIT
+trap 'rm -rf "$corpus_dir" "$tmp" || true' EXIT
 config_dir="$tmp/config"
 mkdir -p "$config_dir"
 config="$config_dir/profiles.ini"
@@ -272,7 +276,7 @@ check_documented_busy() {
 
 check_documented_busy 'profile README' 6 "$repo_root/herdr-plugins/issue-workflow-profiles/README.md" ini
 check_documented_busy 'workflow README' 1 "$plugin_root/README.md" suggestion
-check_documented_busy 'setup skill' 1 "$plugin_root/skills/setup/SKILL.md" suggestion
+check_documented_busy 'setup skill' 1 "$setup_corpus" suggestion
 
 # --- the documented kind = codex alternative ---------------------------------
 # Not the recommendation, but still a valid configuration: ${model} is expanded

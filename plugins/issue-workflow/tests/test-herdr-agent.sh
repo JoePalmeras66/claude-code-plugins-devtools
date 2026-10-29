@@ -11,6 +11,10 @@ set -euo pipefail
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
 . "$plugin_root/tests/lib/clean-env.sh"
+. "$plugin_root/tests/lib/skill-corpus.sh"
+corpus_dir="$(fixture_tmpdir claude-skill-corpus)"
+trap 'rm -rf "$corpus_dir" || true' EXIT
+develop_corpus="$(skill_corpus "$plugin_root" develop-issue "$corpus_dir")"
 cd "$plugin_root"
 agent_sh="$plugin_root/scripts/herdr-agent.sh"
 ctx_sh="$plugin_root/scripts/herdr-context.sh"
@@ -23,7 +27,7 @@ jq --version >/dev/null 2>&1 || { echo "jq is required to run this test" >&2; ex
 bash -n "$agent_sh"
 
 tmp="$(fixture_tmpdir claude-herdr-agent-test)"
-trap 'rm -rf "$tmp" || true' EXIT
+trap 'rm -rf "$corpus_dir" "$tmp" || true' EXIT
 fake_dir="$tmp/fake"
 mkdir -p "$fake_dir"
 export HERDR_FAKE_DIR="$fake_dir"
@@ -1811,9 +1815,9 @@ if grep -Fq 'pane_source' <<<"$answer_body"; then
 fi
 grep -Fq 'A pre-send read Herdr refuses with agent_not_idle' "$agent_sh" \
   || { echo "the header of herdr-agent.sh must name the pre-send agent_not_idle refusal (ISSUE-088)" >&2; exit 1; }
-grep -Fq 'exit 5 `not_interactive` also covers a pre-send read Herdr refused with `agent_not_idle`' skills/develop-issue/SKILL.md \
+grep -Fq 'exit 5 `not_interactive` also covers a pre-send read Herdr refused with `agent_not_idle`' "$develop_corpus" \
   || { echo "step 4c of skills/develop-issue/SKILL.md must name the pre-send agent_not_idle refusal (ISSUE-088)" >&2; exit 1; }
-grep -Fq 'nothing was sent — `observe`, then ask the user again' skills/develop-issue/SKILL.md \
+grep -Fq 'nothing was sent — `observe`, then ask the user again' "$develop_corpus" \
   || { echo "step 4c must say: nothing was sent — observe, then ask the user again (ISSUE-088)" >&2; exit 1; }
 claude_profiles
 # ISSUE-018: no provider, model or execution-mode literal anywhere in the script, and no bypass of a
@@ -1828,8 +1832,8 @@ for pinned in "$agent_sh" "$plugin_root/scripts/herdr.sh"; do
 done
 grep -Fq 'profile:hooks' <<<"$start_body" || { echo "cmd_start must record profile:hooks when the profile asserts gates = hooks (ISSUE-018)" >&2; exit 1; }
 grep -Fq 'gates_unenforceable' <<<"$start_body" || { echo "cmd_start must keep the deterministic gates_unenforceable refusal (ISSUE-018)" >&2; exit 1; }
-grep -Fq 'herdr-agent.sh" start <number> <ctx>' skills/develop-issue/SKILL.md || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
-if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skills/develop-issue/SKILL.md; then
+grep -Fq 'herdr-agent.sh" start <number> <ctx>' "$develop_corpus" || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
+if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' "$develop_corpus"; then
   echo "skills/develop-issue/SKILL.md must not run implementers as subagents after the cutover (ISSUE-009)" >&2; exit 1
 fi
 

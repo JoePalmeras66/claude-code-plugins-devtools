@@ -11,6 +11,10 @@ set -euo pipefail
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
 . "$plugin_root/tests/lib/clean-env.sh"
+. "$plugin_root/tests/lib/skill-corpus.sh"
+corpus_dir="$(fixture_tmpdir claude-skill-corpus)"
+trap 'rm -rf "$corpus_dir" || true' EXIT
+setup_corpus="$(skill_corpus "$plugin_root" setup "$corpus_dir")"
 
 failures=0
 pass() { printf 'ok - %s\n' "$1"; }
@@ -59,7 +63,7 @@ else
   fail "roles.sh check-sync passes: $out"
 fi
 
-skill="$plugin_root/skills/setup/SKILL.md"
+skill="$setup_corpus"
 has "$skill" 'setup: key table lists the optional parallel key' '| `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` | optional parallel full gate'
 has "$skill" 'setup: evidence runs stack-proposals.sh parallel' 'stack-proposals.sh" parallel <stack> .`'
 has "$skill" 'setup: asks "Parallel full gate?"' '"Parallel full gate?" → `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD`'

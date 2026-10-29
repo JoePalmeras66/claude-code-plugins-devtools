@@ -5,6 +5,10 @@ set -euo pipefail
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
 . "$plugin_root/tests/lib/clean-env.sh"
+. "$plugin_root/tests/lib/skill-corpus.sh"
+corpus_dir="$(fixture_tmpdir claude-skill-corpus)"
+trap 'rm -rf "$corpus_dir" || true' EXIT
+develop_corpus="$(skill_corpus "$plugin_root" develop-issue "$corpus_dir")"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
 failures=0
@@ -45,7 +49,7 @@ done
 for fixer in "$plugin_root/roles/implementation-fixer.md" "$plugin_root/agents/implementation-fixer.md"; do
   has "$fixer" "${fixer#"$plugin_root/"}: changed path format" '- `<repository-relative path>`'
 done
-skill="$plugin_root/skills/develop-issue/SKILL.md"
+skill="$develop_corpus"
 for needle in PREVIOUS_VERIFICATION: FIX_REPORT: evidenceReused= evidenceReverified=; do
   has "$skill" "develop-issue: $needle" "$needle"
 done
@@ -61,7 +65,7 @@ else
 fi
 
 tmp="$(fixture_tmpdir evidence-reuse-contract)"
-trap 'rm -rf -- "$tmp"' EXIT
+trap 'rm -rf -- "$corpus_dir" "$tmp"' EXIT
 repo="$tmp/repo"
 mkdir -p "$repo/src/a" "$repo/src/b"
 printf 'good\n' > "$repo/src/a/main.txt"

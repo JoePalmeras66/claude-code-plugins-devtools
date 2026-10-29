@@ -12,6 +12,10 @@ set -euo pipefail
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
 . "$plugin_root/tests/lib/clean-env.sh"
+. "$plugin_root/tests/lib/skill-corpus.sh"
+corpus_dir="$(fixture_tmpdir claude-skill-corpus)"
+trap 'rm -rf "$corpus_dir" || true' EXIT
+develop_corpus="$(skill_corpus "$plugin_root" develop-issue "$corpus_dir")"
 cd "$plugin_root"
 result_sh="$plugin_root/scripts/herdr-result.sh"
 agent_sh="$plugin_root/scripts/herdr-agent.sh"
@@ -47,13 +51,13 @@ grep -Fq 'claim all acceptance criteria pass' roles/issue-implementer.md || { ec
 grep -Fq 'Never trust the implementer' roles/acceptance-verifier.md || { echo "the verifier contract must still not trust the implementer" >&2; exit 1; }
 grep -Fq 'Never trust the implementer' agents/acceptance-verifier.md || { echo "the Claude adapter must stay in sync with the contract (roles.sh sync)" >&2; exit 1; }
 if grep -q 'VERIFICATION: PASS' "$result_sh"; then echo "herdr-result.sh must never emit VERIFICATION: PASS" >&2; exit 1; fi
-grep -Fq 'herdr-agent.sh" start <number> <ctx>' skills/develop-issue/SKILL.md || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
-if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skills/develop-issue/SKILL.md; then
+grep -Fq 'herdr-agent.sh" start <number> <ctx>' "$develop_corpus" || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
+if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' "$develop_corpus"; then
   echo "skills/develop-issue/SKILL.md must not run implementers as subagents after the cutover (ISSUE-009)" >&2; exit 1
 fi
 
 tmp="$(fixture_tmpdir claude-herdr-result-test)"
-trap 'rm -rf "$tmp" || true' EXIT
+trap 'rm -rf "$corpus_dir" "$tmp" || true' EXIT
 fake_dir="$tmp/fake"
 mkdir -p "$fake_dir"
 export HERDR_FAKE_DIR="$fake_dir"
