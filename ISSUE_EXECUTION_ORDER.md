@@ -1,90 +1,39 @@
-# Execution order for open GitHub issues
+# Execution order of open issues — performance-first
 
-Snapshot: 2026-10-27. Source of truth: [open issues](https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues?q=is%3Aissue+is%3Aopen). At this snapshot the repository has **76 open issues**. Primary scheduling goal: minimize **end-to-end issue-workflow wall-clock time** without reducing acceptance coverage, correctness, AUTO safety, provider neutrality, or required CI/security gates.
+Updated: **2026-10-29**. Source: [open GitHub issues](https://github.com/JoePalmeras66/claude-code-plugins-devtools/issues?q=is%3Aissue+is%3Aopen). Optimize **end-to-end issue → integration → release wall-clock**, not issue priority labels or individual test runtimes. This queue is a **recommendation**, not measured speedup or automatic issue scheduling.
 
-This is a **dependency-aware execution queue**, not a renumbering of issue priorities. Parent epics are coordination/tracking containers and do not by themselves block executable child work. Within a wave, independent issues may run in parallel only when their concrete dependencies, worktree ownership and integration gates permit it.
+## Highest-return execution lane
 
-## Current critical-path assessment
-
-The earlier performance foundation has materially advanced: ISSUE-061, ISSUE-064, ISSUE-065, ISSUE-066, ISSUE-067, ISSUE-069 and the permanent selective-verification implementation issues ISSUE-119–ISSUE-123 are no longer open. The dominant remaining performance work is therefore:
-
-1. **AUTO/runtime safety needed for deterministic asynchronous execution** — ISSUE-083 → ISSUE-084 → ISSUE-085/086 → ISSUE-087.
-2. **Event-driven verifier lifecycle** — ISSUE-089 after ISSUE-083–085.
-3. **Package queue/barrier and Herdr handoff idle time** — ISSUE-114 → ISSUE-115/116 → ISSUE-117.
-4. **Measurement of remaining planner/full-gate cost** — ISSUE-091 and ISSUE-107.
-5. **Token/preload overhead** — ISSUE-052/053/054/056 → ISSUE-068.
-6. **CI/browser environment gaps** — ISSUE-146 is externally blocked by GitHub spending/billing; ISSUE-144/145 require a machine with a connected Claude-in-Chrome extension.
-
-## Recommended execution waves
-
-| Wave | GitHub issues (ordered tie-breaker) | Critical outcome / release gate |
+| Rank | Issue(s) | Why / start conditions |
 | --- | --- | --- |
-| **0 — Immediate unblockers / current incidents** | [#259](../issues/259) temporary selective local verification while CI is unavailable; [#254](../issues/254) (ISSUE-150); [#255](../issues/255) (ISSUE-151); [#267](../issues/267) (ISSUE-153) | Keep current development usable while GitHub CI is externally unavailable; eliminate Windows worktree/process-lock failures; fix browser-probe/worktree path defects. #259 is explicitly temporary and must not masquerade as the permanent full-gate contract. |
-| **1 — Runtime fencing and persistent state** | [#150](../issues/150) (ISSUE-083) → [#151](../issues/151) (ISSUE-084); in parallel start [#202](../issues/202) (ISSUE-114) | Establish attempt/generation fencing and resumable authoritative state before more asynchronous scheduling. ISSUE-114 can instrument queue/barrier time immediately and should align with the ledger once available. |
-| **2 — Deterministic liveness and bounded recovery** | [#152](../issues/152) (ISSUE-085) and [#153](../issues/153) (ISSUE-086) after #151; then [#154](../issues/154) (ISSUE-087) | Replace subjective “still working” semantics with material-progress/STALLED events, bound all recovery loops, then add provider/profile circuit breaking. |
-| **3 — Event-driven verifier lifecycle** | [#156](../issues/156) (ISSUE-089) | Highest remaining verifier-runtime optimization: foreground verification lifecycle events and Stop/SubagentStop guards replace Busy-Pane polling on the normal Claude path. Requires ISSUE-083–085. Polling remains only a bounded portability fallback. |
-| **4 — Coordination critical path** | [#203](../issues/203) (ISSUE-115) and [#204](../issues/204) (ISSUE-116) after [#202](../issues/202) (ISSUE-114); then [#205](../issues/205) (ISSUE-117) | Remove global package-wave idle time where dependencies permit, and reduce redundant Herdr get/read/wait/handoff work. ISSUE-117 is the E2E proof/rollout gate. Track parent [#201](../issues/201) (ISSUE-113) only as the coordination epic. |
-| **5 — Performance measurements / remaining bottleneck proof** | [#164](../issues/164) (ISSUE-091), [#191](../issues/191) (ISSUE-107), then close/refresh tracking in [#116](../issues/116) (ISSUE-060) and [#206](../issues/206) (ISSUE-118) as appropriate | Measure whether planner inventory and parallel Full Gate actually reduce wall-clock on the current host. Do not optimize based on old estimates once these measurements exist. |
-| **6 — AUTO end-to-end closure** | [#106](../issues/106) (ISSUE-050) after runtime-safety cases from ISSUE-083–087 are implementable/testable; track [#96](../issues/96) (ISSUE-042) and [#149](../issues/149) (ISSUE-082) as epics | Prove zero user intervention except genuine ACCEPTANCE_UNFULFILLABLE, including zombie-attempt fencing, resume, STALLED, recovery-budget and circuit-breaker cases. |
-| **7 — Browser verification path** | [#255](../issues/255) (ISSUE-151) → [#239](../issues/239) (ISSUE-144) → [#240](../issues/240) (ISSUE-145) | First remove probe/path inconsistencies, then prove real Claude-in-Chrome reachability from the Herdr verifier pane, then prove the browser check in a real verifier run with Dev Server + APP_URL. Requires a machine with the extension connected. |
-| **8 — CI restoration / authoritative remote gate** | [#244](../issues/244) (ISSUE-146); related CI-only validations [#241](../issues/241) and [#242](../issues/242) | **Externally blocked** until GitHub billing/spending limit is resolved. Once unblocked, reactivate CI, prove the aggregate required gate, then execute pending CI-only portability/authoring validations. Remove the temporary #259 exception after permanent CI/selective-verification policy is authoritative. |
-| **9 — Token/preload performance and Anthropic modernization prerequisite path** | [#108](../issues/108) (ISSUE-052) → [#109](../issues/109) (ISSUE-053) → [#110](../issues/110) (ISSUE-054); [#112](../issues/112) (ISSUE-056) may proceed after #108; then [#131](../issues/131) (ISSUE-068) | Unlock the P0 preload-token reduction with only the prerequisite modernization work needed for it. Track [#107](../issues/107) (ISSUE-051) as the parent epic. |
-| **10 — Remaining Anthropic modernization** | [#111](../issues/111) (ISSUE-055); [#113](../issues/113) (ISSUE-057); [#114](../issues/114) (ISSUE-058) plus CI-only [#242](../issues/242); then [#115](../issues/115) (ISSUE-059) | Finish authoring/eval modernization after the token-critical path is unlocked. CI-only validation waits for CI restoration where required. |
-| **11 — Authoring governance** | [#138](../issues/138) (ISSUE-073) track only; [#139](../issues/139) (074) → [#140](../issues/140) (075) → [#141](../issues/141) (076) / [#142](../issues/142) (077) → [#143](../issues/143) (078) / [#144](../issues/144) (079); [#145](../issues/145) (080); finally [#146](../issues/146) (081) | Enforce the stabilized Anthropic rules mechanically and semantically. Do not pull hard-gate rollout ahead of the eval/modernization prerequisites. |
-| **12 — Portability closure** | Track [#167](../issues/167) (ISSUE-092); [#172](../issues/172) (097) and [#173](../issues/173) (098) in parallel where ready; then [#174](../issues/174) (099); CI-only [#241](../issues/241) after CI restoration | Core capability/adapter groundwork is largely complete; finish migration, historical multi-stack regressions and permanent language-neutrality guardrails. |
-| **13 — Small orchestration/reliability follow-ups** | [#195](../issues/195) (108), [#196](../issues/196) (109), [#197](../issues/197) (110), [#198](../issues/198) (111), [#199](../issues/199) (112) | Pull individual items forward when they block an active wave. ISSUE-150 is the stronger current fix for real worktree process locks; ISSUE-111 remains the reporting/recovery follow-up. |
-| **14 — Independent REA / reverse-engineering product track** | Start with [#220](../issues/220) (128) → [#221](../issues/221) (129); then [#222](../issues/222) (130), [#223](../issues/223) (131), [#224](../issues/224) (132); next [#225](../issues/225) (133) → [#226](../issues/226) (134) → [#227](../issues/227) (135); domain branch [#228](../issues/228) (136) → [#229](../issues/229) (137) → [#230](../issues/230) (138) → [#231](../issues/231) (139); integration [#232](../issues/232) (140) → [#233](../issues/233) (141) / [#234](../issues/234) (142) → [#235](../issues/235) (143) | This is a separate reusable-reverse-engineering product stream. It should not consume the critical issue-workflow performance lane unless capacity is available. Parent epics [#215](../issues/215)/[#216](../issues/216) (both titled ISSUE-124), [#217](../issues/217) (125), [#218](../issues/218) (126), [#219](../issues/219) (127) are tracking containers. |
+| 1 | [#281](../issues/281) inventory coverage | Unlocks reliable focused tests in this repository. Infrastructure #207–#211 is closed; mapping is the practical remaining blocker. |
+| 2 | [#286](../issues/286) branch-aware verifier/merge policy | Build and test alongside inventory. Prevent duplicate per-issue full regressions but keep mandatory focused, acceptance and security evidence. Existing ISSUE-122 is closed. |
+| 3 | [#282](../issues/282) shadow → active | **After #281** and successful real full-suite shadow comparisons; rollback to shadow on false negatives or incomplete mappings. |
+| 4 | [#284](../issues/284) branch/default migration preparation | Audit and prepare deterministic issue→develop and release→master bases now; **do not switch GitHub default** until policies, CI and E2E validation succeed. |
+| 5 | [#244](../issues/244) restore GitHub Actions | Externally dependent on spending/billing resolution. Track as a critical unblocker, not a task that software changes alone can finish. |
+| 6 | [#285](../issues/285) release-only CI and branch protection | Requires #244 for live activation; implement/test configuration early. Gate only valid develop→master release PR, on exact merge candidate, fail closed. |
+| 7 | [#287](../issues/287) branch/release E2E and controlled rollout | Finish after #281/#282/#284/#285/#286 plus restored CI. Assert no Actions test pipeline for develop PRs or pushes, one full required release gate, no bypass. Only then switch default to develop. |
+| 8 | [#202](../issues/202) queue/barrier timing | Run **in parallel from day one** to locate the actual coordination bottleneck, reusing the established #123 performance harness. |
+| 9 | [#150](../issues/150) (ISSUE-083) → [#151](../issues/151) (ISSUE-084) | Attempt fencing and resumable ledger; prerequisites to async scheduling and event-driven verifier. Parent #149 (ISSUE-082) remains open but is tracking, not itself executable child work. |
+| 10 | [#152](../issues/152) (085) → [#156](../issues/156) (089), and [#153](../issues/153) (086) → [#154](../issues/154) (087) | Objective progress/stall detection, bounded recovery and event-driven tests. #156 requires #150/#151/#152. |
+| 11 | [#203](../issues/203) (115) + [#204](../issues/204) (116) → [#205](../issues/205) (117) | After #202 and required runtime fencing/ledger and existing package ownership contracts. Pilot dependency-aware scheduling and eliminate redundant Herdr observations, then benchmark/roll out. |
+| 12 | [#164](../issues/164) (091), [#191](../issues/191) (107), [#197](../issues/197) (110) | Measure remaining planner and full-gate cost / establish baseline-relative bounds before further tuning. |
 
-## Recommended critical-path sequence if performance is the overriding priority
+**Important:** these ranks express likely *leverage*, not precise benchmarked ROI or an unconditional serial execution order. Prioritize **ready issues** by (measured time saved per run × run frequency × reachable downstream impact) / implementation risk and effort. There are no verified quantitative gains yet. Do not claim that shifting full-gate verification to release preserves exactly the same detection latency: regressions may be caught later. Keep all mandatory checks and an explicit release-blocking full gate.
 
-```text
-ISSUE-083
-  ↓
-ISSUE-084
-  ├──────────────→ ISSUE-086 → ISSUE-087
-  ↓
-ISSUE-085
-  ↓
-ISSUE-089
+## Execution concurrency and blockers
 
-in parallel:
-ISSUE-114
-  ├→ ISSUE-115 ─┐
-  └→ ISSUE-116 ─┴→ ISSUE-117
+- **Lane A — biggest recurring verification win:** #281 → #282; #286 and preparatory #284 in parallel; #244 is an external gate → #285 → #287 → finish #284 default-branch migration. Track [#206](../issues/206) (ISSUE-118) and [#283](../issues/283) as epics. Never disable required checks merely to achieve speed.
+- **Lane B — agent/scheduler wall-clock:** #202 alongside #150 → #151 → #152; then #156 and #203/#204 → #205; #153 → #154 in parallel after its prerequisites. Track #201 as the performance epic.
+- **Lane C — emergency and usability:** [#259](../issues/259) temporary selective-local gate is opt-in and **does not authorize unattended/AUTO merges**; [#254](../issues/254), [#255](../issues/255), [#198](../issues/198), [#195](../issues/195), [#196](../issues/196), [#280](../issues/280) are pull-forward fixes only when the exact defect blocks throughput. #259 is not the permanent selector. [#239](../issues/239)/[#240](../issues/240) real browser verification require a connected environment; [#241](../issues/241)/[#242](../issues/242) CI-only cases wait on #244.
+- **Lane D — token overhead:** [#108](../issues/108) (052) → [#109](../issues/109) (053) → [#110](../issues/110) (054), plus [#112](../issues/112) (056) after #108 → [#131](../issues/131) (068). Follow remaining modernization [#111](../issues/111), [#113](../issues/113), [#114](../issues/114), [#115](../issues/115) as dependencies allow.
+- **Lane E — portability/governance:** [#167](../issues/167), [#172](../issues/172), [#173](../issues/173) → [#174](../issues/174); [#138](../issues/138) → [#139](../issues/139) → [#140](../issues/140) → [#141](../issues/141)/[#142](../issues/142) → [#143](../issues/143)/[#144](../issues/144) → [#146](../issues/146), with [#145](../issues/145) on its own dependencies. Follow exact issue dependency metadata. Parent epics aren't a blocker.
+- **Separate product/feature lane, not core workflow performance:** Gitea [#273](../issues/273) → [#274](../issues/274) → [#275](../issues/275) → [#276](../issues/276) → [#277](../issues/277) → [#278](../issues/278); REA research-to-issue [#220](../issues/220) onward through [#235](../issues/235) following its dependency graph. Track associated epics [#272](../issues/272), [#215](../issues/215)–[#219](../issues/219). [#267](../issues/267) is policy/attribution, not measured performance improvement.
 
-measure:
-ISSUE-091 + ISSUE-107
-```
+## Measurement and safety requirements
 
-Practical priority within the ready set:
-
-1. **ISSUE-083** — fencing is the safety prerequisite for fresh restarts and asynchronous coordination.
-2. **ISSUE-084** — persistent ledger/checkpoints are the common state foundation.
-3. **ISSUE-114** — measure queue/barrier/Herdr idle time immediately; safe to develop alongside the runtime-safety foundation.
-4. **ISSUE-085** — deterministic STALLED/material-progress semantics.
-5. **ISSUE-089** — event-driven verifier test lifecycle; remove polling from the normal path.
-6. **ISSUE-086 / ISSUE-087** — bound recovery and avoid repeatedly selecting unhealthy runtimes.
-7. **ISSUE-115 / ISSUE-116** — remove package barriers and redundant Herdr lifecycle calls.
-8. **ISSUE-117** — E2E benchmark and controlled activation.
-9. **ISSUE-091 / ISSUE-107** — quantify residual planner/full-gate cost and decide the next optimization from data.
-
-## Blocked / environment-dependent lane
-
-- **ISSUE-146 (#244)**: cannot complete until the GitHub Actions spending/billing limitation is resolved.
-- **CI-only #241 and #242**: execute after CI is operational.
-- **ISSUE-144 (#239) / ISSUE-145 (#240)**: require a host with the Claude-in-Chrome extension connected and usable from the Herdr verifier pane.
-- **#259 temporary selective-local verification**: temporary mitigation while CI is unavailable; it must remain explicitly non-authoritative and be removed/migrated once the permanent remote gate is restored.
-
-## Queue policy
-
-1. **Ready before rank.** Start only when all non-epic open predecessors are satisfied. Closed predecessors are existing contracts, not tasks to rerun.
-2. **Performance critical path first.** Prefer work that removes recurring verifier/test/Herdr/package-barrier wall-clock over documentation-only or one-time governance work.
-3. **Epics coordinate; children implement.** Do not block a child merely because its parent epic remains open.
-4. **Measure rather than assume.** Record median/p95, critical path, queue/barrier idle time, test count/coverage, full-gate count, Herdr calls/waits, polling fallbacks and preload tokens where applicable.
-5. **Fail closed.** Acceptance criteria, always-security checks, Git ownership, attempt fencing, independent verifier authority, exact-HEAD required CI and safe fallbacks remain mandatory.
-6. **Provider and stack neutrality.** Core orchestration must remain language/build-system/provider neutral; stack/provider specifics belong in adapters/configuration.
-7. **No duplicate scope.** Reuse existing selective-verification, evidence-impact, parallel runner, runtime ledger, benchmark and multi-stack contracts.
-8. **Closed issues stay closed.** New findings from closed work become follow-up issues rather than edits/reopens unless explicitly decided otherwise.
-9. **Keep fresh.** Regenerate this queue after material issue closures, new P0 incidents, CI restoration, or benchmark results that change the observed bottleneck.
-
-> GitHub's default issue ordering is not an execution scheduler. This document is the recommended dependency-aware queue for the current repository state; original issue priorities and issue numbers remain unchanged.
+1. Benchmark on comparable fixed workloads, record **end-to-end median/p95, verifier time, CI duration, full-gate frequency per release, selected test count/coverage, false negatives, agent queue/barrier idle time, Herdr calls/waits, token preload and rollback rate**.
+2. Compare *both* per-issue latency and **cumulative time per release**. The new develop→master approach may batch full gates rather than reduce their runtime; state savings only after measured evidence.
+3. Keep selected/not-selected/reused evidence distinct, exact HEAD/merge-candidate and config/dependency fingerprints, always-on acceptance/security checks, risk-based fallback, independent verifier authority, safe ownership and attempt fencing.
+4. No release merge without valid required full CI check. CI-spending-limit #244 is an external blocker; do not treat skipped/absent CI as a pass.
+5. Refresh the ready queue when an issue closes, a dependency changes or benchmarks identify a different dominant bottleneck. **Do not reopen or alter closed issues** simply to implement this plan.
