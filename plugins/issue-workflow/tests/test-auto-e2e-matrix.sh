@@ -50,9 +50,12 @@ fi
 
 base="$(git -C "$repo_root" merge-base HEAD origin/master 2>/dev/null || \
   git -C "$repo_root" merge-base HEAD master 2>/dev/null || true)"
+# The APPROVE workflow test keeps its content: it may gain lines (for example
+# reading the skill corpus of issue 110), but no line may be removed or changed.
 if [[ -n $base ]]; then
-  git -C "$repo_root" diff --exit-code "$base" -- plugins/issue-workflow/tests/test-herdr-workflow.sh \
-    || die 'APPROVE workflow test changed'
+  removed="$(git -C "$repo_root" diff --no-color -U0 "$base" -- plugins/issue-workflow/tests/test-herdr-workflow.sh \
+    | grep -E '^-' | grep -vE '^--- ' || true)"
+  [[ -z $removed ]] || { printf '%s\n' "$removed" >&2; die 'APPROVE workflow test changed'; }
 fi
 
 fixture_dirs=()

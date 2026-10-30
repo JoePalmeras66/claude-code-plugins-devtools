@@ -1,0 +1,66 @@
+{
+  "baseline": "d5eaf32",
+  "beforeBytes": {
+    "develop-issue": 96458,
+    "setup": 27727,
+    "atomic-commits-and-open-pr": 17586
+  },
+  "scenarios": [
+    {
+      "name": "approve-plan-rejected",
+      "skill": "develop-issue",
+      "mode": "APPROVE",
+      "loads": ["run-summary", "preflight", "role-lifecycle", "select-and-plan", "completion"],
+      "fullLoading": false
+    },
+    {
+      "name": "approve-single-pass",
+      "skill": "develop-issue",
+      "mode": "APPROVE",
+      "loads": ["run-summary", "preflight", "role-lifecycle", "select-and-plan", "work-packages", "collect-evidence", "implementer-results", "verify", "completion"],
+      "fullLoading": false
+    },
+    {
+      "name": "auto-single-pass",
+      "skill": "develop-issue",
+      "mode": "AUTO",
+      "loads": ["run-summary", "preflight", "role-lifecycle", "select-and-plan", "work-packages", "collect-evidence", "implementer-results", "verify", "completion"],
+      "fullLoading": false
+    },
+    {
+      "name": "auto-packages-fix",
+      "skill": "develop-issue",
+      "mode": "AUTO",
+      "loads": ["run-summary", "preflight", "role-lifecycle", "select-and-plan", "work-packages", "implement-parallel", "collect-evidence", "implementer-results", "verify", "fix-loop", "completion"],
+      "fullLoading": false
+    },
+    {
+      "name": "develop-auto-full",
+      "skill": "develop-issue",
+      "mode": "AUTO",
+      "loads": ["run-summary", "preflight", "role-lifecycle", "select-and-plan", "work-packages", "implement-parallel", "implementer-dialogs", "collect-evidence", "implementer-results", "verify", "fix-loop", "completion"],
+      "fullLoading": true
+    },
+    {
+      "name": "atomic-approve",
+      "skill": "atomic-commits-and-open-pr",
+      "mode": "APPROVE",
+      "loads": [],
+      "fullLoading": false
+    },
+    {
+      "name": "atomic-auto-full",
+      "skill": "atomic-commits-and-open-pr",
+      "mode": "AUTO",
+      "loads": ["auto-mode"],
+      "fullLoading": true
+    },
+    {
+      "name": "setup-full",
+      "skill": "setup",
+      "mode": "APPROVE",
+      "loads": ["permissions", "herdr-runtime-check"],
+      "fullLoading": true
+    }
+  ]
+}

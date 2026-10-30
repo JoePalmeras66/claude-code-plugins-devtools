@@ -45,7 +45,12 @@ done
 for fixer in "$plugin_root/roles/implementation-fixer.md" "$plugin_root/agents/implementation-fixer.md"; do
   has "$fixer" "${fixer#"$plugin_root/"}: changed path format" '- `<repository-relative path>`'
 done
-skill="$plugin_root/skills/develop-issue/SKILL.md"
+tmp="$(fixture_tmpdir evidence-reuse-contract)"
+trap 'rm -rf -- "$tmp"' EXIT
+# The develop-issue corpus: SKILL.md with its triggered references inlined (issue 110).
+. "$plugin_root/tests/lib/skill-corpus.sh"
+skill="$tmp/develop-issue-SKILL.md"
+skill_corpus "$plugin_root/skills/develop-issue" >"$skill"
 for needle in PREVIOUS_VERIFICATION: FIX_REPORT: evidenceReused= evidenceReverified=; do
   has "$skill" "develop-issue: $needle" "$needle"
 done
@@ -60,8 +65,6 @@ else
   fail 'roles.sh check-sync'
 fi
 
-tmp="$(fixture_tmpdir evidence-reuse-contract)"
-trap 'rm -rf -- "$tmp"' EXIT
 repo="$tmp/repo"
 mkdir -p "$repo/src/a" "$repo/src/b"
 printf 'good\n' > "$repo/src/a/main.txt"
