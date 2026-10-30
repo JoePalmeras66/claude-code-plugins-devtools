@@ -73,6 +73,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-capability-adapters.sh
       - name: Test inventory contract tests (test-inventory.sh validate/graph/resolve, fixtures and example adapters; jq required)
         run: bash plugins/issue-workflow/tests/test-test-inventory.sh
+      - name: Repository test inventory coverage and impact tests (tests/inventory, change-impact.sh scenarios; temp git repos, jq required)
+        run: bash plugins/issue-workflow/tests/test-repo-test-inventory.sh
       - name: Change-impact selector tests (change-impact.sh first-run selection in a temp git repo; jq required)
         run: bash plugins/issue-workflow/tests/test-change-impact.sh
       - name: Selective verification task tests (selector, task evidence and reuse in a temp git repo; jq required)
