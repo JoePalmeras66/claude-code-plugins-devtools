@@ -11,7 +11,9 @@
     "CLAUDE_ISSUE_VERIFIER_BASH_ALLOW": "bash plugins/issue-workflow/tests/*;git diff *;git status *;git log *",
     "CLAUDE_ISSUE_CI_CHECK": "",
     "CLAUDE_ISSUE_CI_WORKFLOW": "ci.yml",
-    "CLAUDE_CODE_USE_POWERSHELL_TOOL": "1"
+    "CLAUDE_CODE_USE_POWERSHELL_TOOL": "1",
+    "CLAUDE_ISSUE_TEST_INVENTORY": "plugins/issue-workflow/tests/inventory/test-inventory.json",
+    "CLAUDE_ISSUE_SELECTIVE_MODE": "shadow"
   },
   "enabledPlugins": {
     "issue-workflow@devtools": true
