@@ -1484,10 +1484,10 @@
       "source_url": "https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices",
       "source_checked_at": "2026-10-27",
       "secondary_urls": [],
-      "status": "UPDATE_REQUIRED",
-      "evidence": "skills/atomic-commits-and-open-pr/SKILL.md: 152 lines, 17461 bytes; no references/ directory.",
-      "recommended_action": "Extract detailed procedures into references/.",
-      "target_issue": 110
+      "status": "COMPLIANT",
+      "evidence": "skills/atomic-commits-and-open-pr/SKILL.md: 82 lines, 8216 bytes core; references/: 1 files, one level, Read-when triggers; budget 500 lines / 20480 bytes.",
+      "recommended_action": "Keep and re-audit as guidance changes.",
+      "target_issue": null
     },
     {
       "id": "skills-atomic-commits-and-open-pr-SKILL-md-reference_structure-1",
@@ -1498,10 +1498,10 @@
       "source_url": "https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices",
       "source_checked_at": "2026-10-27",
       "secondary_urls": [],
-      "status": "UPDATE_REQUIRED",
-      "evidence": "skills/atomic-commits-and-open-pr/SKILL.md: 152 lines, 17461 bytes; no references/ directory.",
-      "recommended_action": "Extract detailed procedures into references/.",
-      "target_issue": 110
+      "status": "COMPLIANT",
+      "evidence": "skills/atomic-commits-and-open-pr/SKILL.md: 82 lines, 8216 bytes core; references/: 1 files, one level, Read-when triggers; budget 500 lines / 20480 bytes.",
+      "recommended_action": "Keep and re-audit as guidance changes.",
+      "target_issue": null
     },
     {
       "id": "skills-atomic-commits-and-open-pr-SKILL-md-safety_workflow_exception-1",
@@ -1708,10 +1708,10 @@
       "source_url": "https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices",
       "source_checked_at": "2026-10-27",
       "secondary_urls": [],
-      "status": "UPDATE_REQUIRED",
-      "evidence": "skills/develop-issue/SKILL.md: 351 lines, 96342 bytes; no references/ directory.",
-      "recommended_action": "Extract detailed procedures into references/.",
-      "target_issue": 110
+      "status": "COMPLIANT",
+      "evidence": "skills/develop-issue/SKILL.md: 111 lines, 13129 bytes core; references/: 11 files, one level, Read-when triggers; budget 500 lines / 20480 bytes.",
+      "recommended_action": "Keep and re-audit as guidance changes.",
+      "target_issue": null
     },
     {
       "id": "skills-develop-issue-SKILL-md-reference_structure-1",
@@ -1722,10 +1722,10 @@
       "source_url": "https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices",
       "source_checked_at": "2026-10-27",
       "secondary_urls": [],
-      "status": "UPDATE_REQUIRED",
-      "evidence": "skills/develop-issue/SKILL.md: 351 lines, 96342 bytes; no references/ directory.",
-      "recommended_action": "Extract detailed procedures into references/.",
-      "target_issue": 110
+      "status": "COMPLIANT",
+      "evidence": "skills/develop-issue/SKILL.md: 111 lines, 13129 bytes core; references/: 11 files, one level, Read-when triggers; budget 500 lines / 20480 bytes.",
+      "recommended_action": "Keep and re-audit as guidance changes.",
+      "target_issue": null
     },
     {
       "id": "skills-develop-issue-SKILL-md-safety_workflow_exception-1",
@@ -1932,10 +1932,10 @@
       "source_url": "https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices",
       "source_checked_at": "2026-10-27",
       "secondary_urls": [],
-      "status": "UPDATE_REQUIRED",
-      "evidence": "skills/setup/SKILL.md: 167 lines, 27760 bytes; no references/ directory.",
-      "recommended_action": "Extract detailed procedures into references/.",
-      "target_issue": 110
+      "status": "COMPLIANT",
+      "evidence": "skills/setup/SKILL.md: 118 lines, 16263 bytes core; references/: 2 files, one level, Read-when triggers; budget 500 lines / 20480 bytes.",
+      "recommended_action": "Keep and re-audit as guidance changes.",
+      "target_issue": null
     },
     {
       "id": "skills-setup-SKILL-md-reference_structure-1",
@@ -1946,10 +1946,10 @@
       "source_url": "https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices",
       "source_checked_at": "2026-10-27",
       "secondary_urls": [],
-      "status": "UPDATE_REQUIRED",
-      "evidence": "skills/setup/SKILL.md: 167 lines, 27760 bytes; no references/ directory.",
-      "recommended_action": "Extract detailed procedures into references/.",
-      "target_issue": 110
+      "status": "COMPLIANT",
+      "evidence": "skills/setup/SKILL.md: 118 lines, 16263 bytes core; references/: 2 files, one level, Read-when triggers; budget 500 lines / 20480 bytes.",
+      "recommended_action": "Keep and re-audit as guidance changes.",
+      "target_issue": null
     },
     {
       "id": "skills-setup-SKILL-md-safety_workflow_exception-1",

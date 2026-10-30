@@ -10,7 +10,13 @@ plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/clean-env.sh"
 cd "$plugin_root"
 agents=agents
-skills=skills
+. "$plugin_root/tests/lib/skill-corpus.sh"
+# Text contracts read each skill as its corpus: SKILL.md with every triggered
+# references/ file inlined after its trigger line (issue 110).
+skills_corpus_dir="$(fixture_tmpdir claude-skill-corpus)"
+trap 'rm -rf "$skills_corpus_dir" || true' EXIT
+skill_corpus_tree skills "$skills_corpus_dir"
+skills="$skills_corpus_dir"
 scripts="$plugin_root/scripts"
 
 required_agents=(
@@ -360,7 +366,7 @@ grep -Fq -- 'never guesses a check name' "$skills/setup/SKILL.md" \
 # Negative cases on scratch copies (S33): the helper must reject a section without `mergedAt`, with
 # role-close before the merge, and with a skill call.
 s33_dir="$(fixture_tmpdir claude-s33-test)"
-trap 'rm -rf "$s33_dir" || true' EXIT
+trap 'rm -rf "$skills_corpus_dir" "$s33_dir" || true' EXIT
 grep -v 'mergedAt' "$atomic_skill" >"$s33_dir/no-merged-at.md"
 grep -Fq 'atomic-pr.sh" merge' "$s33_dir/no-merged-at.md" && grep -Fq 'role-close' "$s33_dir/no-merged-at.md" \
   || { echo "S33 negative case (a) must keep merge and role-close in the mutated copy" >&2; exit 1; }
@@ -404,7 +410,7 @@ if s33_auto_path_ok "$s33_dir/wait-after-gate.md" "$s33_atomic_start" "$s33_atom
   echo "an AUTO section with wait-ci after the gate must be rejected (S33, ISSUE-036)" >&2; exit 1
 fi
 rm -rf "$s33_dir"
-trap - EXIT
+trap 'rm -rf "$skills_corpus_dir" || true' EXIT
 for needle in 'closing reference in the resolved PR body' 'Explicit arguments always win' 'issue/<issue>-*'; do
   grep -Fq -- "$needle" "$skills/close-issue/SKILL.md" || { echo "close-issue must carry '$needle' (S33)" >&2; exit 1; }
 done
@@ -1056,7 +1062,7 @@ grep -Fq 'profiles' "$roles_sh" || { echo "roles.sh must offer the profiles pref
 # resolver (only the Herdr binary is the fake of tests/fakes/herdr), each entry exactly
 # {kind, model, mode, gates, commit, fallback, delegate}; a delegate on one role, null on the others.
 pf_dir="$(fixture_tmpdir claude-roles-profiles-test)"
-trap 'rm -rf "$pf_dir" || true' EXIT
+trap 'rm -rf "$skills_corpus_dir" "$pf_dir" || true' EXIT
 mkdir -p "$pf_dir/fake" "$pf_dir/config"
 : >"$pf_dir/config/profiles.ini"
 while IFS= read -r pf_role; do
@@ -1870,7 +1876,7 @@ grep -Fq 'codex:codex-rescue (background subagent)' README.md || { echo "README.
 grep -Fq 'codex:codex-rescue (background) -> Codex' workflow-architecture.md || { echo "workflow-architecture.md must document the rescue bridge ([S32], ISSUE-026)" >&2; exit 1; }
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the rescue bridge rules ([S32], ISSUE-026)" >&2; exit 1; }
 # The released version.
-grep -Fq '"version": "0.11.0"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.11.0" >&2; exit 1; }
+grep -Fq '"version": "0.12.0"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.12.0" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }
@@ -1879,7 +1885,7 @@ fi
 # [S2] run-quiet.sh keeps complete command output in a log and prints only exit code, log path and
 # signal lines; the hook blocks build calls that bypass it.
 rq_dir="$(fixture_tmpdir claude-rq-test)"
-trap 'rm -rf "$rq_dir" || true' EXIT
+trap 'rm -rf "$skills_corpus_dir" "$rq_dir" || true' EXIT
 rq_log="$rq_dir/logs/sub/build.log"
 rq_out="$(bash "$rq" "$rq_log" bash -c 'for i in $(seq 1 200); do echo "line $i"; done; echo "Foo.java:3: error: boom"; printf "BUILD FAILED\r\n"; exit 7'; echo "rc=$?")"
 [[ "$rq_out" == *"rc=7"* ]] || { echo "run-quiet must propagate the exit code" >&2; exit 1; }
@@ -2075,7 +2081,7 @@ done
 # outline.sh prints declaration-level lines of Java files (signatures with continuation lines,
 # fields, nested types) and never bodies, imports, comments or marker annotations.
 ol_dir="$(fixture_tmpdir claude-outline-test)"
-trap 'rm -rf "$rq_dir" "$ol_dir" || true' EXIT
+trap 'rm -rf "$skills_corpus_dir" "$rq_dir" "$ol_dir" || true' EXIT
 mkdir -p "$ol_dir/sub"
 cat > "$ol_dir/Sample.java" <<'EOF'
 package sample;
@@ -2205,7 +2211,7 @@ load_stack gradle
 grep -Fq "sort_by(.number) | .[0]" $scripts/select-issue.sh
 
 mock_dir="$(fixture_tmpdir claude-workflow-test)"
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" || true' EXIT
+trap 'rm -rf "$skills_corpus_dir" "$rq_dir" "$ol_dir" "$mock_dir" || true' EXIT
 
 printf '%s\n' '#!/usr/bin/env bash' > "$mock_dir/gh"
 printf '%s\n' 'set -euo pipefail' >> "$mock_dir/gh"
@@ -2252,7 +2258,7 @@ grep -Fq 'git branch -D' $scripts/close-issue.sh
 grep -Fq 'merge --ff-only' $scripts/close-issue.sh
 
 close_mock_dir="$(fixture_tmpdir claude-close-test)"
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" || true' EXIT
+trap 'rm -rf "$skills_corpus_dir" "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" || true' EXIT
 
 cat > "$close_mock_dir/gh" <<EOF
 #!/usr/bin/env bash
@@ -2397,7 +2403,7 @@ fi
 # [S33] ISSUE-032: atomic-pr.sh gate/merge behaviour with a gh mock. An empty or missing
 # statusCheckRollup must fail the gate (exit 7) and must never reach `gh pr merge`.
 gate_mock_dir="$(fixture_tmpdir claude-gate-test)"
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" || true' EXIT
+trap 'rm -rf "$skills_corpus_dir" "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" || true' EXIT
 
 # Fixed local HEAD of the mock git; every fixture's PR head equals it.
 gate_sha=1111111111111111111111111111111111111111
@@ -2496,7 +2502,7 @@ grep -Fq -- "--match-head-commit $gate_sha" "$gate_mock_dir/merged-4" \
 # clock shim tests/fakes/clock/sleep (returns at once, logs each interval to FAKE_SLEEP_LOG), so
 # wait-ci is bounded by its virtual clock; one case marked `# REAL TIMING:` keeps the real sleep.
 ci_mock_dir="$(fixture_tmpdir claude-ci-test)"
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$ci_mock_dir" || true' EXIT
+trap 'rm -rf "$skills_corpus_dir" "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$ci_mock_dir" || true' EXIT
 ci_sha=2222222222222222222222222222222222222222
 ci_other_sha=3333333333333333333333333333333333333333
 ci_ok='{"name":"required","status":"COMPLETED","conclusion":"SUCCESS"}'
@@ -2863,11 +2869,11 @@ fg_report 2 PASS PASS
 fg_verified 7 '"result":"not_verified"' 'highest attempt FAIL after an earlier PASS'
 rm -rf "$ci_mock_dir/.claude"
 rm -rf "$ci_mock_dir"
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" || true' EXIT
+trap 'rm -rf "$skills_corpus_dir" "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" || true' EXIT
 
 # [S4][S8][S14] work-packages.sh against a real temporary repository: create, merge, conflict, finalize, cleanup.
 wp_dir="$(fixture_tmpdir claude-wp-test)"
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$wp_dir" || true' EXIT
+trap 'rm -rf "$skills_corpus_dir" "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$wp_dir" || true' EXIT
 wp_script="$plugin_root/scripts/work-packages.sh"
 git -c init.defaultBranch=master init -q "$wp_dir/repo"
 wp_repo="$wp_dir/repo"
@@ -3568,8 +3574,8 @@ git -C "$wp_g" commit -q -m "move unowned source into owned directory"
 expect_ownership_block '{"issue":13,"blocked":true,"outOfScopePaths":{"g":["a.txt"]}}' issue/13-wp-g
 expect_no_13_integration
 run_wp cleanup 13 --force >/dev/null
-for doc in roles/implementation-merger.md agents/implementation-merger.md skills/develop-issue/SKILL.md; do
-  grep -Fq 'outOfScopePaths' "$plugin_root/$doc" || { echo "$doc must describe ownership blockers" >&2; exit 1; }
+for doc in "$plugin_root/roles/implementation-merger.md" "$plugin_root/agents/implementation-merger.md" "$skills/develop-issue/SKILL.md"; do
+  grep -Fq 'outOfScopePaths' "$doc" || { echo "$doc must describe ownership blockers" >&2; exit 1; }
 done
 
 # [S4] commit: the orchestrator commits a package on behalf of an implementer that does not commit
@@ -3647,7 +3653,7 @@ for tt_file in "$tt_shim" "$tt_profile"; do
     || { echo "$tt_rel must be committed with mode 100755 (issue #119)" >&2; exit 1; }
 done
 tt_dir="$(fixture_tmpdir claude-timing-test)"
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$wp_dir" "$tt_dir" || true' EXIT
+trap 'rm -rf "$skills_corpus_dir" "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$wp_dir" "$tt_dir" || true' EXIT
 # (a) the shim logs each requested interval verbatim, returns 0 at once and rejects a non-number.
 tt_start=$SECONDS
 FAKE_SLEEP_LOG="$tt_dir/sleeps" bash "$tt_shim" 0.100 || { echo "the clock shim must accept 0.100 (issue #119)" >&2; exit 1; }
@@ -3993,7 +3999,7 @@ fx_before="$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$fx_repo" status --short --
   || { echo "ISSUE-101: cannot read initial repository status" >&2; exit 1; }
 fx_base="$(fixture_tmpdir claude-fx-kill-test 2>/dev/null)" \
   || { echo "ISSUE-101: cannot create kill-test base" >&2; exit 1; }
-trap 'rm -rf "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$wp_dir" "$tt_dir" "$fx_base" || true' EXIT
+trap 'rm -rf "$skills_corpus_dir" "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$wp_dir" "$tt_dir" "$fx_base" || true' EXIT
 env -u TMPDIR TEMP="$fx_base" bash "$plugin_root/tests/test-herdr-agent.sh" >/dev/null 2>&1 </dev/null &
 fx_pid=$!
 fx_fixture=''

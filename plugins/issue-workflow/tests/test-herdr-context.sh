@@ -425,8 +425,11 @@ if grep -Eq '\.herdr/|packages/standalone|AppData|CLAUDE_ISSUE_HERDR_BIN|\$CLAUD
   echo "herdr-context.sh must reach Herdr only through herdr.sh" >&2; exit 1
 fi
 grep -Fq 'herdr.sh' "$ctx_sh" || { echo "herdr-context.sh must use scripts/herdr.sh" >&2; exit 1; }
-grep -Fq 'herdr-agent.sh" start <number> <ctx>' skills/develop-issue/SKILL.md || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
-if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' skills/develop-issue/SKILL.md; then
+# The develop-issue corpus: SKILL.md with its triggered references inlined (issue 110).
+. "$plugin_root/tests/lib/skill-corpus.sh"
+develop_skill_corpus="$(skill_corpus "$plugin_root/skills/develop-issue")"
+grep -Fq 'herdr-agent.sh" start <number> <ctx>' <<<"$develop_skill_corpus" || { echo "skills/develop-issue/SKILL.md must start its implementers on Herdr (ISSUE-009)" >&2; exit 1; }
+if grep -Eq 'Delegate to `issue-implementer`|Start all `issue-implementer`' <<<"$develop_skill_corpus"; then
   echo "skills/develop-issue/SKILL.md must not run implementers as subagents after the cutover (ISSUE-009)" >&2; exit 1
 fi
 

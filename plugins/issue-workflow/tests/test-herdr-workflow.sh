@@ -50,6 +50,10 @@ done
 
 tmp="$(fixture_tmpdir claude-herdr-workflow-test)"
 trap 'rm -rf "$tmp" || true' EXIT
+# The develop-issue corpus: SKILL.md with its triggered references inlined (issue 110).
+. "$plugin_root/tests/lib/skill-corpus.sh"
+skill="$tmp/develop-issue-corpus.md"
+skill_corpus "$plugin_root/skills/develop-issue" >"$skill"
 fake_dir="$tmp/fake"
 mkdir -p "$fake_dir/effects" "$fake_dir/prompts"
 export HERDR_FAKE_DIR="$fake_dir"

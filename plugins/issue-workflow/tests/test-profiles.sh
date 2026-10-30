@@ -34,6 +34,9 @@ eval_hits="$(grep -c -w eval <<<"$code" || true)"
 
 tmp="$(fixture_tmpdir claude-profiles-test)"
 trap 'rm -rf "$tmp" || true' EXIT
+# The setup corpus: SKILL.md with its triggered references inlined (issue 110).
+. "$plugin_root/tests/lib/skill-corpus.sh"
+skill_corpus "$plugin_root/skills/setup" >"$tmp/setup-SKILL.md"
 config_dir="$tmp/config"
 mkdir -p "$config_dir"
 config="$config_dir/profiles.ini"
@@ -272,7 +275,7 @@ check_documented_busy() {
 
 check_documented_busy 'profile README' 6 "$repo_root/herdr-plugins/issue-workflow-profiles/README.md" ini
 check_documented_busy 'workflow README' 1 "$plugin_root/README.md" suggestion
-check_documented_busy 'setup skill' 1 "$plugin_root/skills/setup/SKILL.md" suggestion
+check_documented_busy 'setup skill' 1 "$tmp/setup-SKILL.md" suggestion
 
 # --- the documented kind = codex alternative ---------------------------------
 # Not the recommendation, but still a valid configuration: ${model} is expanded

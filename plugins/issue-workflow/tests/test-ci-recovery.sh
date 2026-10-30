@@ -280,7 +280,10 @@ next transient; check 7 '.stopReason=="ci_recovery_exhausted"'
 unset CLAUDE_ISSUE_MAX_CI_FIXES CLAUDE_ISSUE_MAX_GH_RETRIES
 
 # contract: A2, completion, fixer boundaries, taxonomy, and negative mutations.
-docs="$plugin_root/auto-completion.md"; skill="$plugin_root/skills/develop-issue/SKILL.md"
+docs="$plugin_root/auto-completion.md"; skill="$tmp/develop-issue-SKILL.md"
+# The develop-issue corpus: SKILL.md with its triggered references inlined (issue 110).
+. "$plugin_root/tests/lib/skill-corpus.sh"
+skill_corpus "$plugin_root/skills/develop-issue" >"$skill"
 contract() {
   local a2="$1" token
   for token in ci-recovery.sh ci_recovery_exhausted CI_EVIDENCE: --backoff ci_failure changes_requested head_changed transient; do

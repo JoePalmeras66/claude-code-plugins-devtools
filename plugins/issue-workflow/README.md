@@ -137,6 +137,25 @@ None of them is loaded for automatic model invocation; each runs only through it
 
 Update the "Workflow skills" line in your project's `CLAUDE.md` to the new name, or re-run `/issue-workflow:setup --reconfigure`. The other four commands keep their names.
 
+### Skill reference architecture
+
+The large skills load their instructions progressively, in three levels: the frontmatter (name and description) decides the invocation, the core `SKILL.md` carries the phases, the argument and mode rules and every safety-critical rule, and the detail of a step lives in a reference file that is read only when that step runs. The rules:
+
+1. A reference is a flat file `skills/<skill>/references/<name>.md` (`[a-z0-9-]+.md`, no subdirectory).
+2. It starts with one `# <Title>` line, has no further level-1 or level-2 heading and names no other reference, so every chain is exactly one level deep. Its text is moved verbatim from the step it details.
+3. The core links each reference from exactly one line `Read when <condition>: [references/<name>.md](references/<name>.md)` inside that step; every condition is unique within the skill. The reference is read completely before the step's first action once its trigger applies, and never passed to an agent.
+4. The core keeps the frontmatter, every step heading, a short summary per step and the safety rules (argument and mode parsing, `AUTO` never inferred or persisted, one workflow agent at a time, results out of the orchestrator context, user-only plan approval in `APPROVE`, failed or blocked gates never auto-approved, `auto-contract.md` as the `AUTO` authority).
+5. Budget: a core `SKILL.md` has at most 500 lines and 20480 bytes.
+
+| Skill | References |
+|---|---|
+| `develop-issue` | `run-summary`, `preflight`, `role-lifecycle`, `select-and-plan`, `work-packages`, `implement-parallel`, `implementer-dialogs`, `collect-evidence`, `implementer-results`, `verify`, `fix-loop`, `completion` |
+| `setup` | `permissions`, `herdr-runtime-check` |
+| `atomic-commits-and-open-pr` | `auto-mode` |
+| `close-issue`, `github-issue-creator` | none (within budget) |
+
+The tests read each skill as its corpus — the core with every triggered reference inlined after its trigger line (`tests/lib/skill-corpus.sh`) — so every text contract still holds across core and references. `tests/test-skill-references.sh` enforces the rules above, phase coverage and the safety pins; `tests/test-skill-loading.sh` compares the loaded instruction size per scenario with the unsplit skills.
+
 ## Conventions the workflow relies on
 
 Explicit `mode=AUTO` creates `.claude/worktrees/issue-<n>/auto` on `issue/<n>-<slug>` from the default base branch. The main working tree stays on its current branch, even when dirty. Single implementation, merger, verifier, fixer and the atomic PR steps run from the AUTO worktree; `work-packages.sh` plumbing is invoked from the main repository. After a confirmed merge, `auto-worktree.sh remove` removes the AUTO worktree only if clean and reports a failure without force; then the close role runs from the main repository. `APPROVE` keeps the main-tree path.

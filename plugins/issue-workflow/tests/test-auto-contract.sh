@@ -4,6 +4,7 @@ set -euo pipefail
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/tmpdir.sh"
 . "$plugin_root/tests/lib/clean-env.sh"
+. "$plugin_root/tests/lib/skill-corpus.sh"
 tmp="$(fixture_tmpdir auto-contract-test)"
 trap 'rm -rf "${tmp:?}" || true' EXIT
 
@@ -15,7 +16,11 @@ require() {
 }
 require jq
 
-skill="$plugin_root/skills/develop-issue/SKILL.md"
+# The develop-issue corpus: SKILL.md with its triggered references inlined, so the
+# ask-scope and AUTO-answer checks cover core plus references (issue 110).
+mkdir -p "$tmp/corpus/skills/develop-issue"
+skill="$tmp/corpus/skills/develop-issue/SKILL.md"
+skill_corpus "$plugin_root/skills/develop-issue" >"$skill"
 completion="$plugin_root/auto-completion.md"
 contract="$plugin_root/auto-contract.md"
 taxonomy="$plugin_root/failure-taxonomy.json"
@@ -28,6 +33,7 @@ ask_violations() {
   local file="$1" allow_acceptance=0 require_acceptance=0
   case "$file" in
     */skills/develop-issue/SKILL.md) allow_acceptance=1; require_acceptance=1 ;;
+    */skills/*/references/*.md) allow_acceptance=1 ;;
     */auto-contract.md|*/README.md|*/workflow-architecture.md|*/safeguards.md) allow_acceptance=1 ;;
   esac
   tr -d '\r' <"$file" | awk -v allow="$allow_acceptance" -v required="$require_acceptance" '
@@ -69,6 +75,9 @@ auto_answer_violations() {
 }
 
 docs=("$skill" "$completion" "$contract" "$readme" "$architecture" "$safeguards" "$plugin_root"/roles/*.md "$plugin_root"/agents/*.md)
+for file in "$plugin_root"/skills/develop-issue/references/*.md; do
+  [[ -f "$file" ]] && docs+=("$file")
+done
 for file in "${docs[@]}"; do
   if [[ ! -f "$file" ]]; then fail "missing document: $file"; continue; fi
   violations="$(ask_violations "$file")"

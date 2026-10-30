@@ -59,7 +59,12 @@ else
   fail "roles.sh check-sync passes: $out"
 fi
 
-skill="$plugin_root/skills/setup/SKILL.md"
+# The setup corpus: SKILL.md with its triggered references inlined (issue 110).
+. "$plugin_root/tests/lib/skill-corpus.sh"
+corpus_dir="$(fixture_tmpdir gate-docs-corpus)"
+trap 'rm -rf "${corpus_dir:?}" || true' EXIT
+skill="$corpus_dir/setup-SKILL.md"
+skill_corpus "$plugin_root/skills/setup" >"$skill"
 has "$skill" 'setup: key table lists the optional parallel key' '| `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` | optional parallel full gate'
 has "$skill" 'setup: evidence runs stack-proposals.sh parallel' 'stack-proposals.sh" parallel <stack> .`'
 has "$skill" 'setup: asks "Parallel full gate?"' '"Parallel full gate?" → `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD`'
