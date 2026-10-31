@@ -91,6 +91,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-selective-shadow.sh
       - name: Selective evaluation tests
         run: bash plugins/issue-workflow/tests/test-selective-eval.sh
+      - name: Repository shadow evidence tests (tests/timing/repo-shadow.sh on the real inventory; temp git repos, jq required)
+        run: bash plugins/issue-workflow/tests/test-repo-shadow.sh
       - name: Stack-neutrality matrix tests (neutrality-matrix.sh check/render/remote-check with fake gh; jq required)
         run: bash plugins/issue-workflow/tests/test-neutrality-matrix.sh
       - name: Compliance matrix tests (compliance-matrix.sh check/render/inventory/links with fake curl; jq required)

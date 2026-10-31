@@ -212,6 +212,8 @@ Scripts: `auto-worktree.sh ensure <n> issue/<n>-<slug> <base-ref>` creates or re
 
 `scripts/selective-shadow.sh compare --decisions FILE [--actual FILE] --full-gate PASS|FAIL|BLOCKED --out FILE` writes a report-only `shadow.md` comparison; `scripts/selective-shadow.sh aggregate SHADOW...` summarizes shadow runs. See [Shadow mode and rollout](./test-inventory-contract.md#shadow-mode-and-rollout) for the record format, verdicts, and rollout rule.
 
+`tests/timing/repo-shadow.sh select|compare|report` evaluates the selection of this repository's own inventory on a critical matrix of real paths (`tests/fixtures/selective-eval/repo-shadow-matrix.json`): `select` checks every scenario's expected selection plus a reference oracle, `compare` joins the selections with one `parallel-gate.sh` log of the complete suite through `selective-shadow.sh`, and `report` prints a deterministic summary. This repository runs `CLAUDE_ISSUE_SELECTIVE_MODE=active` on that evidence; rollback is `shadow` in `.claude/settings.json`. See [timing/selective-active.md](./timing/selective-active.md).
+
 Reuse fails closed: a missing `PREVIOUS_VERIFICATION` or `FIX_REPORT`, any missing referenced file, a nonzero resolver exit, or `CLAUDE_ISSUE_EVIDENCE_REUSE` set to `off` (or any value other than `on`) means verify everything. The fresh verifier confirms each `reuse` row against its own `git diff HEAD --stat`; it may narrow but never widen reuse, and keeps the original `Head` and `Source: verification-<n>` for reused rows. It re-runs the test-integrity check and every `Always: yes` row on each attempt; the full gate is never skipped because of reuse, whether run locally or left `CI_PENDING` for the required PR-CI check. The verifier report counts rows as `REUSED` and `REVERIFIED`; the run summary records `evidenceReused` and `evidenceReverified`.
 
 Parallel verification tasks: the acceptance-verifier classifies its verification tasks with `verify-tasks.sh` (`classify --tasks <f>`, `run --tasks <f> --out-dir <d> [--jobs N]`, `aggregate --tasks <f> --out-dir <d>`). Independent tasks run in parallel up to the job limit. Browser tasks, the complete verification gate, tasks that read or change Git state, and tasks marked serial-only always run serially. Aggregation writes `aggregate.md` with precedence FAIL > BLOCKED > PASS. The verifier remains the single PASS authority: only its central verdict sets PASS, never an individual task.
@@ -415,6 +417,7 @@ bash plugins/issue-workflow/tests/test-change-impact.sh
 bash plugins/issue-workflow/tests/test-selective-tasks.sh
 bash plugins/issue-workflow/tests/test-selective-shadow.sh
 bash plugins/issue-workflow/tests/test-selective-eval.sh
+bash plugins/issue-workflow/tests/test-repo-shadow.sh
 
 bash plugins/issue-workflow/tests/test-selective-verifier-contract.sh
 

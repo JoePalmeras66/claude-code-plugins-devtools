@@ -3,7 +3,7 @@
 `test-inventory.json` maps every `plugins/issue-workflow/tests/test-*.sh` of this repository to a domain, records which domains consume which, and names the paths whose change must widen selection to the whole suite. The format is described in [`test-inventory-contract.md`](../../test-inventory-contract.md); the inventory is read by `scripts/test-inventory.sh` and `scripts/change-impact.sh`.
 
 - Path: `plugins/issue-workflow/tests/inventory/test-inventory.json`, configured in `.claude/settings.json` as `CLAUDE_ISSUE_TEST_INVENTORY`.
-- Mode: `CLAUDE_ISSUE_SELECTIVE_MODE=shadow`. Selection is computed and compared, but the full gate still decides every verification. Switching to `active` is left to a follow-up issue and happens only after the shadow runs reach `SHADOW_AGGREGATE: PASS` (see the contract's shadow mode section).
+- Mode: `CLAUDE_ISSUE_SELECTIVE_MODE=active` since issue #282. The verifier runs the selected tests plus every mandatory check (acceptance criteria and `ALWAYS-` rows); the local full gate still runs before merge. Evidence, reproduction and invariants: [timing/selective-active.md](../../timing/selective-active.md) (`tests/timing/repo-shadow.sh`, matrix `tests/fixtures/selective-eval/repo-shadow-matrix.json`). Rollback: set the mode back to `shadow` in `.claude/settings.json`.
 - Guard: `tests/test-repo-test-inventory.sh` fails when a test file is missing from the inventory, listed twice or stale, has the wrong adapter or command, or is not owned by its own domain. It also fails when a tracked file under `plugins/` or `herdr-plugins/` has no owner, or when the settings no longer point here.
 
 Every test entry has the id `iw-<name>` (from `test-<name>.sh`), `adapter: shell-internal`, and `command: {capability: verify.focused, args: <test path>}`. The selective verifier runs `bash <args>`. `class` and `cost` follow these rules:
@@ -109,4 +109,4 @@ SELECTED: 39
 NOT_SELECTED: 27
 ```
 
-Adding an unmapped path such as `plugins/issue-workflow/new-dir/x.md` to the mixed change widens it to `SELECTION=all` (`DIAG unmapped_path`). `not_selected` is a decision, never a PASS. Under `shadow` the full gate still runs every test.
+Adding an unmapped path such as `plugins/issue-workflow/new-dir/x.md` to the mixed change widens it to `SELECTION=all` (`DIAG unmapped_path`). `not_selected` is a decision, never a PASS. Under `active` the verifier runs selected tests plus mandatory checks; the local full gate still runs before merge.
