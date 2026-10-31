@@ -1,14 +1,22 @@
 #!/usr/bin/env bash
 # Usage: full-gate-policy.sh [-C repo] fingerprint
+#        full-gate-policy.sh [-C repo] target --base <branch> [--head-ref <ref>]
 #        full-gate-policy.sh [-C repo] decide --mode ci|local
-#          (--selection selection-raw.md | --no-selection reason-token) [--out file]
+#          (--selection selection-raw.md | --no-selection reason-token)
+#          [--target legacy|integration|release] [--out file]
+# target: BRANCH_TARGET legacy|integration|release|wrong_base (config.sh
+# branch_target) and its FULL_GATE_REQUIREMENT; wrong_base = blocked, exit 7;
+# base_conflict (config.sh effective_base_branch) = blocked, exit 2.
+# decide --target integration: any RISK full trigger or a selective mode other
+# than active = local_required, else selective_only; --target release always
+# release_ci_required (never deferred_to_ci, never local). Default legacy.
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 . "$script_dir/config.sh"
 export LC_ALL=C
 
-usage() { echo 'usage: full-gate-policy.sh [-C repo] fingerprint | decide --mode ci|local (--selection file | --no-selection reason-token) [--out file]' >&2; exit 64; }
+usage() { echo 'usage: full-gate-policy.sh [-C repo] fingerprint | target --base branch [--head-ref ref] | decide --mode ci|local (--selection file | --no-selection reason-token) [--target legacy|integration|release] [--out file]' >&2; exit 64; }
 repo=''
 if [[ "${1:-}" == -C ]]; then
   [[ $# -ge 3 && -n "$2" ]] || usage
@@ -27,21 +35,51 @@ case "$command" in
     [[ "$hash" =~ ^[0-9a-f]{40}$ ]] || exit 3
     printf 'CONFIG_FINGERPRINT: %s\n' "$hash"
     exit 0 ;;
+  target)
+    base='' head_ref='' base_set=false head_set=false
+    while (( $# )); do
+      case "$1" in
+        --base|--head-ref)
+          (( $# >= 2 )) && [[ -n "$2" && "$2" != --* ]] || usage
+          case "$1" in
+            --base) [[ "$base_set" == false ]] || usage; base="$2"; base_set=true ;;
+            --head-ref) [[ "$head_set" == false ]] || usage; head_ref="$2"; head_set=true ;;
+          esac
+          shift 2 ;;
+        *) usage ;;
+      esac
+    done
+    [[ "$base_set" == true ]] || usage
+    if ! effective_base_branch >/dev/null 2>&1; then
+      printf 'BRANCH_TARGET: base_conflict\nBASE: %s\nFULL_GATE_REQUIREMENT: blocked\n' "$base"
+      exit 2
+    fi
+    branch="$(branch_target "$base" "$head_ref")"
+    case "$branch" in
+      legacy) requirement=legacy ;;
+      integration) requirement=local_selective ;;
+      release) requirement=release_ci ;;
+      *) requirement=blocked ;;
+    esac
+    printf 'BRANCH_TARGET: %s\nBASE: %s\nFULL_GATE_REQUIREMENT: %s\n' "$branch" "$base" "$requirement"
+    [[ "$requirement" != blocked ]] || exit 7
+    exit 0 ;;
   decide) ;;
   *) usage ;;
 esac
 
-mode='' selection='' no_selection='' out=''
-source_set=false mode_set=false out_set=false
+mode='' selection='' no_selection='' out='' branch_target_arg=legacy
+source_set=false mode_set=false out_set=false target_set=false
 while (( $# )); do
   case "$1" in
-    --mode|--selection|--no-selection|--out)
+    --mode|--selection|--no-selection|--out|--target)
       (( $# >= 2 )) && [[ -n "$2" && "$2" != --* ]] || usage
       case "$1" in
         --mode) [[ "$mode_set" == false ]] || usage; mode="$2"; mode_set=true ;;
         --selection) [[ "$source_set" == false ]] || usage; selection="$2"; source_set=true ;;
         --no-selection) [[ "$source_set" == false && "$2" != *[[:space:]]* ]] || usage; no_selection="$2"; source_set=true ;;
         --out) [[ "$out_set" == false ]] || usage; out="$2"; out_set=true ;;
+        --target) [[ "$target_set" == false ]] || usage; branch_target_arg="$2"; target_set=true ;;
       esac
       shift 2 ;;
     *) usage ;;
@@ -49,6 +87,7 @@ while (( $# )); do
 done
 [[ "$mode" == ci || "$mode" == local ]] || usage
 [[ "$source_set" == true ]] || usage
+case "$branch_target_arg" in legacy|integration|release) ;; *) usage ;; esac
 
 head="$(git rev-parse --verify HEAD 2>/dev/null)" || usage
 head="${head%$'\r'}"
@@ -143,7 +182,18 @@ else
   fi
 fi
 
-if [[ "$mode" == local ]]; then
+if [[ "$branch_target_arg" == release ]]; then
+  decision=release_ci_required reason=release_full_gate_on_pr_head
+elif [[ "$branch_target_arg" == integration ]]; then
+  if [[ "$risk" == full ]]; then
+    first_trigger="$(printf '%s\n' "${triggers[@]}" | sort -u | head -n 1)"
+    decision=local_required reason="integration_unknown_impact:${first_trigger%% *}"
+  elif [[ "$(selective_mode)" != active ]]; then
+    decision=local_required reason=integration_selection_inactive
+  else
+    decision=selective_only reason=integration_selective
+  fi
+elif [[ "$mode" == local ]]; then
   decision=local_required reason=no_required_ci
 else
   decision=deferred_to_ci reason=required_ci_on_head
@@ -159,6 +209,7 @@ fi
 
 record="$(
   printf 'FULL_GATE_POLICY: 1\nHEAD: %s\nCONFIG_FINGERPRINT: %s\nFULL_GATE_MODE: %s\nRISK: %s\n' "$head" "$hash" "$mode" "$risk"
+  [[ "$branch_target_arg" == legacy ]] || printf 'BRANCH_TARGET: %s\n' "$branch_target_arg"
   printf '%s\n' "${triggers[@]}" | sort -u | sed 's/^/TRIGGER: /'
   printf 'FULL_GATE_DECISION: %s\nREASON: %s\n' "$decision" "$reason"
 )"

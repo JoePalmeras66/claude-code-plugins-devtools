@@ -177,7 +177,8 @@
         "plugins/issue-workflow/tests/test-auto-recovery.sh",
         "plugins/issue-workflow/tests/test-close-reconcile.sh",
         "plugins/issue-workflow/tests/test-auto-worktree.sh",
-        "plugins/issue-workflow/tests/test-ci-recovery.sh"
+        "plugins/issue-workflow/tests/test-ci-recovery.sh",
+        "plugins/issue-workflow/tests/test-branch-policy.sh"
       ],
       "interfaces": [
         "issue-workflow.pr"
@@ -509,6 +510,17 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-auto-worktree.sh"
+      }
+    },
+    {
+      "id": "iw-branch-policy",
+      "domain": "pr",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-branch-policy.sh"
       }
     },
     {

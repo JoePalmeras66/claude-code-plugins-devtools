@@ -2,6 +2,8 @@
 
 In `AUTO` mode, automatically approve only the three workflow interventions defined by the workflow contract: plan approval (handled by `develop-issue`), PR merge here, and running the close role after a confirmed merge. It does not auto-answer unrelated agent/runtime dialogs.
 
+Branch policy (#286): with `CLAUDE_ISSUE_INTEGRATION_BRANCH` set, AUTO follows exactly the APPROVE integration path up to the merge: `wait-ci` exit 3 `not_required` continues to the gate without waiting, the gate needs `verified` evidence for the exact PR head (`fullGateSource=selective` or `local`), and only then AUTO merges into the integration branch. `wrong_base` stops as `wrong_base`, missing evidence as `integration_evidence_missing`. AUTO never merges a release PR; `atomic-pr.sh release-gate <pr>` only reports whether a human may merge it.
+
 Before merge run:
 
 ```bash

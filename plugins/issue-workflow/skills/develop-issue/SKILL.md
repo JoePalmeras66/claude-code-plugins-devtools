@@ -106,6 +106,7 @@ Start with `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-agent.sh" start <number> <
 
 Each attempt: a fresh `acceptance-verifier` context (`role-verify`), never a subagent.
 Read when you are about to start verifier attempt 1: [references/verify.md](references/verify.md)
+Read when `CLAUDE_ISSUE_INTEGRATION_BRANCH` is set, before verifier attempt 1: [references/branch-policy.md](references/branch-policy.md)
 Use `FULL_GATE_MODE: <full-gate-mode>`; collect with `--status-key VERIFICATION --accept 'PASS|FAIL'` (local) or `--status-key VERIFICATION --accept 'READY_FOR_CI|FAIL'` (ci). Verifier remains the only PASS authority. Exit 3: "verifier produced no verdict — Herdr/provider failure, not FAIL". Never read a missing or malformed report as `FAIL`.
 
 ## 6. Fix and re-verify

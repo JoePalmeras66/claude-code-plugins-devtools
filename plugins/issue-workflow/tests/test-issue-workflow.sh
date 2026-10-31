@@ -1876,7 +1876,7 @@ grep -Fq 'codex:codex-rescue (background subagent)' README.md || { echo "README.
 grep -Fq 'codex:codex-rescue (background) -> Codex' workflow-architecture.md || { echo "workflow-architecture.md must document the rescue bridge ([S32], ISSUE-026)" >&2; exit 1; }
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the rescue bridge rules ([S32], ISSUE-026)" >&2; exit 1; }
 # The released version.
-grep -Fq '"version": "0.12.0"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.12.0" >&2; exit 1; }
+grep -Fq '"version": "0.13.0"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.13.0" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }
@@ -3768,6 +3768,20 @@ expect_required 1 '{"contract":{"result":"cancelled"},"herdr":{"result":"success
 expect_required 1 '{"herdr-discover":{"result":"failure"},"herdr":{"result":"skipped"}}' "a skipped job must fail" "herdr: skipped"
 expect_required 1 '{}' "an empty needs object must fail"
 expect_required 1 'not json' "input that is no JSON object must fail"
+# Release guard (#286): with the integration branch configured only integration -> master passes.
+release_ok='{"contract":{"result":"success"}}'
+out="$(RELEASE_HEAD_REF=develop RELEASE_BASE_REF=master PR_HEAD_REF=develop PR_BASE_REF=master NEEDS_JSON="$release_ok" bash "$ci_required" 2>&1)"   || { echo "ci-required.sh: the release PR develop -> master must pass: $out" >&2; exit 1; }
+for refs in 'issue/1-x master' 'develop main' 'issue/1-x develop'; do
+  read -r head_ref base_ref <<<"$refs"
+  rc=0; out="$(RELEASE_HEAD_REF=develop RELEASE_BASE_REF=master PR_HEAD_REF="$head_ref" PR_BASE_REF="$base_ref" NEEDS_JSON="$release_ok" bash "$ci_required" 2>&1)" || rc=$?
+  [[ "$rc" == 1 ]] && grep -Fq "ci-required: not a release PR ($head_ref -> $base_ref); no gate evidence" <<<"$out"     || { echo "ci-required.sh: $head_ref -> $base_ref must fail the release guard (got $rc): $out" >&2; exit 1; }
+done
+out="$(RELEASE_HEAD_REF= PR_HEAD_REF=issue/1-x PR_BASE_REF=master NEEDS_JSON="$release_ok" bash "$ci_required" 2>&1)"   || { echo "ci-required.sh: an empty release guard must stay legacy: $out" >&2; exit 1; }
+grep -Fq 'pull_request:' "$ci" && grep -Fq 'branches: [master]' "$ci" && ! grep -Eq '^  push:' "$ci"   || { echo "CI must run only for pull requests into master (no push trigger)" >&2; exit 1; }
+for literal in 'PR_HEAD_REF: ${{ github.head_ref }}' 'PR_BASE_REF: ${{ github.base_ref }}'     'RELEASE_HEAD_REF: ${{ vars.ISSUE_WORKFLOW_INTEGRATION_BRANCH }}' 'RELEASE_BASE_REF: master'; do
+  grep -Fq -- "$literal" "$ci" || { echo "CI must contain: $literal" >&2; exit 1; }
+done
+unset release_ok head_ref base_ref refs
 unset -f expect_required
 
 # ISSUE-072: the README documents both ways to avoid routine permission prompts (Herdr profile mode

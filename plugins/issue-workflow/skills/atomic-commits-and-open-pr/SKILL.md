@@ -25,6 +25,8 @@ Interpret `$ARGUMENTS` as follows:
 3. Require no unresolved merge conflicts and `git diff --check` to pass.
 4. Never force-push, never rewrite published commits and never use a permission/protection bypass.
 
+5. Branch policy (#286, active when `CLAUDE_ISSUE_INTEGRATION_BRANCH` is set): the issue PR targets the integration branch in `APPROVE` and `AUTO` alike; `verified` also accepts `VERIFICATION: PASS` with `FULL_GATE: NOT_REQUIRED` (selective evidence on the exact HEAD), `wait-ci` exits 3 `not_required` (no CI pipeline) and `gate` reports `fullGateSource=selective`. `gate`, `local-gate` and `merge` refuse any other base (`wrong_base`). A release PR (integration -> release branch) is checked only by `bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" release-gate <pr>` — the exact `CLAUDE_ISSUE_RELEASE_CI_CHECK` green on the PR head — and this skill never merges it; no `full-gate-*.json`, `local-gate` evidence, `CI_PENDING` or `FULL_GATE_MODE=ci` can satisfy a release.
+
 ## Audit summary
 
 Every decision of this skill is recorded in `.claude/worktrees/workflow/issue-<issue>/workflow-summary.json` through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" <subcommand> <issue> …`, the only writer of that file. Pass only the enum, SHA, number, URL and timestamp values the script accepts and a stop reason only as its enum code (`prepare_failed`, `awaiting_manual_merge`, `full_gate_missing`, `ci_wait_failed`, `ci_unavailable`, `gate_failed`, `merge_failed`, `merge_unconfirmed`, `close_skipped`, `close_blocked`, `close_no_verdict`); never free text, logs or messages. A summary call is bookkeeping only: when it fails (non-zero exit), name the error in the result and continue — it never changes a gate, a merge, a close or the reported result.

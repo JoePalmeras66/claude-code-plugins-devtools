@@ -35,7 +35,14 @@ if [[ -z "$repo" ]]; then
   repo="$(gh repo view --json nameWithOwner --jq '.nameWithOwner')"
 fi
 
-base_branch="${CLAUDE_ISSUE_BASE_BRANCH:-}"
+# Branch policy (#286): the issue PR merged into the integration branch;
+# base_conflict (CLAUDE_ISSUE_BASE_BRANCH differs from it) fails closed.
+# shellcheck source=config.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/config.sh"
+base_branch="$(effective_base_branch)" || {
+  echo "close-issue: base_conflict between CLAUDE_ISSUE_BASE_BRANCH and CLAUDE_ISSUE_INTEGRATION_BRANCH" >&2
+  exit 2
+}
 if [[ -z "$base_branch" ]]; then
   base_branch="$(gh repo view "$repo" --json defaultBranchRef --jq '.defaultBranchRef.name')"
 fi

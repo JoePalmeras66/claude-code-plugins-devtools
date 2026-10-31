@@ -315,6 +315,18 @@ flowchart TD
     end
 ```
 
+### 4a. Branch-aware merge policy (#286)
+
+Opt-in via `CLAUDE_ISSUE_INTEGRATION_BRANCH`; unset = `legacy`, every path above unchanged. `config.sh` `branch_target <base> [<head-ref>]` classifies a PR as `integration` (base = integration branch), `release` (base = `CLAUDE_ISSUE_RELEASE_BRANCH`, head = integration branch) or `wrong_base`; `full-gate-policy.sh target` exposes it (exit 7 for `wrong_base`), `decide --target integration|release` adds `selective_only` / `local_required` / `release_ci_required`.
+
+```text
+issue/<n>-* --(verifier: BRANCH_TARGET integration, phase 1 only or one local gate)--> verified
+  --> prepare (base develop) --> wait-ci exit 3 not_required --> gate (fullGateSource selective) --> merge into develop
+develop --(PR into master; ci.yml + required, ci-required.sh release guard)--> release-gate (exact RELEASE_CI_CHECK on head) --> human merge
+```
+
+Issue runs never merge into the release branch (`merge` refuses it, `gate`/`local-gate` say `wrong_base`), and nothing local (`full-gate-*.json`, `local-gate`, `CI_PENDING`) satisfies `release-gate`. Unknown impact, stale or incomplete selection or inventory fall back to one complete local gate. The reused components are unchanged: `deny-full-gate.sh`, `change-impact.sh`, `verify-tasks.sh`.
+
 ## 5. Setup flow (once per project)
 
 <!-- /ask-scope -->

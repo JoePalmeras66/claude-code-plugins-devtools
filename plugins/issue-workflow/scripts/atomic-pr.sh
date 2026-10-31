@@ -12,6 +12,7 @@ usage:
   atomic-pr.sh local-gate <issue-number> <pr-number> <commit-sha>
   atomic-pr.sh gate <issue-number> <pr-number>
   atomic-pr.sh merge <issue-number> <pr-number>
+  atomic-pr.sh release-gate <pr-number> [<expected-head-sha>]
 
 CI keys (environment, else .claude/settings.json "env"):
   CLAUDE_ISSUE_CI_CHECK            exact name of the authoritative CI check; empty = not configured
@@ -26,6 +27,21 @@ exit 6: github_transient (a GitHub read failed, or gate mergeability is UNKNOWN)
 merge exit 0: merged (including a reconciled prior merge).
 merge exit 6: merge_state_unknown or a transient GitHub read failure.
 merge exit 7: gate rejection, closed_unmerged, or merge_rejected.
+
+Branch policy (#286; active when CLAUDE_ISSUE_INTEGRATION_BRANCH is set):
+  Issue PRs target the integration branch (config.sh effective_base_branch;
+  base_conflict exits 2). verified also accepts a PASS verdict with
+  FULL_GATE: NOT_REQUIRED only for BRANCH_TARGET: integration with a
+  .d/full-gate.md of FULL_GATE_DECISION: selective_only on the local HEAD;
+  READY_FOR_CI is not_verified. wait-ci exits 3 not_required without a gh
+  call. local-gate, gate and merge refuse every non-integration base
+  (wrong_base, exit 7); gate ignores CI checks for the integration target.
+  release-gate is read-only, needs no issue and gates the integration ->
+  release PR: release_gate_unconfigured / wrong_base / full_gate_missing /
+  ci_pending / ci_failure / head_mismatch / base_drift / changes_requested /
+  blocked exit 7, ci_unavailable exit 5 (no local substitute, full-gate-*.json
+  is never read), transient / github_transient exit 6.
+  CLAUDE_ISSUE_RELEASE_CI_CHECK  exact name of the required release check
 EOF
   exit 64
 }
@@ -96,6 +112,72 @@ ci_refused_entries() {
 ci_refused_only() { ci_refused_entries "$1" true; }
 
 cmd="${1:-}"
+
+# release-gate <pr> [<expected-head-sha>]: read-only gate of the integration ->
+# release PR. Needs no issue and no issue branch; only the exact required
+# release check green on the PR head counts, never local evidence.
+if [[ "$cmd" == release-gate ]]; then
+  pr="${2:-}"
+  expected="${3:-}"
+  [[ "$pr" =~ ^[1-9][0-9]*$ && $# -le 3 ]] || usage
+  [[ -z "$expected" || "$expected" =~ ^[0-9a-f]{40}$ ]] || usage
+  root="$(git rev-parse --show-toplevel 2>/dev/null)" || fail 2 "not inside a git repository"
+  cd "$root"
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  # shellcheck source=config.sh
+  source "$script_dir/config.sh"
+  load_settings_env CLAUDE_ISSUE_RELEASE_CI_CHECK CLAUDE_ISSUE_REPO CLAUDE_ISSUE_CI_WORKFLOW || true
+  release_out() {
+    jq -cn --argjson pr "$pr" --arg result "$1" --arg check "${release_check:-}" --arg head "${pr_head:-}" \
+      '{pr:$pr,branchTarget:"release",result:$result,ciCheck:(if $check == "" then null else $check end),
+        head:(if $head == "" then null else $head end)}'
+    exit "$2"
+  }
+  release_check="${CLAUDE_ISSUE_RELEASE_CI_CHECK:-}"
+  pr_head=""
+  if ! branch_policy_active || [[ -z "$release_check" ]]; then
+    release_out release_gate_unconfigured 7
+  fi
+  integration="$CLAUDE_ISSUE_INTEGRATION_BRANCH"
+  repo="${CLAUDE_ISSUE_REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null || true)}"
+  [[ -n "$repo" ]] || release_out github_transient 6
+  export CLAUDE_ISSUE_REPO="$repo"
+  release="$(release_branch_name)"
+  [[ -n "$release" && "$release" != "$integration" ]] || release_out wrong_base 7
+  info="$(gh pr view "$pr" --repo "$repo" --json number,url,state,isDraft,mergeable,mergeStateStatus,headRefName,baseRefName,headRefOid,statusCheckRollup,reviews)" \
+    || release_out github_transient 6
+  pr_head="$(jq -r '.headRefOid // ""' <<<"$info")"
+  jq -e --arg release "$release" --arg integration "$integration" \
+    '.state == "OPEN" and .isDraft == false and .baseRefName == $release and .headRefName == $integration' \
+    <<<"$info" >/dev/null || release_out wrong_base 7
+  [[ "$pr_head" =~ ^[0-9a-f]{40}$ ]] || release_out wrong_base 7
+  if [[ -n "${CLAUDE_ISSUE_CI_WORKFLOW:-}" ]]; then
+    workflow_state="$(ci_workflow_state || true)"
+    [[ "$workflow_state" == active ]] || release_out ci_unavailable 5
+  fi
+  [[ -z "$expected" || "$expected" == "$pr_head" ]] || release_out head_mismatch 7
+  ci_state="$(jq -r --arg check "$release_check" "$ci_jq_defs"' ci_state($check)' <<<"$info")"
+  case "$ci_state" in
+    success) ;;
+    missing) release_out full_gate_missing 7 ;;
+    pending) release_out ci_pending 7 ;;
+    *) release_out ci_failure 7 ;;
+  esac
+  git fetch --quiet origin "$release" "$integration" >/dev/null 2>&1 || release_out github_transient 6
+  if jq -e '.mergeable == "CONFLICTING" or .mergeStateStatus == "BEHIND"' <<<"$info" >/dev/null \
+    || ! git merge-base --is-ancestor "origin/$release" "$pr_head" >/dev/null 2>&1; then
+    release_out base_drift 7
+  fi
+  [[ "$(jq "$ci_jq_defs"'blocking_reviews | length' <<<"$info")" -eq 0 ]] || release_out changes_requested 7
+  if jq -e '.mergeable == "UNKNOWN" or .mergeStateStatus == "UNKNOWN"' <<<"$info" >/dev/null; then
+    release_out transient 6
+  fi
+  jq -e '.mergeable == "MERGEABLE"' <<<"$info" >/dev/null || release_out blocked 7
+  jq -cn --argjson pr "$pr" --arg head "$pr_head" --arg check "$release_check" \
+    '{ready:true,pr:$pr,branchTarget:"release",head:$head,fullGateSource:"ci",ciCheck:$check}'
+  exit 0
+fi
+
 issue="${2:-}"
 pr="${3:-}"
 [[ "$issue" =~ ^[1-9][0-9]*$ ]] || usage
@@ -119,6 +201,8 @@ source "$script_dir/config.sh"
 source "$script_dir/merge-strategy.sh"
 load_settings_env CLAUDE_ISSUE_CI_CHECK CLAUDE_ISSUE_CI_TIMEOUT_SECONDS CLAUDE_ISSUE_CI_POLL_SECONDS
 ci_check="${CLAUDE_ISSUE_CI_CHECK:-}"
+policy_active=false
+if branch_policy_active; then policy_active=true; fi
 
 # verified <issue>: gh-free classification of the highest-numbered verification
 # report (numeric sort of verification-<n>.md). PASS needs a FULL_GATE: PASS
@@ -152,14 +236,27 @@ if [[ "$cmd" == verified ]]; then
   if [[ "$verification" == PASS && "$full_gate" == PASS ]]; then
     result=verified
   elif [[ "$verification" == READY_FOR_CI && "$full_gate" == CI_PENDING ]]; then
-    if [[ -n "$ci_check" ]]; then result=verified; else result=full_gate_missing; fi
+    if [[ "$policy_active" == true ]]; then result=not_verified
+    elif [[ -n "$ci_check" ]]; then result=verified; else result=full_gate_missing; fi
+  elif [[ "$verification" == PASS && "$full_gate" == NOT_REQUIRED && "$policy_active" == true ]]; then
+    # Integration target only: selective evidence bound to the local HEAD.
+    report_target="$(tr -d '\r' <"$report" | sed -nE 's/^BRANCH_TARGET:[[:space:]]*([a-z_]+)[[:space:]]*$/\1/p' | sort -u || true)"
+    decision_file="${report%.md}.d/full-gate.md"
+    local_head="$(git rev-parse HEAD 2>/dev/null || true)"
+    local_head="${local_head//$'\r'/}"
+    if [[ "$report_target" == integration && -r "$decision_file" && -n "$local_head" ]] \
+      && tr -d '\r' <"$decision_file" | grep -qx 'FULL_GATE_DECISION: selective_only' \
+      && [[ "$(tr -d '\r' <"$decision_file" | sed -nE 's/^HEAD:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' | sort -u)" == "$local_head" ]]; then
+      result=verified
+    fi
   fi
   jq -cn --arg result "$result" --arg verification "$verification" --arg fullGate "$full_gate" \
-    --arg ciCheck "$ci_check" --arg report "$report" '
+    --arg ciCheck "$ci_check" --arg report "$report" --argjson policy "$policy_active" '
     {verification:(if $verification == "" then null else $verification end),
      fullGate:(if $fullGate == "" then null else $fullGate end),
      ciCheck:(if $ciCheck == "" then null else $ciCheck end),
      report:(if $report == "" then null else $report end)}
+    + (if $policy then {branchTarget:"integration"} else {} end)
     + (if $result == "verified" then {} else {result:$result} end)'
   [[ "$result" == verified ]] && exit 0
   exit 7
@@ -173,6 +270,8 @@ if [[ "$cmd" == wait-ci ]]; then
     [[ $# -eq 6 && "$5" == --backoff && "$6" =~ ^[1-9][0-9]*$ ]] || usage
     backoff="$6"
   fi
+  # Issue PRs into the integration branch start no CI: no gh call, never success.
+  [[ "$policy_active" == false ]] || { echo '{"result":"not_required","branchTarget":"integration"}'; exit 3; }
   # Without a configured check remote CI is never authoritative: no gh call, never success.
   [[ -n "$ci_check" ]] || { echo '{"result":"not_configured","ciCheck":null}'; exit 3; }
   ci_timeout="${CLAUDE_ISSUE_CI_TIMEOUT_SECONDS:-1800}"
@@ -184,7 +283,8 @@ if [[ "$cmd" == wait-ci ]]; then
 fi
 
 repo="${CLAUDE_ISSUE_REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}"
-base="${CLAUDE_ISSUE_BASE_BRANCH:-$(gh repo view "$repo" --json defaultBranchRef --jq .defaultBranchRef.name)}"
+base="$(effective_base_branch)" || fail 2 "base_conflict: CLAUDE_ISSUE_BASE_BRANCH differs from CLAUDE_ISSUE_INTEGRATION_BRANCH"
+[[ -n "$base" ]] || base="$(gh repo view "$repo" --json defaultBranchRef --jq .defaultBranchRef.name)"
 branch="$(git branch --show-current)"
 [[ "$branch" == "issue/$issue-"* ]] || fail 2 "current branch '$branch' is not issue/$issue-*"
 [[ "$branch" != "$base" ]] || fail 2 "refusing to operate on the default branch"
@@ -334,8 +434,19 @@ EOF
     commit="${4:-}"
     [[ "$pr" =~ ^[1-9][0-9]*$ && "$commit" =~ ^[0-9a-fA-F]{40}$ ]] || usage
     require_config CLAUDE_ISSUE_VERIFY_CMD
-    remote_info="$(gh pr view "$pr" --repo "$repo" --json headRefOid)" \
-      || fail 7 "gh pr view $pr failed; PR head unknown"
+    if [[ "$policy_active" == true ]]; then
+      remote_info="$(gh pr view "$pr" --repo "$repo" --json headRefOid,baseRefName,headRefName)" \
+        || fail 7 "gh pr view $pr failed; PR head unknown"
+      target="$(branch_target "$(jq -r '.baseRefName // ""' <<<"$remote_info")" "$(jq -r '.headRefName // ""' <<<"$remote_info")")"
+      if [[ "$target" != integration ]]; then
+        jq -cn --argjson pr "$pr" --arg commit "$commit" --arg target "$target" \
+          '{pr:$pr,commit:$commit,branchTarget:$target,result:"wrong_base"}'
+        exit 7
+      fi
+    else
+      remote_info="$(gh pr view "$pr" --repo "$repo" --json headRefOid)" \
+        || fail 7 "gh pr view $pr failed; PR head unknown"
+    fi
     remote_head="$(jq -r '.headRefOid // ""' <<<"$remote_info")"
     if [[ "$remote_head" != "$commit" ]]; then
       jq -cn --argjson pr "$pr" --arg commit "$commit" --arg head "$remote_head" \
@@ -393,6 +504,46 @@ EOF
       jq -cn --argjson pr "$pr" '{pr:$pr,result:"github_transient"}'
       exit 6
     }
+    if [[ "$policy_active" == true ]]; then
+      # Integration target: CI checks are ignored (none run); the verified
+      # selective or local evidence must belong to the exact PR head.
+      target="$(branch_target "$(jq -r '.baseRefName // ""' <<<"$info")" "$(jq -r '.headRefName // ""' <<<"$info")")"
+      local_head="$(git rev-parse HEAD)" || fail 2 "cannot resolve local HEAD"
+      local_head="${local_head//$'\r'/}"
+      verified_out=""
+      verified_ok=false
+      if verified_out="$("$0" verified "$issue")"; then verified_ok=true; fi
+      if [[ "$target" != integration ]]; then
+        cause=wrong_base
+      elif [[ "$(jq -r '.headRefOid // ""' <<<"$info")" != "$local_head" ]]; then
+        cause=head_mismatch
+      elif [[ "$verified_ok" != true ]]; then
+        cause=integration_evidence_missing
+      else
+        cause="$(jq -r --arg branch "$branch" --arg base "$base" "$ci_jq_defs"'
+          if .state != "OPEN" or .isDraft != false or .headRefName != $branch
+            or .baseRefName != $base then "blocked"
+          elif .mergeable == "CONFLICTING" or .mergeStateStatus == "BEHIND" then "base_drift"
+          elif (blocking_reviews | length) > 0 then "changes_requested"
+          elif .mergeable == "UNKNOWN" then "transient"
+          elif .mergeable != "MERGEABLE" then "blocked"
+          else "pass" end' <<<"$info")"
+      fi
+      source_kind=local
+      [[ "$(jq -r '.fullGate // ""' <<<"${verified_out:-null}" 2>/dev/null || true)" == NOT_REQUIRED ]] && source_kind=selective
+      evidence="$(jq -r '.report // ""' <<<"${verified_out:-null}" 2>/dev/null || true)"
+      if [[ "$cause" != pass ]]; then
+        jq -c --arg cause "$cause" --arg target "$target" --arg expected "$local_head" "$ci_jq_defs"'
+          {pr:.number,url,state,isDraft,mergeable,mergeStateStatus,head:(.headRefOid // null),headRef:.headRefName,
+           base:.baseRefName,expectedHead:$expected,branchTarget:$target,blockingReviews:blocking_reviews,cause:$cause}' <<<"$info"
+        [[ "$cause" == transient ]] && exit 6
+        exit 7
+      fi
+      jq -c --arg source "$source_kind" --arg evidence "$evidence" \
+        '{ready:true,pr:.number,url,mergeStateStatus,head:(.headRefOid // null),branchTarget:"integration",
+          fullGateSource:$source,evidence:(if $evidence == "" then null else $evidence end)}' <<<"$info"
+      exit 0
+    fi
     workflow_state="$(ci_workflow_state || true)"
     local_mode=false
     evidence=""
@@ -545,10 +696,16 @@ EOF
 
   merge)
     [[ "$pr" =~ ^[1-9][0-9]*$ ]] || usage
-    merge_info="$(gh pr view "$pr" --repo "$repo" --json number,state,mergedAt,url,mergeCommit,headRefOid)" || {
+    merge_info="$(gh pr view "$pr" --repo "$repo" --json number,state,mergedAt,url,mergeCommit,headRefOid,baseRefName)" || {
       jq -cn --argjson pr "$pr" '{pr:$pr,result:"github_transient"}'
       exit 6
     }
+    # An issue run never merges into the release branch (release-gate is separate).
+    if [[ "$policy_active" == true ]] \
+      && [[ "$(jq -r '.baseRefName // ""' <<<"$merge_info")" == "$(release_branch_name)" ]]; then
+      jq -c '{pr:.number,base:.baseRefName,branchTarget:"release",result:"wrong_base"}' <<<"$merge_info"
+      exit 7
+    fi
     if jq -e '.state == "MERGED" and .mergedAt != null and .mergedAt != ""' <<<"$merge_info" >/dev/null; then
       strategy="$(merge_strategy_method "$repo" "$base")" || strategy=""
       jq -c --arg strategy "$strategy" \

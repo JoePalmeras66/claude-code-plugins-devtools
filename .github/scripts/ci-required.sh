@@ -3,7 +3,18 @@
 # (or stdin when NEEDS_JSON is unset) and fails unless every upstream job
 # finished with result "success". failure, cancelled and skipped all fail.
 # Pure function of its input, so the contract test drives it with fixtures.
+# Release guard (#286): when RELEASE_HEAD_REF (the integration branch) is
+# non-empty, only the release PR RELEASE_HEAD_REF -> RELEASE_BASE_REF may pass;
+# any other PR (PR_HEAD_REF -> PR_BASE_REF) fails before the job results are
+# read. Empty RELEASE_HEAD_REF = legacy behaviour, unchanged.
 set -euo pipefail
+
+if [ -n "${RELEASE_HEAD_REF:-}" ]; then
+  if [ "${PR_HEAD_REF:-}" != "$RELEASE_HEAD_REF" ] || [ "${PR_BASE_REF:-}" != "${RELEASE_BASE_REF:-}" ] || [ -z "${RELEASE_BASE_REF:-}" ]; then
+    echo "ci-required: not a release PR (${PR_HEAD_REF:-} -> ${PR_BASE_REF:-}); no gate evidence" >&2
+    exit 1
+  fi
+fi
 
 if ! command -v jq >/dev/null 2>&1; then
   echo "ci-required: jq is required" >&2

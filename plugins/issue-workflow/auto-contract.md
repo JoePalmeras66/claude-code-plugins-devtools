@@ -36,6 +36,7 @@ Every stop code has exactly one class. The producer column identifies the workfl
 | `full_gate_missing` | `AUTO_PRECONDITION_FAILED` | auto-completion step A0 or A2 |
 | `gate_failed` | `CI_DEFECT` | auto-completion step A2 |
 | `implementation_blocked` | `IMPLEMENTATION_DEFECT` | develop-issue step 4 |
+| `integration_evidence_missing` | `AUTO_PRECONDITION_FAILED` | auto-completion step A2b: `gate` finds no `verified` selective or local evidence for the exact PR head of an integration PR (#286) |
 | `invalid_configuration` | `AUTO_PRECONDITION_FAILED` | develop-issue steps 2, 3, 4b.3, 4e.3, 6 |
 | `merge_failed` | `AUTO_TECHNICAL_FAILED` | auto-completion step A3 |
 | `merge_repair_exhausted` | `IMPLEMENTATION_DEFECT` | develop-issue step 4b.6 |
@@ -56,6 +57,7 @@ Every stop code has exactly one class. The producer column identifies the workfl
 | `verification_blocked` | `VERIFICATION_DEFECT` | develop-issue step 5 |
 | `verifier_no_verdict` | `RUNTIME_TRANSIENT` | develop-issue step 5 |
 | `work_packages_blocked` | `AUTO_TECHNICAL_FAILED` | develop-issue step 3 |
+| `wrong_base` | `AUTO_PRECONDITION_FAILED` | develop-issue step 5 (`full-gate-policy.sh target` exit 7) and auto-completion step A2b (`gate`, `local-gate` or `merge` refuse a release or foreign base; an issue run never merges into the release branch, #286) |
 
 ## Capability preflight
 

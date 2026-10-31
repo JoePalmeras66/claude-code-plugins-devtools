@@ -83,6 +83,17 @@
 #                                            entries added to built-in risk paths; malformed entries
 #                                            fail closed. config_fingerprint binds gate evidence to
 #                                            these settings and repository dependency files.
+#   Branch-aware merge policy (#286; opt-in, unset = legacy behaviour unchanged):
+#   CLAUDE_ISSUE_INTEGRATION_BRANCH          integration branch issue PRs target (e.g. develop);
+#                                            non-empty = branch policy active (branch_policy_active):
+#                                            issue PRs merge on local selective/acceptance evidence,
+#                                            start no remote CI and full_gate_mode is `local`;
+#                                            CLAUDE_ISSUE_BASE_BRANCH set to another value = base_conflict
+#   CLAUDE_ISSUE_RELEASE_BRANCH              release branch (e.g. master); default = the repository
+#                                            default branch; only the integration branch may merge into it
+#   CLAUDE_ISSUE_RELEASE_CI_CHECK            exact name of the required release check (e.g. required)
+#                                            that must be green on the release PR head; no default,
+#                                            never guessed; unset = a release merge is never allowed
 
 ISSUE_WORKFLOW_CONFIG_KEYS=(
   CLAUDE_ISSUE_VERIFY_CMD
@@ -161,13 +172,17 @@ ci_workflow_state() {
   printf '%s\n' "$state"
 }
 
-# full_gate_mode : print `local` when the CI check is unset or empty, or when
-# its configured workflow is disabled_manually; otherwise print `ci`.
-# Never fails, and does not look up a workflow without a configured check.
+# full_gate_mode : print `local` when the CI check is unset or empty, when
+# its configured workflow is disabled_manually, or while the branch policy is
+# active (issue PRs into the integration branch never use CI); otherwise
+# print `ci`. Never fails, and does not look up a workflow without a
+# configured check.
 full_gate_mode() {
   local state
   load_settings_env CLAUDE_ISSUE_CI_CHECK || true
-  if [[ -n "${CLAUDE_ISSUE_CI_CHECK:-}" ]]; then
+  if branch_policy_active; then
+    echo local
+  elif [[ -n "${CLAUDE_ISSUE_CI_CHECK:-}" ]]; then
     state="$(ci_workflow_state || true)"
     if [[ "$state" == disabled_manually ]]; then
       echo local
@@ -193,6 +208,74 @@ full_gate_command() {
   else
     return 1
   fi
+}
+
+# branch_policy_active : 0 when CLAUDE_ISSUE_INTEGRATION_BRANCH is non-empty.
+branch_policy_active() {
+  load_settings_env CLAUDE_ISSUE_INTEGRATION_BRANCH || true
+  [[ -n "${CLAUDE_ISSUE_INTEGRATION_BRANCH:-}" ]]
+}
+
+# effective_base_branch : print the base branch issue PRs target. Active
+# policy = the integration branch; otherwise CLAUDE_ISSUE_BASE_BRANCH; empty
+# output = the caller falls back to the default branch. Returns 2
+# (base_conflict, fail closed) when the policy is active and
+# CLAUDE_ISSUE_BASE_BRANCH names a different branch.
+effective_base_branch() {
+  load_settings_env CLAUDE_ISSUE_INTEGRATION_BRANCH CLAUDE_ISSUE_BASE_BRANCH || true
+  if branch_policy_active; then
+    if [[ -n "${CLAUDE_ISSUE_BASE_BRANCH:-}" && "$CLAUDE_ISSUE_BASE_BRANCH" != "$CLAUDE_ISSUE_INTEGRATION_BRANCH" ]]; then
+      echo "base_conflict: CLAUDE_ISSUE_BASE_BRANCH=$CLAUDE_ISSUE_BASE_BRANCH differs from CLAUDE_ISSUE_INTEGRATION_BRANCH=$CLAUDE_ISSUE_INTEGRATION_BRANCH" >&2
+      return 2
+    fi
+    printf '%s\n' "$CLAUDE_ISSUE_INTEGRATION_BRANCH"
+  else
+    printf '%s\n' "${CLAUDE_ISSUE_BASE_BRANCH:-}"
+  fi
+}
+
+# release_branch_name : print CLAUDE_ISSUE_RELEASE_BRANCH, else the
+# repository default branch (gh, CLAUDE_ISSUE_REPO when set); empty when
+# neither resolves. Never guessed.
+release_branch_name() {
+  local repo name
+  load_settings_env CLAUDE_ISSUE_RELEASE_BRANCH CLAUDE_ISSUE_REPO || true
+  if [[ -n "${CLAUDE_ISSUE_RELEASE_BRANCH:-}" ]]; then
+    printf '%s\n' "$CLAUDE_ISSUE_RELEASE_BRANCH"
+    return 0
+  fi
+  repo="${CLAUDE_ISSUE_REPO:-}"
+  if [[ -n "$repo" ]]; then
+    name="$(gh repo view "$repo" --json defaultBranchRef --jq .defaultBranchRef.name 2>/dev/null || true)"
+  else
+    name="$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name 2>/dev/null || true)"
+  fi
+  printf '%s\n' "$name"
+}
+
+# branch_target <base> [<head-ref>] : print legacy | integration | release |
+# wrong_base. Inactive policy = legacy. Active policy: base = integration
+# branch -> integration; base = release branch with head = integration branch
+# -> release; a release base with any other (or no) head, any other base, an
+# unresolvable release branch or integration == release -> wrong_base.
+branch_target() {
+  local base="${1:-}" head="${2:-}" integration release
+  if ! branch_policy_active; then
+    echo legacy
+    return 0
+  fi
+  integration="$CLAUDE_ISSUE_INTEGRATION_BRANCH"
+  release="$(release_branch_name)"
+  if [[ -z "$base" || -z "$release" || "$integration" == "$release" ]]; then
+    echo wrong_base
+  elif [[ "$base" == "$integration" ]]; then
+    echo integration
+  elif [[ "$base" == "$release" && "$head" == "$integration" ]]; then
+    echo release
+  else
+    echo wrong_base
+  fi
+  return 0
 }
 
 # Only an explicit "on" or an unset value permits evidence reuse.
@@ -261,7 +344,12 @@ config_fingerprint() (
   [[ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" == true ]] || return 1
   top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 1
   cd -- "$top" || return 1
-  load_settings_env "${keys[@]}" || return 1
+  load_settings_env "${keys[@]}" CLAUDE_ISSUE_INTEGRATION_BRANCH     CLAUDE_ISSUE_RELEASE_BRANCH CLAUDE_ISSUE_RELEASE_CI_CHECK || return 1
+  # Branch-policy keys join the fingerprint only when set, so legacy
+  # fingerprints stay byte-for-byte unchanged.
+  for key in CLAUDE_ISSUE_INTEGRATION_BRANCH CLAUDE_ISSUE_RELEASE_BRANCH CLAUDE_ISSUE_RELEASE_CI_CHECK; do
+    [[ -z "${!key:-}" ]] || keys+=("$key")
+  done
   inventory="${CLAUDE_ISSUE_TEST_INVENTORY:-}"
   local scratch canonical
   scratch="$(mktemp -d)" || return 1
