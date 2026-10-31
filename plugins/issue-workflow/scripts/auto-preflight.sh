@@ -85,7 +85,7 @@ fi
 # Check all independent prerequisites. Only a missing jq can prevent JSON output.
 if (require_config "${ISSUE_WORKFLOW_CONFIG_KEYS[@]}" </dev/null 2>/dev/null); then pass config
 else fail config config_missing; fi
-load_settings_env CLAUDE_ISSUE_REPO CLAUDE_ISSUE_BASE_BRANCH CLAUDE_ISSUE_CI_CHECK CLAUDE_ISSUE_CI_WORKFLOW </dev/null
+load_settings_env CLAUDE_ISSUE_REPO CLAUDE_ISSUE_BASE_BRANCH CLAUDE_ISSUE_CI_CHECK CLAUDE_ISSUE_CI_WORKFLOW CLAUDE_ISSUE_INTEGRATION_BRANCH </dev/null
 if [[ -n $root ]] && git check-ignore -q .claude/worktrees/x </dev/null 2>/dev/null \
   && git check-ignore -q .claude/worktrees/workflow/x </dev/null 2>/dev/null; then pass gitignore
 else fail gitignore worktree_unignored; fi
@@ -212,7 +212,11 @@ fi
 repo_info="$(gh repo view "$repo" --json nameWithOwner,defaultBranchRef,viewerPermission </dev/null 2>/dev/null)"; repo_rc=$?
 if [[ $repo_rc == 0 ]] && jq -e '.viewerPermission|IN("ADMIN","MAINTAIN","WRITE")' <<<"$repo_info" >/dev/null 2>&1; then pass gh_permission
 else fail gh_permission gh_permission_insufficient; fi
-base="${CLAUDE_ISSUE_BASE_BRANCH:-$(jq -r '.defaultBranchRef.name // empty' <<<"$repo_info" 2>/dev/null)}"
+# Branch policy (#286): issue PRs target the integration branch; a different
+# CLAUDE_ISSUE_BASE_BRANCH is base_conflict (fail closed).
+if effective_base="$(effective_base_branch </dev/null 2>/dev/null)"; then :
+else effective_base=''; fail base_branch base_conflict; fi
+base="${effective_base:-$(jq -r '.defaultBranchRef.name // empty' <<<"$repo_info" 2>/dev/null)}"
 rules="$(gh api "repos/$repo/rules/branches/$base" </dev/null 2>/dev/null)"; rules_rc=$?
 branch="$(gh api "repos/$repo/branches/$base" </dev/null 2>/dev/null)"; branch_rc=$?
 rules_ok=false; checks_required=false; approval=false; queue=false
@@ -237,7 +241,9 @@ state=''
 if [[ -n ${CLAUDE_ISSUE_CI_WORKFLOW:-} ]]; then state="$(ci_workflow_state </dev/null 2>/dev/null)"; fi
 if [[ -n ${CLAUDE_ISSUE_CI_CHECK:-} && -n ${CLAUDE_ISSUE_CI_WORKFLOW:-} && -z $state ]]; then fail ci_workflow ci_workflow_unreadable
 else pass ci_workflow; fi
-if [[ -n ${CLAUDE_ISSUE_CI_CHECK:-} || $state == disabled_manually || $checks_required == true ]]; then pass ci_check
+# Under the branch policy issue PRs into the integration branch start no CI.
+if [[ -n ${CLAUDE_ISSUE_CI_CHECK:-} || $state == disabled_manually || $checks_required == true ]] || branch_policy_active </dev/null; then
+  pass ci_check
 else fail ci_check ci_check_unconfigured; fi
 strategy="$(merge_strategy_method "$repo" "$base" </dev/null 2>/dev/null)"; rc=$?
 if [[ $rc == 0 && $strategy =~ ^(merge|squash|rebase)$ ]]; then merge_strategy=$strategy; pass merge_strategy

@@ -1,0 +1,16 @@
+# Branch-aware merge policy (#286)
+
+Applies only when `CLAUDE_ISSUE_INTEGRATION_BRANCH` is set (`source "${CLAUDE_PLUGIN_ROOT}/scripts/config.sh" && branch_policy_active`); otherwise nothing here applies and steps 5 and Completion stay `legacy`. Issue PRs target the integration branch; only the integration branch merges into the release branch (`CLAUDE_ISSUE_RELEASE_BRANCH`, default the default branch), and never through an issue run.
+
+Branch target, once per run before verifier attempt 1: Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/full-gate-policy.sh" target --base <effective base> --head-ref issue/<number>-<slug>`, the effective base being `source "${CLAUDE_PLUGIN_ROOT}/scripts/config.sh" && effective_base_branch`. Exit 2 (`base_conflict`: `CLAUDE_ISSUE_BASE_BRANCH` differs from the integration branch) stops as `invalid_configuration`. Exit 7 (`wrong_base`: a release or foreign base) stops before attempt 1 with `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" stop <number> wrong_base` in `AUTO` and shows the blocker in `APPROVE`. Keep `BRANCH_TARGET: integration` as `<branch-target>` for the run, re-verifications included.
+
+Verify: `full_gate_mode` prints `local` while the policy is active. Add the line `BRANCH_TARGET: integration` to every `role-verify` prompt and read the verdict with `--accept 'PASS|FAIL'`. `PASS` comes with `FULL_GATE: NOT_REQUIRED` when the verifier's `full-gate-policy.sh decide --target integration` said `selective_only` (phase 1 only: selected `SEL-` tasks, `Always` rows, focused tests), or with `FULL_GATE: PASS` after the safe-state local full gate (`local_required`). Record a `NOT_REQUIRED` verdict with `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <number> verification=PASS fullGate=NOT_REQUIRED fullGateSource=selective branchTarget=integration`. `READY_FOR_CI` never occurs for this target.
+
+Completion: The integration path is the same in `APPROVE` (through `/issue-workflow:atomic-commits-and-open-pr`) and `AUTO` (`${CLAUDE_PLUGIN_ROOT}/auto-completion.md`, section A2b): prepare opens the PR into the integration branch; `wait-ci` exits 3 `not_required` without a gh call and the run continues (no CI pipeline starts); `gate` ignores CI checks and requires `verified` evidence for the exact PR head (`fullGateSource=selective`, or `local` after the safe-state gate); then merge.
+
+Safe states: unknown impact, a stale, malformed or `SELECTION=all` selection, a missing or incomplete inventory, shared/ci/runner/security changes or a selective mode other than `active` make the verifier run the complete local gate once (`local_required`). Offline or disabled CI never blocks an integration merge and never substitutes a release check. A release PR (integration -> release) is only checked by `atomic-pr.sh release-gate <pr>` and never merged by an issue run.
+
+Stop codes: Two more codes of `failure-taxonomy.json` (class `AUTO_PRECONDITION_FAILED`) apply under the policy, next to the Completion stop table:
+
+- `wrong_base`: `full-gate-policy.sh target` exit 7, or `gate`/`local-gate`/`merge` report `wrong_base` (step 5, Completion).
+- `integration_evidence_missing`: `gate` finds no `verified` selective or local evidence for the exact PR head (Completion, `AUTO`).

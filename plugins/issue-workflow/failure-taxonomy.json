@@ -90,6 +90,8 @@
     "full_gate_missing": "AUTO_PRECONDITION_FAILED",
     "invalid_configuration": "AUTO_PRECONDITION_FAILED",
     "preflight_failed": "AUTO_PRECONDITION_FAILED",
+    "wrong_base": "AUTO_PRECONDITION_FAILED",
+    "integration_evidence_missing": "AUTO_PRECONDITION_FAILED",
     "plan_blocked": "AUTO_TECHNICAL_FAILED",
     "planner_budget_exhausted": "AUTO_TECHNICAL_FAILED",
     "work_packages_blocked": "AUTO_TECHNICAL_FAILED",

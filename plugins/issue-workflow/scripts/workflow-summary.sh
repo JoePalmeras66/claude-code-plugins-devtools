@@ -68,8 +68,11 @@
 #   commit 40-hex SHA;
 #   commitCreated true|false; pr positive int;
 #   prUrl https://github.com/<owner>/<repo>/pull/<n>; gateResult PASS|FAIL;
-#   fullGate CI_PENDING|PASS|FAIL; fullGateHead 40-hex SHA;
-#   fullGateSource ci|local;
+#   fullGate CI_PENDING|PASS|FAIL|NOT_REQUIRED; fullGateHead 40-hex SHA;
+#   fullGateSource ci|local|selective; branchTarget legacy|integration|release
+#   (#286; stored after closeResult only when set). fullGate=NOT_REQUIRED and
+#   fullGateSource=selective are accepted only with branchTarget integration
+#   (in the same set or stored), else invalid_value;
 #   mergeStrategy merge|squash|rebase; mergedAt YYYY-MM-DDTHH:MM:SSZ;
 #   closeResult CLOSED|SKIPPED|BLOCKED|MISSING|MALFORMED.
 # Stop reasons, recover classes, technical signals, and unfulfillable enums
@@ -185,7 +188,7 @@ def migrate($tax):
 
 # The schema in its fixed key order; missing keys become null. timings is
 # appended after closeResult only when present, followed by metrics if present.
-order='. as $s | {schema:2,issue,mode,status,stopReason,failureClass,finalOutcome,recoveryCount,acceptanceUnfulfillable,planApproval,route,worktree,replans,mergeRepairs,routeReasons,inventory,verification,evidenceReused,evidenceReverified,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,fullGateSource,mergeStrategy,mergedAt,closeResult} + (if $s.timings then {timings: ($s.timings | tord)} else {} end) + (if $s.metrics then {metrics: ($s.metrics | {schema:1,waitRounds,devServerStarts,fullGateRuns,fullGateFailures,roleFullGateRuns,focusedTestRuns,criteriaPassed,criteriaTotal})} else {} end)'
+order='. as $s | {schema:2,issue,mode,status,stopReason,failureClass,finalOutcome,recoveryCount,acceptanceUnfulfillable,planApproval,route,worktree,replans,mergeRepairs,routeReasons,inventory,verification,evidenceReused,evidenceReverified,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,fullGateSource,mergeStrategy,mergedAt,closeResult} + (if $s.branchTarget then {branchTarget: $s.branchTarget} else {} end) + (if $s.timings then {timings: ($s.timings | tord)} else {} end) + (if $s.metrics then {metrics: ($s.metrics | {schema:1,waitRounds,devServerStarts,fullGateRuns,fullGateFailures,roleFullGateRuns,focusedTestRuns,criteriaPassed,criteriaTotal})} else {} end)'
 
 error() { printf '{"error":"%s"}\n' "$2"; exit "$1"; }
 
@@ -219,9 +222,10 @@ value_json() {
     pr) [[ "$value" =~ ^[1-9][0-9]{0,8}$ ]] && { printf '%s' "$value"; return 0; } ;;
     prUrl) [[ "$value" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]{0,8}$ ]] ;;
     gateResult) [[ "$value" =~ ^(PASS|FAIL)$ ]] ;;
-    fullGate) [[ "$value" =~ ^(CI_PENDING|PASS|FAIL)$ ]] ;;
+    fullGate) [[ "$value" =~ ^(CI_PENDING|PASS|FAIL|NOT_REQUIRED)$ ]] ;;
     fullGateHead) [[ "$value" =~ ^[0-9a-f]{40}$ ]] ;;
-    fullGateSource) [[ "$value" =~ ^(ci|local)$ ]] ;;
+    fullGateSource) [[ "$value" =~ ^(ci|local|selective)$ ]] ;;
+    branchTarget) [[ "$value" =~ ^(legacy|integration|release)$ ]] ;;
     mergeStrategy) [[ "$value" =~ ^(merge|squash|rebase)$ ]] ;;
     mergedAt) [[ "$value" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ;;
     closeResult) [[ "$value" =~ ^(CLOSED|SKIPPED|BLOCKED|MISSING|MALFORMED)$ ]] ;;
@@ -282,6 +286,11 @@ case "$command_name" in
     # fullGate=PASS is bound to the head it passed on, in the same call.
     jq -e 'if .fullGate == "PASS" then has("fullGateHead") else true end' <<<"$patch" >/dev/null || error 3 invalid_value
     require_summary
+    # Selective evidence without a full gate exists only for the integration target.
+    jq -e --argjson patch "$patch" '(. + $patch) as $n
+      | if ($patch | has("fullGate") or has("fullGateSource") or has("branchTarget"))
+          and ($n.fullGate == "NOT_REQUIRED" or $n.fullGateSource == "selective")
+        then $n.branchTarget == "integration" else true end' "$summary" >/dev/null || error 3 invalid_value
     # HEAD drift: a new commit without a fresh fullGate invalidates the old one.
     write '. as $old | . + $patch
       | if ($patch | has("commit")) and ($patch | has("fullGate") | not) and $patch.commit != $old.fullGateHead

@@ -38,7 +38,7 @@
       "name": "develop-auto-full",
       "skill": "develop-issue",
       "mode": "AUTO",
-      "loads": ["run-summary", "preflight", "role-lifecycle", "select-and-plan", "work-packages", "implement-parallel", "implementer-dialogs", "collect-evidence", "implementer-results", "verify", "fix-loop", "completion"],
+      "loads": ["run-summary", "preflight", "role-lifecycle", "select-and-plan", "work-packages", "implement-parallel", "implementer-dialogs", "collect-evidence", "implementer-results", "verify", "fix-loop", "completion", "branch-policy"],
       "fullLoading": true
     },
     {

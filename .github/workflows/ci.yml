@@ -1,9 +1,13 @@
 name: ci
 
+# Branch-aware merge policy (#286): CI runs only for pull requests into the
+# release branch master; issue PRs into the integration branch (repository
+# variable ISSUE_WORKFLOW_INTEGRATION_BRANCH, e.g. develop) and pushes start no
+# pipeline. With that variable set, `required` fails every PR that is not
+# integration -> master, so no feature PR can carry release gate evidence.
 on:
-  push:
-    branches: [master]
   pull_request:
+    branches: [master]
 
 # Every check runs in its own job, in parallel. The only `needs` edges are the
 # data edge herdr -> herdr-discover and the aggregate gate `required`, which is
@@ -119,6 +123,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-browser-smoke.sh
       - name: Plugin version bump guard (fixtures in a temp git repo, live check against the base branch; jq required)
         run: bash plugins/issue-workflow/tests/test-plugin-version-bump.sh
+      - name: Branch-aware merge policy tests (atomic-pr.sh verified/gate/wait-ci/local-gate/merge/release-gate, ci-workflow.sh scope, ci-required.sh release guard with fake gh/git; jq required)
+        run: bash plugins/issue-workflow/tests/test-branch-policy.sh
 
   herdr-discover:
     runs-on: ubuntu-latest
@@ -225,4 +231,8 @@ jobs:
       - name: Aggregate gate (fails when any upstream job failed, was cancelled or skipped)
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
+          PR_HEAD_REF: ${{ github.head_ref }}
+          PR_BASE_REF: ${{ github.base_ref }}
+          RELEASE_HEAD_REF: ${{ vars.ISSUE_WORKFLOW_INTEGRATION_BRANCH }}
+          RELEASE_BASE_REF: master
         run: bash .github/scripts/ci-required.sh

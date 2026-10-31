@@ -113,6 +113,101 @@ base="$(fingerprint)"; printf '{}\n' > "$repo/deep/nested/package-lock.json"
 [[ "$(fingerprint)" == "$(fingerprint)" ]] || fail fingerprint_repeat
 ok fingerprint
 
+# Branch-aware merge policy (#286): target matrix, base_conflict, integration
+# and release decisions; legacy stays the matrix above.
+target() { bash "$policy" -C "$repo" target "$@"; }
+output="$(target --base main --head-ref issue/1-x)" || fail target_legacy_exit
+line 'BRANCH_TARGET: legacy'; line 'FULL_GATE_REQUIREMENT: legacy'
+ok target_legacy
+export CLAUDE_ISSUE_INTEGRATION_BRANCH=develop CLAUDE_ISSUE_RELEASE_BRANCH=master
+output="$(target --base develop --head-ref issue/1-x)" || fail target_integration_exit
+line 'BRANCH_TARGET: integration'; line 'BASE: develop'; line 'FULL_GATE_REQUIREMENT: local_selective'
+output="$(target --base master --head-ref develop)" || fail target_release_exit
+line 'BRANCH_TARGET: release'; line 'FULL_GATE_REQUIREMENT: release_ci'
+ok target_integration_release
+for args in '--base master --head-ref issue/1-x' '--base master' '--base feature --head-ref issue/1-x' '--base main --head-ref develop'; do
+  read -r -a words <<< "$args"
+  output="$(target "${words[@]}")" && rc=0 || rc=$?
+  [[ "$rc" -eq 7 ]] || fail "wrong_base $args: $rc"
+  line 'BRANCH_TARGET: wrong_base'; line 'FULL_GATE_REQUIREMENT: blocked'
+done
+output="$(CLAUDE_ISSUE_RELEASE_BRANCH=develop bash "$policy" -C "$repo" target --base develop --head-ref develop)" && rc=0 || rc=$?
+[[ "$rc" -eq 7 ]] || fail "integration == release: $rc"
+line 'BRANCH_TARGET: wrong_base'
+ok target_wrong_base
+output="$(CLAUDE_ISSUE_BASE_BRANCH=main bash "$policy" -C "$repo" target --base develop)" && rc=0 || rc=$?
+[[ "$rc" -eq 2 ]] || fail "base_conflict: $rc"
+line 'BRANCH_TARGET: base_conflict'; line 'FULL_GATE_REQUIREMENT: blocked'
+output="$(CLAUDE_ISSUE_BASE_BRANCH=develop bash "$policy" -C "$repo" target --base develop)" || fail base_same_exit
+line 'BRANCH_TARGET: integration'
+ok base_conflict
+for args in 'target' 'target --base' 'target --base a --base b' 'target --base a --other x' 'decide --mode ci --no-selection x --target other'; do
+  read -r -a words <<< "$args"
+  bash "$policy" -C "$repo" "${words[@]}" >/dev/null 2>&1 && rc=0 || rc=$?
+  [[ "$rc" -eq 64 ]] || fail "usage $args: $rc"
+done
+ok target_usage
+integration() {
+  local name="$1" decision="$2" reason="$3" mode
+  for mode in local ci; do
+    output="$(bash "$policy" -C "$repo" decide --mode "$mode" --target integration "${@:4}")" || fail "$name $mode exit"
+    line 'BRANCH_TARGET: integration'; line "FULL_GATE_DECISION: $decision"; line "REASON: $reason"
+  done
+  ok "integration_$name"
+}
+export CLAUDE_ISSUE_SELECTIVE_MODE=active
+fixture $'CHANGE M src/a\nDOMAIN alpha changed'
+integration selective selective_only integration_selective --selection "$selection"
+fixture $'CHANGE M src/a\nDOMAIN alpha changed\nDOMAIN beta consumer'
+integration consumer selective_only integration_selective --selection "$selection"
+fixture $'CHANGE M src/unmapped'
+integration unmapped local_required integration_unknown_impact:unknown_impact --selection "$selection"
+fixture $'DIAG shared_change common/a\nCHANGE M common/a\nDOMAIN alpha shared'
+integration shared local_required integration_unknown_impact:shared_change --selection "$selection"
+fixture $'CHANGE M .github/workflows/ci.yml\nDOMAIN alpha changed'
+integration ci_config local_required integration_unknown_impact:ci_config_change --selection "$selection"
+fixture $'CHANGE M plugins/x/scripts/hooks/a.sh\nDOMAIN alpha changed'
+integration security local_required integration_unknown_impact:security_change --selection "$selection"
+fixture $'CHANGE M src/a\nDOMAIN alpha changed'
+CLAUDE_ISSUE_RISK_PATHS='bad=src/*' integration malformed_risk_paths local_required integration_unknown_impact:unknown_impact --selection "$selection"
+printf 'SELECTION=all\nHEAD: %s\nDIAG invalid_change changes\n' "$head" > "$selection"
+integration selection_all local_required integration_unknown_impact:selection_all --selection "$selection"
+printf 'SELECTION=selective\nHEAD: %s\n' "$(printf 'a%.0s' {1..40})" > "$selection"
+integration stale local_required integration_unknown_impact:stale_selection --selection "$selection"
+printf 'SELECTION=selective\n' > "$selection"
+integration malformed local_required integration_unknown_impact:unknown_impact --selection "$selection"
+integration inventory_missing local_required integration_unknown_impact:unknown_impact --no-selection test_inventory_missing
+fixture $'CHANGE M src/a\nDOMAIN alpha changed'
+for selective in shadow off; do
+  CLAUDE_ISSUE_SELECTIVE_MODE="$selective" integration "selective_$selective" local_required integration_selection_inactive --selection "$selection"
+done
+for mode in local ci; do
+  for change in $'CHANGE M src/a\nDOMAIN alpha changed' $'CHANGE M .github/workflows/ci.yml\nDOMAIN alpha changed'; do
+    fixture "$change"
+    output="$(bash "$policy" -C "$repo" decide --mode "$mode" --target release --selection "$selection")" || fail "release $mode exit"
+    line 'BRANCH_TARGET: release'; line 'FULL_GATE_DECISION: release_ci_required'; line 'REASON: release_full_gate_on_pr_head'
+  done
+  output="$(bash "$policy" -C "$repo" decide --mode "$mode" --target release --no-selection unavailable)" || fail "release no_selection $mode"
+  line 'FULL_GATE_DECISION: release_ci_required'
+done
+ok release_always_ci
+unset CLAUDE_ISSUE_SELECTIVE_MODE
+fixture $'CHANGE M src/a\nDOMAIN alpha changed'
+legacy_default="$(CLAUDE_ISSUE_INTEGRATION_BRANCH= CLAUDE_ISSUE_RELEASE_BRANCH= bash "$policy" -C "$repo" decide --mode ci --selection "$selection")"
+legacy_explicit="$(CLAUDE_ISSUE_INTEGRATION_BRANCH= CLAUDE_ISSUE_RELEASE_BRANCH= bash "$policy" -C "$repo" decide --mode ci --target legacy --selection "$selection")"
+[[ "$legacy_default" == "$legacy_explicit" ]] || fail legacy_explicit
+grep -q '^BRANCH_TARGET:' <<< "$legacy_default" && fail legacy_branch_target_line
+grep -Fqx 'FULL_GATE_DECISION: deferred_to_ci' <<< "$legacy_default" || fail legacy_decision
+ok legacy_unchanged
+unset CLAUDE_ISSUE_INTEGRATION_BRANCH CLAUDE_ISSUE_RELEASE_BRANCH
+base="$(fingerprint)"
+[[ "$base" == "$(CLAUDE_ISSUE_INTEGRATION_BRANCH= fingerprint)" ]] || fail fingerprint_empty_branch_key
+for key in CLAUDE_ISSUE_INTEGRATION_BRANCH CLAUDE_ISSUE_RELEASE_BRANCH CLAUDE_ISSUE_RELEASE_CI_CHECK; do
+  [[ "$(env "$key=develop" bash "$policy" -C "$repo" fingerprint)" != "$base" ]] || fail "fingerprint $key"
+done
+[[ "$(CLAUDE_ISSUE_INTEGRATION_BRANCH=develop fingerprint)" != "$(CLAUDE_ISSUE_INTEGRATION_BRANCH=next fingerprint)" ]] || fail fingerprint_integration_value
+ok fingerprint_branch_keys
+
 # Read-only merge gate regression. The stub supplies the PR snapshot only.
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/gh" <<'GH'
