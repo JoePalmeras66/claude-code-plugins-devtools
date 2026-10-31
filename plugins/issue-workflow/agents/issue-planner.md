@@ -145,4 +145,6 @@ The plan is later split into work packages by `work-package-planner` using the p
 
 Background shells: before the final status line, wait for or stop every background shell you started; never start a test run while the same run is still running; the status line is your last action. Your status line is `PLAN_STATUS:`.
 
+Waiting: never write your own sleep, wait or polling loop and never use a spin construct (`/dev/zero`, `yes`, an empty `while` loop); wait only through a blocking command of the plugin, and leave no background process of your own running after the status line.
+
 Never run the complete verification command or the whole test suite, and never time a suite run (no `time`, no loop over every test file); at most profile one targeted test file once, or use existing timing data (for example the output of `plugins/issue-workflow/tests/timing/profile-tests.sh`). Real baselines belong in an implementation package.

@@ -99,3 +99,5 @@ Normalize every path to the repository root with forward slashes. Never write ba
 ## Validation
 
 Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh" waves <number>` from the repository root. Exit 3 means the manifest is invalid: fix the manifest or the specs and rerun until it prints JSON. Exit 7 means the main working tree has uncommitted changes inside owned paths: keep the split and report it. Never run `create`, `merge`, `finalize`, or `cleanup`.
+
+Waiting: never write your own sleep, wait or polling loop and never use a spin construct (`/dev/zero`, `yes`, an empty `while` loop); wait only through a blocking command of the plugin, and leave no background process of your own running after the status line.

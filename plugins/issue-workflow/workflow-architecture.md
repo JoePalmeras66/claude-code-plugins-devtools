@@ -48,7 +48,7 @@ flowchart LR
         C3["work-packages.sh<br/>waves · create · merge · finalize · cleanup · status"]
         C4["run-quiet.sh"]
         C12["evidence-impact.sh<br/>snapshot · resolve"]
-        C13["verify-tasks.sh<br/>classify · run · aggregate"]
+        C13["verify-tasks.sh<br/>classify · run · aggregate · wait"]
         C5["outline.sh"]
         C6["close-issue.sh"]
         C7["atomic-pr.sh<br/>prepare · gate · merge"]

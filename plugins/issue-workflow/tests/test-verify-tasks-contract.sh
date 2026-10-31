@@ -34,6 +34,33 @@ for verifier in "$role" "$adapter"; do
   done
 done
 
+# Issue #292: verify-tasks.sh wait is the only waiting path.
+for verifier in "$role" "$adapter"; do
+  name="${verifier#"$plugin_root/"}"
+  for needle in 'verify-tasks.sh wait' 'is the only waiting path'; do
+    has "$verifier" "$name: $needle" "$needle"
+  done
+done
+
+# Issue #292: every role contract and adapter forbids self-built wait or spin loops.
+wait_rule='never write your own sleep, wait or polling loop'
+contracts_seen=0
+for contract in "$plugin_root"/roles/*.md "$plugin_root"/agents/*.md; do
+  [[ -f $contract ]] || continue
+  contracts_seen=$((contracts_seen + 1))
+  has "$contract" "${contract#"$plugin_root/"}: no-wait-loop rule" "$wait_rule"
+done
+if (( contracts_seen == 16 )); then pass 'no-wait-loop rule checked in 8 roles and 8 adapters'
+else fail "no-wait-loop rule checked in 8 roles and 8 adapters (saw $contracts_seen)"; fi
+rule_tmp="$(fixture_tmpdir claude-verify-tasks-contract)"
+trap 'rm -rf "$rule_tmp"' EXIT
+grep -vF -- "$wait_rule" "$role" > "$rule_tmp/stripped.md" || true
+if ( failures=0; has "$rule_tmp/stripped.md" 'stripped copy' "$wait_rule" >/dev/null 2>&1; exit "$failures" ); then
+  fail 'no-wait-loop check rejects a contract without the rule'
+else
+  pass 'no-wait-loop check rejects a contract without the rule'
+fi
+
 if [[ "$(sed -n '8p' "$adapter" | tr -d '\r')" == '---' &&
       -z "$(sed -n '9p' "$adapter" | tr -d '\r')" ]] &&
    diff -q <(tr -d '\r' < "$role") <(tail -n +10 "$adapter" | tr -d '\r') >/dev/null; then
@@ -52,6 +79,7 @@ for needle in \
   'CLAUDE_ISSUE_VERIFY_TASK_JOBS' \
   'Parallel verification tasks' \
   'verify-tasks.sh' \
+  'verify-tasks.sh wait' \
   'bash plugins/issue-workflow/tests/test-verify-tasks.sh' \
   'bash plugins/issue-workflow/tests/test-verify-tasks-contract.sh' \
   'bash plugins/issue-workflow/tests/test-verify-tasks-timing.sh' \

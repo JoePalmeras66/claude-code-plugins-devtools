@@ -5,7 +5,11 @@ set -u
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$script_dir/config.sh"
 
-usage() { echo 'usage: verify-tasks.sh classify --tasks FILE | run --tasks FILE --out-dir DIR [--jobs N] | aggregate --tasks FILE --out-dir DIR' >&2; exit 64; }
+# wait --out-dir DIR [--timeout SECONDS] blocks until DIR/aggregate.md exists.
+# Exit codes of wait: 0 aggregate present (prints its TASKS_VERDICT:/TASKS: lines,
+# whatever the verdict), 75 timeout (one compact JSON line on stdout), 64 usage.
+# It polls with a foreground external `sleep 1` and starts no other process.
+usage() { echo 'usage: verify-tasks.sh classify --tasks FILE | run --tasks FILE --out-dir DIR [--jobs N] | aggregate --tasks FILE --out-dir DIR | wait --out-dir DIR [--timeout SECONDS]' >&2; exit 64; }
 bad_table() { printf 'verify-tasks: malformed tasks: %s\n' "$1" >&2; exit 3; }
 trim() { local v="$1"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; printf '%s' "$v"; }
 now_ms() {
@@ -19,6 +23,30 @@ now_ms() {
 
 [[ $# -gt 0 ]] || usage
 action="$1"; shift
+if [[ $action == wait ]]; then
+  wait_dir='' wait_timeout=540
+  while (( $# )); do
+    case "$1" in
+      --out-dir) (( $# >= 2 )) && [[ -n $2 ]] || usage; wait_dir="$2"; shift 2 ;;
+      --timeout) (( $# >= 2 )) && [[ $2 =~ ^[1-9][0-9]*$ ]] || usage; wait_timeout="$2"; shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  [[ -n $wait_dir ]] || usage
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  deadline=$(( SECONDS + 10#$wait_timeout ))
+  while [[ ! -f $wait_dir/aggregate.md ]] && (( SECONDS < deadline )); do
+    sleep 1
+  done
+  if [[ -f $wait_dir/aggregate.md ]]; then
+    grep -E '^(TASKS_VERDICT|TASKS):' "$wait_dir/aggregate.md"
+    exit 0
+  fi
+  json_dir="${wait_dir//\\/\\\\}"; json_dir="${json_dir//\"/\\\"}"
+  printf '{"status":"timeout","out_dir":"%s","timeout_s":%s}\n' "$json_dir" "$wait_timeout"
+  exit 75
+fi
 case "$action" in classify|run|aggregate) ;; *) usage ;; esac
 tasks_file='' out_dir='' requested_jobs=''
 while (( $# )); do

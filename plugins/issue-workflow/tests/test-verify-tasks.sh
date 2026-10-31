@@ -206,5 +206,58 @@ rc="$(invoke "$tmp/t8-empty.out" run --tasks "$tmp/empty.md" --out-dir "$tmp/t8-
 check 'T8 zero tasks exit 7' test "$rc" = 7
 check 'T8 zero tasks BLOCKED' grep -qx 'TASKS_VERDICT: BLOCKED' "$tmp/t8-empty/aggregate.md"
 
+# T9: the wait action blocks on aggregate.md with a bounded foreground poll (issue 292).
+wait_pids=()
+trap 'for p in "${wait_pids[@]:-}"; do [[ -z $p ]] || kill "$p" 2>/dev/null || true; done; rm -rf "$tmp"' EXIT
+children_of() { ps -ef 2>/dev/null | awk -v p="$1" 'NR > 1 && $3 == p { print }'; }
+no_spinning_child() { ! children_of "$1" | grep -Eq '/dev/zero|(^|[ /])(yes|cat)( |$)'; }
+no_child() { [[ -z $(children_of "$1") ]]; }
+write_aggregate() { local dir="$1"; printf '| Id | Result | Evidence |\n|---|---|---|\nTASKS_VERDICT: PASS\nTASKS: 1/0/0\n' > "$dir/.aggregate.tmp"; mv -f "$dir/.aggregate.tmp" "$dir/aggregate.md"; }
+mkdir -p "$tmp/t9-late" "$tmp/t9-ready" "$tmp/t9-empty" "$tmp/t9-spin"
+bash "$runner" wait --out-dir "$tmp/t9-late" --timeout 20 >"$tmp/t9-late.out" 2>&1 </dev/null &
+late_pid=$!; wait_pids+=("$late_pid")
+sleep 1
+write_aggregate "$tmp/t9-late"
+rc=0; wait "$late_pid" || rc=$?
+check 'T9 wait aggregate exit 0' test "$rc" = 0
+check 'T9 wait prints verdict lines' test "$(cat "$tmp/t9-late.out")" = $'TASKS_VERDICT: PASS\nTASKS: 1/0/0'
+write_aggregate "$tmp/t9-ready"
+start=$SECONDS
+rc="$(invoke "$tmp/t9-ready.out" wait --out-dir "$tmp/t9-ready" --timeout 20)"
+check 'T9 present aggregate exit 0' test "$rc" = 0
+check 'T9 present aggregate immediate' test $((SECONDS - start)) -le 1
+check 'T9 present aggregate verdict' grep -qx 'TASKS_VERDICT: PASS' "$tmp/t9-ready.out"
+start=$SECONDS
+bash "$runner" wait --out-dir "$tmp/t9-empty" --timeout 2 >"$tmp/t9-empty.out" 2>"$tmp/t9-empty.err" </dev/null &
+empty_pid=$!; wait_pids+=("$empty_pid")
+rc=0; wait "$empty_pid" || rc=$?
+elapsed=$((SECONDS - start))
+check 'T9 timeout within 5 s' test "$elapsed" -le 5
+check 'T9 timeout exit 75' test "$rc" = 75
+check 'T9 timeout one JSON line' test "$(wc -l < "$tmp/t9-empty.out" | tr -d ' ')" = 1
+check 'T9 timeout JSON' grep -Eq '^\{"status":"timeout",.*"timeout_s":2\}$' "$tmp/t9-empty.out"
+check 'T9 timeout leaves no child' no_child "$empty_pid"
+bash "$runner" wait --out-dir "$tmp/t9-spin" --timeout 4 >"$tmp/t9-spin.out" 2>&1 </dev/null &
+spin_pid=$!; wait_pids+=("$spin_pid")
+sleep 1
+check 'T9 no spinning child (sample 1)' no_spinning_child "$spin_pid"
+sleep 1
+check 'T9 no spinning child (sample 2)' no_spinning_child "$spin_pid"
+rc=0; wait "$spin_pid" || rc=$?
+check 'T9 spin wait exit 75' test "$rc" = 75
+check 'T9 spin wait leaves no child' no_child "$spin_pid"
+wait_branch="$(awk '/^if \[\[ \$action == wait \]\]; then/ { on = 1 } on { print } on && /^fi$/ { exit }' "$runner")"
+check 'T9 wait branch found' test -n "$wait_branch"
+check 'T9 wait branch has no busy-wait construct' bash -c '! grep -Eq "/dev/zero|read -t|(^|[^A-Za-z_])yes([^A-Za-z_]|$)|&[[:space:]]*($|;)" <<< "$1"' _ "$wait_branch"
+check 'T9 wait branch polls with sleep 1' grep -q 'sleep 1' <<< "$wait_branch"
+for args in '' '--out-dir' '--out-dir DIR --timeout 0' '--out-dir DIR --timeout -3' '--out-dir DIR --timeout abc' '--out-dir DIR --timeout 1.5' '--out-dir DIR --timeout' '--out-dir DIR --bogus' '--timeout 3'; do
+  read -r -a argv <<< "${args//DIR/$tmp/t9-empty}"
+  rc=0; bash "$runner" wait "${argv[@]}" >"$tmp/t9-usage.out" 2>"$tmp/t9-usage.err" </dev/null || rc=$?
+  check "T9 wait usage 64 [$args]" test "$rc" = 64
+  check "T9 wait usage text [$args]" grep -q 'usage:' "$tmp/t9-usage.err"
+done
+rc="$(invoke "$tmp/t9-classify.out" classify)"
+check 'T9 classify without tasks still 64' test "$rc" = 64
+
 if (( failures )); then printf 'test-verify-tasks: %s failure(s)\n' "$failures" >&2; exit 1; fi
 printf 'test-verify-tasks: all passed\n'
