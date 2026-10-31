@@ -105,6 +105,8 @@ Run every test gate, every focused test and, when your role runs it, the complet
 
 Background shells: before the final status line, wait for or stop every background shell you started; never start a test run while the same run is still running; the status line is your last action.
 
+Waiting: never write your own sleep, wait or polling loop and never use a spin construct (`/dev/zero`, `yes`, an empty `while` loop); wait only through a blocking command of the plugin, and leave no background process of your own running after the status line.
+
 ## Delegated execution
 
 Only when `DELEGATE_AGENT` is present; without it you implement yourself under the rules above.
