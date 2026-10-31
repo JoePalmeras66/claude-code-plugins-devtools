@@ -65,7 +65,6 @@
       ],
       "configPaths": [],
       "testPaths": [
-        "plugins/issue-workflow/tests/test-workflow-summary.sh",
         "plugins/issue-workflow/tests/test-verify-recovery.sh",
         "plugins/issue-workflow/tests/test-failure-taxonomy.sh"
       ],
@@ -134,7 +133,9 @@
       "interfaces": [
         "issue-workflow.selection"
       ],
-      "consumes": []
+      "consumes": [
+        "pr"
+      ]
     },
     {
       "id": "security",
@@ -178,7 +179,8 @@
         "plugins/issue-workflow/tests/test-close-reconcile.sh",
         "plugins/issue-workflow/tests/test-auto-worktree.sh",
         "plugins/issue-workflow/tests/test-ci-recovery.sh",
-        "plugins/issue-workflow/tests/test-branch-policy.sh"
+        "plugins/issue-workflow/tests/test-branch-policy.sh",
+        "plugins/issue-workflow/tests/test-workflow-summary.sh"
       ],
       "interfaces": [
         "issue-workflow.pr"
@@ -339,12 +341,15 @@
         "plugins/issue-workflow/tests/test-gate-timing.sh",
         "plugins/issue-workflow/tests/test-verify-tasks-timing.sh",
         "plugins/issue-workflow/tests/test-workflow-benchmark.sh",
-        "plugins/issue-workflow/tests/test-selective-eval.sh"
+        "plugins/issue-workflow/tests/test-selective-eval.sh",
+        "plugins/issue-workflow/tests/test-repo-shadow.sh"
       ],
       "interfaces": [
         "issue-workflow.timing"
       ],
-      "consumes": []
+      "consumes": [
+        "selection"
+      ]
     },
     {
       "id": "release",
@@ -898,6 +903,17 @@
       }
     },
     {
+      "id": "iw-repo-shadow",
+      "domain": "timing",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-repo-shadow.sh"
+      }
+    },
+    {
       "id": "iw-repo-test-inventory",
       "domain": "selection",
       "class": "integration",
@@ -1119,7 +1135,7 @@
     },
     {
       "id": "iw-workflow-summary",
-      "domain": "summary",
+      "domain": "pr",
       "class": "integration",
       "cost": "medium",
       "adapter": "shell-internal",

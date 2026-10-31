@@ -3,7 +3,8 @@
 # (tests/inventory/test-inventory.json, issue #281):
 #  - static: validate/graph, every tests/test-*.sh listed exactly once with the
 #    right adapter/command/owner, every tracked plugin file owned or shared,
-#    project config points at the inventory in shadow mode;
+#    project config points at the inventory in active mode (issue #282) with the
+#    local full gate still required and the rollback to shadow documented;
 #  - change impact: real inventory against temp git repos holding dummy files
 #    at the real paths (isolated, shared, mixed, runner, security, config,
 #    worktree, delete and rename changes);
@@ -109,8 +110,20 @@ cfg_inv="$(jqr '.env.CLAUDE_ISSUE_TEST_INVENTORY // empty' "$settings")"
 cfg_mode="$(jqr '.env.CLAUDE_ISSUE_SELECTIVE_MODE // empty' "$settings")"
 if [[ $cfg_inv == "$inventory_rel" && -r $repo_root/$cfg_inv ]]; then pass 'settings: CLAUDE_ISSUE_TEST_INVENTORY points at the inventory'
 else fail "settings: CLAUDE_ISSUE_TEST_INVENTORY=$cfg_inv"; fi
-if [[ $cfg_mode != active ]]; then pass "settings: selective mode ${cfg_mode:-unset} (not active)"
-else fail 'settings: selective mode must not be active'; fi
+cfg_ci="$(jqr '.env.CLAUDE_ISSUE_CI_CHECK // empty' "$settings")"
+if [[ $cfg_mode == active ]]; then pass 'settings: selective mode active (issue #282)'
+else fail "settings: selective mode ${cfg_mode:-unset}, expected active"; fi
+# Active selection never removes the full gate: without a PR-CI check the local full gate stays required.
+if [[ -z $cfg_ci ]]; then
+  if out="$(CLAUDE_ISSUE_SELECTIVE_MODE="$cfg_mode" bash "$plugin_root/scripts/full-gate-policy.sh" -C "$repo_root" decide --mode local --no-selection settings_check 2>&1)" \
+     && grep -qx 'FULL_GATE_DECISION: local_required' <<< "$(tr -d '\r' <<< "$out")"; then
+    pass 'settings: CLAUDE_ISSUE_CI_CHECK empty, local full gate stays required'
+  else fail "settings: local full gate not required: $out"; fi
+else pass "settings: CLAUDE_ISSUE_CI_CHECK=$cfg_ci, the PR-CI full run stays required"; fi
+active_doc="$plugin_root/timing/selective-active.md"
+if [[ -r $active_doc ]] && grep -Fq 'CLAUDE_ISSUE_SELECTIVE_MODE' "$active_doc" && grep -q '^## Rollback' "$active_doc" \
+   && grep -Fq '`shadow`' "$active_doc"; then pass 'timing/selective-active.md documents the rollback to shadow'
+else fail 'timing/selective-active.md must document the rollback to shadow'; fi
 if grep -Fq "$inventory_rel" "$repo_root/CLAUDE.md"; then pass 'CLAUDE.md names the inventory'
 else fail 'CLAUDE.md does not name the inventory'; fi
 

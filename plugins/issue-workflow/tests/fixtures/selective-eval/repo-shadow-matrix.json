@@ -1,0 +1,321 @@
+{
+  "schemaVersion": 1,
+  "oracleExclude": [
+    {
+      "test": "iw-repo-test-inventory",
+      "reason": "names the matrix paths only as dummy file names of its temp git repos; it never executes them"
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "ci-workflow",
+      "class": "ci",
+      "changes": [
+        "M .github/workflows/ci.yml"
+      ],
+      "expect": {
+        "selection": "all",
+        "mustSelect": [],
+        "fewerThanAll": false
+      }
+    },
+    {
+      "id": "config-settings",
+      "class": "config",
+      "changes": [
+        "M .claude/settings.json"
+      ],
+      "expect": {
+        "selection": "all",
+        "mustSelect": [],
+        "fewerThanAll": false
+      }
+    },
+    {
+      "id": "contracts-issue-planner",
+      "class": "contracts",
+      "changes": [
+        "M plugins/issue-workflow/roles/issue-planner.md"
+      ],
+      "expect": {
+        "selection": "selective",
+        "mustSelect": [
+          "iw-auto-contract",
+          "iw-auto-e2e-completion",
+          "iw-auto-e2e-matrix",
+          "iw-auto-e2e-pipeline",
+          "iw-auto-e2e-roles",
+          "iw-auto-e2e-smoke",
+          "iw-auto-preflight",
+          "iw-auto-preflight-github",
+          "iw-browser-capability",
+          "iw-browser-smoke",
+          "iw-codex-auth",
+          "iw-compliance-matrix",
+          "iw-dev-server",
+          "iw-evidence-reuse-contract",
+          "iw-gate-docs",
+          "iw-herdr",
+          "iw-herdr-agent",
+          "iw-herdr-answer",
+          "iw-herdr-context",
+          "iw-herdr-prompt",
+          "iw-herdr-result",
+          "iw-herdr-resume",
+          "iw-herdr-smoke",
+          "iw-herdr-workflow",
+          "iw-issue-workflow",
+          "iw-neutrality-matrix",
+          "iw-permissions",
+          "iw-role-recovery",
+          "iw-selective-verifier-contract",
+          "iw-skill-frontmatter",
+          "iw-skill-loading",
+          "iw-skill-references",
+          "iw-verify-tasks-contract"
+        ],
+        "fewerThanAll": true
+      }
+    },
+    {
+      "id": "cross-domain-herdr-summary",
+      "class": "cross-domain",
+      "changes": [
+        "M plugins/issue-workflow/scripts/herdr-agent.sh",
+        "M plugins/issue-workflow/scripts/workflow-summary.sh"
+      ],
+      "expect": {
+        "selection": "selective",
+        "mustSelect": [
+          "iw-atomic-pr-recovery",
+          "iw-auto-contract",
+          "iw-auto-e2e-completion",
+          "iw-auto-e2e-matrix",
+          "iw-auto-e2e-pipeline",
+          "iw-auto-e2e-roles",
+          "iw-auto-e2e-smoke",
+          "iw-auto-preflight",
+          "iw-auto-preflight-github",
+          "iw-auto-recovery",
+          "iw-auto-worktree",
+          "iw-branch-policy",
+          "iw-browser-capability",
+          "iw-browser-smoke",
+          "iw-change-impact",
+          "iw-ci-recovery",
+          "iw-close-reconcile",
+          "iw-codex-auth",
+          "iw-compliance-matrix",
+          "iw-dev-server",
+          "iw-evidence-impact",
+          "iw-evidence-reuse-contract",
+          "iw-failure-taxonomy",
+          "iw-full-gate-policy",
+          "iw-gate-config",
+          "iw-gate-docs",
+          "iw-gate-timing",
+          "iw-herdr",
+          "iw-herdr-agent",
+          "iw-herdr-answer",
+          "iw-herdr-context",
+          "iw-herdr-prompt",
+          "iw-herdr-result",
+          "iw-herdr-resume",
+          "iw-herdr-smoke",
+          "iw-herdr-workflow",
+          "iw-issue-workflow",
+          "iw-merge-reconcile",
+          "iw-neutrality-matrix",
+          "iw-parallel-gate",
+          "iw-permissions",
+          "iw-repo-shadow",
+          "iw-repo-test-inventory",
+          "iw-role-recovery",
+          "iw-selective-eval",
+          "iw-selective-shadow",
+          "iw-selective-tasks",
+          "iw-selective-verifier-contract",
+          "iw-skill-frontmatter",
+          "iw-skill-loading",
+          "iw-skill-references",
+          "iw-test-inventory",
+          "iw-verify-recovery",
+          "iw-verify-tasks",
+          "iw-verify-tasks-contract",
+          "iw-verify-tasks-timing",
+          "iw-workflow-benchmark",
+          "iw-workflow-summary"
+        ],
+        "fewerThanAll": true
+      }
+    },
+    {
+      "id": "isolated-atomic-pr",
+      "class": "isolated",
+      "changes": [
+        "M plugins/issue-workflow/scripts/atomic-pr.sh"
+      ],
+      "expect": {
+        "selection": "selective",
+        "mustSelect": [
+          "iw-atomic-pr-recovery",
+          "iw-auto-e2e-completion",
+          "iw-auto-e2e-matrix",
+          "iw-auto-e2e-pipeline",
+          "iw-auto-e2e-roles",
+          "iw-auto-e2e-smoke",
+          "iw-auto-preflight",
+          "iw-auto-preflight-github",
+          "iw-auto-recovery",
+          "iw-auto-worktree",
+          "iw-branch-policy",
+          "iw-change-impact",
+          "iw-ci-recovery",
+          "iw-close-reconcile",
+          "iw-codex-auth",
+          "iw-dev-server",
+          "iw-evidence-impact",
+          "iw-full-gate-policy",
+          "iw-gate-config",
+          "iw-gate-timing",
+          "iw-herdr-workflow",
+          "iw-issue-workflow",
+          "iw-merge-reconcile",
+          "iw-parallel-gate",
+          "iw-permissions",
+          "iw-repo-shadow",
+          "iw-repo-test-inventory",
+          "iw-selective-eval",
+          "iw-selective-shadow",
+          "iw-selective-tasks",
+          "iw-test-inventory",
+          "iw-verify-tasks",
+          "iw-verify-tasks-timing",
+          "iw-workflow-benchmark",
+          "iw-workflow-summary"
+        ],
+        "fewerThanAll": true
+      }
+    },
+    {
+      "id": "isolated-work-packages",
+      "class": "isolated",
+      "changes": [
+        "M plugins/issue-workflow/scripts/work-packages.sh"
+      ],
+      "expect": {
+        "selection": "selective",
+        "mustSelect": [
+          "iw-atomic-pr-recovery",
+          "iw-auto-contract",
+          "iw-auto-e2e-completion",
+          "iw-auto-e2e-matrix",
+          "iw-auto-e2e-pipeline",
+          "iw-auto-e2e-roles",
+          "iw-auto-e2e-smoke",
+          "iw-auto-preflight",
+          "iw-auto-preflight-github",
+          "iw-auto-recovery",
+          "iw-auto-worktree",
+          "iw-branch-policy",
+          "iw-browser-capability",
+          "iw-browser-smoke",
+          "iw-change-impact",
+          "iw-ci-recovery",
+          "iw-close-reconcile",
+          "iw-codex-auth",
+          "iw-compliance-matrix",
+          "iw-dev-server",
+          "iw-evidence-impact",
+          "iw-evidence-reuse-contract",
+          "iw-full-gate-policy",
+          "iw-gate-config",
+          "iw-gate-docs",
+          "iw-gate-timing",
+          "iw-herdr",
+          "iw-herdr-agent",
+          "iw-herdr-answer",
+          "iw-herdr-context",
+          "iw-herdr-prompt",
+          "iw-herdr-result",
+          "iw-herdr-resume",
+          "iw-herdr-smoke",
+          "iw-herdr-workflow",
+          "iw-issue-workflow",
+          "iw-merge-reconcile",
+          "iw-neutrality-matrix",
+          "iw-parallel-gate",
+          "iw-permissions",
+          "iw-repo-inventory",
+          "iw-repo-shadow",
+          "iw-repo-test-inventory",
+          "iw-role-recovery",
+          "iw-select-issue",
+          "iw-selective-eval",
+          "iw-selective-shadow",
+          "iw-selective-tasks",
+          "iw-selective-verifier-contract",
+          "iw-skill-frontmatter",
+          "iw-skill-loading",
+          "iw-skill-references",
+          "iw-test-inventory",
+          "iw-verify-tasks",
+          "iw-verify-tasks-contract",
+          "iw-verify-tasks-timing",
+          "iw-work-packages-rebuild",
+          "iw-workflow-benchmark",
+          "iw-workflow-summary"
+        ],
+        "fewerThanAll": true
+      }
+    },
+    {
+      "id": "runner-run-quiet",
+      "class": "runner",
+      "changes": [
+        "M plugins/issue-workflow/scripts/run-quiet.sh"
+      ],
+      "expect": {
+        "selection": "all",
+        "mustSelect": [],
+        "fewerThanAll": false
+      }
+    },
+    {
+      "id": "security-hook",
+      "class": "security",
+      "changes": [
+        "M plugins/issue-workflow/scripts/hooks/require-run-quiet.sh"
+      ],
+      "expect": {
+        "selection": "all",
+        "mustSelect": [],
+        "fewerThanAll": false
+      }
+    },
+    {
+      "id": "shared-test-lib",
+      "class": "shared",
+      "changes": [
+        "M plugins/issue-workflow/tests/lib/tmpdir.sh"
+      ],
+      "expect": {
+        "selection": "all",
+        "mustSelect": [],
+        "fewerThanAll": false
+      }
+    },
+    {
+      "id": "unmapped-new-dir",
+      "class": "unmapped",
+      "changes": [
+        "M plugins/issue-workflow/new-dir/x.md"
+      ],
+      "expect": {
+        "selection": "all",
+        "mustSelect": [],
+        "fewerThanAll": false
+      }
+    }
+  ]
+}
