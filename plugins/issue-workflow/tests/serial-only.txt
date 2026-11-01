@@ -1,0 +1,15 @@
+# Serial-only manifest of the complete verification gate (issue #191).
+#
+# scripts/parallel-gate.sh reads the in-file marker line
+# `# issue-workflow: serial-only`; that marker stays authoritative. This file
+# mirrors it with one reason per marked test file, so the serial-only list and
+# its reasons can be reviewed and quoted (timing/full-gate.md). The contract
+# case in tests/test-parallel-gate.sh fails when this file and the markers
+# diverge.
+#
+# Format: one entry per line, `<test file basename>: <reason>`, sorted; blank
+# lines and lines starting with `#` are ignored.
+test-auto-e2e-smoke.sh: disposable AUTO completion smoke with real git and a scenario gh (opt-in private GitHub repository)
+test-browser-smoke.sh: drives a real Herdr server, claude and Chrome
+test-herdr-smoke.sh: drives a real Herdr server
+test-verify-tasks-timing.sh: wall-clock saving assertion; parallel-gate load skews it
