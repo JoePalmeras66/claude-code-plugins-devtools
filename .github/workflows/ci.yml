@@ -1,21 +1,55 @@
 name: ci
 
-# Branch-aware merge policy (#286): CI runs for pull requests into the release
-# branch master and on manual dispatch (workflow_dispatch, ISSUE-146/#244, e.g.
-# to prove master green); issue PRs into the integration branch (repository
-# variable ISSUE_WORKFLOW_INTEGRATION_BRANCH, e.g. develop) and pushes start no
-# pipeline. With that variable set, `required` fails every PR that is not
-# integration -> master, so no feature PR can carry release gate evidence.
+# Release-only pipeline (#285, building on the branch-aware policy of #286):
+# CI triggers only for pull requests into the release branch master (opened,
+# reopened, synchronize, ready_for_review) and on manual dispatch
+# (workflow_dispatch, ISSUE-146/#244, e.g. to prove master green); pushes and
+# issue PRs into the integration branch (repository variable
+# ISSUE_WORKFLOW_INTEGRATION_BRANCH, e.g. develop) start no pipeline. The first
+# job `release-guard` (.github/scripts/ci-release-guard.sh) decides whether the
+# run is the release run: with that variable set only a same-repo, non-draft
+# PR integration -> master (or a dispatch on master) is; without it (legacy)
+# every PR into master and every dispatch is. Every test job runs only when
+# the guard says release=true; otherwise they are skipped and `required`
+# fails closed (skipped needs fail, ci-required.sh repeats the release guard),
+# so no other PR into master can carry a usable green check.
 on:
   pull_request:
     branches: [master]
+    types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
 
 # Every check runs in its own job, in parallel. The only `needs` edges are the
-# data edge herdr -> herdr-discover and the aggregate gate `required`, which is
-# the single check branch protection should require.
+# gate edge release-guard -> every test job, the data edge herdr ->
+# herdr-discover and the aggregate gate `required`, which is the single check
+# branch protection should require.
 jobs:
+  release-guard:
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.guard.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Release guard (only the release PR or a dispatch on master starts the test jobs)
+        id: guard
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_ACTION: ${{ github.event.action }}
+          PR_HEAD_REF: ${{ github.head_ref }}
+          PR_BASE_REF: ${{ github.base_ref }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPOSITORY: ${{ github.repository }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          REF_NAME: ${{ github.ref_name }}
+          RELEASE_HEAD_REF: ${{ vars.ISSUE_WORKFLOW_INTEGRATION_BRANCH }}
+          RELEASE_BASE_REF: master
+        run: bash .github/scripts/ci-release-guard.sh
+
   contract:
+    needs: release-guard
+    if: needs.release-guard.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -129,8 +163,12 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-plugin-version-bump.sh
       - name: Branch-aware merge policy tests (atomic-pr.sh verified/gate/wait-ci/local-gate/merge/release-gate, ci-workflow.sh scope, ci-required.sh release guard with fake gh/git; jq required)
         run: bash plugins/issue-workflow/tests/test-branch-policy.sh
+      - name: Release PR tests (release-pr.sh develop -> master with fake gh/git; no network, jq required)
+        run: bash plugins/issue-workflow/tests/test-release-pr.sh
 
   herdr-discover:
+    needs: release-guard
+    if: needs.release-guard.outputs.release == 'true'
     runs-on: ubuntu-latest
     outputs:
       tests: ${{ steps.list.outputs.tests }}
@@ -149,7 +187,10 @@ jobs:
 
   herdr:
     name: herdr (${{ matrix.test }})
-    needs: herdr-discover
+    needs:
+      - release-guard
+      - herdr-discover
+    if: needs.release-guard.outputs.release == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -163,6 +204,8 @@ jobs:
           bash "plugins/issue-workflow/tests/${{ matrix.test }}"
 
   herdr-smoke:
+    needs: release-guard
+    if: needs.release-guard.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -170,6 +213,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-herdr-smoke.sh
 
   profiles:
+    needs: release-guard
+    if: needs.release-guard.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -177,6 +222,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-profiles.sh
 
   codex-auth:
+    needs: release-guard
+    if: needs.release-guard.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -184,6 +231,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-codex-auth.sh
 
   dev-server:
+    needs: release-guard
+    if: needs.release-guard.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -191,6 +240,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-dev-server.sh
 
   workflow-summary:
+    needs: release-guard
+    if: needs.release-guard.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -198,6 +249,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-workflow-summary.sh
 
   select-issue:
+    needs: release-guard
+    if: needs.release-guard.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -205,6 +258,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-select-issue.sh
 
   manifest:
+    needs: release-guard
+    if: needs.release-guard.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -215,6 +270,8 @@ jobs:
           claude plugin validate .
 
   hygiene:
+    needs: release-guard
+    if: needs.release-guard.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -228,7 +285,7 @@ jobs:
   required:
     name: required
     if: always()
-    needs: [contract, herdr-discover, herdr, herdr-smoke, profiles, codex-auth, dev-server, workflow-summary, select-issue, manifest, hygiene]
+    needs: [release-guard, contract, herdr-discover, herdr, herdr-smoke, profiles, codex-auth, dev-server, workflow-summary, select-issue, manifest, hygiene]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -237,6 +294,8 @@ jobs:
           NEEDS_JSON: ${{ toJSON(needs) }}
           PR_HEAD_REF: ${{ github.head_ref }}
           PR_BASE_REF: ${{ github.base_ref }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPOSITORY: ${{ github.repository }}
           RELEASE_HEAD_REF: ${{ vars.ISSUE_WORKFLOW_INTEGRATION_BRANCH }}
           RELEASE_BASE_REF: master
         run: bash .github/scripts/ci-required.sh

@@ -170,7 +170,8 @@
         "plugins/issue-workflow/scripts/ci-workflow.sh",
         "plugins/issue-workflow/scripts/ci-recovery.sh",
         "plugins/issue-workflow/scripts/close-issue.sh",
-        "plugins/issue-workflow/scripts/auto-worktree.sh"
+        "plugins/issue-workflow/scripts/auto-worktree.sh",
+        "plugins/issue-workflow/scripts/release-pr.sh"
       ],
       "configPaths": [],
       "testPaths": [
@@ -181,6 +182,7 @@
         "plugins/issue-workflow/tests/test-auto-worktree.sh",
         "plugins/issue-workflow/tests/test-ci-recovery.sh",
         "plugins/issue-workflow/tests/test-branch-policy.sh",
+        "plugins/issue-workflow/tests/test-release-pr.sh",
         "plugins/issue-workflow/tests/test-workflow-summary.sh"
       ],
       "interfaces": [
@@ -890,6 +892,17 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-profiles.sh"
+      }
+    },
+    {
+      "id": "iw-release-pr",
+      "domain": "pr",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-release-pr.sh"
       }
     },
     {

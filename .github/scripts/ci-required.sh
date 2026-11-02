@@ -6,12 +6,19 @@
 # Release guard (#286): when RELEASE_HEAD_REF (the integration branch) is
 # non-empty, only the release PR RELEASE_HEAD_REF -> RELEASE_BASE_REF may pass;
 # any other PR (PR_HEAD_REF -> PR_BASE_REF) fails before the job results are
-# read. Empty RELEASE_HEAD_REF = legacy behaviour, unchanged.
+# read. Fork check (#285): the release PR head repository PR_HEAD_REPO must be
+# non-empty and equal to REPOSITORY, otherwise a fork branch named like the
+# integration branch could produce gate evidence. Empty RELEASE_HEAD_REF =
+# legacy behaviour, unchanged.
 set -euo pipefail
 
 if [ -n "${RELEASE_HEAD_REF:-}" ]; then
   if [ "${PR_HEAD_REF:-}" != "$RELEASE_HEAD_REF" ] || [ "${PR_BASE_REF:-}" != "${RELEASE_BASE_REF:-}" ] || [ -z "${RELEASE_BASE_REF:-}" ]; then
     echo "ci-required: not a release PR (${PR_HEAD_REF:-} -> ${PR_BASE_REF:-}); no gate evidence" >&2
+    exit 1
+  fi
+  if [ -z "${PR_HEAD_REPO:-}" ] || [ "${PR_HEAD_REPO:-}" != "${REPOSITORY:-}" ]; then
+    echo "ci-required: release PR head is not from this repository (${PR_HEAD_REPO:-}); no gate evidence" >&2
     exit 1
   fi
 fi

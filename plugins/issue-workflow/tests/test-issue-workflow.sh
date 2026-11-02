@@ -1876,7 +1876,7 @@ grep -Fq 'codex:codex-rescue (background subagent)' README.md || { echo "README.
 grep -Fq 'codex:codex-rescue (background) -> Codex' workflow-architecture.md || { echo "workflow-architecture.md must document the rescue bridge ([S32], ISSUE-026)" >&2; exit 1; }
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the rescue bridge rules ([S32], ISSUE-026)" >&2; exit 1; }
 # The released version.
-grep -Fq '"version": "0.15.3"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.15.3" >&2; exit 1; }
+grep -Fq '"version": "0.16.1"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.16.1" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }
@@ -3771,11 +3771,50 @@ done
 for literal in 'fail-fast: false' 'fromJSON(needs.herdr-discover.outputs.tests)' 'bash "plugins/issue-workflow/tests/${{ matrix.test }}"' \
     '*/test-herdr-smoke.sh) continue' 'claude plugin validate .' '$1 != "100755"' '$1 != "i/lf"' \
     'if: always()' 'bash .github/scripts/ci-required.sh' 'NEEDS_JSON: ${{ toJSON(needs) }}' \
-    'needs: [contract, herdr-discover, herdr, herdr-smoke, profiles, codex-auth, dev-server, workflow-summary, select-issue, manifest, hygiene]'; do
+    'needs: [release-guard, contract, herdr-discover, herdr, herdr-smoke, profiles, codex-auth, dev-server, workflow-summary, select-issue, manifest, hygiene]'; do
   grep -Fq -- "$literal" "$ci" || { echo "CI must contain: $literal" >&2; exit 1; }
 done
 grep -Eq '^  required:$' "$ci" || { echo "CI must define the aggregate job required" >&2; exit 1; }
-[[ "$(grep -Ec '^ +needs:' "$ci")" == 2 ]] || { echo "only herdr (data edge) and required may carry needs:" >&2; exit 1; }
+grep -Fxq '    name: required' "$ci" || { echo "the aggregate job must keep name: required (#285)" >&2; exit 1; }
+# Release-only pipeline (#285): the first job release-guard decides through
+# .github/scripts/ci-release-guard.sh whether this run is the release run; every
+# other job except required is gated on its output, so an issue PR into master,
+# a fork, a draft or a dispatch off master skips every test job and required
+# fails closed (skipped needs fail).
+grep -Eq '^  release-guard:$' "$ci" || { echo "CI must define the job release-guard (#285)" >&2; exit 1; }
+for literal in 'types: [opened, reopened, synchronize, ready_for_review]' 'release: ${{ steps.guard.outputs.release }}' \
+    'id: guard' 'run: bash .github/scripts/ci-release-guard.sh' 'sparse-checkout: .github/scripts' \
+    'EVENT_NAME: ${{ github.event_name }}' 'PR_ACTION: ${{ github.event.action }}' \
+    'PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}' 'REPOSITORY: ${{ github.repository }}' \
+    'PR_DRAFT: ${{ github.event.pull_request.draft }}' 'REF_NAME: ${{ github.ref_name }}' \
+    'bash plugins/issue-workflow/tests/test-release-pr.sh'; do
+  grep -Fq -- "$literal" "$ci" || { echo "CI must contain: $literal (#285)" >&2; exit 1; }
+done
+# PR_HEAD_REPO/REPOSITORY reach both the guard and required (fork check of ci-required.sh).
+[[ "$(grep -Fc 'PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}' "$ci")" == 2 \
+  && "$(grep -Fc 'REPOSITORY: ${{ github.repository }}' "$ci")" == 2 ]] \
+  || { echo "CI must pass PR_HEAD_REPO and REPOSITORY to release-guard and required (#285)" >&2; exit 1; }
+ci_gates="$(awk -v gate="if: needs.release-guard.outputs.release == 'true'" '
+  /^jobs:/ { j = 1; next }
+  j && /^[^ #]/ { j = 0 }
+  !j { next }
+  /^  [a-z0-9-]+:$/ { if (job != "") print job, gated, needs; job = $1; sub(/:$/, "", job); gated = 0; needs = 0; next }
+  job != "" && index($0, "    " gate) == 1 && length($0) == length(gate) + 4 { gated = 1 }
+  job != "" && /^    needs:/ { needs = 1 }
+  END { if (job != "") print job, gated, needs }' "$ci")"
+while read -r ci_job ci_gated ci_has_needs; do
+  case "$ci_job" in
+    release-guard) [[ "$ci_gated" == 0 && "$ci_has_needs" == 0 ]] || { echo "release-guard must be ungated and need nothing (#285)" >&2; exit 1; } ;;
+    required) [[ "$ci_gated" == 0 ]] || { echo "required must not be gated on the release guard (#285)" >&2; exit 1; } ;;
+    *) [[ "$ci_gated" == 1 && "$ci_has_needs" == 1 ]] || { echo "CI test job $ci_job must need release-guard and carry if: needs.release-guard.outputs.release == 'true' (#285)" >&2; exit 1; } ;;
+  esac
+done <<<"$ci_gates"
+[[ "$(grep -Fxc '    needs: release-guard' "$ci")" == "$(( $(wc -l <<<"$ci_gates") - 3 ))" ]] \
+  || { echo "every test job except herdr must carry needs: release-guard (#285)" >&2; exit 1; }
+grep -Fxq '      - release-guard' "$ci" && grep -Fxq '      - herdr-discover' "$ci" \
+  || { echo "herdr must use the block-list needs release-guard and herdr-discover (#285)" >&2; exit 1; }
+[[ "$(grep -Ec '^    needs: \[' "$ci")" == 1 ]] || { echo "only required may carry a flow-list needs: [ (#285)" >&2; exit 1; }
+unset ci_gates ci_gated ci_has_needs
 ci_required="$plugin_root/../../.github/scripts/ci-required.sh"
 [[ -f "$ci_required" ]] || { echo "missing $ci_required" >&2; exit 1; }
 [[ "$(git -C "$plugin_root" ls-files -s ../../.github/scripts/ci-required.sh | cut -d' ' -f1)" == 100755 ]] || { echo "ci-required.sh must be executable in git" >&2; exit 1; }
@@ -3793,10 +3832,16 @@ expect_required 1 '{}' "an empty needs object must fail"
 expect_required 1 'not json' "input that is no JSON object must fail"
 # Release guard (#286): with the integration branch configured only integration -> master passes.
 release_ok='{"contract":{"result":"success"}}'
-out="$(RELEASE_HEAD_REF=develop RELEASE_BASE_REF=master PR_HEAD_REF=develop PR_BASE_REF=master NEEDS_JSON="$release_ok" bash "$ci_required" 2>&1)"   || { echo "ci-required.sh: the release PR develop -> master must pass: $out" >&2; exit 1; }
+out="$(RELEASE_HEAD_REF=develop RELEASE_BASE_REF=master PR_HEAD_REF=develop PR_BASE_REF=master PR_HEAD_REPO=o/r REPOSITORY=o/r NEEDS_JSON="$release_ok" bash "$ci_required" 2>&1)"   || { echo "ci-required.sh: the release PR develop -> master must pass: $out" >&2; exit 1; }
+# #285: a fork branch named like the integration branch carries no gate evidence.
+for fork_repo in fork/r ''; do
+  rc=0; out="$(RELEASE_HEAD_REF=develop RELEASE_BASE_REF=master PR_HEAD_REF=develop PR_BASE_REF=master PR_HEAD_REPO="$fork_repo" REPOSITORY=o/r NEEDS_JSON="$release_ok" bash "$ci_required" 2>&1)" || rc=$?
+  [[ "$rc" == 1 ]] || { echo "ci-required.sh: a release PR from head repo '$fork_repo' must fail (got $rc): $out" >&2; exit 1; }
+done
+unset fork_repo
 for refs in 'issue/1-x master' 'develop main' 'issue/1-x develop'; do
   read -r head_ref base_ref <<<"$refs"
-  rc=0; out="$(RELEASE_HEAD_REF=develop RELEASE_BASE_REF=master PR_HEAD_REF="$head_ref" PR_BASE_REF="$base_ref" NEEDS_JSON="$release_ok" bash "$ci_required" 2>&1)" || rc=$?
+  rc=0; out="$(RELEASE_HEAD_REF=develop RELEASE_BASE_REF=master PR_HEAD_REF="$head_ref" PR_BASE_REF="$base_ref" PR_HEAD_REPO=o/r REPOSITORY=o/r NEEDS_JSON="$release_ok" bash "$ci_required" 2>&1)" || rc=$?
   [[ "$rc" == 1 ]] && grep -Fq "ci-required: not a release PR ($head_ref -> $base_ref); no gate evidence" <<<"$out"     || { echo "ci-required.sh: $head_ref -> $base_ref must fail the release guard (got $rc): $out" >&2; exit 1; }
 done
 out="$(RELEASE_HEAD_REF= PR_HEAD_REF=issue/1-x PR_BASE_REF=master NEEDS_JSON="$release_ok" bash "$ci_required" 2>&1)"   || { echo "ci-required.sh: an empty release guard must stay legacy: $out" >&2; exit 1; }
@@ -3808,8 +3853,10 @@ done
 grep -Eq '^  workflow_dispatch:' "$ci" && ! grep -Eq '^  push:' "$ci" \
   || { echo "CI must offer a workflow_dispatch trigger and no push trigger (ISSUE-146)" >&2; exit 1; }
 # ISSUE-146: the aggregate gate `required` needs every other top-level job.
-ci_needs="$(grep -E '^    needs: \[' "$ci" | head -1)"
+# The needs: line is read from the required job block itself (#285: other jobs carry needs too).
+ci_needs="$(awk '/^  required:$/{r=1; next} r && /^  [^ ]/{r=0} r && /^    needs: \[/{print; exit}' "$ci")"
 [[ -n "$ci_needs" ]] || { echo "CI job required must list its needs (ISSUE-146)" >&2; exit 1; }
+[[ " $(sed 's/.*\[//; s/\].*//; s/,/ /g' <<<"$ci_needs") " == *" release-guard "* ]] || { echo "CI job required must need release-guard (#285)" >&2; exit 1; }
 for ci_job in $(awk '/^jobs:/{j=1; next} j && /^[^ #]/{j=0} j && /^  [a-z0-9-]+:$/{sub(/^  /,""); sub(/:$/,""); print}' "$ci"); do
   [[ "$ci_job" == required ]] && continue
   [[ " $(sed 's/.*\[//; s/\].*//; s/,/ /g' <<<"$ci_needs") " == *" $ci_job "* ]] || { echo "CI job required must need $ci_job (ISSUE-146)" >&2; exit 1; }
@@ -3822,6 +3869,12 @@ done
 # missing executable bit before CI does.
 ci_mode_missing="$(cd "$plugin_root/../.." && git ls-files -s plugins/*/scripts plugins/*/tests herdr-plugins/*/bin .github/scripts | awk '$1 != "100755" {print $4}')"
 [[ -z "$ci_mode_missing" ]] || { echo "scripts and tests without executable bit in git (ISSUE-146): $ci_mode_missing" >&2; exit 1; }
+# #285: the release guard, the ruleset reader and the release-PR script and test are committed executable.
+for ci_exec in .github/scripts/ci-release-guard.sh .github/scripts/rulesets.sh plugins/issue-workflow/scripts/release-pr.sh plugins/issue-workflow/tests/test-release-pr.sh; do
+  [[ "$(cd "$plugin_root/../.." && git ls-files -s -- "$ci_exec" | cut -d' ' -f1)" == 100755 ]] \
+    || { echo "$ci_exec must be committed with mode 100755 (#285)" >&2; exit 1; }
+done
+unset ci_exec
 unset ci_needs ci_job ci_test ci_mode_missing
 unset release_ok head_ref base_ref refs
 unset -f expect_required
