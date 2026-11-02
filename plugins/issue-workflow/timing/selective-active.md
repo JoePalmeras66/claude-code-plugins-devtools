@@ -121,3 +121,5 @@ file. The report has no clock or host fields, so two runs on the same HEAD are b
 Set `CLAUDE_ISSUE_SELECTIVE_MODE` to `shadow` in `.claude/settings.json`; nothing else changes
 (inventory, tests and docs stay). `off` disables selection completely. The mode is part of
 `config_fingerprint`, so switching it invalidates evidence reuse once (`config_changed`).
+
+Epic-level traceability: [epic-206.md](epic-206.md).
