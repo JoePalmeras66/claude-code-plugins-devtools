@@ -4,3 +4,5 @@
 .claude/worktrees/workflow/
 # Leftover test fixture directories from older checkouts
 plugins/issue-workflow/claude-*/
+# Raw full-gate measurement inputs (issue #191); never committed
+plugins/issue-workflow/timing/data/

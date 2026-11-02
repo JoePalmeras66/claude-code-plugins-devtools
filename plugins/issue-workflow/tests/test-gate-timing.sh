@@ -3,7 +3,8 @@
 # gate timer. Only fake gate commands (`true`, `sleep 0`, `exit 3`) are timed;
 # the real verification gate never runs. Every case runs in a temporary
 # directory outside any git repository, so no .claude/settings.json fallback
-# applies. Run from anywhere:
+# applies. It also covers tests/timing/full-gate-check.sh (issue #191) on
+# fixture run files and a fixture report. Run from anywhere:
 #   bash plugins/issue-workflow/tests/test-gate-timing.sh
 set -euo pipefail
 
@@ -120,6 +121,94 @@ rc=0
 out="$(cd "$repo" && bash "$timer" 2>"$tmp/stderr")" || rc=$?
 out="${out//$'\r'/}"
 expect "defaults from settings.json" 1 0 3
+
+# 12-18. tests/timing/full-gate-check.sh (issue #191) on fixture data: every
+# case passes explicit --data/--report/--manifest inside $tmp.
+checker="$plugin_root/tests/timing/full-gate-check.sh"
+[[ -x "$checker" ]] || fail "$checker must exist and be executable"
+fg="$tmp/fg"
+mkdir -p "$fg/data"
+printf '%s\n' '{"platform":"FX","serial":{"ms":300,"exit":0},"parallel":{"ms":100,"exit":0}}' >"$fg/data/run-1.json"
+printf '%s\n' '{"platform":"FX","serial":{"ms":500,"exit":0},"parallel":{"ms":90,"exit":0}}' >"$fg/data/run-2.json"
+printf '%s\n' '{"platform":"FX","serial":{"ms":400,"exit":0},"parallel":{"ms":150,"exit":0}}' >"$fg/data/run-3.json"
+printf '%s\n' '# comment' '' 'test-a.sh: reason a' 'test-b.sh: reason b' >"$fg/manifest.txt"
+# Medians 400 / 100 -> speedup 4.00.
+cat >"$fg/report.md" <<'EOF'
+# Fixture report
+
+- serial gate: 3 runs
+- parallel gate: 3 runs
+
+| gate | runs | median ms | min ms | max ms | failed runs |
+|---|---:|---:|---:|---:|---:|
+| serial | 3 | 400 | 300 | 500 | 0 |
+| parallel | 3 | 100 | 90 | 150 | 0 |
+
+Speedup: 4.00
+
+## Raw data
+
+```
+{"platform":"FX","serial":{"ms":300,"exit":0},"parallel":{"ms":100,"exit":0}}
+{"platform":"FX","serial":{"ms":500,"exit":0},"parallel":{"ms":90,"exit":0}}
+{"platform":"FX","serial":{"ms":400,"exit":0},"parallel":{"ms":150,"exit":0}}
+```
+
+## Serial-only list
+
+- test-a.sh: reason a
+- test-b.sh: reason b
+EOF
+
+# run_check [report] [data dir] [extra args...] : sets out, rc.
+run_check() {
+  local report="${1:-$fg/report.md}" data="${2:-$fg/data}"
+  shift 2 || shift $#
+  rc=0
+  out="$(bash "$checker" --data "$data" --report "$report" --manifest "$fg/manifest.txt" "$@" 2>&1)" || rc=$?
+  out="${out//$'\r'/}"
+}
+# variant <name> <sed expression> : a copy of the fixture report.
+variant() { sed "$2" "$fg/report.md" >"$fg/$1.md"; }
+
+run_check
+if [[ $rc -eq 0 && "$out" == *"full-gate-check: PASS"* ]]; then pass "full-gate-check: matching report"; else fail "full-gate-check: matching report: exit $rc: $out"; fi
+
+variant median 's/^| serial | 3 | 400 |/| serial | 3 | 401 |/'
+run_check "$fg/median.md"
+if [[ $rc -eq 1 && "$out" == *"FAIL: serial row"* && "$out" == *"full-gate-check: FAIL"* ]]; then pass "full-gate-check: changed median"; else fail "full-gate-check: changed median: exit $rc: $out"; fi
+
+variant speedup 's/^Speedup: 4.00$/Speedup: 4.01/'
+run_check "$fg/speedup.md"
+if [[ $rc -eq 1 && "$out" == *"FAIL: speedup"* ]]; then pass "full-gate-check: changed speedup"; else fail "full-gate-check: changed speedup: exit $rc: $out"; fi
+
+variant list 's/^- test-b.sh: reason b$/- test-c.sh: reason c/'
+run_check "$fg/list.md"
+if [[ $rc -eq 1 && "$out" == *"FAIL: serial-only list"* ]]; then pass "full-gate-check: serial-only list differs"; else fail "full-gate-check: serial-only list differs: exit $rc: $out"; fi
+
+variant raw 's/"ms":90,/"ms":91,/'
+run_check "$fg/raw.md"
+if [[ $rc -eq 1 && "$out" == *"FAIL: raw data"* ]]; then pass "full-gate-check: raw data differs"; else fail "full-gate-check: raw data differs: exit $rc: $out"; fi
+
+mkdir -p "$fg/flaky"
+cp "$fg/data/run-1.json" "$fg/data/run-2.json" "$fg/flaky/"
+printf '%s\n' '{"platform":"FX","serial":{"ms":400,"exit":0},"parallel":{"ms":150,"exit":1}}' >"$fg/flaky/run-3.json"
+run_check "$fg/report.md" "$fg/flaky"
+if [[ $rc -eq 1 && "$out" == *"FAIL: parallel failed runs = 1"* ]]; then pass "full-gate-check: failed parallel run"; else fail "full-gate-check: failed parallel run: exit $rc: $out"; fi
+
+mkdir -p "$fg/short"
+cp "$fg/data/run-1.json" "$fg/data/run-2.json" "$fg/short/"
+run_check "$fg/report.md" "$fg/short"
+if [[ $rc -eq 64 ]]; then pass "full-gate-check: missing run-3.json"; else fail "full-gate-check: missing run-3.json: exit $rc: $out"; fi
+
+mkdir -p "$fg/bad"
+cp "$fg/data/run-1.json" "$fg/data/run-2.json" "$fg/bad/"
+printf '%s\n' '{"platform":"FX","serial":{"ms":"x","exit":0},"parallel":{"ms":1,"exit":0}}' >"$fg/bad/run-3.json"
+run_check "$fg/report.md" "$fg/bad"
+if [[ $rc -eq 64 ]]; then pass "full-gate-check: malformed run file"; else fail "full-gate-check: malformed run file: exit $rc: $out"; fi
+
+run_check "$fg/report.md" "$fg/data" --bogus
+if [[ $rc -eq 64 ]]; then pass "full-gate-check: unknown option"; else fail "full-gate-check: unknown option: exit $rc"; fi
 
 if [[ "$failures" -gt 0 ]]; then
   echo "$failures failure(s)" >&2

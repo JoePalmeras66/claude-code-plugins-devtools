@@ -4,7 +4,9 @@
 # under a fixture_tmpdir (counter and order files prove that every file runs
 # exactly once, that failures are aggregated and that serial-only files run
 # after the parallel group); the repository's real test-*.sh set is only
-# passed to --list, never run. Run from anywhere:
+# passed to --list, never run. A contract case (issue #191) pins that
+# tests/serial-only.txt lists exactly the marked files, each with a reason.
+# Run from anywhere:
 #   bash plugins/issue-workflow/tests/test-parallel-gate.sh
 set -euo pipefail
 
@@ -140,6 +142,23 @@ rc="$(gate "$tmp/real.out" --list "${real[@]}")"
 for f in "${real[@]}"; do
   grep -qE "^(parallel|serial) $f$" "$tmp/real.out" || fail "real --list misses $f"
 done
+
+# Issue #191: tests/serial-only.txt mirrors the marker. Every entry line is
+# `<basename>: <reason>` with a non-empty reason, no basename appears twice,
+# and the basename set equals the serial group of the real --list above.
+manifest="$plugin_root/tests/serial-only.txt"
+if [[ -f $manifest ]]; then
+  entries="$(tr -d '\r' <"$manifest" | grep -vE '^(#|[[:space:]]*$)' || true)"
+  bad="$(printf '%s\n' "$entries" | grep -vE '^test-[A-Za-z0-9_-]+\.sh: .*[^[:space:]].*$' || true)"
+  [[ -n $entries && -z $bad ]] && pass "manifest: every entry has a reason" || fail "manifest: malformed entries: ${bad:-<none>}"
+  names="$(printf '%s\n' "$entries" | sed 's/:.*//' | sort)"
+  [[ -z "$(printf '%s\n' "$names" | uniq -d)" ]] && pass "manifest: no duplicate entry" || fail "manifest: duplicates: $(printf '%s\n' "$names" | uniq -d)"
+  marked="$(grep '^serial ' "$tmp/real.out" | sed 's/^serial //' | xargs -n1 basename | sort)"
+  [[ $names == "$marked" ]] && pass "manifest: equals the serial-only markers" \
+    || fail "manifest: entries '$(echo $names)' != markers '$(echo $marked)'"
+else
+  fail "manifest $manifest is missing"
+fi
 
 if (( failures > 0 )); then
   echo "test-parallel-gate: $failures failure(s)" >&2

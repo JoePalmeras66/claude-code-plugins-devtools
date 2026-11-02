@@ -88,6 +88,17 @@ has "$readme" 'README: names parallel-gate.sh usage' 'scripts/parallel-gate.sh [
 has "$readme" 'README: names the serial-only marker' '# issue-workflow: serial-only'
 has "$readme" 'README: names gate-timing.sh' 'tests/timing/gate-timing.sh [--serial-cmd CMD] [--parallel-cmd CMD] [--json OUT]'
 has "$readme" 'README: numbers tracked in #191' 'The measured numbers are tracked in #191'
+has "$readme" 'README: links timing/full-gate.md' '[`timing/full-gate.md`](timing/full-gate.md)'
+has "$readme" 'README: names full-gate-check.sh' 'tests/timing/full-gate-check.sh'
+has "$readme" 'README: names tests/serial-only.txt' '`tests/serial-only.txt` lists every marked file with its reason'
+full_gate="$plugin_root/timing/full-gate.md"
+# shellcheck disable=SC2016
+has "$full_gate" 'full-gate.md: serial command' 'for t in plugins/issue-workflow/tests/test-*.sh; do bash "$t" || exit 1; done'
+has "$full_gate" 'full-gate.md: parallel command' 'bash plugins/issue-workflow/scripts/parallel-gate.sh plugins/issue-workflow/tests/test-*.sh'
+has "$full_gate" 'full-gate.md: jobs' 'jobs=8'
+has "$full_gate" 'full-gate.md: Flakes section' '## Flakes'
+has "$full_gate" 'full-gate.md: Serial-only list section' '## Serial-only list'
+has "$full_gate" 'full-gate.md: Raw data section' '## Raw data'
 has "$readme" 'README: CI job layout unchanged' 'The CI job layout below (ISSUE-034) is unchanged by the parallel gate'
 has "$readme" 'README: Test lists test-gate-docs.sh' 'bash plugins/issue-workflow/tests/test-gate-docs.sh'
 

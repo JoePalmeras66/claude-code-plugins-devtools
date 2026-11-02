@@ -127,6 +127,7 @@
         "plugins/issue-workflow/tests/test-full-gate-policy.sh",
         "plugins/issue-workflow/tests/test-verify-tasks.sh",
         "plugins/issue-workflow/tests/test-parallel-gate.sh",
+        "plugins/issue-workflow/tests/serial-only.txt",
         "plugins/issue-workflow/tests/test-gate-config.sh",
         "plugins/issue-workflow/tests/test-repo-test-inventory.sh"
       ],
