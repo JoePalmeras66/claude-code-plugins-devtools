@@ -1876,7 +1876,7 @@ grep -Fq 'codex:codex-rescue (background subagent)' README.md || { echo "README.
 grep -Fq 'codex:codex-rescue (background) -> Codex' workflow-architecture.md || { echo "workflow-architecture.md must document the rescue bridge ([S32], ISSUE-026)" >&2; exit 1; }
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the rescue bridge rules ([S32], ISSUE-026)" >&2; exit 1; }
 # The released version.
-grep -Fq '"version": "0.15.1"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.15.1" >&2; exit 1; }
+grep -Fq '"version": "0.15.2"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.15.2" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }
@@ -2779,6 +2779,18 @@ printf '%s\n' disabled_manually >"$ci_mock_dir/wf-state"
 printf '%s\n' active >"$ci_mock_dir/wf-state"
 [[ "$(fg_mode CLAUDE_ISSUE_CI_CHECK=required CLAUDE_ISSUE_CI_WORKFLOW=ci.yml)" == ci ]] \
   || { echo "full_gate_mode with an active workflow must print ci (issue #189)" >&2; exit 1; }
+# ISSUE-146: the repository's own settings make CI the authoritative full gate: with them and an
+# active workflow (no environment override) full_gate_mode prints ci.
+repo_settings="$plugin_root/../../.claude/settings.json"
+[[ "$(jq -r '.env.CLAUDE_ISSUE_CI_CHECK // empty' "$repo_settings")" == required \
+  && "$(jq -r '.env.CLAUDE_ISSUE_CI_WORKFLOW // empty' "$repo_settings")" == ci.yml ]] \
+  || { echo "the repository settings must set CLAUDE_ISSUE_CI_CHECK=required and CLAUDE_ISSUE_CI_WORKFLOW=ci.yml (ISSUE-146)" >&2; exit 1; }
+mkdir -p "$ci_mock_dir/.claude"
+cp "$repo_settings" "$ci_mock_dir/.claude/settings.json"
+[[ "$(fg_mode)" == ci ]] \
+  || { echo "full_gate_mode with the repository settings and an active workflow must print ci (ISSUE-146)" >&2; exit 1; }
+rm -f "$ci_mock_dir/.claude/settings.json"
+unset repo_settings
 rm -f "$ci_mock_dir/wf-state"
 [[ "$(fg_mode CLAUDE_ISSUE_CI_CHECK=required CLAUDE_ISSUE_CI_WORKFLOW=ci.yml)" == ci ]] \
   || { echo "full_gate_mode with a workflow gh error must print ci (issue #189)" >&2; exit 1; }
@@ -3781,6 +3793,25 @@ grep -Fq 'pull_request:' "$ci" && grep -Fq 'branches: [master]' "$ci" && ! grep 
 for literal in 'PR_HEAD_REF: ${{ github.head_ref }}' 'PR_BASE_REF: ${{ github.base_ref }}'     'RELEASE_HEAD_REF: ${{ vars.ISSUE_WORKFLOW_INTEGRATION_BRANCH }}' 'RELEASE_BASE_REF: master'; do
   grep -Fq -- "$literal" "$ci" || { echo "CI must contain: $literal" >&2; exit 1; }
 done
+# ISSUE-146: CI is startable on master by manual dispatch, still without a push trigger.
+grep -Eq '^  workflow_dispatch:' "$ci" && ! grep -Eq '^  push:' "$ci" \
+  || { echo "CI must offer a workflow_dispatch trigger and no push trigger (ISSUE-146)" >&2; exit 1; }
+# ISSUE-146: the aggregate gate `required` needs every other top-level job.
+ci_needs="$(grep -E '^    needs: \[' "$ci" | head -1)"
+[[ -n "$ci_needs" ]] || { echo "CI job required must list its needs (ISSUE-146)" >&2; exit 1; }
+for ci_job in $(awk '/^jobs:/{j=1; next} j && /^[^ #]/{j=0} j && /^  [a-z0-9-]+:$/{sub(/^  /,""); sub(/:$/,""); print}' "$ci"); do
+  [[ "$ci_job" == required ]] && continue
+  [[ " $(sed 's/.*\[//; s/\].*//; s/,/ /g' <<<"$ci_needs") " == *" $ci_job "* ]] || { echo "CI job required must need $ci_job (ISSUE-146)" >&2; exit 1; }
+done
+# ISSUE-146: every test script ci.yml references exists.
+for ci_test in $(grep -oE 'plugins/issue-workflow/tests/test-[A-Za-z0-9_-]+\.sh' "$ci" | sort -u); do
+  [[ -f "$plugin_root/../../$ci_test" ]] || { echo "CI references missing test script $ci_test (ISSUE-146)" >&2; exit 1; }
+done
+# ISSUE-146: the CI hygiene rule runs locally too, so a checkout with core.fileMode=false catches a
+# missing executable bit before CI does.
+ci_mode_missing="$(cd "$plugin_root/../.." && git ls-files -s plugins/*/scripts plugins/*/tests herdr-plugins/*/bin .github/scripts | awk '$1 != "100755" {print $4}')"
+[[ -z "$ci_mode_missing" ]] || { echo "scripts and tests without executable bit in git (ISSUE-146): $ci_mode_missing" >&2; exit 1; }
+unset ci_needs ci_job ci_test ci_mode_missing
 unset release_ok head_ref base_ref refs
 unset -f expect_required
 
