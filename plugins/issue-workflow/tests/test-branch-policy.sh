@@ -188,7 +188,14 @@ ok release_gate
 scope_repo="$tmp/scope"
 mkdir -p "$scope_repo/.github/workflows"
 PATH="${PATH#"$mock_dir/bin:"}" git -C "$scope_repo" init -q
-printf 'name: ci\non:\n  pull_request:\n    branches: [master]\njobs:\n  a:\n    runs-on: x\n' >"$scope_repo/.github/workflows/release.yml"
+# release.yml: guarded release-only workflow (#285); unguarded.yml: same
+# triggers without the release-guard job; ungated.yml: guard present but one
+# test job lacks the gate; notypes.yml: guarded but no ready_for_review type.
+guard_jobs="  release-guard:\n    runs-on: x\n  a:\n    needs: release-guard\n    if: needs.release-guard.outputs.release == 'true'\n    runs-on: x\n  required:\n    name: required\n    needs: [release-guard, a]\n    runs-on: x\n"
+printf "name: ci\non:\n  pull_request:\n    branches: [master]\n    types: [opened, reopened, synchronize, ready_for_review]\njobs:\n$guard_jobs" >"$scope_repo/.github/workflows/release.yml"
+printf 'name: ci\non:\n  pull_request:\n    branches: [master]\n    types: [opened, reopened, synchronize, ready_for_review]\njobs:\n  a:\n    runs-on: x\n' >"$scope_repo/.github/workflows/unguarded.yml"
+printf "name: ci\non:\n  pull_request:\n    branches: [master]\n    types: [opened, reopened, synchronize, ready_for_review]\njobs:\n${guard_jobs}  b:\n    runs-on: x\n" >"$scope_repo/.github/workflows/ungated.yml"
+printf "name: ci\non:\n  pull_request:\n    branches: [master]\njobs:\n$guard_jobs" >"$scope_repo/.github/workflows/notypes.yml"
 printf 'name: ci\non:\n  push:\n    branches: [master]\n  pull_request:\n    branches: [master]\njobs: {}\n' >"$scope_repo/.github/workflows/push.yml"
 printf 'name: ci\non:\n  pull_request:\njobs: {}\n' >"$scope_repo/.github/workflows/open.yml"
 printf 'name: ci\non:\n  pull_request:\n    branches:\n      - master\n      - develop\njobs: {}\n' >"$scope_repo/.github/workflows/list.yml"
@@ -198,6 +205,11 @@ scope() { # <expected-rc> <workflow> [env...]
   [[ "$rc" == "$expected" ]] || fail "scope $workflow exit $rc, expected $expected: $out"
 }
 scope 0 release.yml; field '.releaseOnly == true and .push == false and .pullRequestBranches == ["master"]'
+field '.releaseGuard == true and (.pullRequestTypes | index("ready_for_review")) != null'
+scope 7 unguarded.yml; field '.releaseGuard == false and .releaseOnly == false and .pullRequestBranches == ["master"]'
+scope 7 ungated.yml; field '.releaseGuard == false and .releaseOnly == false'
+scope 7 notypes.yml; field '.releaseGuard == true and .pullRequestTypes == [] and .releaseOnly == false'
+scope 0 unguarded.yml CLAUDE_ISSUE_INTEGRATION_BRANCH= CLAUDE_ISSUE_RELEASE_BRANCH=; field '.releaseGuard == false'
 scope 7 push.yml; field '.releaseOnly == false and .push == true'
 scope 7 open.yml; field '.releaseOnly == false and .pullRequestBranches == []'
 scope 7 list.yml; field '.releaseOnly == false and .pullRequestBranches == ["master","develop"]'
@@ -207,13 +219,28 @@ scope 3 '' ; field '.result == "not_configured"'
 ok ci_workflow_scope
 repo_scope="$(cd "$plugin_root/../.." && env PATH="${PATH#"$mock_dir/bin:"}" CLAUDE_ISSUE_CI_WORKFLOW=ci.yml bash "$ci_workflow" scope)" \
   || fail "the repository ci.yml must be release-only: $repo_scope"
-jq -e '.releaseOnly == true' <<<"$repo_scope" >/dev/null || fail "repository ci.yml scope: $repo_scope"
+jq -e '.releaseOnly == true and .releaseGuard == true and .push == false and .pullRequestBranches == ["master"]
+  and (.pullRequestTypes | index("ready_for_review")) != null' <<<"$repo_scope" >/dev/null || fail "repository ci.yml scope: $repo_scope"
 ok repository_ci_release_only
 
 # ci-required.sh release guard: only integration -> release carries gate evidence.
 needs='{"contract":{"result":"success"}}'
+export PR_HEAD_REPO=owner/repo REPOSITORY=owner/repo
 NEEDS_JSON="$needs" RELEASE_HEAD_REF=develop RELEASE_BASE_REF=master PR_HEAD_REF=develop PR_BASE_REF=master \
   bash "$ci_required" >/dev/null || fail ci_required_release_pass
+# Fork check (#285): a fork branch named like the integration branch carries no evidence.
+for head_repo in fork/repo ''; do
+  rc=0; out="$(NEEDS_JSON="$needs" RELEASE_HEAD_REF=develop RELEASE_BASE_REF=master PR_HEAD_REF=develop PR_BASE_REF=master \
+    PR_HEAD_REPO="$head_repo" bash "$ci_required" 2>&1)" || rc=$?
+  [[ "$rc" == 1 ]] && grep -Fq "ci-required: release PR head is not from this repository ($head_repo); no gate evidence" <<<"$out" \
+    || fail "ci-required fork head '$head_repo': $rc $out"
+done
+for result in skipped failure cancelled; do
+  NEEDS_JSON='{"contract":{"result":"success"},"herdr":{"result":"'"$result"'"}}' RELEASE_HEAD_REF=develop RELEASE_BASE_REF=master \
+    PR_HEAD_REF=develop PR_BASE_REF=master bash "$ci_required" >/dev/null 2>&1 && fail "ci-required must fail on a $result job"
+done
+NEEDS_JSON='{}' RELEASE_HEAD_REF=develop RELEASE_BASE_REF=master PR_HEAD_REF=develop PR_BASE_REF=master \
+  bash "$ci_required" >/dev/null 2>&1 && fail "ci-required must fail without upstream jobs"
 for refs in 'issue/286-x master' 'develop main' 'issue/286-x develop' ' master'; do
   read -r head_ref base_ref <<<"$refs" || true
   [[ -n "$base_ref" ]] || { base_ref="$head_ref"; head_ref=''; }
@@ -223,7 +250,130 @@ done
 NEEDS_JSON="$needs" RELEASE_HEAD_REF= PR_HEAD_REF=issue/286-x PR_BASE_REF=master bash "$ci_required" >/dev/null || fail ci_required_legacy
 NEEDS_JSON='{"a":{"result":"failure"}}' RELEASE_HEAD_REF=develop RELEASE_BASE_REF=master PR_HEAD_REF=develop PR_BASE_REF=master \
   bash "$ci_required" >/dev/null 2>&1 && fail ci_required_release_failure
+unset PR_HEAD_REPO REPOSITORY
 ok ci_required_release_guard
+
+# ci-release-guard.sh (#285): only the same-repo, non-draft release PR
+# develop -> master (or a dispatch on master) starts the test jobs.
+ci_guard="$plugin_root/../../.github/scripts/ci-release-guard.sh"
+guard() { # <expected release> <expected reason> [env...]
+  local release="$1" reason="$2"; shift 2
+  : >"$tmp/guard-output"
+  rc=0; out="$(env -i PATH="$PATH" GITHUB_OUTPUT="$tmp/guard-output" RELEASE_HEAD_REF=develop RELEASE_BASE_REF=master \
+    REPOSITORY=owner/repo "$@" bash "$ci_guard" 2>&1)" || rc=$?
+  [[ "$rc" == 0 && "$out" == "release=$release"$'\n'"reason=$reason" ]] || fail "guard $* -> rc $rc: $out (expected $release/$reason)"
+  [[ "$(tr -d '\r' <"$tmp/guard-output")" == "release=$release" ]] || fail "guard GITHUB_OUTPUT $*: $(cat "$tmp/guard-output")"
+}
+pr_env=(EVENT_NAME=pull_request PR_HEAD_REPO=owner/repo PR_DRAFT=false)
+for action in opened reopened synchronize ready_for_review; do
+  guard true release_pr "${pr_env[@]}" PR_ACTION="$action" PR_HEAD_REF=develop PR_BASE_REF=master
+done
+guard true release_dispatch EVENT_NAME=workflow_dispatch REF_NAME=master
+guard true legacy_pr RELEASE_HEAD_REF= EVENT_NAME=pull_request PR_ACTION=opened PR_HEAD_REF=issue/x PR_BASE_REF=master
+guard true legacy_dispatch RELEASE_HEAD_REF= EVENT_NAME=workflow_dispatch REF_NAME=develop
+guard false not_release_pr RELEASE_HEAD_REF= EVENT_NAME=pull_request PR_ACTION=opened PR_HEAD_REF=issue/x PR_BASE_REF=develop
+guard false not_release_pr "${pr_env[@]}" PR_ACTION=opened PR_HEAD_REF=issue/x PR_BASE_REF=master
+guard false not_release_pr "${pr_env[@]}" PR_ACTION=opened PR_HEAD_REF=issue/x PR_BASE_REF=develop
+guard false not_release_pr "${pr_env[@]}" PR_ACTION=opened PR_HEAD_REF=develop PR_BASE_REF=main
+guard false foreign_head_repo EVENT_NAME=pull_request PR_HEAD_REPO=fork/repo PR_DRAFT=false PR_ACTION=opened PR_HEAD_REF=develop PR_BASE_REF=master
+guard false foreign_head_repo EVENT_NAME=pull_request PR_DRAFT=false PR_ACTION=opened PR_HEAD_REF=develop PR_BASE_REF=master
+guard false draft EVENT_NAME=pull_request PR_HEAD_REPO=owner/repo PR_DRAFT=true PR_ACTION=opened PR_HEAD_REF=develop PR_BASE_REF=master
+for action in closed edited labeled; do
+  guard false event_action "${pr_env[@]}" PR_ACTION="$action" PR_HEAD_REF=develop PR_BASE_REF=master
+done
+guard false dispatch_ref EVENT_NAME=workflow_dispatch REF_NAME=develop
+guard false event_unsupported EVENT_NAME=push REF_NAME=develop
+guard false event_unsupported EVENT_NAME=push REF_NAME=master
+guard false event_unsupported RELEASE_HEAD_REF= EVENT_NAME=push REF_NAME=master
+for missing in EVENT_NAME RELEASE_BASE_REF; do
+  rc=0; env -i PATH="$PATH" EVENT_NAME=pull_request RELEASE_BASE_REF=master "$missing=" bash "$ci_guard" >/dev/null 2>&1 || rc=$?
+  [[ "$rc" == 2 ]] || fail "guard without $missing: exit $rc, expected 2"
+done
+rc=0; out="$(env -i PATH="$PATH" EVENT_NAME=workflow_dispatch REF_NAME=master RELEASE_HEAD_REF=develop RELEASE_BASE_REF=master bash "$ci_guard")" || rc=$?
+[[ "$rc" == 0 && "$out" == *release=true* ]] || fail "guard without GITHUB_OUTPUT: $rc $out"
+ok ci_release_guard_matrix
+
+# ci.yml literals (#285): no push trigger, the guard job runs the guard script
+# and the aggregate job is named exactly like the release check in tests.
+ci_yml="$plugin_root/../../.github/workflows/ci.yml"
+grep -Eq '^[[:space:]]+push:' "$ci_yml" && fail "ci.yml must not trigger on push"
+grep -Fq 'bash .github/scripts/ci-release-guard.sh' "$ci_yml" || fail "ci.yml must run ci-release-guard.sh"
+release_check=required
+grep -Eq "^    name: $release_check\$" "$ci_yml" || fail "ci.yml aggregate job must be named $release_check"
+ok ci_yml_literals
+
+# Rulesets (#285): versioned master/develop rulesets match the CI check name.
+rulesets_dir="$plugin_root/../../.github/rulesets"
+rulesets_sh="$plugin_root/../../.github/scripts/rulesets.sh"
+master_rs="$rulesets_dir/master.json"
+develop_rs="$rulesets_dir/develop.json"
+jq -e --arg c "$release_check" '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] == [$c]' \
+  "$master_rs" >/dev/null || fail "master ruleset context must be $release_check"
+jq -e '.rules[] | select(.type == "required_status_checks") | .parameters.strict_required_status_checks_policy == true
+  and (.parameters.required_status_checks[0].integration_id == 15368)' "$master_rs" >/dev/null || fail "master ruleset must be strict, GitHub Actions"
+jq -e '([.rules[].type] | contains(["deletion","non_fast_forward","pull_request"])) and .bypass_actors == []
+  and .enforcement == "active" and .conditions.ref_name.include == ["refs/heads/master"]' "$master_rs" >/dev/null || fail "master ruleset rules"
+jq -e '([.rules[].type] | index("required_status_checks")) == null and .bypass_actors == []
+  and .conditions.ref_name.include == ["refs/heads/develop"]' "$develop_rs" >/dev/null || fail "develop ruleset must have no required check"
+settings_check="$(jq -r '.env.CLAUDE_ISSUE_CI_CHECK // empty' "$plugin_root/../../.claude/settings.json" | tr -d '\r')"
+[[ "$settings_check" == "$release_check" ]] || fail "CLAUDE_ISSUE_CI_CHECK '$settings_check' != $release_check"
+ok rulesets_versioned
+
+# rulesets.sh check with fake gh (GET only): ok, missing, drift, 403/404, other failure.
+rs_bin="$tmp/rulesets-bin"
+mkdir -p "$rs_bin"
+cat >"$rs_bin/gh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"$RS_DIR/calls"
+[[ "$1" == api && "$#" == 2 ]] || { echo "unexpected gh: $*" >&2; exit 99; }
+if [[ -f "$RS_DIR/error" ]]; then cat "$RS_DIR/error" >&2; exit 1; fi
+case "$2" in
+  repos/owner/repo/rulesets) cat "$RS_DIR/list.json" ;;
+  repos/owner/repo/rulesets/*) cat "$RS_DIR/ruleset-${2##*/}.json" ;;
+  *) echo "unexpected gh: $*" >&2; exit 99 ;;
+esac
+EOF
+chmod +x "$rs_bin/gh"
+rs_dir="$tmp/rulesets-state"
+mkdir -p "$rs_dir"
+rs_live() { # [jq update for the master ruleset]: live state = versioned files with ids
+  jq -c '. + {id: 1}' "$master_rs" | jq -c "${1:-.}" >"$rs_dir/ruleset-1.json"
+  jq -c '. + {id: 2}' "$develop_rs" >"$rs_dir/ruleset-2.json"
+  printf '[{"id":1,"target":"branch"},{"id":2,"target":"branch"}]\n' >"$rs_dir/list.json"
+  rm -f "$rs_dir/error" "$rs_dir/calls"
+}
+rs_check() { # <expected-rc>; output in $out
+  rc=0; out="$(env PATH="$rs_bin:${PATH#"$mock_dir/bin:"}" RS_DIR="$rs_dir" bash "$rulesets_sh" check --repo owner/repo 2>"$rs_dir/stderr")" || rc=$?
+  [[ "$rc" == "$1" ]] || fail "rulesets.sh check exit $rc, expected $1: $out $(cat "$rs_dir/stderr")"
+  [[ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" == 1 ]] || fail "rulesets.sh check must print one JSON line: $out"
+}
+rs_live; rs_check 0; field '.result == "ok" and .missing == [] and .drift == []'
+grep -qv '^api repos/owner/repo/rulesets' "$rs_dir/calls" && fail "rulesets.sh check must only GET rulesets: $(cat "$rs_dir/calls")"
+rs_live; printf '[{"id":2,"target":"branch"}]\n' >"$rs_dir/list.json"
+rs_check 7; field '.result == "ruleset_missing" and .missing == ["master"]'
+rs_live '(.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) = [{context:"contract",integration_id:15368}]'
+rs_check 7; field '.result == "ruleset_drift" and (.drift[0] | contains("required checks"))'
+rs_live '(.rules[] | select(.type == "required_status_checks") | .parameters.strict_required_status_checks_policy) = false'
+rs_check 7; field '.result == "ruleset_drift" and (.drift[0] | contains("strict"))'
+rs_live '.bypass_actors = [{actor_id:1,actor_type:"RepositoryRole",bypass_mode:"always"}]'
+rs_check 7; field '.result == "ruleset_drift" and (.drift[0] | contains("bypass"))'
+rs_live '.enforcement = "disabled"'
+rs_check 7; field '.result == "ruleset_drift" and (.drift[0] | contains("not active"))'
+rs_live '.rules |= map(select(.type != "non_fast_forward"))'
+rs_check 7; field '.result == "ruleset_drift" and (.drift[0] | contains("non_fast_forward"))'
+for status in 403 404; do
+  rs_live; printf 'gh: Forbidden (HTTP %s)\n' "$status" >"$rs_dir/error"
+  rs_check 5; field '.result == "plan_unsupported" and .missing == [] and .drift == []'
+done
+rs_live; printf 'gh: connection refused\n' >"$rs_dir/error"
+rc=0; env PATH="$rs_bin:${PATH#"$mock_dir/bin:"}" RS_DIR="$rs_dir" bash "$rulesets_sh" check --repo owner/repo >/dev/null 2>&1 || rc=$?
+[[ "$rc" == 6 ]] || fail "rulesets.sh check on a gh failure: exit $rc, expected 6"
+rc=0; bash "$rulesets_sh" bogus >/dev/null 2>&1 || rc=$?
+[[ "$rc" == 2 ]] || fail "rulesets.sh usage error: exit $rc, expected 2"
+out="$(bash "$rulesets_sh" render --repo owner/repo)"
+grep -Fxq 'gh api --method POST repos/owner/repo/rulesets --input .github/rulesets/master.json' <<<"$out" || fail "rulesets.sh render: $out"
+ok rulesets_check
 
 # workflow-summary.sh: NOT_REQUIRED/selective only for the integration target.
 summary_repo="$tmp/summary"
