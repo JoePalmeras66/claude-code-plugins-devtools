@@ -10,7 +10,10 @@
 #     `--no-patch`, a commit count for `git log`, or a ` -- <path>` limiter,
 #   - `cat` of a source file (extensions from the project's
 #     CLAUDE_ISSUE_SOURCE_EXT, written by /issue-workflow:setup); use
-#     outline.sh or a ranged Read instead.
+#     outline.sh or a ranged Read instead,
+#   - any shell expansion outside single quotes ($VAR, ${VAR}, $(...), $?,
+#     backticks; ${CLAUDE_PLUGIN_ROOT} excepted), which the runtime cannot
+#     check before it runs and answers with a protected permission prompt.
 # Every simple command of a pipeline or command list is checked on its own, so
 # `git show --stat HEAD && git show HEAD` is still blocked.
 #
@@ -67,6 +70,19 @@ block() {
   echo "blocked: $1" >&2
   exit 2
 }
+
+# A shell expansion outside single quotes ($VAR, ${VAR}, $(…), $((…)), $?, `…`)
+# cannot be checked by the runtime's permission system before it runs: Claude
+# Code then stops the agent at "A variable in this command can't be checked
+# before it runs - Do you want to proceed?", a protected prompt that no AUTO
+# policy may answer. Blocking it here makes the agent retry with literal paths.
+# ${CLAUDE_PLUGIN_ROOT} stays allowed: the contract names the plugin scripts
+# through it.
+unquoted="$(printf '%s' "$command" | sed -e "s/'[^']*'//g" -e 's/\\\$//g' \
+  -e 's/\${CLAUDE_PLUGIN_ROOT}//g' -e 's/\$CLAUDE_PLUGIN_ROOT//g')"
+if printf '%s' "$unquoted" | grep -Eq '\$[A-Za-z_{(0-9?#@*!$-]|`'; then
+  block "shell expansions (\$VAR, \${VAR}, \$(...), backticks) cannot be checked before they run and stop the agent at a permission prompt; write every path literally, set no variables, and use Read/Grep/Glob or one plain command per path"
+fi
 
 mapfile -t segments < <(printf '%s\n' "$command" | awk '{ n = split($0, s, /(&&|\|\||;|\|)/); for (i = 1; i <= n; i++) print s[i] }')
 for segment in "${segments[@]}"; do

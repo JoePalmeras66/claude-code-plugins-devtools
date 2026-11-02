@@ -1876,7 +1876,7 @@ grep -Fq 'codex:codex-rescue (background subagent)' README.md || { echo "README.
 grep -Fq 'codex:codex-rescue (background) -> Codex' workflow-architecture.md || { echo "workflow-architecture.md must document the rescue bridge ([S32], ISSUE-026)" >&2; exit 1; }
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the rescue bridge rules ([S32], ISSUE-026)" >&2; exit 1; }
 # The released version.
-grep -Fq '"version": "0.15.2"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.15.2" >&2; exit 1; }
+grep -Fq '"version": "0.15.3"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.15.3" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }
@@ -1930,6 +1930,17 @@ for c in 'git diff --stat' 'git diff HEAD -- src/main/java/Foo.java' 'git log --
     'git -C C:/repo/.claude/worktrees/x diff --stat' 'git log --oneline | head -5' 'git status --short' \
     "sed -n '1,40p' src/main/java/Foo.java" 'head -n 40 src/Foo.java' 'bash /plugin/scripts/outline.sh src/main/java' \
     'cat README.md' 'cat src/index.ts' 'git rev-parse HEAD'; do
+  expect_hook_rc "$bi_hook" 0 "$c"
+done
+# [S1] Shell expansions outside single quotes are blocked as well: the runtime cannot check them
+# before they run and stops the planner at a protected permission prompt that AUTO never answers.
+# Single-quoted dollars and ${CLAUDE_PLUGIN_ROOT} (the contract's plugin script paths) stay allowed.
+for c in 'S=src/x && wc -l $S/CLAUDE.md' 'wc -l ${S}/a.md' 'ls $(git rev-parse --show-toplevel)' \
+    'echo `pwd`' 'git log -n 3; echo $?' 'echo $((1+2))' 'wc -l $1'; do
+  expect_hook_rc "$bi_hook" 2 "$c"
+done
+for c in "grep -nE 'foo\$' src/a.md" "awk '{print \$1}' a.txt" 'bash ${CLAUDE_PLUGIN_ROOT}/scripts/outline.sh src/main/java' \
+    'wc -l src/a.md src/b.md' 'grep -c x$ a.md' "sed -n '\$p' a.md"; do
   expect_hook_rc "$bi_hook" 0 "$c"
 done
 
