@@ -126,6 +126,22 @@ has "$epic" 'epic #116: benchmark link' '[`benchmark.md`](benchmark.md)'
 has "$readme" 'README: links epic-116.md' 'timing/epic-116.md'
 has "$plugin_root/timing/benchmark.md" 'benchmark.md: links epic-116.md' '[epic-116.md](epic-116.md)'
 
+epic206="$plugin_root/timing/epic-206.md"
+has "$epic206" 'epic #206: title' '# Epic #206 – change-impact test selection traceability (ISSUE-118)'
+has "$epic206" 'epic #206: Children' '## Children'
+has "$epic206" 'epic #206: Acceptance criteria' '## Acceptance criteria'
+has "$epic206" 'epic #206: Safety invariants' '## Safety invariants'
+has "$epic206" 'epic #206: Open items' '## Open items'
+for number in 207 208 209 210 211 281 282; do
+  has "$epic206" "epic #206: child #$number" "#$number"
+done
+for criterion in AC-1 AC-2 AC-3 AC-4 AC-5; do
+  has "$epic206" "epic #206: criterion $criterion" "$criterion"
+done
+has "$epic206" 'epic #206: selective-active link' '[`selective-active.md`](selective-active.md)'
+has "$readme" 'README: links epic-206.md' 'timing/epic-206.md'
+has "$plugin_root/timing/selective-active.md" 'selective-active.md: links epic-206.md' '[epic-206.md](epic-206.md)'
+
 if [[ "$failures" -gt 0 ]]; then
   printf '%s test(s) failed\n' "$failures" >&2
   exit 1
