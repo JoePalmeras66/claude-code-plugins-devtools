@@ -13,16 +13,16 @@ The block below is the output of `tests/timing/repo-shadow.sh report --format md
 <!-- repo-shadow:start -->
 | Scenario | Class | Selection | Selected/Total | Reasons | Missing | Oracle misses | Verdict |
 |---|---|---|---|---|---|---|---|
-| ci-workflow | ci | all | 68/68 | DIAG repo_shared_path,unmapped_path | - | - | PASS |
-| config-settings | config | all | 68/68 | DIAG repo_shared_path,unmapped_path | - | - | PASS |
-| contracts-issue-planner | contracts | selective | 33/68 | changed contracts; consumers audit,auto-e2e,contract-tests,herdr,herdr-workflow,preflight,security,workflow-contract | - | - | PASS |
-| cross-domain-herdr-summary | cross-domain | selective | 58/68 | changed herdr,summary; consumers audit,auto-e2e,contract-tests,herdr-workflow,pr,preflight,security,selection,timing,workflow-contract | - | - | PASS |
-| isolated-atomic-pr | isolated | selective | 35/68 | changed pr; consumers auto-e2e,herdr-workflow,preflight,security,selection,timing,workflow-contract | - | - | PASS |
-| isolated-work-packages | isolated | selective | 59/68 | changed planning; consumers audit,auto-e2e,contract-tests,herdr,herdr-workflow,pr,preflight,security,selection,timing,workflow-contract | - | - | PASS |
-| runner-run-quiet | runner | all | 68/68 | DIAG shared_change | - | - | PASS |
-| security-hook | security | all | 68/68 | DIAG shared_change | - | - | PASS |
-| shared-test-lib | shared | all | 68/68 | DIAG shared_change | - | - | PASS |
-| unmapped-new-dir | unmapped | all | 68/68 | DIAG unmapped_path | - | - | PASS |
+| ci-workflow | ci | all | 69/69 | DIAG repo_shared_path,unmapped_path | - | - | PASS |
+| config-settings | config | all | 69/69 | DIAG repo_shared_path,unmapped_path | - | - | PASS |
+| contracts-issue-planner | contracts | selective | 33/69 | changed contracts; consumers audit,auto-e2e,contract-tests,herdr,herdr-workflow,preflight,security,workflow-contract | - | - | PASS |
+| cross-domain-herdr-summary | cross-domain | selective | 59/69 | changed herdr,summary; consumers audit,auto-e2e,contract-tests,herdr-workflow,pr,preflight,security,selection,timing,workflow-contract | - | - | PASS |
+| isolated-atomic-pr | isolated | selective | 36/69 | changed pr; consumers auto-e2e,herdr-workflow,preflight,security,selection,timing,workflow-contract | - | - | PASS |
+| isolated-work-packages | isolated | selective | 60/69 | changed planning; consumers audit,auto-e2e,contract-tests,herdr,herdr-workflow,pr,preflight,security,selection,timing,workflow-contract | - | - | PASS |
+| runner-run-quiet | runner | all | 69/69 | DIAG shared_change | - | - | PASS |
+| security-hook | security | all | 69/69 | DIAG shared_change | - | - | PASS |
+| shared-test-lib | shared | all | 69/69 | DIAG shared_change | - | - | PASS |
+| unmapped-new-dir | unmapped | all | 69/69 | DIAG unmapped_path | - | - | PASS |
 
 SCENARIOS: 10
 SELECTIVE_FEWER_THAN_ALL: 4

@@ -10,6 +10,8 @@ Completion: The integration path is the same in `APPROVE` (through `/issue-workf
 
 Safe states: unknown impact, a stale, malformed or `SELECTION=all` selection, a missing or incomplete inventory, shared/ci/runner/security changes or a selective mode other than `active` make the verifier run the complete local gate once (`local_required`). Offline or disabled CI never blocks an integration merge and never substitutes a release check. A release PR (integration -> release) is only checked by `atomic-pr.sh release-gate <pr>` and never merged by an issue run.
 
+Release start (#285): The release PR is created or reused only by the user with the explicit release start `release-pr.sh start [--dry-run]` (read-only: `release-pr.sh status`). It is user-only: no step of an issue run, neither `APPROVE` nor `AUTO`, executes it, and a run that reaches the integration merge is complete without it. The PR head it prints is the release candidate; every earlier gate evidence for another head is void, and only `atomic-pr.sh release-gate <pr> <head>` decides on the exact `CLAUDE_ISSUE_RELEASE_CI_CHECK` of that head. Exit 3 `nothing_to_release`, exit 7 `release_unconfigured` or `release_pr_ambiguous` and exit 6 `github_transient` are reported to the user, never retried by a run.
+
 Stop codes: Two more codes of `failure-taxonomy.json` (class `AUTO_PRECONDITION_FAILED`) apply under the policy, next to the Completion stop table:
 
 - `wrong_base`: `full-gate-policy.sh target` exit 7, or `gate`/`local-gate`/`merge` report `wrong_base` (step 5, Completion).

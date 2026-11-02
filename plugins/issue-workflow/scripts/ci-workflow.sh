@@ -3,10 +3,16 @@
 # Reports one JSON line on stdout for status, disable, or enable.
 # scope (#286) reads the local .github/workflows/<CLAUDE_ISSUE_CI_WORKFLOW>
 # (grep/sed only, no gh call for the file) and prints
-# {workflow,pullRequestBranches:[...],push:<bool>,releaseOnly:<bool>};
+# {workflow,pullRequestBranches:[...],pullRequestTypes:[...],push:<bool>,
+# releaseGuard:<bool>,releaseOnly:<bool>};
 # releaseOnly = pull_request restricted to exactly the release branch and no
-# push trigger. Exit 3 = workflow not configured; exit 7 = the branch policy
-# is active and the scope is not release-only (or the file is missing).
+# push trigger; with the branch policy active (#285) it also requires
+# releaseGuard and ready_for_review among pullRequestTypes. releaseGuard = a
+# top-level job `release-guard:` exists and every other job except `required`
+# carries the gate `needs.release-guard.outputs.release == 'true'`.
+# pullRequestTypes is [] when pull_request has no types filter.
+# Exit 3 = workflow not configured; exit 7 = the branch policy is active and
+# the scope is not release-only (or the file is missing).
 set -euo pipefail
 
 usage() {
@@ -46,6 +52,7 @@ if [[ "$action" == scope ]]; then
   push=false
   pr_present=false
   branches=()
+  types=()
   if [[ "$inline" =~ [^[:space:]] ]]; then
     # Inline form: on: push | on: [push, pull_request]; no branch filter.
     [[ "$inline" =~ (^|[^a-z_])push([^a-z_]|$) ]] && push=true
@@ -74,8 +81,50 @@ if [[ "$action" == scope ]]; then
             | sed -n '/^[[:space:]]*-/!q;p')
         fi
       fi
+      types_line="$(grep -E '^[[:space:]]+types[[:space:]]*:' <<<"$pr_block" | head -n 1 || true)"
+      if [[ -n "$types_line" ]]; then
+        value="${types_line#*:}"
+        if [[ "$value" == *'['* ]]; then
+          value="${value#*[}"; value="${value%]*}"
+          IFS=',' read -r -a raw <<<"$value"
+          for item in "${raw[@]}"; do
+            item="$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e "s/^['\"]//" -e "s/['\"]\$//" <<<"$item")"
+            [[ -z "$item" ]] || types+=("$item")
+          done
+        else
+          while IFS= read -r item; do
+            item="$(sed -e 's/^[[:space:]]*-[[:space:]]*//' -e 's/[[:space:]]*$//' -e "s/^['\"]//" -e "s/['\"]\$//" <<<"$item")"
+            [[ -z "$item" ]] || types+=("$item")
+          done < <(sed -n '/^[[:space:]]*types[[:space:]]*:/,$p' <<<"$pr_block" | sed '1d' \
+            | sed -n '/^[[:space:]]*-/!q;p')
+        fi
+      fi
     fi
   fi
+  # Release guard (#285): the top-level jobs and whether each one carries the
+  # gate on the release-guard output in its own block (up to the next job).
+  release_guard=false
+  jobs_gate="$(tr -d '\r' <"$file" | awk -v gate="needs.release-guard.outputs.release == 'true'" '
+    /^jobs:/ { j = 1; next }
+    j && /^[^ #]/ { j = 0 }
+    !j { next }
+    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ {
+      if (job != "") print job, gated
+      job = $1; sub(/:$/, "", job); gated = 0; next
+    }
+    job != "" && index($0, gate) { gated = 1 }
+    END { if (job != "") print job, gated }')"
+  if grep -Eq '^release-guard ' <<<"$jobs_gate"; then
+    release_guard=true
+    while read -r job gated; do
+      case "$job" in release-guard|required) continue ;; esac
+      [[ "$gated" == 1 ]] || { release_guard=false; break; }
+    done <<<"$jobs_gate"
+  fi
+  ready_for_review=false
+  for item in ${types[@]+"${types[@]}"}; do
+    [[ "$item" == ready_for_review ]] && ready_for_review=true
+  done
   release=""
   if [[ "$policy" == true || -n "${CLAUDE_ISSUE_RELEASE_BRANCH:-}" ]]; then
     release="$(release_branch_name)"
@@ -85,14 +134,23 @@ if [[ "$action" == scope ]]; then
     && "${#branches[@]}" -eq 1 && "${branches[0]}" == "$release" ]]; then
     release_only=true
   fi
+  if [[ "$policy" == true && ( "$release_guard" != true || "$ready_for_review" != true ) ]]; then
+    release_only=false
+  fi
   if (( ${#branches[@]} )); then
     branches_json="$(printf '%s\n' "${branches[@]}" | jq -R . | jq -sc .)"
   else
     branches_json='[]'
   fi
+  if (( ${#types[@]} )); then
+    types_json="$(printf '%s\n' "${types[@]}" | jq -R . | jq -sc .)"
+  else
+    types_json='[]'
+  fi
   jq -cn --arg workflow "$workflow" --argjson branches "$branches_json" \
-    --argjson push "$push" --argjson releaseOnly "$release_only" \
-    '{workflow:$workflow,pullRequestBranches:$branches,push:$push,releaseOnly:$releaseOnly}'
+    --argjson types "$types_json" --argjson push "$push" \
+    --argjson releaseGuard "$release_guard" --argjson releaseOnly "$release_only" \
+    '{workflow:$workflow,pullRequestBranches:$branches,pullRequestTypes:$types,push:$push,releaseGuard:$releaseGuard,releaseOnly:$releaseOnly}'
   if [[ "$policy" == true && "$release_only" != true ]]; then
     exit 7
   fi
