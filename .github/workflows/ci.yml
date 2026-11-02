@@ -1,13 +1,15 @@
 name: ci
 
-# Branch-aware merge policy (#286): CI runs only for pull requests into the
-# release branch master; issue PRs into the integration branch (repository
+# Branch-aware merge policy (#286): CI runs for pull requests into the release
+# branch master and on manual dispatch (workflow_dispatch, ISSUE-146/#244, e.g.
+# to prove master green); issue PRs into the integration branch (repository
 # variable ISSUE_WORKFLOW_INTEGRATION_BRANCH, e.g. develop) and pushes start no
 # pipeline. With that variable set, `required` fails every PR that is not
 # integration -> master, so no feature PR can carry release gate evidence.
 on:
   pull_request:
     branches: [master]
+  workflow_dispatch:
 
 # Every check runs in its own job, in parallel. The only `needs` edges are the
 # data edge herdr -> herdr-discover and the aggregate gate `required`, which is

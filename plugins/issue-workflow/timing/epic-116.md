@@ -56,4 +56,4 @@ For representative runs with at least one fix loop, the target is a ≥40% reduc
 - Kein unsicheres Test-Caching über geänderte Inputs oder HEADs hinweg.
 - Keine Parallelisierung von Schritten mit echten State-/Safety-Abhängigkeiten nur um Laufzeit zu sparen.
 
-CI is currently disabled because of the Actions spending limit; the local full gate replaces it.
+CI was disabled from 2026-10-15 because of the Actions spending limit; the local full gate replaced it as an exception. CI is active again since ISSUE-146 (#244).
