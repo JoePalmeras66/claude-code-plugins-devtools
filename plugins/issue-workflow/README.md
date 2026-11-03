@@ -104,6 +104,8 @@ Rulesets: the versioned branch rulesets live in `.github/rulesets/master.json` (
 
 Activation (operational follow-up, all by the user): 1. set the repository variable `ISSUE_WORKFLOW_INTEGRATION_BRANCH` (e.g. `develop`); 2. apply the rulesets with the commands from `rulesets.sh render` and confirm `rulesets.sh check` prints `ok`; 3. set `CLAUDE_ISSUE_INTEGRATION_BRANCH` (e.g. `develop`), `CLAUDE_ISSUE_RELEASE_BRANCH` (e.g. `master`) and `CLAUDE_ISSUE_RELEASE_CI_CHECK=required` in `.claude/settings.json` `env`. Until all three steps are done, the release-only behaviour is not in force. `ci-workflow.sh scope` reads the local workflow file and exits 7 when the policy is active and the workflow is not release-only. The existing mechanics are reused unchanged: `deny-full-gate.sh` still keeps the complete gate from implementer and fixer, `change-impact.sh` selects the tests, and `verify-tasks.sh` runs them. Regression tests: `bash plugins/issue-workflow/tests/test-branch-policy.sh`.
 
+The release scenario matrix (every scenario mapped to its test), the read-only configuration checklist, the full policy rollback and the user-only manual E2E runbook with its evidence template are in [`timing/release-e2e.md`](timing/release-e2e.md).
+
 #### Default branch migration to develop
 
 Making `develop` the repository default branch is a manual follow-up after the branch policy is merged and active (track it in a follow-up issue); the workflow never runs `gh repo edit`. The policy does not depend on the default branch, so the switch changes no PR base.
@@ -113,7 +115,7 @@ Making `develop` the repository default branch is a manual follow-up after the b
 3. Switch the default branch: `gh repo edit --default-branch develop`.
 4. Local clones: run `git remote set-head origin --auto`. Otherwise `origin/HEAD` still points to `master` in existing clones; new clones check out `develop`.
 5. Effects: the issue PR base stays `develop`, the release PR base stays `master`, the CI triggers stay unchanged (release-only `pull_request` into `master` and `workflow_dispatch`), no direct merges are introduced and no permission changes.
-6. Rollback: `gh repo edit --default-branch master`, then `git remote set-head origin --auto` in every local clone.
+6. Rollback: `gh repo edit --default-branch master`, then `git remote set-head origin --auto` in every local clone. The full policy rollback (branch keys, repository variable, PR bases) is in [`timing/release-e2e.md`](timing/release-e2e.md#rollback).
 7. The switch itself stays a manual follow-up after the merge (follow-up issue), never a workflow step.
 
 #### Branch reference audit
