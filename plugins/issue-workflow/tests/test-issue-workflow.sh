@@ -2790,16 +2790,25 @@ printf '%s\n' disabled_manually >"$ci_mock_dir/wf-state"
 printf '%s\n' active >"$ci_mock_dir/wf-state"
 [[ "$(fg_mode CLAUDE_ISSUE_CI_CHECK=required CLAUDE_ISSUE_CI_WORKFLOW=ci.yml)" == ci ]] \
   || { echo "full_gate_mode with an active workflow must print ci (issue #189)" >&2; exit 1; }
-# ISSUE-146: the repository's own settings make CI the authoritative full gate: with them and an
-# active workflow (no environment override) full_gate_mode prints ci.
+# ISSUE-146 / ISSUE-167: repository settings keep the CI check and workflow configured, but the
+# active branch policy makes issue PRs use the local gate. Without the policy keys, CI remains the
+# authoritative full gate when the workflow is active.
 repo_settings="$plugin_root/../../.claude/settings.json"
-[[ "$(jq -r '.env.CLAUDE_ISSUE_CI_CHECK // empty' "$repo_settings")" == required \
-  && "$(jq -r '.env.CLAUDE_ISSUE_CI_WORKFLOW // empty' "$repo_settings")" == ci.yml ]] \
+[[ "$(jq -r '.env.CLAUDE_ISSUE_CI_CHECK // empty' "$repo_settings" | tr -d '\r')" == required \
+  && "$(jq -r '.env.CLAUDE_ISSUE_CI_WORKFLOW // empty' "$repo_settings" | tr -d '\r')" == ci.yml ]] \
   || { echo "the repository settings must set CLAUDE_ISSUE_CI_CHECK=required and CLAUDE_ISSUE_CI_WORKFLOW=ci.yml (ISSUE-146)" >&2; exit 1; }
+[[ "$(jq -r '.env.CLAUDE_ISSUE_INTEGRATION_BRANCH // empty' "$repo_settings" | tr -d '\r')" == develop \
+  && "$(jq -r '.env.CLAUDE_ISSUE_RELEASE_BRANCH // empty' "$repo_settings" | tr -d '\r')" == master \
+  && "$(jq -r '.env.CLAUDE_ISSUE_RELEASE_CI_CHECK // empty' "$repo_settings" | tr -d '\r')" == required ]] \
+  || { echo "the repository settings must set integration=develop, release=master, and release CI check=required (ISSUE-167)" >&2; exit 1; }
 mkdir -p "$ci_mock_dir/.claude"
 cp "$repo_settings" "$ci_mock_dir/.claude/settings.json"
+[[ "$(fg_mode)" == local ]] \
+  || { echo "full_gate_mode with the repository branch policy and an active workflow must print local (ISSUE-167)" >&2; exit 1; }
+jq 'del(.env.CLAUDE_ISSUE_INTEGRATION_BRANCH, .env.CLAUDE_ISSUE_RELEASE_BRANCH, .env.CLAUDE_ISSUE_RELEASE_CI_CHECK)' \
+  "$repo_settings" >"$ci_mock_dir/.claude/settings.json"
 [[ "$(fg_mode)" == ci ]] \
-  || { echo "full_gate_mode with the repository settings and an active workflow must print ci (ISSUE-146)" >&2; exit 1; }
+  || { echo "full_gate_mode without the branch policy and with an active workflow must print ci (ISSUE-146)" >&2; exit 1; }
 rm -f "$ci_mock_dir/.claude/settings.json"
 unset repo_settings
 rm -f "$ci_mock_dir/wf-state"
