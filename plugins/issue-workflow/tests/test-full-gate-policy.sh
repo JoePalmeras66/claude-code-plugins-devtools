@@ -135,6 +135,26 @@ output="$(CLAUDE_ISSUE_RELEASE_BRANCH=develop bash "$policy" -C "$repo" target -
 [[ "$rc" -eq 7 ]] || fail "integration == release: $rc"
 line 'BRANCH_TARGET: wrong_base'
 ok target_wrong_base
+# #284: an unset release branch is never inferred from the default branch,
+# even when gh would report master; an explicit master still gives release.
+mkdir -p "$tmp/default-gh"
+cat > "$tmp/default-gh/gh" <<'GH'
+#!/usr/bin/env bash
+printf 'gh %s\n' "$*" >> "$GH_DEFAULT_CALLS"
+case "$*" in *defaultBranchRef*) echo master ;; esac
+GH
+chmod +x "$tmp/default-gh/gh"
+: > "$tmp/default-gh-calls"
+output="$(PATH="$tmp/default-gh:$PATH" GH_DEFAULT_CALLS="$tmp/default-gh-calls" CLAUDE_ISSUE_RELEASE_BRANCH= bash "$policy" -C "$repo" target --base develop --head-ref issue/1-x)" && rc=0 || rc=$?
+[[ "$rc" -eq 7 ]] || fail "release unset: $rc"
+line 'BRANCH_TARGET: wrong_base'; line 'FULL_GATE_REQUIREMENT: blocked'
+output="$(PATH="$tmp/default-gh:$PATH" GH_DEFAULT_CALLS="$tmp/default-gh-calls" CLAUDE_ISSUE_RELEASE_BRANCH= bash "$policy" -C "$repo" target --base master --head-ref develop)" && rc=0 || rc=$?
+[[ "$rc" -eq 7 ]] || fail "release unset, default master: $rc"
+line 'BRANCH_TARGET: wrong_base'
+! grep -q defaultBranchRef "$tmp/default-gh-calls" || fail "release unset: defaultBranchRef queried"
+output="$(PATH="$tmp/default-gh:$PATH" GH_DEFAULT_CALLS="$tmp/default-gh-calls" CLAUDE_ISSUE_RELEASE_BRANCH=master bash "$policy" -C "$repo" target --base master --head-ref develop)" || fail target_explicit_master_exit
+line 'BRANCH_TARGET: release'
+ok target_release_unset_fails_closed
 output="$(CLAUDE_ISSUE_BASE_BRANCH=main bash "$policy" -C "$repo" target --base develop)" && rc=0 || rc=$?
 [[ "$rc" -eq 2 ]] || fail "base_conflict: $rc"
 line 'BRANCH_TARGET: base_conflict'; line 'FULL_GATE_REQUIREMENT: blocked'

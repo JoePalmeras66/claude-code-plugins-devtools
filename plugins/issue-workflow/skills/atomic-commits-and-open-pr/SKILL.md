@@ -25,7 +25,7 @@ Interpret `$ARGUMENTS` as follows:
 3. Require no unresolved merge conflicts and `git diff --check` to pass.
 4. Never force-push, never rewrite published commits and never use a permission/protection bypass.
 
-5. Branch policy (#286, active when `CLAUDE_ISSUE_INTEGRATION_BRANCH` is set): the issue PR targets the integration branch in `APPROVE` and `AUTO` alike; `verified` also accepts `VERIFICATION: PASS` with `FULL_GATE: NOT_REQUIRED` (selective evidence on the exact HEAD), `wait-ci` exits 3 `not_required` (no CI pipeline) and `gate` reports `fullGateSource=selective`. `gate`, `local-gate` and `merge` refuse any other base (`wrong_base`). A release PR (integration -> release branch) is checked only by `bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" release-gate <pr>` — the exact `CLAUDE_ISSUE_RELEASE_CI_CHECK` green on the PR head — and this skill never merges it; no `full-gate-*.json`, `local-gate` evidence, `CI_PENDING` or `FULL_GATE_MODE=ci` can satisfy a release.
+5. Branch policy (#286, active when `CLAUDE_ISSUE_INTEGRATION_BRANCH` is set): the issue PR base is the integration branch (`CLAUDE_ISSUE_INTEGRATION_BRANCH`, e.g. `develop`) in `APPROVE` and `AUTO` alike, and the release PR base is `CLAUDE_ISSUE_RELEASE_BRANCH` (e.g. `master`), which is required with the policy and never inferred from the default branch; an open PR for the issue branch on any other base is `wrong_base` and is never retargeted or reused; `verified` also accepts `VERIFICATION: PASS` with `FULL_GATE: NOT_REQUIRED` (selective evidence on the exact HEAD), `wait-ci` exits 3 `not_required` (no CI pipeline) and `gate` reports `fullGateSource=selective`. `gate`, `local-gate` and `merge` refuse any other base (`wrong_base`). A release PR (integration -> release branch) is checked only by `bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" release-gate <pr>` — the exact `CLAUDE_ISSUE_RELEASE_CI_CHECK` green on the PR head — and this skill never merges it; no `full-gate-*.json`, `local-gate` evidence, `CI_PENDING` or `FULL_GATE_MODE=ci` can satisfy a release.
 
 ## Audit summary
 
@@ -43,7 +43,7 @@ Run:
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/atomic-pr.sh" prepare <issue>
 ```
 
-The script stages the verified working-tree result, creates one atomic implementation commit when changes are still uncommitted, pushes the current issue branch, and reuses an existing open PR for that head branch or opens one against the configured/default branch. Its PR body includes `Closes #<issue>`, which is the authoritative link used by later context resolution.
+The script stages the verified working-tree result, creates one atomic implementation commit when changes are still uncommitted, pushes the current issue branch, and reuses an existing open PR for that head branch or opens one against the configured/default branch — under the branch policy (Preconditions step 5) against the integration branch, and an existing open PR on another base stops prepare with `wrong_base`. Its PR body includes `Closes #<issue>`, which is the authoritative link used by later context resolution.
 
 Read only the returned compact JSON. Record the PR number and URL. If prepare fails, stop without trying to merge or close anything.
 

@@ -133,11 +133,12 @@ run 7 start
 [[ "$(field result)" == release_unconfigured ]] || fail "unresolvable release branch: $out"
 reset
 unset CLAUDE_ISSUE_RELEASE_BRANCH
-printf 'main\n' >"$mock_dir/default-branch"
-run 0 start
-[[ "$(field result)" == created ]] || fail "default branch as release: $out"
-grep -q -- '--base main --head develop' "$mock_dir/calls" || fail "default branch not used as release base"
-ok "refuses without branch policy and when release equals integration"
+printf 'master\n' >"$mock_dir/default-branch"
+run 7 start
+[[ "$(field result)" == release_unconfigured ]] || fail "unset release with default master: $out"
+! grep -q '^gh pr create' "$mock_dir/calls" || fail "unset release: gh pr create"
+! grep -q 'defaultBranchRef' "$mock_dir/calls" || fail "unset release: default branch queried"
+ok "refuses without branch policy, without a release branch (never the default branch) and when release equals integration"
 
 # --- cross-repo and ambiguous ----------------------------------------------------
 reset

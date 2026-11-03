@@ -41,6 +41,8 @@ Branch policy (#286; active when CLAUDE_ISSUE_INTEGRATION_BRANCH is set):
   ci_pending / ci_failure / head_mismatch / base_drift / changes_requested /
   blocked exit 7, ci_unavailable exit 5 (no local substitute, full-gate-*.json
   is never read), transient / github_transient exit 6.
+  prepare refuses an open PR on another base (wrong_base, exit 7); the release
+  branch is CLAUDE_ISSUE_RELEASE_BRANCH, never the default branch.
   CLAUDE_ISSUE_RELEASE_CI_CHECK  exact name of the required release check
 EOF
   exit 64
@@ -308,7 +310,17 @@ case "$cmd" in
 
     git push -u origin "$branch"
     commit="$(git rev-parse HEAD)"
-    existing="$(gh pr list --repo "$repo" --state open --head "$branch" --json number --jq '.[0].number // empty')"
+    existing_info="$(gh pr list --repo "$repo" --state open --head "$branch" --json number,baseRefName \
+      --jq '.[0] // empty | "\(.number) \(.baseRefName)"')"
+    existing_info="${existing_info//$'\r'/}"
+    existing="${existing_info%% *}"
+    existing_base="${existing_info#* }"
+    if [[ -n "$existing" && "$policy_active" == true && "$existing_base" != "$base" ]]; then
+      # Under the branch policy an open PR on a foreign base is never retargeted or reused.
+      jq -cn --argjson pr "$existing" --arg base "$existing_base" --arg expected "$base" \
+        '{pr:$pr,base:$base,expectedBase:$expected,branchTarget:"wrong_base",result:"wrong_base"}'
+      exit 7
+    fi
     if [[ -n "$existing" ]]; then
       pr_number="$existing"
     else

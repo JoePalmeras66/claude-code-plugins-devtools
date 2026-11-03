@@ -14,7 +14,7 @@ usage:
 
 Keys (environment, else .claude/settings.json "env"):
   CLAUDE_ISSUE_INTEGRATION_BRANCH  integration branch; empty = branch policy off (refused)
-  CLAUDE_ISSUE_RELEASE_BRANCH      release branch, default = repository default branch
+  CLAUDE_ISSUE_RELEASE_BRANCH      release branch (required; never the default branch)
   CLAUDE_ISSUE_RELEASE_CI_CHECK    exact required release check, reported as ciCheck
   CLAUDE_ISSUE_REPO                owner/repo for gh, default = current repository
 
@@ -73,7 +73,7 @@ out() {
 branch_policy_active || out release_unconfigured 7 "CLAUDE_ISSUE_INTEGRATION_BRANCH is not set; the release start needs the branch policy"
 integration="$CLAUDE_ISSUE_INTEGRATION_BRANCH"
 release="$(release_branch_name)"
-[[ -n "$release" ]] || out release_unconfigured 7 "the release branch cannot be resolved (CLAUDE_ISSUE_RELEASE_BRANCH unset and no default branch)"
+[[ -n "$release" ]] || out release_unconfigured 7 "CLAUDE_ISSUE_RELEASE_BRANCH is not set; the release branch is never inferred from the default branch"
 [[ "$release" != "$integration" ]] || out release_unconfigured 7 "release branch and integration branch are both '$release'"
 
 repo_args=()
