@@ -260,6 +260,39 @@ run 64 release-gate abc
 unset CLAUDE_ISSUE_RELEASE_CI_CHECK CLAUDE_ISSUE_CI_WORKFLOW
 ok release_gate
 
+# Release parity (#287): under AUTO and APPROVE alike an issue run never merges
+# the release PR (even with a green check), and release-gate refuses a missing,
+# failed, stale or drifted gate and CI offline although local PASS evidence exists.
+export CLAUDE_ISSUE_RELEASE_CI_CHECK=required CLAUDE_ISSUE_CI_WORKFLOW=ci.yml
+printf 'active\n' >"$mock_dir/workflow-state"
+[[ -f "$report_dir/full-gate-$sha.json" ]] || fail "release parity needs local PASS evidence"
+for mode in AUTO APPROVE; do
+  rm -f "$mock_dir/merged"
+  release
+  CLAUDE_ISSUE_RUN_MODE="$mode" run 7 merge 286 10; field '.result == "wrong_base" and .branchTarget == "release"'
+  [[ ! -f "$mock_dir/merged" ]] || fail "$mode: an issue run merged the release PR"
+  release '.statusCheckRollup = []'
+  CLAUDE_ISSUE_RUN_MODE="$mode" run 7 release-gate 10; field '.result == "full_gate_missing"'
+  release '.statusCheckRollup = [{name:"required",status:"COMPLETED",conclusion:"FAILURE"}]'
+  CLAUDE_ISSUE_RUN_MODE="$mode" run 7 release-gate 10; field '.result == "ci_failure"'
+  release
+  CLAUDE_ISSUE_RUN_MODE="$mode" run 7 release-gate 10 "$old"; field '.result == "head_mismatch"'
+  release '.mergeStateStatus = "BEHIND"'
+  CLAUDE_ISSUE_RUN_MODE="$mode" run 7 release-gate 10; field '.result == "base_drift"'
+  release
+  printf 'disabled_manually\n' >"$mock_dir/workflow-state"
+  CLAUDE_ISSUE_RUN_MODE="$mode" run 5 release-gate 10; field '.result == "ci_unavailable"'
+  printf 'active\n' >"$mock_dir/workflow-state"
+  [[ ! -f "$mock_dir/merged" ]] || fail "$mode: release-gate merged"
+done
+release
+release_auto="$(cd "$mock_dir" && CLAUDE_ISSUE_RUN_MODE=AUTO bash "$script" release-gate 10)"
+release_approve="$(cd "$mock_dir" && CLAUDE_ISSUE_RUN_MODE=APPROVE bash "$script" release-gate 10)"
+[[ -n "$release_auto" && "$release_auto" == "$release_approve" ]] || fail "release AUTO/APPROVE parity: $release_auto vs $release_approve"
+jq -e '.ready == true' <<<"$release_auto" >/dev/null || fail "green release-gate not ready: $release_auto"
+unset CLAUDE_ISSUE_RELEASE_CI_CHECK CLAUDE_ISSUE_CI_WORKFLOW
+ok release_auto_approve_parity
+
 # ci-workflow.sh scope against fixture workflow files (real git, no gh).
 scope_repo="$tmp/scope"
 mkdir -p "$scope_repo/.github/workflows"

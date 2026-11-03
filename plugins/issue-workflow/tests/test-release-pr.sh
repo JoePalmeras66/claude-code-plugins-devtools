@@ -206,6 +206,14 @@ targets=(
   "$plugin_root/skills/atomic-commits-and-open-pr"
   "$plugin_root/auto-completion.md"
   "$plugin_root/scripts/atomic-pr.sh"
+  "$plugin_root/auto-contract.md"
+  "$plugin_root/roles"
+  "$plugin_root/agents"
+  "$plugin_root/skills/close-issue"
+  "$plugin_root/scripts/close-issue.sh"
+  "$plugin_root/scripts/workflow-summary.sh"
+  "$plugin_root/scripts/herdr-agent.sh"
+  "$plugin_root/scripts/herdr-result.sh"
 )
 for target in "${targets[@]}"; do
   [[ -e "$target" ]] || fail "static target missing: $target"
@@ -213,6 +221,10 @@ done
 if hits="$(grep -rnE "$invocation" "${targets[@]}")"; then
   fail "the local issue workflow invokes release-pr.sh: $hits"
 fi
-ok "develop-issue, its references, auto-completion, atomic-pr and atomic-commits-and-open-pr never invoke release-pr.sh"
+# The issue run (APPROVE and AUTO) never merges or dispatches a workflow itself.
+if hits="$(grep -rnE 'gh[[:space:]]+(pr[[:space:]]+merge|workflow[[:space:]]+run)' "$plugin_root/skills/develop-issue" "$plugin_root/auto-completion.md")"; then
+  fail "develop-issue or auto-completion runs gh pr merge or gh workflow run: $hits"
+fi
+ok "no issue-run file (develop-issue APPROVE and AUTO, references, auto-completion, auto-contract, roles, agents, atomic-pr, atomic-commits-and-open-pr, close-issue, workflow-summary, herdr scripts) invokes release-pr.sh"
 
 echo "all release-pr tests passed"

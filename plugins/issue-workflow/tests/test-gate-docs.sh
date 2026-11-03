@@ -142,6 +142,48 @@ has "$epic206" 'epic #206: selective-active link' '[`selective-active.md`](selec
 has "$readme" 'README: links epic-206.md' 'timing/epic-206.md'
 has "$plugin_root/timing/selective-active.md" 'selective-active.md: links epic-206.md' '[epic-206.md](epic-206.md)'
 
+# Release scenarios, rollout and E2E runbook (issue #287).
+release_e2e="$plugin_root/timing/release-e2e.md"
+has "$release_e2e" 'release-e2e: title' '# Develop-to-master release: scenarios, rollout and E2E runbook (issue #287)'
+for heading in '## Scenario matrix' '## Full-gate count' '## Configuration checklist' '## Migration' '## Rollback' \
+  '## Measurements' '## Manual E2E runbook (user-only)' '## Evidence template' '## Safety invariants' '## Open items'; do
+  has "$release_e2e" "release-e2e: section $heading" "$heading"
+done
+for field in 'Windows Server 2022' 'Issue links' 'PR links' 'Git SHAs' 'Test inventory fingerprint' \
+  'Configuration fingerprint' 'CI run IDs' 'Timings' 'median' 'p95'; do
+  has "$release_e2e" "release-e2e: evidence field $field" "$field"
+done
+has "$release_e2e" 'release-e2e: user starts the release' 'release-pr.sh start'
+has "$release_e2e" 'release-e2e: user-only' 'user-only'
+has "$release_e2e" 'release-e2e: rollback deletes the repository variable' 'gh variable delete ISSUE_WORKFLOW_INTEGRATION_BRANCH'
+has "$release_e2e" 'release-e2e: selective-active link' '[selective-active.md](selective-active.md)'
+has "$release_e2e" 'release-e2e: full-gate link' '[full-gate.md](full-gate.md)'
+has "$readme" 'README: links release-e2e.md' 'timing/release-e2e.md'
+# Traceability: every scenario row names an existing test file that still
+# contains its needle (protects against silent coverage loss).
+repo_root="$(cd "$plugin_root/../.." && pwd)"
+for n in $(seq -w 1 15); do
+  id="S-$n"
+  row="$(grep -E "^\| $id \|" "$release_e2e" 2>/dev/null | head -1 || true)"
+  if [[ -z "$row" ]]; then
+    fail "release-e2e: scenario row $id missing"
+    continue
+  fi
+  IFS='|' read -r _ _ _ _ evidence needle _ <<<"$row"
+  evidence="${evidence//\`/}"; evidence="${evidence#"${evidence%%[![:space:]]*}"}"; evidence="${evidence%"${evidence##*[![:space:]]}"}"
+  needle="${needle#"${needle%%[![:space:]]*}"}"; needle="${needle%"${needle##*[![:space:]]}"}"
+  needle="${needle#\`}"; needle="${needle%\`}"
+  if [[ -z "$evidence" || -z "$needle" ]]; then
+    fail "release-e2e: scenario $id lacks evidence or needle"
+  elif [[ ! -f "$repo_root/$evidence" ]]; then
+    fail "release-e2e: scenario $id evidence missing: $evidence"
+  elif ! grep -Fq -- "$needle" "$repo_root/$evidence"; then
+    fail "release-e2e: scenario $id needle not in $evidence: $needle"
+  else
+    pass "release-e2e: scenario $id traced to $evidence"
+  fi
+done
+
 if [[ "$failures" -gt 0 ]]; then
   printf '%s test(s) failed\n' "$failures" >&2
   exit 1
