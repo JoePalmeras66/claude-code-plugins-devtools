@@ -89,8 +89,11 @@
 #                                            issue PRs merge on local selective/acceptance evidence,
 #                                            start no remote CI and full_gate_mode is `local`;
 #                                            CLAUDE_ISSUE_BASE_BRANCH set to another value = base_conflict
-#   CLAUDE_ISSUE_RELEASE_BRANCH              release branch (e.g. master); default = the repository
-#                                            default branch; only the integration branch may merge into it
+#   CLAUDE_ISSUE_RELEASE_BRANCH              release branch (e.g. master); required when the policy is
+#                                            active; never inferred from the default branch; unset or
+#                                            equal to the integration branch = wrong_base /
+#                                            release_unconfigured (fail closed); only the integration
+#                                            branch may merge into it
 #   CLAUDE_ISSUE_RELEASE_CI_CHECK            exact name of the required release check (e.g. required)
 #                                            that must be green on the release PR head; no default,
 #                                            never guessed; unset = a release merge is never allowed
@@ -234,23 +237,13 @@ effective_base_branch() {
   fi
 }
 
-# release_branch_name : print CLAUDE_ISSUE_RELEASE_BRANCH, else the
-# repository default branch (gh, CLAUDE_ISSUE_REPO when set); empty when
-# neither resolves. Never guessed.
+# release_branch_name : print CLAUDE_ISSUE_RELEASE_BRANCH (environment, else
+# .claude/settings.json "env"); empty when unset. Never inferred from the
+# repository default branch (no gh call): an unset release branch makes
+# branch_target return wrong_base and release-pr.sh release_unconfigured.
 release_branch_name() {
-  local repo name
-  load_settings_env CLAUDE_ISSUE_RELEASE_BRANCH CLAUDE_ISSUE_REPO || true
-  if [[ -n "${CLAUDE_ISSUE_RELEASE_BRANCH:-}" ]]; then
-    printf '%s\n' "$CLAUDE_ISSUE_RELEASE_BRANCH"
-    return 0
-  fi
-  repo="${CLAUDE_ISSUE_REPO:-}"
-  if [[ -n "$repo" ]]; then
-    name="$(gh repo view "$repo" --json defaultBranchRef --jq .defaultBranchRef.name 2>/dev/null || true)"
-  else
-    name="$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name 2>/dev/null || true)"
-  fi
-  printf '%s\n' "$name"
+  load_settings_env CLAUDE_ISSUE_RELEASE_BRANCH || true
+  printf '%s\n' "${CLAUDE_ISSUE_RELEASE_BRANCH:-}"
 }
 
 # branch_target <base> [<head-ref>] : print legacy | integration | release |

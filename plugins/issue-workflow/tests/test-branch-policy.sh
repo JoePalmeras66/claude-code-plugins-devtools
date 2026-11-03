@@ -34,6 +34,9 @@ case "$*" in
   'status --porcelain --untracked-files=no') ;;
   'fetch --quiet origin '*) [[ ! -f "$MOCK_DIR/fail-fetch" ]] ;;
   'merge-base --is-ancestor origin/'*) [[ ! -f "$MOCK_DIR/base-drift" ]] ;;
+  'diff --check') ;;
+  'status --porcelain --untracked-files=all') ;;
+  'push -u origin '*) ;;
   *) printf 'unexpected git: %s\n' "$*" >&2; exit 99 ;;
 esac
 EOF
@@ -41,12 +44,20 @@ cat >"$mock_dir/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >>"$MOCK_DIR/calls"
+jq_arg() { while (($#)); do [[ "$1" == --jq ]] && { printf '%s' "$2"; return; }; shift; done; printf '.'; }
 case "$1 $2" in
+  'pr list') jq -r "$(jq_arg "$@")" "$MOCK_DIR/pr-list.json" 2>/dev/null || jq -rn "[] | $(jq_arg "$@")" ;;
+  'pr create') printf '%s\n' https://example/pr/10 ;;
+  'issue view') printf '%s\n' 'Branch policy – prepare' ;;
   'pr view')
-    if [[ -f "$MOCK_DIR/merged" ]]; then jq '. + {state:"MERGED",mergedAt:"2026-01-01T00:00:00Z",mergeCommit:{oid:.headRefOid}}' "$MOCK_DIR/pr.json"
+    if [[ "$*" == *'--jq .number'* ]]; then jq .number "$MOCK_DIR/pr.json"
+    elif [[ "$*" == *'--jq {pr:'* ]]; then jq -c "$(jq_arg "$@")" "$MOCK_DIR/pr.json"
+    elif [[ -f "$MOCK_DIR/merged" ]]; then jq '. + {state:"MERGED",mergedAt:"2026-01-01T00:00:00Z",mergeCommit:{oid:.headRefOid}}' "$MOCK_DIR/pr.json"
     else cat "$MOCK_DIR/pr.json"; fi ;;
   'pr merge') touch "$MOCK_DIR/merged" ;;
-  'repo view') printf '%s\n' '{"mergeCommitAllowed":true,"squashMergeAllowed":false,"rebaseMergeAllowed":false}' ;;
+  'repo view')
+    if [[ "$*" == *defaultBranchRef* ]]; then cat "$MOCK_DIR/default-branch"; exit 0; fi
+    printf '%s\n' '{"mergeCommitAllowed":true,"squashMergeAllowed":false,"rebaseMergeAllowed":false}' ;;
   'api repos/owner/repo/actions/workflows/ci.yml')
     [[ -f "$MOCK_DIR/workflow-state" ]] || exit 1
     cat "$MOCK_DIR/workflow-state" ;;
@@ -143,6 +154,71 @@ run 0 merge 286 10
 [[ -f "$mock_dir/merged" ]] || fail "integration merge must run"
 rm -f "$mock_dir/merged"
 ok local_gate_merge_wrong_base
+
+# prepare (#284): new issue PRs target the integration branch whatever the
+# repository default branch is; an open PR on a foreign base is never reused
+# or retargeted under the policy (wrong_base, exit 7). Legacy reuse unchanged.
+created() { grep -E '^pr create ' "$mock_dir/calls" || true; }
+no_retarget() { ! grep -Eq '^pr (create|edit) ' "$mock_dir/calls" || fail "prepare must not create or retarget: $(cat "$mock_dir/calls")"; }
+no_default_lookup() { ! grep -Fq defaultBranchRef "$mock_dir/calls" || fail "prepare must not read defaultBranchRef under the policy"; }
+pr_fixture develop issue/286-x "$sha"
+rm -f "$mock_dir/pr-list.json"
+for default in master develop; do
+  printf '%s\n' "$default" >"$mock_dir/default-branch"
+  run 0 prepare 286; field '.pr == 10 and .commit == "'"$sha"'" and .commitCreated == false'
+  [[ "$(created)" == *'--base develop '* ]] || fail "prepare with default $default must create the PR on develop: $(created)"
+  no_default_lookup
+done
+ok prepare_new_pr_integration_base
+printf '%s\n' master >"$mock_dir/default-branch"
+printf '%s\n' '[{"number":10,"baseRefName":"develop"}]' >"$mock_dir/pr-list.json"
+run 0 prepare 286; field '.pr == 10 and .base == "develop"'; no_retarget; no_default_lookup
+ok prepare_reuses_integration_pr
+for foreign in master main; do
+  printf '%s\n' '[{"number":10,"baseRefName":"'"$foreign"'"}]' >"$mock_dir/pr-list.json"
+  run 7 prepare 286
+  field '.result == "wrong_base" and .branchTarget == "wrong_base" and .pr == 10 and .base == "'"$foreign"'" and .expectedBase == "develop"'
+  no_retarget
+done
+ok prepare_wrong_base
+printf '%s\n' '[{"number":10,"baseRefName":"master"}]' >"$mock_dir/pr-list.json"
+pr_fixture master issue/286-x "$sha"
+CLAUDE_ISSUE_INTEGRATION_BRANCH= CLAUDE_ISSUE_RELEASE_BRANCH= run 0 prepare 286
+field '.pr == 10 and .base == "master"'; no_retarget
+grep -Fq defaultBranchRef "$mock_dir/calls" || fail "legacy prepare reads the default branch"
+ok prepare_legacy_reuse
+rm -f "$mock_dir/pr-list.json"
+CLAUDE_ISSUE_BASE_BRANCH=master run 2 prepare 286
+grep -Fq base_conflict "$mock_dir/stderr" || fail prepare_base_conflict_message
+! grep -Eq '^pr ' "$mock_dir/calls" 2>/dev/null || fail "base_conflict must stop before any PR action"
+ok prepare_base_conflict
+
+# release_branch_name (#284) never infers the release branch from the default
+# branch: no gh call at all, empty when unset.
+release_name="$(cd "$mock_dir" && rm -f calls && env -u CLAUDE_ISSUE_RELEASE_BRANCH bash -c '. "$1"; release_branch_name' _ "$plugin_root/scripts/config.sh")"
+[[ -z "$release_name" ]] || fail "release_branch_name must be empty when unset, got '$release_name'"
+no_gh
+release_name="$(cd "$mock_dir" && CLAUDE_ISSUE_RELEASE_BRANCH=master bash -c '. "$1"; release_branch_name' _ "$plugin_root/scripts/config.sh")"
+[[ "$release_name" == master ]] || fail "release_branch_name must print CLAUDE_ISSUE_RELEASE_BRANCH, got '$release_name'"
+no_gh
+ok release_branch_name_no_default_branch
+
+# README (#284): release branch requirement, default-branch migration
+# checklist with rollback, and an audit naming every defaultBranchRef script.
+readme="$plugin_root/README.md"
+for literal in '#### Default branch migration to develop' 'gh repo edit --default-branch develop' \
+  'gh repo edit --default-branch master' 'git remote set-head origin --auto' 'gh pr edit' \
+  'CLAUDE_ISSUE_RELEASE_BRANCH=master' '#### Branch reference audit'; do
+  grep -Fq -- "$literal" "$readme" || fail "README lacks: $literal"
+done
+audit="$(awk '/^#### Branch reference audit/{on=1; next} on && /^#{2,4} /{exit} on' "$readme")"
+[[ -n "$audit" ]] || fail "README branch reference audit section is empty"
+while IFS= read -r user; do
+  [[ -n "$user" ]] || continue
+  user="plugins/issue-workflow/${user#"$plugin_root/"}"
+  grep -Fq "$user" <<<"$audit" || fail "branch reference audit misses $user"
+done < <(grep -rl defaultBranchRef "$plugin_root/scripts")
+ok readme_branch_migration_and_audit
 
 # release-gate: only the exact required check green on the release PR head.
 release() { pr_fixture master develop "$sha" "${1:-.}"; }
