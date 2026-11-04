@@ -90,6 +90,43 @@ output="$(bash "$policy" -C "$repo" decide --mode ci --no-selection unavailable 
 line 'FULL_GATE_POLICY: 1'; line "HEAD: $head"
 grep -Eq '^CONFIG_FINGERPRINT: [0-9a-f]{40}$' <<< "$output" || fail decision_fingerprint
 ok decision_record
+tree_repo="$tmp/tree-repo"; mkdir -p "$tree_repo"
+git -C "$tree_repo" init -q -b issue/322-fixture
+git -C "$tree_repo" config core.autocrlf false
+git -C "$tree_repo" config core.excludesfile /dev/null
+git -C "$tree_repo" config user.name Test
+git -C "$tree_repo" config user.email test@example.com
+printf 'ignored.log\n' > "$tree_repo/.gitignore"
+printf 'one\n' > "$tree_repo/tracked.txt"
+printf 'one\n' > "$tree_repo/other.txt"
+git -C "$tree_repo" add .gitignore tracked.txt other.txt
+git -C "$tree_repo" commit -q -m initial
+printf 'two\n' > "$tree_repo/tracked.txt"
+git -C "$tree_repo" add tracked.txt
+printf 'three\n' > "$tree_repo/tracked.txt"
+printf 'changed\n' > "$tree_repo/other.txt"
+printf 'new\n' > "$tree_repo/untracked.txt"
+printf 'noise\n' > "$tree_repo/ignored.log"
+cached_before="$(git -C "$tree_repo" diff --cached)"
+index_before="$(git -C "$tree_repo" hash-object .git/index)"
+output="$(bash "$policy" -C "$tree_repo" decide --mode local --no-selection unavailable --out "$tmp/tree-decision.md")"
+[[ "$output" == "$(cat "$tmp/tree-decision.md")" ]] || fail decision_tree_out
+(( $(grep -c '^TREE: ' <<< "$output") == 1 )) || fail "decision_tree count in $output"
+tree_line="$(grep '^TREE: ' <<< "$output")"; recorded_tree="${tree_line#TREE: }"
+[[ "$recorded_tree" =~ ^[0-9a-f]{40}$ ]] || fail "decision_tree value $tree_line"
+[[ "$(sed -n '3p' <<< "$output")" == "$tree_line" && "$(sed -n '2p' <<< "$output")" == HEAD:\ * ]] || fail "decision_tree position in $output"
+[[ "$(git -C "$tree_repo" diff --cached)" == "$cached_before" ]] || fail decision_tree_cached_changed
+[[ "$(git -C "$tree_repo" hash-object .git/index)" == "$index_before" ]] || fail decision_tree_index_changed
+cp -- "$tree_repo/.git/index" "$tmp/expected-index"
+expected_tree="$(cd -- "$tree_repo" && GIT_INDEX_FILE="$tmp/expected-index" git add -A && GIT_INDEX_FILE="$tmp/expected-index" git write-tree)"
+[[ "$recorded_tree" == "$expected_tree" ]] || fail "decision_tree $recorded_tree != $expected_tree"
+tree_files="$(git -C "$tree_repo" ls-tree -r --name-only "$recorded_tree")"
+grep -Fqx untracked.txt <<< "$tree_files" || fail decision_tree_untracked_missing
+! grep -Fqx ignored.log <<< "$tree_files" || fail decision_tree_ignored_included
+[[ "$(git -C "$tree_repo" cat-file -p "$recorded_tree:tracked.txt")" == three ]] || fail decision_tree_unstaged_missing
+[[ "$(git -C "$tree_repo" cat-file -p "$recorded_tree:other.txt")" == changed ]] || fail decision_tree_other_missing
+[[ -z "$(find "$tree_repo/.git" -maxdepth 1 -name '.full-gate-tree.*')" ]] || fail decision_tree_tmp_left
+ok decision_tree
 for args in 'decide --mode other --no-selection unavailable' 'decide --mode ci' 'decide --mode ci --no-selection x --no-selection y'; do
   read -r -a words <<< "$args"
   bash "$policy" -C "$repo" "${words[@]}" >/dev/null 2>&1 && rc=0 || rc=$?
