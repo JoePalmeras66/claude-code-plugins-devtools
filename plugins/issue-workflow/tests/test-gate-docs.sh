@@ -145,8 +145,9 @@ has "$plugin_root/timing/selective-active.md" 'selective-active.md: links epic-2
 # Release scenarios, rollout and E2E runbook (issue #287).
 release_e2e="$plugin_root/timing/release-e2e.md"
 has "$release_e2e" 'release-e2e: title' '# Develop-to-master release: scenarios, rollout and E2E runbook (issue #287)'
-for heading in '## Scenario matrix' '## Full-gate count' '## Configuration checklist' '## Migration' '## Rollback' \
-  '## Measurements' '## Manual E2E runbook (user-only)' '## Evidence template' '## Safety invariants' '## Open items'; do
+for heading in '## Platform scope (phase 1)' '## Scenario matrix' '## Epic #283 acceptance mapping' '## Full-gate count' \
+  '## Configuration checklist' '## Migration' '## Rollback' '## Measurements' '## Manual E2E runbook (user-only)' \
+  '## Evidence template' '## Integration phase record (2026-11-04)' '## Safety invariants' '## Open items'; do
   has "$release_e2e" "release-e2e: section $heading" "$heading"
 done
 for field in 'Windows Server 2022' 'Issue links' 'PR links' 'Git SHAs' 'Test inventory fingerprint' \
@@ -159,6 +160,27 @@ has "$release_e2e" 'release-e2e: rollback deletes the repository variable' 'gh v
 has "$release_e2e" 'release-e2e: selective-active link' '[selective-active.md](selective-active.md)'
 has "$release_e2e" 'release-e2e: full-gate link' '[full-gate.md](full-gate.md)'
 has "$readme" 'README: links release-e2e.md' 'timing/release-e2e.md'
+# Epic #283: platform scope, explicit release start and the open release phase.
+has "$release_e2e" 'release-e2e: later target platforms' 'Linux and macOS are later target platforms'
+has "$readme" 'README: authoritative phase 1 platform' 'Windows Server 2022 is the authoritative phase 1 acceptance platform; Linux and macOS are later target platforms'
+has "$readme" 'README: explicit release start' 'Explicit release start: the user alone runs'
+has "$release_e2e" 'release-e2e: release phase tracked in Gate C' 'epic #297 Gate C'
+# Epic #283: one mapping row per acceptance criterion.
+for k in $(seq 1 11); do
+  if grep -Eq "^\| AC-$k \|" "$release_e2e"; then
+    pass "release-e2e: acceptance row AC-$k"
+  else
+    fail "release-e2e: acceptance row AC-$k missing"
+  fi
+done
+ac5_row="$(grep -E '^\| AC-5 \|' "$release_e2e" 2>/dev/null | head -1 || true)"
+for id in S-07 S-09 S-11 S-13; do
+  if grep -Fq -- "$id" <<<"$ac5_row"; then
+    pass "release-e2e: AC-5 names $id"
+  else
+    fail "release-e2e: AC-5 lacks $id"
+  fi
+done
 # Traceability: every scenario row names an existing test file that still
 # contains its needle (protects against silent coverage loss).
 repo_root="$(cd "$plugin_root/../.." && pwd)"
