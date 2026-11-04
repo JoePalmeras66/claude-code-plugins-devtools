@@ -2,7 +2,7 @@
 # Deterministic, head-bound CI and review recovery. Remote evidence is data only.
 set -euo pipefail
 
-usage() { echo 'usage: ci-recovery.sh begin <issue> <pr> <head> | show <issue> | next <issue> --event <ci_success|ci_pending|ci_failure|changes_requested|head_changed|transient|gate_pass|gate_blocked|fix_ready|fix_blocked|verified|pushed|base_drift|synced|sync_conflict|merged|merge_rejected> [--head <sha>] [--local-head <sha>] [--reviews <id,...>]' >&2; exit 64; }
+usage() { echo 'usage: ci-recovery.sh begin <issue> <pr> <head> | show <issue> | next <issue> --event <ci_success|ci_not_required|ci_pending|ci_failure|changes_requested|head_changed|transient|gate_pass|gate_blocked|fix_ready|fix_blocked|verified|pushed|base_drift|synced|sync_conflict|merged|merge_rejected> [--head <sha>] [--local-head <sha>] [--reviews <id,...>]' >&2; exit 64; }
 error() { printf '{"error":"%s"}\n' "$1"; exit "$2"; }
 command -v jq >/dev/null 2>&1 || usage
 cmd="${1:-}" issue="${2:-}"
@@ -24,15 +24,18 @@ case "$cmd" in
       esac
       shift 2
     done
-    [[ "$event" =~ ^(ci_success|ci_pending|ci_failure|changes_requested|head_changed|transient|gate_pass|gate_blocked|fix_ready|fix_blocked|verified|pushed|base_drift|synced|sync_conflict|merged|merge_rejected)$ ]] || usage
+    [[ "$event" =~ ^(ci_success|ci_not_required|ci_pending|ci_failure|changes_requested|head_changed|transient|gate_pass|gate_blocked|fix_ready|fix_blocked|verified|pushed|base_drift|synced|sync_conflict|merged|merge_rejected)$ ]] || usage
     case "$event" in
-      ci_success|gate_pass|pushed|synced|merged) [[ -n "$head" ]] || error missing_input 3 ;;
+      ci_success|ci_not_required|gate_pass|pushed|synced|merged) [[ -n "$head" ]] || error missing_input 3 ;;
       head_changed) [[ -n "$head" && -n "$local_head" ]] || error missing_input 3 ;;
       changes_requested) [[ "$reviews" =~ ^[0-9]+(,[0-9]+)*$ ]] || error missing_input 3 ;;
     esac
     ;;
   *) usage ;;
 esac
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=config.sh
+source "$script_dir/config.sh"
 for var in CLAUDE_ISSUE_MAX_CI_FIXES CLAUDE_ISSUE_MAX_CI_WAIT_ROUNDS CLAUDE_ISSUE_MAX_GH_RETRIES CLAUDE_ISSUE_MAX_HEAD_DRIFTS CLAUDE_ISSUE_MAX_BASE_SYNCS CLAUDE_ISSUE_MAX_MERGE_ATTEMPTS CLAUDE_ISSUE_CI_POLL_SECONDS; do
   case "$var" in
     CLAUDE_ISSUE_MAX_CI_FIXES|CLAUDE_ISSUE_MAX_GH_RETRIES) default=3 ;;
@@ -68,6 +71,7 @@ expect="$(jq -r '.expect' <<<"$state")"
 [[ "$expect" != terminal ]] || error invalid_transition 3
 case "$event" in
   ci_success) [[ "$expect" == wait || "$expect" == gate ]] || error invalid_transition 3 ;;
+  ci_not_required) [[ "$expect" == wait ]] && branch_policy_active || error invalid_transition 3 ;;
   ci_pending|ci_failure|head_changed) [[ "$expect" == wait || "$expect" == gate || "$expect" == merge ]] || error invalid_transition 3 ;;
   transient) [[ "$expect" == wait || "$expect" == gate || "$expect" == sync || "$expect" == merge ]] || error invalid_transition 3 ;;
   changes_requested|gate_blocked) [[ "$expect" == gate || "$expect" == merge ]] || error invalid_transition 3 ;;
@@ -103,6 +107,7 @@ if [[ -n "$head" && "$head" != "$bound" && "$event" != head_changed && "$event" 
 else
   case "$event" in
     ci_success) action=gate new_expect=gate new_green="$head" ;;
+    ci_not_required) action=gate new_expect=gate new_green="$head" ;;
     ci_pending)
       if (( rounds < CLAUDE_ISSUE_MAX_CI_WAIT_ROUNDS )); then
         action=wait new_expect=wait counter=waitRounds attempt=$((rounds + 1)); backoff_for "$attempt"

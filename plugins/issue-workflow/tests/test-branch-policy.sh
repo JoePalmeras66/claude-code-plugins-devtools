@@ -220,6 +220,24 @@ while IFS= read -r user; do
 done < <(grep -rl defaultBranchRef "$plugin_root/scripts")
 ok readme_branch_migration_and_audit
 
+# ci_not_required (#319): A2b, the AUTO contract, branch-policy.md and the
+# ci-recovery.sh usage name the event; the old "feed no CI event" rule is gone.
+ci_not_required_docs() {
+  local completion="$1" a2b
+  a2b="$(awk '/^## A2b/{on=1; next} on && /^## /{exit} on' "$completion")"
+  grep -Fq -- 'ci_not_required --head' <<<"$a2b" || return 1
+  ! grep -Fq -- 'feed no CI event' "$completion" || return 1
+  grep -Fq -- '`ci_not_required --head H`' "$plugin_root/auto-contract.md" || return 1
+  grep -Fq -- 'ci_not_required' "$plugin_root/skills/develop-issue/references/branch-policy.md" || return 1
+  grep -E '^usage\(\)' "$plugin_root/scripts/ci-recovery.sh" | grep -Fq -- 'ci_not_required' || return 1
+}
+ci_not_required_docs "$plugin_root/auto-completion.md" || fail "ci_not_required docs are inconsistent"
+mutated="$tmp/auto-completion-old-phrase.md"
+cp "$plugin_root/auto-completion.md" "$mutated"
+printf '\n%s\n' '- A2: feed no CI event and go straight to `gate`.' >>"$mutated"
+if ci_not_required_docs "$mutated"; then fail "ci_not_required docs check accepted the old phrase"; fi
+ok ci_not_required_docs
+
 # release-gate: only the exact required check green on the release PR head.
 release() { pr_fixture master develop "$sha" "${1:-.}"; }
 export CLAUDE_ISSUE_RELEASE_CI_CHECK=required CLAUDE_ISSUE_CI_WORKFLOW=ci.yml
