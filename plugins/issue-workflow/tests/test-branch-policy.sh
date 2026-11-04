@@ -582,10 +582,12 @@ real_path="${PATH#"$mock_dir/bin:"}"
 PATH="$real_path" git -C "$summary_repo" init -q
 summary() { (cd "$summary_repo" && PATH="$real_path" bash "$plugin_root/scripts/workflow-summary.sh" "$@"); }
 summary start 286 AUTO >/dev/null
-rc=0; summary set 286 fullGate=NOT_REQUIRED >/dev/null || rc=$?
+rc=0; out="$(summary set 286 fullGate=NOT_REQUIRED)" || rc=$?
 [[ "$rc" == 3 ]] || fail "fullGate=NOT_REQUIRED without branchTarget: $rc"
-rc=0; summary set 286 fullGateSource=selective branchTarget=release >/dev/null || rc=$?
+field '.rule == "selective_requires_integration"'
+rc=0; out="$(summary set 286 fullGateSource=selective branchTarget=release)" || rc=$?
 [[ "$rc" == 3 ]] || fail "selective with branchTarget=release: $rc"
+field '.rule == "selective_requires_integration"'
 out="$(summary set 286 verification=PASS fullGate=NOT_REQUIRED fullGateSource=selective branchTarget=integration)" || fail summary_integration
 field '.fullGate == "NOT_REQUIRED" and .fullGateSource == "selective" and .branchTarget == "integration"'
 summary start 287 AUTO >/dev/null
@@ -594,3 +596,33 @@ jq -e 'has("branchTarget") | not' <<<"$out" >/dev/null || fail "legacy summary m
 rc=0; summary set 287 branchTarget=other >/dev/null || rc=$?
 [[ "$rc" == 3 ]] || fail "branchTarget=other: $rc"
 ok workflow_summary_integration
+
+# summary_set_docs (#320): every verify-time set call that branch-policy.md
+# (Verify:) and verify.md prescribe runs on a fresh summary; the integration
+# FULL_GATE: PASS verdict has exactly one call without fullGate/fullGateHead.
+summary_set_docs() { # <branch-policy.md> <verify.md>
+  local policy="$1" verify="$2" calls policy_calls bare call n=3200
+  policy_calls="$(grep -E '^Verify:' "$policy" | grep -oE 'workflow-summary\.sh" set <number> [^`]*')" || return 1
+  bare="$(grep -v 'fullGate=' <<<"$policy_calls" || true)"
+  [[ -n "$bare" && "$(wc -l <<<"$bare")" -eq 1 ]] || return 1
+  grep -Fq 'verification=PASS branchTarget=integration' <<<"$bare" || return 1
+  ! grep -Fq fullGateHead <<<"$bare" || return 1
+  calls="$policy_calls"$'\n'"$(grep -oE 'workflow-summary\.sh" set <number> verification=PASS([^`]*)?`' "$verify" | grep -E 'verification=PASS`$' | tr -d '`')" || return 1
+  [[ "$(grep -c 'verification=PASS' <<<"$calls")" -ge 3 ]] || return 1
+  while IFS= read -r call; do
+    [[ -n "$call" ]] || continue
+    n=$((n + 1))
+    summary start "$n" AUTO >/dev/null || return 1
+    read -ra args <<<"${call#*\" set <number> }"
+    out="$(summary set "$n" "${args[@]}")" || return 1
+    jq -e '.verification == "PASS"' <<<"$out" >/dev/null || return 1
+  done <<<"$calls"
+}
+policy_doc="$plugin_root/skills/develop-issue/references/branch-policy.md"
+verify_doc="$plugin_root/skills/develop-issue/references/verify.md"
+summary_set_docs "$policy_doc" "$verify_doc" || fail "summary_set_docs: a prescribed set call is missing or rejected"
+mutated="$tmp/branch-policy-fullgate-pass.md"
+sed 's/set <number> verification=PASS branchTarget=integration/set <number> verification=PASS fullGate=PASS fullGateSource=local branchTarget=integration/' "$policy_doc" >"$mutated"
+! cmp -s "$policy_doc" "$mutated" || fail "summary_set_docs mutation did not change the copy"
+if summary_set_docs "$mutated" "$verify_doc"; then fail "summary_set_docs accepted fullGate=PASS without fullGateHead"; fi
+ok summary_set_docs

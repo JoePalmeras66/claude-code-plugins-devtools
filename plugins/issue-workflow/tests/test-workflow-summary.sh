@@ -179,6 +179,18 @@ expect 0 stop 5 ci_unavailable
 [[ "$(field 5 status)" == '"stopped"' && "$(field 5 stopReason)" == '"ci_unavailable"' ]] || fail "ci_unavailable must stop the issue"
 
 # Invalid values, null, unknown or protected keys and free text: exit 3, file byte-identical.
+# set_rejection_field <pair>: the field a rejected single-pair set must carry
+# next to "error":"invalid_value" (a rule id, or the settable key; never free text).
+settable=" planApproval route worktree replans mergeRepairs routeReasons inventory verification evidenceReused evidenceReverified commit commitCreated pr prUrl gateResult fullGate fullGateHead fullGateSource branchTarget mergeStrategy mergedAt closeResult "
+set_rejection_field() {
+  local pair="$1" key
+  [[ "$pair" == *=* ]] || { printf '{"rule":"pair_requires_equals"}'; return; }
+  [[ "$pair" == fullGate=PASS ]] && { printf '{"rule":"fullGate_requires_fullGateHead"}'; return; }
+  key="${pair%%=*}"
+  if [[ "$key" =~ ^[A-Za-z]+$ && "$settable" == *" $key "* ]]; then printf '{"key":"%s"}' "$key"
+  else printf '{"rule":"unknown_key"}'
+  fi
+}
 cp "$(file_of 5)" "$tmp/before"
 for bad in \
   verification=pass verification=null verification= planApproval=yes commit=abc commit=${sha_a^^} \
@@ -198,7 +210,10 @@ for bad in \
   "routeReasons=FILES_OVER_LIMIT because too many files" "routeReasons=[\"FILES_OVER_LIMIT\"]" \
   "routeReasons=UNKNOWN_SIGNAL"$'\n' "routeReasons=UNKNOWN_SIGNAL token=x"; do
   expect 3 set 5 "$bad"
-  [[ "$out" == '{"error":"invalid_value"}' ]] || fail "invalid set must print invalid_value, got $out"
+  want_field="$(set_rejection_field "$bad")"
+  jq -e --argjson want "$want_field" '.error == "invalid_value" and (. | del(.error)) == $want' <<<"$out" >/dev/null \
+    || fail "invalid set '$bad' must print invalid_value with $want_field, got $out"
+  [[ "$out" == "{\"error\":\"invalid_value\",${want_field:1}" ]] || fail "set rejection must be compact with error first, got $out"
   same_bytes "$(file_of 5)" "$tmp/before" || fail "rejected set '$bad' changed the file"
 done
 # One bad pair rejects the whole set.
@@ -208,7 +223,12 @@ same_bytes "$(file_of 5)" "$tmp/before" || fail "a partly invalid set must not w
 for bad in "fullGate=PASS commit=$sha_a" "fullGate=PASS verification=READY_FOR_CI" "fullGate=PASS fullGateHead=abc"; do
   # shellcheck disable=SC2086
   expect 3 set 5 $bad
-  [[ "$out" == '{"error":"invalid_value"}' ]] || fail "'$bad' must print invalid_value, got $out"
+  case "$bad" in
+    *fullGateHead=abc) want_field='{"key":"fullGateHead"}' ;;
+    *) want_field='{"rule":"fullGate_requires_fullGateHead"}' ;;
+  esac
+  jq -e --argjson want "$want_field" '.error == "invalid_value" and (. | del(.error)) == $want' <<<"$out" >/dev/null \
+    || fail "'$bad' must print invalid_value with $want_field, got $out"
   same_bytes "$(file_of 5)" "$tmp/before" || fail "rejected set '$bad' changed the file"
 done
 for bad in unknown_reason "gate failed" "" GATE_FAILED "gate_failed token=x"; do
@@ -1058,5 +1078,62 @@ expect 0 metric 62 set criteriaTotal 4
 [[ "$(tj 62 .metrics)" == "${blank_metrics/\"criteriaTotal\":0/\"criteriaTotal\":4}" ]] || fail "set as first metric must initialize zero counters"
 expect 0 stop 62 gate_failed
 [[ "$(tj 62 .metrics.criteriaTotal)" == 4 ]] || fail "stop must retain metrics"
+
+# ------------------------------------------- set rejection rules (issue 320)
+# expect_set_rejection <issue> <jq field test> <pairs...>: exit 3, error first,
+# the named rule/key, and the summary byte-identical.
+expect_set_rejection() {
+  local n="$1" test="$2"
+  shift 2
+  cp "$(file_of "$n")" "$tmp/before-rule"
+  expect 3 set "$n" "$@"
+  [[ "$out" == '{"error":"invalid_value",'* ]] || fail "set $* must print error first, got $out"
+  jq -e ".error == \"invalid_value\" and ($test)" <<<"$out" >/dev/null || fail "set $* must satisfy $test, got $out"
+  same_bytes "$(file_of "$n")" "$tmp/before-rule" || fail "rejected set $* changed the file"
+}
+
+# AC-3: fullGate=PASS without fullGateHead in the same call names the binding.
+expect 0 start 120 AUTO
+expect_set_rejection 120 '.rule == "fullGate_requires_fullGateHead"' fullGate=PASS
+expect_set_rejection 120 '.rule == "fullGate_requires_fullGateHead"' fullGate=PASS "commit=$sha_a"
+expect_set_rejection 120 '.rule == "fullGate_requires_fullGateHead"' fullGate=PASS verification=READY_FOR_CI
+expect_set_rejection 120 '.key == "fullGateHead"' fullGate=PASS fullGateHead=abc
+
+# AC-4: NOT_REQUIRED / selective without branchTarget=integration names the rule.
+expect 0 start 121 AUTO
+expect_set_rejection 121 '.rule == "selective_requires_integration"' fullGate=NOT_REQUIRED
+expect_set_rejection 121 '.rule == "selective_requires_integration"' fullGateSource=selective branchTarget=release
+
+# AC-5: an invalid value names the key; unknown keys and pairs without = name a rule.
+expect_set_rejection 121 '.key == "verification" and (keys | length) == 2' verification=MAYBE
+expect_set_rejection 121 '.rule == "unknown_key" and (keys | length) == 2' foo=bar
+[[ "$out" != *foo* ]] || fail "an unknown key must never be echoed, got $out"
+expect_set_rejection 121 '.rule == "pair_requires_equals" and (keys | length) == 2' noequals
+
+# The new fields are set-only: other commands keep the bare invalid_value.
+expect 3 start 121 auto
+[[ "$out" == '{"error":"invalid_value"}' ]] || fail "start must keep the bare invalid_value, got $out"
+
+# AC-2: the verify.md and branch-policy calls are accepted on a fresh summary.
+expect 0 start 122 AUTO
+expect 0 set 122 verification=PASS
+[[ "$(field 122 verification)" == '"PASS"' ]] || fail "verification=PASS must be stored"
+expect 0 start 123 AUTO
+expect 0 set 123 verification=PASS fullGate=NOT_REQUIRED fullGateSource=selective branchTarget=integration
+jq -e '.fullGate == "NOT_REQUIRED" and .fullGateSource == "selective" and .branchTarget == "integration"' "$(file_of 123)" >/dev/null \
+  || fail "the branch-policy NOT_REQUIRED set must be stored"
+
+# AC-6: a simulated successful AUTO branch-policy run ends at complete.
+expect 0 start 124 AUTO
+expect 0 timing 124 start acceptanceVerification 1
+expect 0 timing 124 finish acceptanceVerification 1
+expect 0 set 124 verification=PASS branchTarget=integration
+expect 0 set 124 "commit=$sha_a" pr=12 "prUrl=$url_a"
+expect 0 set 124 gateResult=PASS fullGate=PASS "fullGateHead=$sha_a" fullGateSource=local
+expect 0 set 124 mergeStrategy=squash mergedAt=2026-11-04T10:00:00Z
+expect 0 set 124 closeResult=CLOSED
+expect 0 complete 124
+jq -e '.finalOutcome == "completed" and .verification == "PASS" and .branchTarget == "integration"' "$(file_of 124)" >/dev/null \
+  || fail "the AUTO branch-policy run must complete: $(jq -c . "$(file_of 124)")"
 
 echo "test-workflow-summary.sh: all tests passed"
