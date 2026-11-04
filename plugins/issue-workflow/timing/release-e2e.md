@@ -2,6 +2,10 @@
 
 Issue PRs integrate into `develop` on local selective/acceptance evidence without any GitHub Actions run; only the release PR `develop -> master` runs the full gate (`required`) on its current merge candidate before the user merges it. This page maps every release scenario to the automated test that proves it, lists the read-only configuration checks, the migration and rollback steps, and the user-only manual end-to-end runbook with its evidence template. It references the existing measurement protocols and duplicates no benchmark (#191) and no change-impact mapping (#281).
 
+## Platform scope (phase 1)
+
+Acceptance on Windows Server 2022 is authoritative for phase 1. Linux and macOS are later target platforms. The GitHub Actions release gate runs on `ubuntu-latest` and proves the merge candidate, but it does not replace the Windows acceptance.
+
 ## Scenario matrix
 
 Each row names one repository-relative test file and a literal needle that occurs in it; `tests/test-gate-docs.sh` checks that the file exists and still contains the needle.
@@ -23,6 +27,24 @@ Each row names one repository-relative test file and a literal needle that occur
 | S-13 | AUTO/APPROVE parity | identical gate output, no release merge in either mode | `plugins/issue-workflow/tests/test-branch-policy.sh` | `ok release_auto_approve_parity` |
 | S-14 | No release start from `develop-issue` | static negative test over every issue-run file | `plugins/issue-workflow/tests/test-release-pr.sh` | `no issue-run file (develop-issue APPROVE and AUTO` |
 | S-15 | UI merge without green `required`; rollback/legacy | strict master ruleset; legacy prepare without policy | `plugins/issue-workflow/tests/test-branch-policy.sh` | `ok rulesets_versioned` |
+
+## Epic #283 acceptance mapping
+
+One row per acceptance criterion of epic #283; the evidence names scenario ids of the matrix above and sections of this page and the README.
+
+| Criterion | Short text | Evidence |
+|---|---|---|
+| AC-1 | Default branch is `develop`; `master` stays the stable release branch | Live record in `## Integration phase record (2026-11-04)`, rulesets in `## Configuration checklist` |
+| AC-2 | Workflow, branch, PR, CI references and branch-policy rules are compatible | S-03, S-06, S-10, and the `master` audit in `## Integration phase record (2026-11-04)` |
+| AC-3 | Normal develop PRs start no GitHub Actions test pipeline and meet all checks locally | S-02, S-03 |
+| AC-4 | Release PRs need complete green gate evidence on the right commit; wrong base or a check gap blocks | S-07, S-08, S-09, S-10 |
+| AC-5 | Positive and negative E2E incl. CI offline, HEAD drift, direct push and AUTO/APPROVE documented | S-02, S-06, S-07, S-09, S-11, S-12, S-13 |
+| AC-6 | No changes to already closed issues | Closed-issue baseline in `## Integration phase record (2026-11-04)` |
+| AC-7 | `develop-issue` ends after local verification, PR and authorized merge into `develop`; no automatic release | S-13, S-14 |
+| AC-8 | The release is a separate, explicitly started entry point; trigger and authorization rules documented | README "Explicit release start", step 4 of `## Manual E2E runbook (user-only)` |
+| AC-9 | Several independent issues integrate into `develop` without a release or full gate | `## Integration phase record (2026-11-04)`, S-02, S-03 |
+| AC-10 | Release into `master` only after the required CI full gate on the exact candidate; drift or missing gate blocks | S-07, S-08, S-09, S-12, S-15 |
+| AC-11 | Windows Server 2022 is authoritative for phase 1; Linux/macOS are later target platforms | `## Platform scope (phase 1)` |
 
 ## Full-gate count
 
@@ -87,6 +109,23 @@ Focused versus full tests, the wall-clock median and p95 for develop integration
 | Timings | wall clock per issue: ; median: ; p95: |
 | Result | |
 
+## Integration phase record (2026-11-04)
+
+Observed read-only on 2026-11-04 at HEAD 5c41554 (branch `develop`), host Windows Server 2022 (`cmd //c ver`: 10.0.20348.5256). Only the integration phase is recorded here; the release-phase fields of the evidence template stay empty.
+
+| Check | Observation |
+|---|---|
+| Default branch | `develop` (`gh repo view`) |
+| Repository variable | `ISSUE_WORKFLOW_INTEGRATION_BRANCH`: `develop` |
+| Rulesets | `bash .github/scripts/rulesets.sh check`: `{"result":"ok","missing":[],"drift":[]}` |
+| CI scope | `pullRequestBranches:["master"]`, `push:false`, `releaseGuard:true`, `releaseOnly:true` |
+| Branch distance | `origin/master...origin/develop`: master 0 ahead, develop 10 ahead, so `master` is an ancestor of `develop` and stays the stable release branch |
+| Newest `ci.yml` run | 2026-11-03T03:59:47Z (`issue/284-default-branch-migration`, into `master`, before the switch); no later run |
+| Issue PRs merged into `develop` | #316, #318, #321, #323, #324 with 0 full-gate runs |
+| Release PRs | 0: no PR with head `develop` into `master` so far; no release has happened yet |
+| `master` audit | The only `master` occurrence in `plugins/issue-workflow/scripts/config.sh` is the comment at line 92 (`e.g. master`); the roles contain none |
+| Closed-issue baseline (`updatedAt` equals `closedAt`) | #117 2026-10-15T21:54:47Z, #210 2026-10-25T17:58:49Z, #244 2026-11-02T13:06:56Z, #284 2026-11-03T04:06:23Z, #285 2026-11-02T19:18:40Z, #286 2026-10-31T05:23:04Z, #287 2026-11-03T20:41:45Z |
+
 ## Safety invariants
 
 - No issue run (APPROVE or AUTO) starts, gates green or merges a release PR; `release-pr.sh` is user-only.
@@ -96,4 +135,4 @@ Focused versus full tests, the wall-clock median and p95 for develop integration
 
 ## Open items
 
-- Manual E2E evidence pending: user-only after the merge, recorded in the evidence template (epic #283/#297).
+- The release phase (runbook steps 4 to 6) is pending, user-only, tracked in epic #297 Gate C; the integration phase is recorded in `## Integration phase record (2026-11-04)`.

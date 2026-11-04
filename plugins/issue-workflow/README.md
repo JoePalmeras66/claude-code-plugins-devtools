@@ -100,6 +100,8 @@ Release-only CI (#285): `.github/workflows/ci.yml` triggers only on `pull_reques
 
 Explicit release start: the user alone runs `release-pr.sh start [--dry-run]` (or the read-only `release-pr.sh status`) from `plugins/issue-workflow/scripts/` to create or reuse the one integration -> release PR. It is user-only, never a step of an issue run in `APPROVE` or `AUTO`, never merges and never dispatches a workflow. It prints one JSON line `{result,pr,head,created,branchTarget:"release",ciCheck}` (exit 0 `created`/`reused`/`would_create`/`none`, 3 `nothing_to_release`, 6 `github_transient`, 7 `release_unconfigured`/`release_pr_ambiguous`). A new PR head voids earlier gate evidence; only `atomic-pr.sh release-gate <pr> <head>` decides on that exact head. Regression tests: `bash plugins/issue-workflow/tests/test-release-pr.sh`.
 
+Windows Server 2022 is the authoritative phase 1 acceptance platform; Linux and macOS are later target platforms (see [`timing/release-e2e.md`](timing/release-e2e.md#platform-scope-phase-1)).
+
 Rulesets: the versioned branch rulesets live in `.github/rulesets/master.json` (no deletion, no force push, pull request required with stale reviews dismissed, required status check `required` with the strict up-to-date policy) and `.github/rulesets/develop.json` (no deletion, no force push, pull request required, no required check, since integration PRs run no CI). `bash .github/scripts/rulesets.sh check [--repo <owner/repo>]` reads the live rulesets read-only and prints one JSON line with `result` `ok` (exit 0), `ruleset_missing` or `ruleset_drift` (exit 7) or `plan_unsupported` (exit 5: the plan or token cannot read rulesets); `rulesets.sh render` prints the `gh api --method POST repos/<repo>/rulesets --input .github/rulesets/<branch>.json` apply commands without running them. The workflow never applies rulesets; until the user applies them, `check` reports `ruleset_missing` or `plan_unsupported` and no protection is active. Rulesets on a private repository may require a paid GitHub plan; that plan limit is a documented blocker, not a pass.
 
 Activation (operational follow-up, all by the user): 1. set the repository variable `ISSUE_WORKFLOW_INTEGRATION_BRANCH` (e.g. `develop`); 2. apply the rulesets with the commands from `rulesets.sh render` and confirm `rulesets.sh check` prints `ok`; 3. set `CLAUDE_ISSUE_INTEGRATION_BRANCH` (e.g. `develop`), `CLAUDE_ISSUE_RELEASE_BRANCH` (e.g. `master`) and `CLAUDE_ISSUE_RELEASE_CI_CHECK=required` in `.claude/settings.json` `env`. Until all three steps are done, the release-only behaviour is not in force. `ci-workflow.sh scope` reads the local workflow file and exits 7 when the policy is active and the workflow is not release-only. The existing mechanics are reused unchanged: `deny-full-gate.sh` still keeps the complete gate from implementer and fixer, `change-impact.sh` selects the tests, and `verify-tasks.sh` runs them. Regression tests: `bash plugins/issue-workflow/tests/test-branch-policy.sh`.
@@ -108,7 +110,7 @@ The release scenario matrix (every scenario mapped to its test), the read-only c
 
 #### Default branch migration to develop
 
-Making `develop` the repository default branch is a manual follow-up after the branch policy is merged and active (track it in a follow-up issue); the workflow never runs `gh repo edit`. The policy does not depend on the default branch, so the switch changes no PR base.
+This repository switched its default branch to `develop` on 2026-11-03 (#316), as a manual step after the branch policy was merged and active; the steps below stay as the procedure for other repositories. The workflow never runs `gh repo edit`. The policy does not depend on the default branch, so the switch changes no PR base.
 
 1. Prerequisites: Activation steps 1-3 are done: the repository variable `ISSUE_WORKFLOW_INTEGRATION_BRANCH=develop` is set, the rulesets are applied and `bash .github/scripts/rulesets.sh check` prints `ok`, and `.claude/settings.json` `env` sets `CLAUDE_ISSUE_INTEGRATION_BRANCH=develop`, `CLAUDE_ISSUE_RELEASE_BRANCH=master` and `CLAUDE_ISSUE_RELEASE_CI_CHECK=required`.
 2. Retarget by hand every open issue PR that still targets `master`: `gh pr edit <n> --base develop`. `atomic-pr.sh prepare` refuses such a PR with `wrong_base` (exit 7) and never retargets it itself.
@@ -116,7 +118,7 @@ Making `develop` the repository default branch is a manual follow-up after the b
 4. Local clones: run `git remote set-head origin --auto`. Otherwise `origin/HEAD` still points to `master` in existing clones; new clones check out `develop`.
 5. Effects: the issue PR base stays `develop`, the release PR base stays `master`, the CI triggers stay unchanged (release-only `pull_request` into `master` and `workflow_dispatch`), no direct merges are introduced and no permission changes.
 6. Rollback: `gh repo edit --default-branch master`, then `git remote set-head origin --auto` in every local clone. The full policy rollback (branch keys, repository variable, PR bases) is in [`timing/release-e2e.md`](timing/release-e2e.md#rollback).
-7. The switch itself stays a manual follow-up after the merge (follow-up issue), never a workflow step.
+7. The switch itself was a manual follow-up after the merge (#316), never a workflow step.
 
 #### Branch reference audit
 
