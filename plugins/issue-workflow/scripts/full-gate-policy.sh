@@ -10,6 +10,8 @@
 # decide --target integration: any RISK full trigger or a selective mode other
 # than active = local_required, else selective_only; --target release always
 # release_ci_required (never deferred_to_ci, never local). Default legacy.
+# decide records TREE: (index + worktree incl. untracked non-ignored files via a
+# temporary GIT_INDEX_FILE; the real index is unchanged), unavailable on error.
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -93,6 +95,38 @@ head="$(git rev-parse --verify HEAD 2>/dev/null)" || usage
 head="${head%$'\r'}"
 hash="$(config_fingerprint)" || hash=unavailable
 [[ "$hash" =~ ^[0-9a-f]{40}$ ]] || hash=unavailable
+
+# Tree that `git add -A` (atomic-pr.sh prepare) would commit, computed on a
+# copy of the index; prints a 40-hex sha or `unavailable`, never fails.
+worktree_tree() {
+  local result
+  result="$(
+    set +e
+    top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 1
+    top="${top%$'\r'}"
+    git_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || exit 1
+    git_dir="${git_dir%$'\r'}"
+    index_path="$(git rev-parse --git-path index 2>/dev/null)" || exit 1
+    index_path="${index_path%$'\r'}"
+    [[ "$index_path" == /* || "$index_path" =~ ^[A-Za-z]: ]] || index_path="$PWD/$index_path"
+    cd -- "$top" 2>/dev/null || exit 1
+    tmp="$(mktemp "$git_dir/.full-gate-tree.XXXXXXXX" 2>/dev/null)" || exit 1
+    tmp="${tmp%$'\r'}"
+    trap 'rm -f -- "$tmp" "$tmp.lock"' EXIT
+    if [[ -f "$index_path" ]]; then
+      cp -- "$index_path" "$tmp" 2>/dev/null || exit 1
+    else
+      rm -f -- "$tmp"
+      GIT_INDEX_FILE="$tmp" git read-tree HEAD >/dev/null 2>&1 || exit 1
+    fi
+    GIT_INDEX_FILE="$tmp" git add -A >/dev/null 2>&1 || exit 1
+    sha="$(GIT_INDEX_FILE="$tmp" git write-tree 2>/dev/null)" || exit 1
+    printf '%s\n' "${sha%$'\r'}"
+  )" || result=''
+  [[ "$result" =~ ^[0-9a-f]{40}$ ]] || result=unavailable
+  printf '%s\n' "$result"
+}
+tree="$(worktree_tree)"
 
 declare -a triggers=() changed_domains=() consumer_domains=() paths=() patterns=()
 add_trigger() { triggers+=("$1 $2"); }
@@ -208,7 +242,7 @@ else
 fi
 
 record="$(
-  printf 'FULL_GATE_POLICY: 1\nHEAD: %s\nCONFIG_FINGERPRINT: %s\nFULL_GATE_MODE: %s\nRISK: %s\n' "$head" "$hash" "$mode" "$risk"
+  printf 'FULL_GATE_POLICY: 1\nHEAD: %s\nTREE: %s\nCONFIG_FINGERPRINT: %s\nFULL_GATE_MODE: %s\nRISK: %s\n' "$head" "$tree" "$hash" "$mode" "$risk"
   [[ "$branch_target_arg" == legacy ]] || printf 'BRANCH_TARGET: %s\n' "$branch_target_arg"
   printf '%s\n' "${triggers[@]}" | sort -u | sed 's/^/TRIGGER: /'
   printf 'FULL_GATE_DECISION: %s\nREASON: %s\n' "$decision" "$reason"

@@ -30,6 +30,8 @@ case "$*" in
   'rev-parse --path-format=absolute --git-common-dir') printf '%s/.git\n' "$MOCK_DIR" ;;
   'rev-parse --git-dir'|'rev-parse --git-common-dir') printf '%s/.git\n' "$MOCK_DIR" ;;
   'rev-parse HEAD') printf '%s\n' "$MOCK_HEAD" ;;
+  'rev-parse HEAD^{tree}') printf '%s\n' "$MOCK_TREE" ;;
+  'rev-parse --verify --quiet HEAD^1') [[ -n "${MOCK_PARENT:-}" ]] && printf '%s\n' "$MOCK_PARENT" ;;
   'branch --show-current') printf '%s\n' "${MOCK_BRANCH:-issue/286-x}" ;;
   'status --porcelain --untracked-files=no') ;;
   'fetch --quiet origin '*) [[ ! -f "$MOCK_DIR/fail-fetch" ]] ;;
@@ -65,6 +67,8 @@ case "$1 $2" in
 esac
 EOF
 chmod +x "$mock_dir/bin/git" "$mock_dir/bin/gh"
+real_git="$(command -v git)"
+export MOCK_TREE="" MOCK_PARENT=""
 export MOCK_DIR="$mock_dir" MOCK_HEAD="$sha" PATH="$mock_dir/bin:$PATH" CLAUDE_ISSUE_REPO=owner/repo CLAUDE_ISSUE_CI_POLL_SECONDS=1
 export CLAUDE_ISSUE_INTEGRATION_BRANCH=develop CLAUDE_ISSUE_RELEASE_BRANCH=master
 
@@ -138,6 +142,75 @@ pr_fixture develop issue/286-x "$sha" '.mergeStateStatus = "BEHIND"'; run 7 gate
 pr_fixture develop issue/286-x "$sha" '.mergeable = "UNKNOWN"'; run 6 gate 286 10; field '.cause == "transient"'
 pr_fixture develop issue/286-x "$sha" '.isDraft = true'; run 7 gate 286 10; field '.cause == "blocked"'
 ok gate_integration
+
+# Tree binding (#322): selective evidence recorded on base B with TREE T (index
+# + worktree incl. untracked files) also holds for the commit prepare makes on
+# it (tree T, first parent B). Real fixture repo + real full-gate-policy decide;
+# the mock git only replays the values read from that repo.
+tree_repo="$tmp/tree-repo"
+rgit() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$real_git" -C "$tree_repo" \
+  -c core.autocrlf=false -c user.name=t -c user.email=t@example.invalid "$@" | tr -d '\r'; }
+mkdir -p "$tree_repo"
+rgit init -q
+rgit config core.autocrlf false
+printf 'base\n' >"$tree_repo/a.txt"
+rgit add -A; rgit commit -q -m base
+tree_base="$(rgit rev-parse HEAD)"
+printf 'changed\n' >"$tree_repo/a.txt"; printf 'new\n' >"$tree_repo/untracked.txt"
+decide_out="$(PATH="$(dirname "$real_git"):$PATH" GIT_CONFIG_GLOBAL=/dev/null bash "$plugin_root/scripts/full-gate-policy.sh" \
+  -C "$tree_repo" decide --mode local --no-selection unavailable --target integration | tr -d '\r')" || fail tree_decide
+ev_head="$(sed -nE 's/^HEAD: ([0-9a-f]{40})$/\1/p' <<<"$decide_out")"
+ev_tree="$(sed -nE 's/^TREE: ([0-9a-f]{40})$/\1/p' <<<"$decide_out")"
+[[ "$ev_head" == "$tree_base" && -n "$ev_tree" ]] || fail "decide HEAD/TREE: $decide_out"
+rgit diff --cached --quiet || fail "decide changed the index"
+tree_report() { # <head> <tree|-> [extra raw TREE line]
+  printf 'BRANCH_TARGET: integration\nFULL_GATE: NOT_REQUIRED\nVERIFICATION: PASS\n' >"$report_dir/verification-1.md"
+  { printf 'FULL_GATE_POLICY: 1\nHEAD: %s\n' "$1"
+    [[ "$2" == - ]] || printf 'TREE: %s\n' "$2"
+    [[ -z "${3:-}" ]] || printf 'TREE: %s\n' "$3"
+    printf 'BRANCH_TARGET: integration\nFULL_GATE_DECISION: selective_only\n'; } >"$report_dir/verification-1.d/full-gate.md"
+}
+rgit add -A; rgit commit -q -m prepare
+tree_c="$(rgit rev-parse HEAD)"
+[[ "$(rgit rev-parse 'HEAD^{tree}')" == "$ev_tree" ]] || fail "prepare commit tree differs from TREE"
+tree_bind() { # <commit>: replay HEAD/tree/first parent of <commit> from the real repo
+  MOCK_HEAD="$1"; MOCK_TREE="$(rgit rev-parse "$1^{tree}")"
+  MOCK_PARENT="$(rgit rev-parse --verify --quiet "$1^1" || true)"
+}
+# AC-2: commit C (tree T, parent B) is verified.
+tree_report "$ev_head" "$ev_tree"; tree_bind "$tree_c"
+run 0 verified 286; field '.fullGate == "NOT_REQUIRED" and .branchTarget == "integration" and .result == null'; no_gh
+# AC-3: extra change after the verification -> C2 tree != T.
+printf 'late\n' >"$tree_repo/late.txt"; rgit add -A; rgit commit -q --amend -m prepare-late
+tree_c2="$(rgit rev-parse HEAD)"; tree_bind "$tree_c2"
+[[ "$MOCK_TREE" != "$ev_tree" && "$MOCK_PARENT" == "$tree_base" ]] || fail tree_c2_fixture
+run 7 verified 286; field '.result == "not_verified"'
+# AC-4: same tree T on another parent B2 (rebase).
+rgit checkout -q --detach "$tree_base"; printf 'b2\n' >"$tree_repo/b2.txt"; rgit add -A; rgit commit -q -m base2
+tree_b2="$(rgit rev-parse HEAD)"
+tree_c3="$(rgit commit-tree "$ev_tree" -p "$tree_b2" -m rebased)"; tree_bind "$tree_c3"
+[[ "$MOCK_TREE" == "$ev_tree" && "$MOCK_PARENT" == "$tree_b2" ]] || fail tree_c3_fixture
+run 7 verified 286; field '.result == "not_verified"'
+# AC-5: on C, a missing / doubled / unavailable / malformed TREE: fails closed.
+tree_bind "$tree_c"
+tree_report "$ev_head" -; run 7 verified 286; field '.result == "not_verified"'
+tree_report "$ev_head" "$ev_tree" "$ev_tree"; run 7 verified 286; field '.result == "not_verified"'
+tree_report "$ev_head" "$ev_tree" "$old"; run 7 verified 286; field '.result == "not_verified"'
+tree_report "$ev_head" unavailable; run 7 verified 286; field '.result == "not_verified"'
+tree_report "$ev_head" "${ev_tree:0:39}"; run 7 verified 286; field '.result == "not_verified"'
+tree_report "$ev_head" "${ev_tree}0"; run 7 verified 286; field '.result == "not_verified"'
+# Root commit (no first parent) never matches.
+MOCK_PARENT=""; tree_report "$ev_head" "$ev_tree"; run 7 verified 286; field '.result == "not_verified"'
+ok verified_tree_binding
+# gate inherits it: C passes, C2 is integration_evidence_missing.
+tree_bind "$tree_c"; tree_report "$ev_head" "$ev_tree"
+pr_fixture develop issue/286-x "$tree_c" '.statusCheckRollup = []'
+run 0 gate 286 10; field '.ready == true and .fullGateSource == "selective" and .cause != "integration_evidence_missing"'
+tree_bind "$tree_c2"; pr_fixture develop issue/286-x "$tree_c2" '.statusCheckRollup = []'
+run 7 gate 286 10; field '.cause == "integration_evidence_missing"'
+ok gate_tree_binding
+MOCK_HEAD="$sha" MOCK_TREE="" MOCK_PARENT=""
+integration_report "$sha"
 
 # local-gate and merge refuse every non-integration base.
 pr_fixture master issue/286-x "$sha"

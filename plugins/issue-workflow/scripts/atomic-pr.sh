@@ -32,8 +32,9 @@ Branch policy (#286; active when CLAUDE_ISSUE_INTEGRATION_BRANCH is set):
   Issue PRs target the integration branch (config.sh effective_base_branch;
   base_conflict exits 2). verified also accepts a PASS verdict with
   FULL_GATE: NOT_REQUIRED only for BRANCH_TARGET: integration with a
-  .d/full-gate.md of FULL_GATE_DECISION: selective_only on the local HEAD;
-  READY_FOR_CI is not_verified. wait-ci exits 3 not_required without a gh
+  .d/full-gate.md of FULL_GATE_DECISION: selective_only on the local HEAD,
+  or on a commit whose tree equals the recorded TREE: and whose first
+  parent is the recorded HEAD:; READY_FOR_CI is not_verified. wait-ci exits 3 not_required without a gh
   call. local-gate, gate and merge refuse every non-integration base
   (wrong_base, exit 7); gate ignores CI checks for the integration target.
   release-gate is read-only, needs no issue and gates the integration ->
@@ -247,9 +248,29 @@ if [[ "$cmd" == verified ]]; then
     local_head="$(git rev-parse HEAD 2>/dev/null || true)"
     local_head="${local_head//$'\r'/}"
     if [[ "$report_target" == integration && -r "$decision_file" && -n "$local_head" ]] \
-      && tr -d '\r' <"$decision_file" | grep -qx 'FULL_GATE_DECISION: selective_only' \
-      && [[ "$(tr -d '\r' <"$decision_file" | sed -nE 's/^HEAD:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' | sort -u)" == "$local_head" ]]; then
-      result=verified
+      && tr -d '\r' <"$decision_file" | grep -qx 'FULL_GATE_DECISION: selective_only'; then
+      ev_head="$(tr -d '\r' <"$decision_file" | sed -nE 's/^HEAD:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' | sort -u || true)"
+      if [[ -n "$ev_head" && "$ev_head" == "$local_head" ]]; then
+        result=verified
+      elif [[ "$ev_head" =~ ^[0-9a-f]{40}$ ]]; then
+        # Tree binding (#322): the evidence also holds for the commit prepare
+        # makes on top of it: same tree as the recorded TREE:, first parent ==
+        # the recorded HEAD:. Exactly one raw TREE: line, a 40-hex value.
+        ev_trees="$(tr -d '\r' <"$decision_file" | grep -E '^TREE:' || true)"
+        ev_tree=""
+        if [[ -n "$ev_trees" && "$ev_trees" != *$'\n'* ]]; then
+          ev_tree="$(sed -nE 's/^TREE:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' <<<"$ev_trees")"
+        fi
+        if [[ -n "$ev_tree" ]]; then
+          local_tree="$(git rev-parse HEAD^{tree} 2>/dev/null || true)"
+          local_tree="${local_tree//$'\r'/}"
+          local_parent="$(git rev-parse --verify --quiet HEAD^1 2>/dev/null || true)"
+          local_parent="${local_parent//$'\r'/}"
+          if [[ "$local_tree" == "$ev_tree" && "$local_parent" == "$ev_head" ]]; then
+            result=verified
+          fi
+        fi
+      fi
     fi
   fi
   jq -cn --arg result "$result" --arg verification "$verification" --arg fullGate "$full_gate" \
