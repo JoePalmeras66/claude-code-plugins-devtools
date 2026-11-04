@@ -72,7 +72,10 @@
 #   fullGateSource ci|local|selective; branchTarget legacy|integration|release
 #   (#286; stored after closeResult only when set). fullGate=NOT_REQUIRED and
 #   fullGateSource=selective are accepted only with branchTarget integration
-#   (in the same set or stored), else invalid_value;
+#   (in the same set or stored), else invalid_value with
+#   "rule":"selective_requires_integration". Under the branch policy a
+#   verify-time PASS with FULL_GATE: PASS is recorded as
+#   verification=PASS branchTarget=integration;
 #   mergeStrategy merge|squash|rebase; mergedAt YYYY-MM-DDTHH:MM:SSZ;
 #   closeResult CLOSED|SKIPPED|BLOCKED|MISSING|MALFORMED.
 # Stop reasons, recover classes, technical signals, and unfulfillable enums
@@ -82,7 +85,8 @@
 # Full gate: verification PASS means the local full gate passed;
 # READY_FOR_CI means only the acceptance phase passed and the full gate is the
 # named PR-CI check. fullGate=PASS is accepted only together with
-# fullGateHead=<sha> in the same set (the PR head the CI check passed on).
+# fullGateHead=<sha> in the same set (the PR head the CI check passed on),
+# else invalid_value with "rule":"fullGate_requires_fullGateHead".
 # HEAD drift: a set carrying commit different from the stored fullGateHead and
 # no fullGate resets fullGate PASS to CI_PENDING, fullGateHead to null, and
 # fullGateSource to null, so
@@ -90,7 +94,12 @@
 #
 # Exit codes:
 #   0   success, the summary on stdout
-#   3   {"error":"invalid_value"} (nothing written) or {"error":"no_summary"}
+#   3   {"error":"invalid_value"} (nothing written); set rejects with
+#       {"error":"invalid_value","rule":"<rule>"} (rule one of
+#       pair_requires_equals unknown_key fullGate_requires_fullGateHead
+#       selective_requires_integration; an unknown key is never echoed) or
+#       {"error":"invalid_value","key":"<key>"} (a settable key with an
+#       invalid value); or {"error":"no_summary"}
 #       or {"error":"invalid_summary"} (the existing file is not schema 1/2)
 #       or {"error":"invalid_transition"}, {"error":"unknown_criterion"},
 #       {"error":"criterion_required"}, {"error":"user_decision_in_auto"}
@@ -191,6 +200,12 @@ def migrate($tax):
 order='. as $s | {schema:2,issue,mode,status,stopReason,failureClass,finalOutcome,recoveryCount,acceptanceUnfulfillable,planApproval,route,worktree,replans,mergeRepairs,routeReasons,inventory,verification,evidenceReused,evidenceReverified,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,fullGateSource,mergeStrategy,mergedAt,closeResult} + (if $s.branchTarget then {branchTarget: $s.branchTarget} else {} end) + (if $s.timings then {timings: ($s.timings | tord)} else {} end) + (if $s.metrics then {metrics: ($s.metrics | {schema:1,waitRounds,devServerStarts,fullGateRuns,fullGateFailures,roleFullGateRuns,focusedTestRuns,criteriaPassed,criteriaTotal})} else {} end)'
 
 error() { printf '{"error":"%s"}\n' "$2"; exit "$1"; }
+# reject_set rule|key <id>: a set rejection naming the violated rule or the
+# offending settable key; exit 3, nothing written. Only set uses it.
+reject_set() { printf '{"error":"invalid_value","%s":"%s"}\n' "$1" "$2"; exit 3; }
+
+# The keys set accepts (the cases of value_json); padded for word matching.
+settable_keys=" planApproval route worktree replans mergeRepairs routeReasons inventory verification evidenceReused evidenceReverified commit commitCreated pr prUrl gateResult fullGate fullGateHead fullGateSource branchTarget mergeStrategy mergedAt closeResult "
 
 # value_json <key> <value>: the JSON literal of a valid value, else return 3.
 value_json() {
@@ -276,21 +291,23 @@ case "$command_name" in
     # Validate every pair before anything is written.
     patch="{"
     for pair in "$@"; do
-      [[ "$pair" == *=* ]] || error 3 invalid_value
+      [[ "$pair" == *=* ]] || reject_set rule pair_requires_equals
       key="${pair%%=*}"
-      literal="$(value_json "$key" "${pair#*=}" 2>/dev/null)" || error 3 invalid_value
+      # Only a key from the fixed list is ever echoed; an unknown key is not.
+      [[ "$key" =~ ^[A-Za-z]+$ && "$settable_keys" == *" $key "* ]] || reject_set rule unknown_key
+      literal="$(value_json "$key" "${pair#*=}" 2>/dev/null)" || reject_set key "$key"
       [[ "$patch" == "{" ]] || patch+=","
       patch+="\"$key\":$literal"
     done
     patch+="}"
     # fullGate=PASS is bound to the head it passed on, in the same call.
-    jq -e 'if .fullGate == "PASS" then has("fullGateHead") else true end' <<<"$patch" >/dev/null || error 3 invalid_value
+    jq -e 'if .fullGate == "PASS" then has("fullGateHead") else true end' <<<"$patch" >/dev/null || reject_set rule fullGate_requires_fullGateHead
     require_summary
     # Selective evidence without a full gate exists only for the integration target.
     jq -e --argjson patch "$patch" '(. + $patch) as $n
       | if ($patch | has("fullGate") or has("fullGateSource") or has("branchTarget"))
           and ($n.fullGate == "NOT_REQUIRED" or $n.fullGateSource == "selective")
-        then $n.branchTarget == "integration" else true end' "$summary" >/dev/null || error 3 invalid_value
+        then $n.branchTarget == "integration" else true end' "$summary" >/dev/null || reject_set rule selective_requires_integration
     # HEAD drift: a new commit without a fresh fullGate invalidates the old one.
     write '. as $old | . + $patch
       | if ($patch | has("commit")) and ($patch | has("fullGate") | not) and $patch.commit != $old.fullGateHead
