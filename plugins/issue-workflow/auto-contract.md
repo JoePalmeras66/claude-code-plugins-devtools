@@ -133,6 +133,7 @@ All six limits are positive integers: `CLAUDE_ISSUE_MAX_CI_FIXES` (default `3`, 
 | Event | Action and bound |
 |---|---|
 | `ci_success --head H` | `gate` and set `greenHead=H` only when H equals the bound head |
+| `ci_not_required --head H` (only while expecting `wait` and with `branch_policy_active`) | `gate` (expect `gate`) and set `greenHead=H` when H equals the bound head; a foreign head `requery`; without active branch policy or at another expect `invalid_transition` (exit 3), state unchanged |
 | Any evidence event with `--head H` where H differs from the bound head | `requery` and clear `greenHead`; old-head evidence cannot advance the loop. The explicit `head_changed` and `pushed` transitions below handle rebinding. |
 | `ci_pending` | `wait` with backoff while wait rounds remain; otherwise `fail` with `ci_recovery_exhausted`, signal `wait_budget_exceeded` |
 | `ci_failure` | `fix` with `evidenceKind:"ci"` while the shared fix budget remains; otherwise `fail` with `ci_recovery_exhausted`, signal `ci_failure` |

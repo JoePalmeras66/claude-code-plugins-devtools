@@ -279,6 +279,32 @@ begin; next transient; check 0 '.action=="requery"'
 next transient; check 7 '.stopReason=="ci_recovery_exhausted"'
 unset CLAUDE_ISSUE_MAX_CI_FIXES CLAUDE_ISSUE_MAX_GH_RETRIES
 
+# ci_not_required (issue 319): only at expect wait with an active branch policy; directs gate with greenHead.
+policy() { CLAUDE_ISSUE_INTEGRATION_BRANCH=develop next "$@"; }
+begin; policy ci_not_required --head "$sha1"; check 0 '.action=="gate" and .head=="'"$sha1"'" and .stopReason==null'
+run "$chain" show 9; check 0 '.expect=="gate" and .greenHead=="'"$sha1"'"'
+policy gate_pass --head "$sha1"; check 0 '.action=="merge"'
+policy merged --head "$sha1"; check 0 '.action=="close"'
+run "$chain" show 9; check 0 '.expect=="terminal"'
+begin; policy ci_not_required --head "$sha2"; check 0 '.action=="requery"'
+run "$chain" show 9; check 0 '.expect=="wait" and .greenHead==null and .head=="'"$sha1"'"'
+begin; cp "$state_file" "$tmp/ci-loop.before"
+next ci_not_required --head "$sha1"; check 3 '.error=="invalid_transition"'
+cmp -s "$state_file" "$tmp/ci-loop.before" || { echo 'refused ci_not_required (policy off) changed the state' >&2; exit 1; }
+policy ci_not_required; check 3 '.error=="missing_input"'
+cmp -s "$state_file" "$tmp/ci-loop.before" || { echo 'ci_not_required without head changed the state' >&2; exit 1; }
+begin; next ci_success --head "$sha1"; check 0 '.action=="gate"'
+cp "$state_file" "$tmp/ci-loop.before"
+policy ci_not_required --head "$sha1"; check 3 '.error=="invalid_transition"'
+cmp -s "$state_file" "$tmp/ci-loop.before" || { echo 'refused ci_not_required at gate changed the state' >&2; exit 1; }
+policy gate_pass --head "$sha1"; check 0 '.action=="merge"'
+cp "$state_file" "$tmp/ci-loop.before"
+policy ci_not_required --head "$sha1"; check 3 '.error=="invalid_transition"'
+cmp -s "$state_file" "$tmp/ci-loop.before" || { echo 'refused ci_not_required at merge changed the state' >&2; exit 1; }
+begin; policy gate_pass --head "$sha1"; check 3 '.error=="invalid_transition"'
+next gate_pass --head "$sha1"; check 3 '.error=="invalid_transition"'
+run "$chain" show 9; check 0 '.expect=="wait" and .greenHead==null and .events==[]'
+
 # contract: A2, completion, fixer boundaries, taxonomy, and negative mutations.
 docs="$plugin_root/auto-completion.md"; skill="$tmp/develop-issue-SKILL.md"
 # The develop-issue corpus: SKILL.md with its triggered references inlined (issue 110).
