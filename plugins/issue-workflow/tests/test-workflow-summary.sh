@@ -1136,4 +1136,59 @@ expect 0 complete 124
 jq -e '.finalOutcome == "completed" and .verification == "PASS" and .branchTarget == "integration"' "$(file_of 124)" >/dev/null \
   || fail "the AUTO branch-policy run must complete: $(jq -c . "$(file_of 124)")"
 
+# Fence: every mutating command runs fence_guard with its name as operation.
+fence_sh="$plugin_root/scripts/attempt-fence.sh"
+mint_token() { (cd "$repo" && bash "$fence_sh" mint "$1" "$2" --role issue-implementer) | jq -r .token | tr -d '\r'; }
+rejects_of() { (cd "$repo" && bash "$fence_sh" rejects "$1") | tr -d '\r'; }
+expect 0 start 130 AUTO
+expect 0 set 130 verification=PASS closeResult=CLOSED
+stale="$(mint_token 130 role-impl)"
+current="$(mint_token 130 role-impl)"
+before="$(digest "$(file_of 130)")"
+fenced_calls=(
+  'start 130 AUTO'
+  'ensure 130 APPROVE'
+  'set 130 replans=1'
+  'stop 130 user_cancelled'
+  'recover 130 role_crash'
+  'unfulfillable 130 AC-1 reason=external_dependency evidence=reports/x.md detectedBy=acceptance-verifier attempts=2'
+  'complete 130'
+  'timing 130 start planning'
+  'metric 130 add waitRounds'
+)
+for call in "${fenced_calls[@]}"; do
+  read -r -a call_args <<<"$call"
+  CLAUDE_ISSUE_ATTEMPT_FENCE="$stale" expect 5 "${call_args[@]}"
+  jq -e --arg op "${call_args[0]}" '.error == "stale_attempt" and .reason == "STALE_ATTEMPT" and .operation == $op and .generation == 1 and .current == 2' <<<"$out" >/dev/null \
+    || fail "stale '$call' must name its operation, got $out"
+  [[ "$(digest "$(file_of 130)")" == "$before" ]] || fail "stale '$call' must leave the summary byte-identical"
+done
+[[ "$(rejects_of 130 | wc -l | tr -d ' ')" == "${#fenced_calls[@]}" ]] || fail "every refused call must be recorded: $(rejects_of 130)"
+
+# show and classify stay unfenced: a stale token passes and records nothing.
+CLAUDE_ISSUE_ATTEMPT_FENCE="$stale" expect 0 show 130
+CLAUDE_ISSUE_ATTEMPT_FENCE="$stale" expect 0 classify 130 user_cancelled
+[[ "$(rejects_of 130 | wc -l | tr -d ' ')" == "${#fenced_calls[@]}" ]] || fail "show and classify must not be fenced"
+
+# A failed guard refuses as well, whatever its exit code; nothing is written.
+CLAUDE_ISSUE_ATTEMPT_FENCE="role-impl" expect 64 set 130 replans=1
+CLAUDE_ISSUE_ATTEMPT_FENCE="other-ctx:1:x" expect 3 set 130 replans=1
+[[ "$out" == '{"error":"no_chain"}' ]] || fail "an unknown context must report no_chain, got $out"
+[[ "$(digest "$(file_of 130)")" == "$before" ]] || fail "a failed guard must leave the summary byte-identical"
+
+# A stale attempt never creates the file either.
+mint_token 131 role-impl >/dev/null
+stale_131="$(mint_token 131 role-impl | sed 's/:2:.*/:1:gone/')"
+CLAUDE_ISSUE_ATTEMPT_FENCE="$stale_131" expect 5 start 131 AUTO
+CLAUDE_ISSUE_ATTEMPT_FENCE="$stale_131" expect 5 ensure 131 AUTO
+[[ ! -e "$(file_of 131)" ]] || fail "a stale start must not create the summary"
+
+# The current token and an unset variable behave alike, complete included.
+CLAUDE_ISSUE_ATTEMPT_FENCE="$current" expect 0 set 130 replans=1
+[[ "$(field 130 replans)" == 1 ]] || fail "the current token must write"
+CLAUDE_ISSUE_ATTEMPT_FENCE="$current" expect 0 complete 130
+[[ "$(field 130 status)" == '"completed"' ]] || fail "the current token must complete"
+expect 0 set 130 replans=2
+[[ "$(field 130 replans)" == 2 ]] || fail "an unset variable must keep the unfenced behaviour"
+
 echo "test-workflow-summary.sh: all tests passed"

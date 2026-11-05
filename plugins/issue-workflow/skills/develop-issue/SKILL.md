@@ -75,7 +75,7 @@ Every implementer runs as a Herdr agent inside an execution context: `<ctx>` is 
 
 ### 4a. Single mode
 
-In `AUTO`, the `single` context works in `<auto>`; use `REPO: <auto>`, `BRANCH: issue/<number>-<slug>` and the status from `git -C <auto> status --short` in the prompt. The verifier and fixer use the same AUTO worktree.
+In `AUTO`, the `single` context works in `<auto>`; use `REPO: <auto>`, `BRANCH: issue/<number>-<slug>` and the status from `git -C <auto> status --short` in the prompt; its `REPORT:` is the staged path of `bash "${CLAUDE_PLUGIN_ROOT}/scripts/attempt-fence.sh" stage <number> single <canonical report path>` (section R), set right after the `begin` of step 4e. The verifier and fixer use the same AUTO worktree.
 
 1. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-context.sh" open <number> single` (`AUTO`: append `--worktree <auto>`).
 2. Write the prompt file `.claude/worktrees/workflow/issue-<number>/herdr/single.prompt.md` with exactly the lines `MODE: single`, `ROLE: issue-implementer`, `CONTRACT: <plugin root>/roles/issue-implementer.md`, `REPO: <main repository path>`, `ISSUE: <number>`, `ISSUE_JSON: <absolute path of issue.json>`, `PLAN: <absolute path of plan.md>`, `REPORT: <repo>/.claude/worktrees/workflow/issue-<number>/reports/single.md`, `BRANCH: <current branch>`, and `STATUS:` followed by the lines of `git status --short` — paths only, never file contents.
@@ -113,6 +113,7 @@ Use `FULL_GATE_MODE: <full-gate-mode>`; collect with `--status-key VERIFICATION 
 
 `implementation-fixer` fixes only reported failures within `CLAUDE_ISSUE_MAX_FIX_ATTEMPTS`; each fix gets a fresh verifier context. Never call the work complete.
 Read when a verifier result other than `VERIFICATION: PASS` or `READY_FOR_CI` arrives: [references/fix-loop.md](references/fix-loop.md)
+Read when `verify-recovery.sh` returns action `replan`, a Herdr-run agent in the fix loop exits 11, or the fix attempt limit is reached: [references/fix-exceptions.md](references/fix-exceptions.md)
 `max_fix_attempts`: `CLAUDE_ISSUE_MAX_FIX_ATTEMPTS`, defaulting to `5`; collect `--status-key FIX_STATUS --accept READY_FOR_REVERIFICATION`; then step 5.
 
 ## Completion

@@ -79,11 +79,19 @@ The recovery knobs are `CLAUDE_ISSUE_MAX_STALL_RESTARTS` (default `1`, fresh res
 
 ## Attempt fencing
 
+Every `role-recovery.sh begin`, and every `next` that returns `restart` or `fallback`, mints a new generation of the execution context in `recovery/generations.json`. The generation counts per context `<ctx>`, never per role, and only ever rises, so parallel `wp-<id>` siblings do not fence each other. The token `<ctx>:<generation>:<attemptId>` identifies one attempt; `attempt-fence.sh current <issue> <ctx>` prints it without changing anything.
+
+Staged writes keep a late attempt away from the canonical files. An attempt writes into `attempts/<ctx>/g<generation>/`, the path printed by `attempt-fence.sh stage`, which mirrors the workflow directory. `attempt-fence.sh publish <issue> <ctx> --token <token>` moves that staged tree to its canonical paths under the fence lock and records `publishedGeneration` last; publishing the same generation again is idempotent. `herdr-result.sh` publishes an accepted or `BLOCKED` report before it returns, so downstream steps read canonical paths only, never `attempts/`. Without a chain, `stage` and `publish` are pass-through.
+
+A superseded token is refused with exit 5, the JSON error `stale_attempt` (the signal in `failure-taxonomy.json`, class `AUTO_RECOVERABLE`) and the JSON reason `STALE_ATTEMPT`, and every refusal adds one record to `recovery/fence-rejects.jsonl`. The guarded operations are `publish`, the role result of `herdr-result.sh`, every writing `workflow-summary.sh` command, `work-packages.sh` `merge` and `finalize`, and `close-issue.sh`. `workflow-summary.sh`, `work-packages.sh` and `close-issue.sh` run the guard `fence_guard`, which checks `CLAUDE_ISSUE_ATTEMPT_FENCE` and is a no-op when it is unset. `CLAUDE_ISSUE_FENCE_LOCK_SECONDS` (default `30`, positive) bounds the fence lock: a lock is broken only when it is at least that old and its owner process is gone, and a waiter that gives up gets exit 6 `lock_timeout` with nothing written.
+
 In AUTO, call `role-recovery.sh fence <issue> <ctx> --attempt <n>` before accepting any role report or result. The attempt number belongs to the agent invocation that produced the output. Exit 0 confirms the current attempt. Exit 5 with `stale_attempt` means discard the output, including any verdict or proposed action, and continue from the current persisted chain. A stale attempt is handled without seeking input; AUTO continues from the persisted chain.
+
+The fencing has two limits. Live worktree edits are not fenced: staging covers the workflow directory only, so a zombie that still runs can change files in its worktree until its context is closed. The token is carried, not enforced: a stale merger or close role that drops the token runs with `CLAUDE_ISSUE_ATTEMPT_FENCE` unset, so its `work-packages.sh` or `close-issue.sh` call passes the no-op guard; merge and close readback under `Execution ledger` remain the check for that case.
 
 ## Execution ledger
 
-The authoritative persisted ledger consists of the workflow summary, `recovery/*.json` role and verification chains, `recovery/circuits.json`, the CI recovery state, and merge and close readback. On resume, read these records before deciding the next action. Re-check irreversible merge and close steps through readback of the external state instead of repeating them from an uncertain local state.
+The authoritative persisted ledger consists of the workflow summary, `recovery/*.json` role and verification chains, `recovery/circuits.json`, `recovery/generations.json` (generation, attempt and `publishedGeneration` per context), `recovery/fence-rejects.jsonl` (append-only, one record per reject with time, ctx, role, operation, requested and current generation), the CI recovery state, and merge and close readback. On resume, read these records before deciding the next action. Re-check irreversible merge and close steps through readback of the external state instead of repeating them from an uncertain local state.
 
 ## Circuit breaker
 

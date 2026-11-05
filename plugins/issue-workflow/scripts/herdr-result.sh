@@ -91,15 +91,37 @@
 # paths, then collects again); 3 MISSING, INCOMPLETE or AMBIGUOUS (the
 # orchestrator may continue the package within CLAUDE_ISSUE_MAX_CONTINUATIONS);
 # 7 BLOCKED; 8 WORKING (wait again; it is no continuation);
+# 5 STALE_ATTEMPT; 6 LOCK_TIMEOUT or PUBLISH_FAILED (the current attempt could
+# not publish; collect again);
 # 64 usage or missing jq; 2 precondition (not the main working tree, no
-# context record, worktree path missing).
+# context record, worktree path missing, staged report without a chain).
 #
 # The script never sends keys, never prompts or starts agents and runs no git
 # command that writes.
+#
+# Attempt fence (`role` and `collect`; scripts/attempt-fence.sh). The effective
+# report is --report when it lies under attempts/<ctx>/g<k>/ of the issue's
+# workflow directory; otherwise the last `REPORT:` line of herdr/<ctx>.prompt.md
+# when that lies there, replacing a canonical --report; otherwise --report, and
+# nothing below applies (APPROVE, the browser probe, the selector). `reportFile`
+# is the effective report, `canonicalReport` the path it publishes to.
+#   generation k is not the current one -> status STALE_ATTEMPT, exit 5, one
+#     reject record, no publish, no status taken from the report
+#   current generation, the report ends the attempt (accepted, BLOCKED) -> the
+#     staged tree is published before the status returns. Publishing refused:
+#     STALE_ATTEMPT, exit 5; lock timeout: LOCK_TIMEOUT, exit 6; any other
+#     failure: PUBLISH_FAILED, exit 6
+#   MISSING, MALFORMED and every interrupted result (WORKING, INCOMPLETE,
+#     AMBIGUOUS, READY_FOR_COMMIT, a cancelled agent) publish nothing
+# A refusal carries {status, reportStatus: null, reportFile, canonicalReport,
+# ctx, evidence: {fence}, reasons} and never touches herdr/<ctx>.result.json:
+# the result of the newer attempt stays. A stale generation is refused before
+# any pane is read. A staged report without a readable chain is exit 2.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 herdr_sh="$script_dir/herdr.sh"
+attempt_fence_sh="$script_dir/attempt-fence.sh"
 
 usage() {
   cat >&2 <<'USAGE'
@@ -131,6 +153,79 @@ report_staleness() {
   report_mtime="$(jq -nr --argjson epoch "$mtime" '$epoch | todateiso8601' 2>/dev/null | tr -d '\r')" || { report_mtime=""; return 0; }
   [[ -n "$report_mtime" ]] || return 0
   if (( mtime < started_epoch )); then report_stale=true; fi
+}
+
+# --- attempt fence --------------------------------------------------------
+# Sets staged_generation and staged_canonical when <path> lies under
+# attempts/<ctx>/g<k>/ of the workflow directory of <issue>.
+staged_report_parts() {
+  local path="${1//\\//}" issue="$2" ctx="$3" pattern
+  pattern="^(.*/)?(\.claude/worktrees/workflow/issue-$issue/)attempts/$ctx/g([1-9][0-9]*)/(.+)\$"
+  [[ "$path" =~ $pattern ]] || return 1
+  staged_generation="${BASH_REMATCH[3]}"
+  staged_canonical="${BASH_REMATCH[1]}${BASH_REMATCH[2]}${BASH_REMATCH[4]}"
+  case "/$path/" in */../* | */./*) return 1 ;; esac
+}
+
+# Same reading as prompt_report_path of herdr-agent.sh: the last REPORT: line.
+prompt_report_line() {
+  [[ -f "$1" ]] || return 0
+  tr -d '\r' <"$1" | sed -n -E 's/^REPORT:[[:space:]]*//p' | tail -n 1 | sed -E 's/[[:space:]]+$//'
+}
+
+# Ends the script with a refusal: no status from the report, no result file.
+fence_refuse() {
+  local status="$1" exit_code="$2" ctx="$3" fence_output="$4" reason_text="$5"
+  jq -cn --arg status "$status" --arg reportFile "$effective_report" --arg canonicalReport "$canonical_report" \
+    --arg ctx "$ctx" --arg fence "$fence_output" --arg reason "$reason_text" \
+    '{status: $status, reportStatus: null, reportFile: $reportFile, canonicalReport: $canonicalReport, ctx: $ctx,
+      evidence: {fence: ($fence | fromjson? // null)}, reasons: [$reason]}' | tr -d '\r'
+  exit "$exit_code"
+}
+
+# Sets effective_report, canonical_report and, for the current generation of a
+# staged report, fence_token. Refuses a generation other than the current one.
+resolve_report() {
+  local issue="$1" ctx="$2" given="$3" workflow_dir="$4" prompt_report entry rc=0 current output
+  effective_report="$given"
+  canonical_report="$given"
+  fence_token=""
+  [[ "$issue" != select ]] || return 0
+  if staged_report_parts "$given" "$issue" "$ctx"; then
+    canonical_report="$staged_canonical"
+  else
+    prompt_report="$(prompt_report_line "$workflow_dir/herdr/$ctx.prompt.md")"
+    staged_report_parts "$prompt_report" "$issue" "$ctx" || return 0
+    effective_report="$prompt_report"
+  fi
+  entry="$(bash "$attempt_fence_sh" current "$issue" "$ctx" 2>/dev/null)" || rc=$?
+  (( rc == 0 )) || fail 2 "staged report $effective_report of $ctx, but no readable generation chain (attempt-fence.sh current: exit $rc)"
+  current="$(printf '%s' "$entry" | jq -r '.generation' | tr -d '\r')"
+  if [[ "$current" == "$staged_generation" ]]; then
+    fence_token="$(printf '%s' "$entry" | jq -r '.token' | tr -d '\r')"
+    return 0
+  fi
+  output="$(bash "$attempt_fence_sh" check "$issue" "$ctx" --token "$ctx:$staged_generation:superseded" --operation herdr-result 2>&1)" || rc=$?
+  case "$rc" in
+    5) fence_refuse STALE_ATTEMPT 5 "$ctx" "$output" "generation $staged_generation of $ctx is not the current generation $current; its report is ignored and nothing is published" ;;
+    6) fence_refuse LOCK_TIMEOUT 6 "$ctx" "$output" "the fence lock timed out while rejecting generation $staged_generation of $ctx; nothing was published" ;;
+    *) fail 2 "generation $staged_generation of $ctx could not be rejected (attempt-fence.sh check: exit $rc): $output" ;;
+  esac
+}
+
+# Publishes the staged tree of the current generation; a no-op for a canonical
+# report. Returns only when the tree is published. The caller decides that the
+# attempt ended.
+publish_attempt() {
+  local issue="$1" ctx="$2" output rc=0
+  [[ -n "$fence_token" ]] || return 0
+  output="$(bash "$attempt_fence_sh" publish "$issue" "$ctx" --token "$fence_token" 2>&1)" || rc=$?
+  if (( rc == 0 )) && printf '%s' "$output" | jq -e '.published == true' >/dev/null 2>&1; then return 0; fi
+  case "$rc" in
+    5) fence_refuse STALE_ATTEMPT 5 "$ctx" "$output" "a newer generation of $ctx superseded this attempt before it published; nothing was published" ;;
+    6) fence_refuse LOCK_TIMEOUT 6 "$ctx" "$output" "the fence lock timed out while publishing $ctx; nothing was published, collect again" ;;
+    *) fence_refuse PUBLISH_FAILED 6 "$ctx" "$output" "publishing the attempt of $ctx failed (exit $rc); its status is withheld, collect again" ;;
+  esac
 }
 
 # --- role results (ISSUE-017) ---------------------------------------------
@@ -209,6 +304,8 @@ cmd_role() {
   fi
 
   # --- report evidence (the only decisive input) ---------------------------
+  resolve_report "$issue" "$ctx" "$report" "$workflow_dir"
+  report="$effective_report"
   local status="" report_status=null fields='{}' line value prefix
   prefix="$status_key:"
   report_staleness "$report" "$started_at"
@@ -308,16 +405,19 @@ cmd_role() {
   local exit_code
   case "$status" in
     MISSING | MALFORMED) exit_code=3 ;;
-    *) if grep -Eq -- "^($blocked)\$" <<<"$status"; then exit_code=7; else exit_code=0; fi ;;
+    *)
+      if grep -Eq -- "^($blocked)\$" <<<"$status"; then exit_code=7; else exit_code=0; fi
+      publish_attempt "$issue" "$ctx"
+      ;;
   esac
 
   local result result_file
   result="$(jq -cn \
     --arg status "$status" --argjson reportStatus "$report_status" --arg reportFile "$report" \
-    --arg ctx "$ctx" --arg statusKey "$status_key" --argjson role "$role_value" --argjson fields "$fields" \
+    --arg canonicalReport "$canonical_report" --arg ctx "$ctx" --arg statusKey "$status_key" --argjson role "$role_value" --argjson fields "$fields" \
     --arg agentStatus "$agent_status" --argjson herdrError "$herdr_error" --argjson outputFile "$output_file" \
     --argjson reportStale "$report_stale" --arg reportMtime "$report_mtime" --arg startedAt "$started_at" \
-    --args '{status: $status, reportStatus: $reportStatus, reportFile: $reportFile, ctx: $ctx,
+    --args '{status: $status, reportStatus: $reportStatus, reportFile: $reportFile, canonicalReport: $canonicalReport, ctx: $ctx,
       statusKey: $statusKey, role: $role, fields: $fields,
       evidence: {agentStatus: $agentStatus, herdrError: $herdrError, outputFile: $outputFile,
         reportStale: $reportStale, reportMtime: (if $reportMtime == "" then null else $reportMtime end),
@@ -402,6 +502,8 @@ reasons=()
 reason() { reasons+=("$1"); }
 
 # --- report evidence ------------------------------------------------------
+resolve_report "$issue" "$ctx" "$report" ".claude/worktrees/workflow/issue-$issue"
+report="$effective_report"
 # Only the last IMPLEMENTATION_STATUS line of the report counts; the values
 # are the ones agents/issue-implementer.md documents. Anything else is
 # MALFORMED, never guessed.
@@ -640,14 +742,23 @@ case "$status" in
   *) exit_code=3 ;;
 esac
 
+# The attempt ended only when the report itself carries the final status: a
+# cancelled agent, READY_FOR_COMMIT and every incomplete result publish nothing.
+case "$status" in
+  READY_FOR_MERGE | READY_FOR_VERIFICATION | BLOCKED)
+    if [[ "$status" == "$report_value" ]]; then publish_attempt "$issue" "$ctx"; fi
+    ;;
+esac
+
 result="$(jq -cn \
-  --arg status "$status" --argjson reportStatus "$report_status" --arg reportFile "$report" --arg mode "$mode" \
+  --arg status "$status" --argjson reportStatus "$report_status" --arg reportFile "$report" \
+  --arg canonicalReport "$canonical_report" --arg mode "$mode" \
   --argjson dirty "$dirty" --argjson untracked "$untracked" --argjson modified "$modified" --argjson commits "$commits" \
   --argjson base "$base_used" --arg branch "$current_branch" --argjson branchMismatch "$branch_mismatch" \
   --arg agentStatus "$agent_status" --argjson herdrError "$herdr_error" --argjson outputFile "$output_file" \
   --argjson reportStale "$report_stale" --arg reportMtime "$report_mtime" --arg startedAt "$started_at" \
   --argjson role "$role_value" --argjson exhausted "$exhausted_evidence" --arg commitMode "$commit_mode" \
-  --args '{status: $status, reportStatus: $reportStatus, reportFile: $reportFile, mode: $mode, role: $role,
+  --args '{status: $status, reportStatus: $reportStatus, reportFile: $reportFile, canonicalReport: $canonicalReport, mode: $mode, role: $role,
     evidence: {commit: $commitMode, dirty: $dirty, untracked: $untracked, modified: $modified, commits: $commits, base: $base,
       branch: $branch, branchMismatch: $branchMismatch, agentStatus: $agentStatus, herdrError: $herdrError,
       reportStale: $reportStale, reportMtime: (if $reportMtime == "" then null else $reportMtime end),

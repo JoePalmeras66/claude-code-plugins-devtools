@@ -288,4 +288,41 @@ if [[ -f "$HERDR_FAKE_DIR/calls.jsonl" ]]; then
   assert "$keys_after" "$keys_before"
 fi
 close_context ws-unknown
+# Fence identity: generation is monotone per context, resume keeps it, the next
+# decision JSON stays unchanged, and only a stale fence leaves an audit record.
+rejects="$repo/.claude/worktrees/workflow/issue-9/recovery/fence-rejects.jsonl"
+generations="$repo/.claude/worktrees/workflow/issue-9/recovery/generations.json"
+begin
+first_generation="$(jq -r .generation <<<"$out")"
+jq -e '(.runId|type)=="string" and (.attemptId|type)=="string" and .attempt==1 and .schema==1' <<<"$out" >/dev/null
+assert "$(field .generation)" "$first_generation"
+assert "$(jq -r '.contexts["role-test"].generation' "$generations" | tr -d '\r')" "$first_generation"
+begin
+assert "$(field .generation)" "$((first_generation + 1))"
+assert "$(field .attempt)" 1
+next dialog; assert "$rc" 0
+assert "$(field .generation)" "$((first_generation + 1))"
+next stalled; assert "$rc" 0
+jq -e 'keys == (["action","attempt","class","reason","signal","stage","stopReason","useFallback"])' <<<"$out" >/dev/null
+assert "$(field .generation)" "$((first_generation + 2))"
+next stalled; assert "$rc" 0
+jq -e '.action=="fallback"' <<<"$out" >/dev/null
+assert "$(field .generation)" "$((first_generation + 3))"
+assert "$(field .attemptId)" "$(field .runId)-role-test-g$((first_generation + 3))"
+next stalled; assert "$rc" 7
+assert "$(field .generation)" "$((first_generation + 3))"
+rm -f "$rejects"
+run "$chain" fence 9 role-test --attempt 3; assert "$rc" 0
+[[ ! -e "$rejects" ]] || exit 1
+cp "$file" "$tmp/chain-before-fence"
+run "$chain" fence 9 role-test --attempt 1; assert "$rc" 5
+cmp -s "$tmp/chain-before-fence" "$file"
+assert "$(wc -l <"$rejects" | tr -d ' ')" 1
+jq -e '.ctx=="role-test" and .role=="issue-implementer" and .operation=="fence-attempt" and .requested==1 and .current==3 and .reason=="STALE_ATTEMPT"' "$rejects" >/dev/null
+for bad in 0 abc; do
+  export "CLAUDE_ISSUE_FENCE_LOCK_SECONDS=$bad"
+  run "$chain" begin 9 role-test --role issue-implementer
+  assert "$rc" 4; assert "$out" '{"error":"invalid_configuration"}'
+done
+unset CLAUDE_ISSUE_FENCE_LOCK_SECONDS
 echo 'test-role-recovery: ok'

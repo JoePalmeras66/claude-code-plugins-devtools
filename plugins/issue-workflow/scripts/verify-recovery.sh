@@ -6,7 +6,8 @@
 #   [--criterion AC-<number>] [--reason <code>]
 # prints {action,attempt,useFallback,replan,criterion,reason,stopReason,signal,class}.
 # Exit 0 for an action, completion or escalation; 7 for fail; 3 for missing
-# input, missing chain or invalid transition; 4 for invalid knobs; 64 for usage.
+# input, missing chain or invalid transition; 4 for invalid knobs; 5 for a
+# stale attempt; 6 for a fence lock timeout; 64 for usage.
 # Knobs (positive integers): CLAUDE_ISSUE_MAX_FIX_ATTEMPTS=5,
 # CLAUDE_ISSUE_MAX_VERIFIER_RETRIES=2, CLAUDE_ISSUE_MAX_ENV_RECOVERIES=2,
 # CLAUDE_ISSUE_MAX_FIX_REPLANS=1. Writes use same-directory mktemp and mv.
@@ -15,6 +16,8 @@ set -euo pipefail
 usage() { echo 'usage: verify-recovery.sh begin|show <issue> | next <issue> --event <event> [--criteria p/f/b] [--blocker-type type] [--criterion AC-n] [--reason code]' >&2; exit 64; }
 error() { printf '{"error":"%s"}\n' "$1"; exit "$2"; }
 command -v jq >/dev/null 2>&1 || usage
+# shellcheck source=attempt-fence.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/attempt-fence.sh"
 cmd="${1:-}" issue="${2:-}"
 [[ "$issue" =~ ^[1-9][0-9]{0,8}$ ]] || usage
 case "$cmd" in
@@ -59,6 +62,18 @@ matrix_file="$workflow_dir/plan/acceptance-matrix.md"
 taxonomy_file="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/failure-taxonomy.json"
 [[ -f "$taxonomy_file" ]] || usage
 taxonomy="$(jq -ce 'select(.schema == 1 and (.stopReasons|type == "object") and (.technicalSignals|type == "object") and (.unfulfillableReasons|type == "array"))' "$taxonomy_file" | tr -d '\r')" || usage
+trap fence_lock_release EXIT
+
+authorize_mutation() {
+  local token="${CLAUDE_ISSUE_ATTEMPT_FENCE:-}" token_ctx
+  [[ -n "$token" ]] || return 0
+  token_ctx="${token%%:*}"
+  fence_parse_token "$token" "$token_ctx" || fence_usage
+  fence_lock_seconds_valid || error invalid_configuration 4
+  fence_paths "$issue" || fence_usage
+  fence_lock_acquire || error lock_timeout 6
+  fence_authorize "$token_ctx" "verify-$cmd"
+}
 
 write() {
   mkdir -p "$dir"
@@ -108,14 +123,16 @@ decision() {
         else "AUTO_RECOVERABLE" end)}' | tr -d '\r'
 }
 if [[ "$cmd" == begin ]]; then
+  authorize_mutation
   [[ -f "$issue_file" && -f "$matrix_file" ]] || error missing_input 3
   count="$(criteria_count)" || error missing_input 3
   acceptance_digest="$(digest)" || error missing_input 3
   state="$(jq -cn --argjson count "$count" --arg digest "$acceptance_digest" \
     '{schema:1,criteriaCount:$count,acceptanceDigest:$digest,fixAttempts:0,fixRetries:0,
       fixReplans:0,verifierRetries:0,envRecoveries:0,expect:"verify",escalated:false,events:[]}' | tr -d '\r')"
-  write "$state"; printf '%s\n' "$state"; exit 0
+  write "$state"; fence_lock_release; printf '%s\n' "$state"; exit 0
 fi
+[[ "$cmd" != next ]] || authorize_mutation
 [[ -f "$file" ]] || error no_chain 3
 state="$(jq -ce 'select(.schema == 1)' "$file" | tr -d '\r')" || usage
 if [[ "$cmd" == show ]]; then printf '%s\n' "$state"; exit 0; fi
@@ -199,5 +216,6 @@ state="$(jq -c --argjson result "$result" --arg event "$event" --arg expect "$ne
    | if $counter!="" then .[$counter] += 1 else . end
    | .events += [{event:$event,decision:$result}]' <<<"$state" | tr -d '\r')"
 write "$state"
+fence_lock_release
 printf '%s\n' "$result"
 [[ "$action" != fail ]] || exit 7

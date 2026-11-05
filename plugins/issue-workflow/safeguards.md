@@ -55,7 +55,7 @@ Rows S4–S11 and S14 stay in `work-packages.sh`; ISSUE-004 may only replace one
 ### AUTO safeguards
 
 <!-- ask-scope: acceptance-unfulfillable -->
-The [AUTO contract](auto-contract.md) permits a user question only for `ACCEPTANCE_UNFULFILLABLE`; every other domain ends in success, a `STALLED` restart, or `AUTO_TECHNICAL_FAILED`. The attempt fencing, Execution Ledger and circuit breaker use `CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES`; the named E2E matrix tests are `test-auto-e2e-roles.sh`, `test-auto-e2e-pipeline.sh`, `test-auto-e2e-completion.sh`, `test-auto-e2e-matrix.sh` and `test-auto-e2e-smoke.sh`.
+The [AUTO contract](auto-contract.md) permits a user question only for `ACCEPTANCE_UNFULFILLABLE`; every other domain ends in success, a `STALLED` restart, or `AUTO_TECHNICAL_FAILED`. The attempt fencing, Execution Ledger and circuit breaker use `CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES`; the named E2E matrix tests are `test-auto-e2e-roles.sh`, `test-auto-e2e-pipeline.sh`, `test-auto-e2e-completion.sh`, `test-auto-e2e-matrix.sh` and `test-auto-e2e-smoke.sh`. `scripts/attempt-fence.sh` mints a generation per context, stages each attempt's writes under `attempts/<ctx>/g<generation>/` and lets only the current generation `publish` them; an older one is refused as `STALE_ATTEMPT` (signal `stale_attempt`) and audited in `recovery/fence-rejects.jsonl`. Two limits remain: live worktree edits by a zombie are not fenced, and a stale merger or close role that drops the token passes the guard.
 <!-- /ask-scope -->
 
 - `auto-preflight.sh global` before issue selection and `auto-preflight.sh issue <number>` before `auto-worktree.sh ensure` are read-only, non-interactive checks; any failed prerequisite stops the run, fail-closed.
