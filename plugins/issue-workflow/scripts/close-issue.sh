@@ -117,6 +117,12 @@ if [[ -z "$merged_pr" ]]; then
   exit 5
 fi
 
+# A stale close attempt holding its token transitions nothing, so the guard runs
+# before the first GitHub write. An unset CLAUDE_ISSUE_ATTEMPT_FENCE changes nothing.
+# shellcheck source=attempt-fence.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/attempt-fence.sh"
+fence_guard "$issue" close || exit $?
+
 # GitHub state is authoritative; reconcile it before touching local refs.
 remote_check() {
   local response attempt

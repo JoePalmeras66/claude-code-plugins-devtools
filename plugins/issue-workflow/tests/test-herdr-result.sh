@@ -817,4 +817,270 @@ if grep -Eq 'git (-C [^ ]+ )?(status|diff|log|rev-list|merge-base|show|commit|ad
 fi
 [[ "$(git -C "$repo" rev-parse HEAD)" == "$main_head" ]] || { echo "the role reader must leave git alone" >&2; exit 1; }
 
+# --- attempt fence (issue 150) ----------------------------------------------
+# The effective report comes from --report or the prompt's REPORT: line under
+# attempts/<ctx>/g<k>/; a stale generation is refused with exit 5 and changes no
+# canonical byte, the current one publishes when the attempt ended.
+workflow="$repo/.claude/worktrees/workflow/issue-9"
+generations="$workflow/recovery/generations.json"
+fence() { (cd "$repo" && bash "$plugin_root/scripts/attempt-fence.sh" "$@"); }
+mint() { fence mint 9 "$1" --role "${2:-issue-planner}" >/dev/null; }
+published() { jq -r --arg c "$1" '.contexts[$c].publishedGeneration // 0' "$generations" | tr -d '\r'; }
+rejects() { local n=0 line; while IFS= read -r line; do [[ "$line" != *"\"$1\""* ]] || n=$((n + 1)); done < <(fence rejects 9); printf '%s\n' "$n"; }
+expect_published() { [[ "$(published "$1")" == "$2" ]] || { echo "$3: publishedGeneration of $1 is $(published "$1"), expected $2" >&2; exit 1; }; }
+expect_bytes() { [[ "$(cat "$1")" == "$2" ]] || { echo "$3: $1 holds '$(cat "$1")'" >&2; exit 1; }; }
+role_fence() { run_collect role 9 role-fence --report "$1" --status-key FENCE_STATUS --accept 'DONE'; }
+
+# Canonical prompt with a chain: exactly as today, nothing is published.
+canon="$role_reports/fence.md"
+prompt_fence="$records/role-fence.prompt.md"
+printf 'old canonical\nFENCE_STATUS: DONE\n' >"$canon"
+canon_old="$(cat "$canon")"
+mint role-fence
+printf 'REPORT: %s\n' "$canon" >"$prompt_fence"
+reset_fake
+role_fence "$canon"
+[[ $rc -eq 0 ]] || { echo "a canonical prompt must behave as today, got $rc: $out $err" >&2; exit 1; }
+printf '%s' "$out" | jq -e --arg c "$canon" '.status == "DONE" and .reportFile == $c and .canonicalReport == $c' >/dev/null \
+  || { echo "a canonical report is its own canonicalReport: $out" >&2; exit 1; }
+expect_published role-fence 0 "a canonical report publishes nothing"
+
+# The prompt's staged path replaces the canonical --report (CRLF prompt); the
+# tree is published before the status returns, and collecting again is idempotent.
+g1_report="$(fence stage 9 role-fence "$canon")"
+[[ "$g1_report" == */attempts/role-fence/g1/reports/fence.md ]] || { echo "unexpected staged path $g1_report" >&2; exit 1; }
+g1_sibling="$(fence stage 9 role-fence "$role_reports/fence.d/notes.md")"
+mkdir -p "$(dirname "$g1_sibling")"
+printf 'notes g1\n' >"$g1_sibling"
+printf 'new g1\nFENCE_STATUS: DONE\n' >"$g1_report"
+printf 'REPORT: elsewhere\r\nREPORT: %s\r\n' "$g1_report" >"$prompt_fence"
+role_fence "$canon"
+[[ $rc -eq 0 ]] || { echo "the current generation must return its status, got $rc: $out $err" >&2; exit 1; }
+printf '%s' "$out" | jq -e --arg c "$canon" --arg s "$g1_report" '.status == "DONE" and .reportFile == $s and .canonicalReport == $c' >/dev/null \
+  || { echo "the staged report must be the effective one: $out" >&2; exit 1; }
+expect_published role-fence 1 "the current generation must publish"
+expect_bytes "$canon" "$(cat "$g1_report")" "the canonical report must hold the staged bytes"
+expect_bytes "$role_reports/fence.d/notes.md" 'notes g1' "the whole staged tree must be published"
+role_fence "$canon"
+[[ $rc -eq 0 ]] || { echo "collecting a published generation again must succeed, got $rc: $out" >&2; exit 1; }
+
+# A staged --report wins over the prompt; BLOCKED ends the attempt and publishes.
+mint role-fence
+g2_report="$(fence stage 9 role-fence "$canon")"
+printf 'g2\nFENCE_STATUS: BLOCKED\nBLOCKER: x\n' >"$g2_report"
+run_collect role 9 role-fence --report "$g2_report" --status-key FENCE_STATUS --accept 'DONE'
+[[ $rc -eq 7 ]] || { echo "a staged BLOCKED must exit 7, got $rc: $out $err" >&2; exit 1; }
+printf '%s' "$out" | jq -e --arg s "$g2_report" '.status == "BLOCKED" and .reportFile == $s and (.canonicalReport | endswith("/.claude/worktrees/workflow/issue-9/reports/fence.md"))' >/dev/null \
+  || { echo "a staged --report must derive its canonical path: $out" >&2; exit 1; }
+expect_published role-fence 2 "BLOCKED must publish"
+g2_bytes="$(cat "$canon")"
+[[ "$g2_bytes" == "$(cat "$g2_report")" ]] || { echo "BLOCKED must publish its report" >&2; exit 1; }
+
+# MISSING and MALFORMED publish nothing, not even a sibling.
+mint role-fence
+g3_report="$(fence stage 9 role-fence "$canon")"
+g3_sibling="$(fence stage 9 role-fence "$role_reports/fence.d/g3.md")"
+mkdir -p "$(dirname "$g3_sibling")"
+printf 'g3 partial\n' >"$g3_sibling"
+printf 'REPORT: %s\n' "$g3_report" >"$prompt_fence"
+role_fence "$canon"
+[[ $rc -eq 3 ]] || { echo "a missing staged report must exit 3, got $rc: $out" >&2; exit 1; }
+out_check '.status == "MISSING"' "a missing staged report is MISSING"
+printf 'no status line\n' >"$g3_report"
+role_fence "$canon"
+[[ $rc -eq 3 ]] || { echo "a malformed staged report must exit 3, got $rc: $out" >&2; exit 1; }
+out_check '.status == "MALFORMED"' "a staged report without a status is MALFORMED"
+expect_published role-fence 2 "MISSING and MALFORMED must publish nothing"
+expect_bytes "$canon" "$g2_bytes" "MISSING and MALFORMED must keep the canonical report"
+[[ ! -e "$role_reports/fence.d/g3.md" ]] || { echo "an interrupted attempt must publish no sibling" >&2; exit 1; }
+
+# Stale overwrite: generation 1 writes late. Refused by --report and by the
+# prompt: exit 5, one reject each, no status from the report, no byte changed.
+printf 'late g1\nFENCE_STATUS: DONE\nZOMBIE: yes\n' >"$g1_report"
+printf 'late notes\n' >"$g1_sibling"
+printf '%s\n' '{"status":"NEWER"}' >"$records/role-fence.result.json"
+generations_bytes="$(cat "$generations")"
+rejects_before="$(rejects role-fence)"
+run_collect role 9 role-fence --report "$g1_report" --status-key FENCE_STATUS --accept 'DONE'
+[[ $rc -eq 5 ]] || { echo "a stale generation must exit 5, got $rc: $out $err" >&2; exit 1; }
+out_check '.status == "STALE_ATTEMPT" and .reportStatus == null and (has("fields") | not) and .evidence.fence.reason == "STALE_ATTEMPT" and .evidence.fence.generation == 1 and .evidence.fence.current == 3' "a stale report must give no status"
+[[ "$(rejects role-fence)" == $((rejects_before + 1)) ]] || { echo "a stale generation must leave exactly one reject record" >&2; exit 1; }
+fence rejects 9 | tail -n 1 | grep -Fq '"herdr-result"' || { echo "the reject must name the operation" >&2; exit 1; }
+printf 'REPORT: %s\n' "$g1_report" >"$prompt_fence"
+role_fence "$canon"
+[[ $rc -eq 5 ]] || { echo "a stale prompt path must exit 5, got $rc: $out" >&2; exit 1; }
+printf '%s' "$out" | jq -e --arg c "$canon" --arg s "$g1_report" '.status == "STALE_ATTEMPT" and .reportFile == $s and .canonicalReport == $c' >/dev/null \
+  || { echo "a stale prompt path must be refused: $out" >&2; exit 1; }
+[[ "$(rejects role-fence)" == $((rejects_before + 2)) ]] || { echo "the stale prompt must leave one more reject record" >&2; exit 1; }
+expect_bytes "$canon" "$g2_bytes" "a stale attempt must keep the canonical report"
+expect_bytes "$generations" "$generations_bytes" "a stale attempt must keep the chain"
+expect_bytes "$records/role-fence.result.json" '{"status":"NEWER"}' "a stale attempt must keep the newer result file"
+[[ ! -e "$role_reports/fence.d/g3.md" ]] || { echo "a stale attempt must publish nothing" >&2; exit 1; }
+expect_bytes "$role_reports/fence.d/notes.md" 'notes g1' "a stale attempt must keep the canonical siblings"
+# A generation above the current one is no current generation either.
+g9_report="$workflow/attempts/role-fence/g9/reports/fence.md"
+mkdir -p "$(dirname "$g9_report")"
+printf 'FENCE_STATUS: DONE\n' >"$g9_report"
+run_collect role 9 role-fence --report "$g9_report" --status-key FENCE_STATUS --accept 'DONE'
+[[ $rc -eq 5 ]] || { echo "a generation above the current one must exit 5, got $rc: $out" >&2; exit 1; }
+
+# A publish that fails withholds the status: exit 5 or 6, no byte changed.
+printf 'g3 final\nFENCE_STATUS: DONE\n' >"$g3_report"
+printf 'REPORT: %s\n' "$g3_report" >"$prompt_fence"
+stub="$tmp/stub"
+mkdir -p "$stub"
+cp "$result_sh" "$stub/herdr-result.sh"
+printf '#!/usr/bin/env bash\nif [[ "$1" == publish ]]; then printf "%%s\\n" "$STUB_OUTPUT"; exit "$STUB_EXIT"; fi\nexec bash "%s" "$@"\n' "$plugin_root/scripts/attempt-fence.sh" >"$stub/attempt-fence.sh"
+stub_publish() {
+  set +e
+  (cd "$repo" && STUB_EXIT="$1" STUB_OUTPUT="$2" bash "$stub/herdr-result.sh" role 9 role-fence --report "$canon" --status-key FENCE_STATUS --accept 'DONE') >"$tmp/out" 2>"$tmp/err"
+  rc=$?
+  set -e
+  out="$(<"$tmp/out")"
+  [[ $rc -eq $3 ]] || { echo "publish exit $1 must give exit $3, got $rc: $out $(<"$tmp/err")" >&2; exit 1; }
+  out_check ".status == \"$4\" and .reportStatus == null and (has(\"fields\") | not)" "publish exit $1 must withhold the status"
+}
+stub_publish 5 '{"error":"stale_attempt","reason":"STALE_ATTEMPT"}' 5 STALE_ATTEMPT
+out_check '.evidence.fence.reason == "STALE_ATTEMPT"' "the refused publish must carry the fence evidence"
+stub_publish 6 '{"error":"lock_timeout"}' 6 LOCK_TIMEOUT
+stub_publish 1 'cp: disk full' 6 PUBLISH_FAILED
+out_check '.reasons | any(test("withheld"))' "a failed publish must say that the status is withheld"
+stub_publish 0 '{"published":false,"reason":"no_chain"}' 6 PUBLISH_FAILED
+expect_published role-fence 2 "a failed publish must not move the chain"
+expect_bytes "$canon" "$g2_bytes" "a failed publish must keep the canonical report"
+expect_bytes "$records/role-fence.result.json" '{"status":"NEWER"}' "a failed publish must keep the result file"
+
+# The real lock: a live holder times the publish out, the next collect publishes.
+mkdir "$workflow/recovery/.fence.lock"
+printf '%s\n' "$$" >"$workflow/recovery/.fence.lock/owner"
+set +e
+(cd "$repo" && CLAUDE_ISSUE_FENCE_LOCK_SECONDS=1 bash "$result_sh" role 9 role-fence --report "$canon" --status-key FENCE_STATUS --accept 'DONE') >"$tmp/out" 2>"$tmp/err"
+rc=$?
+set -e
+out="$(<"$tmp/out")"
+[[ $rc -eq 6 ]] || { echo "a held lock must exit 6, got $rc: $out $(<"$tmp/err")" >&2; exit 1; }
+out_check '.status == "LOCK_TIMEOUT" and .evidence.fence.error == "lock_timeout"' "a held lock is a LOCK_TIMEOUT"
+expect_published role-fence 2 "a lock timeout must publish nothing"
+rm -f "$workflow/recovery/.fence.lock/owner"
+rmdir "$workflow/recovery/.fence.lock"
+role_fence "$canon"
+[[ $rc -eq 0 ]] || { echo "the publish must succeed once the lock is free, got $rc: $out $err" >&2; exit 1; }
+expect_published role-fence 3 "the retried publish must arrive"
+expect_bytes "$role_reports/fence.d/g3.md" 'g3 partial' "the retried publish must carry the tree"
+
+# Paths that are not this context's attempt stay as today; a staged path without
+# a chain cannot be authorized and is a precondition failure.
+other_report="$workflow/attempts/role-other/g1/reports/fence.md"
+mkdir -p "$(dirname "$other_report")"
+printf 'FENCE_STATUS: DONE\n' >"$other_report"
+rm -f "$prompt_fence"
+run_collect role 9 role-fence --report "$other_report" --status-key FENCE_STATUS --accept 'DONE'
+[[ $rc -eq 0 ]] || { echo "another context's path is a plain report, got $rc: $out" >&2; exit 1; }
+printf '%s' "$out" | jq -e --arg o "$other_report" '.reportFile == $o and .canonicalReport == $o' >/dev/null \
+  || { echo "another context's path must stay as given: $out" >&2; exit 1; }
+nochain_report="$workflow/attempts/role-nochain/g1/reports/fence.md"
+mkdir -p "$(dirname "$nochain_report")"
+printf 'FENCE_STATUS: DONE\n' >"$nochain_report"
+run_collect role 9 role-nochain --report "$nochain_report" --status-key FENCE_STATUS --accept 'DONE'
+[[ $rc -eq 2 ]] || { echo "a staged report without a chain must exit 2, got $rc: $out" >&2; exit 1; }
+[[ "$err" == *"no readable generation chain"* ]] || { echo "the precondition must be named: $err" >&2; exit 1; }
+
+# collect: same fence on the implementer path. The record reuses the clean,
+# committed package worktree, so only the report decides.
+c_record="$records/wp-c.json"
+c_report="$reports/wp-c.md"
+c_prompt="$records/wp-c.prompt.md"
+c_result="$records/wp-c.result.json"
+jq -cn --arg p "$wp_a" '{issue: 9, ctx: "wp-c", kind: "worktree", path: $p, branch: "issue/9-wp-a", agentName: "iw9-c"}' | tr -d '\r' >"$c_record"
+collect_c() { run_collect collect 9 wp-c --report "${1:-$c_report}" --base "${2:-$main_head}"; }
+gone_c() { reset_fake; scenario 'agent get iw9-c' 1 '' "$(herdr_error not_found gone)"; }
+[[ -z "$(git -C "$wp_a" status --porcelain)" ]] || { echo "the fixture worktree must be clean" >&2; exit 1; }
+printf 'canonical c\nIMPLEMENTATION_STATUS: READY_FOR_MERGE\n' >"$c_report"
+c_old="$(cat "$c_report")"
+mint wp-c issue-implementer
+printf 'REPORT: %s\n' "$c_report" >"$c_prompt"
+gone_c
+collect_c
+[[ $rc -eq 0 ]] || { echo "a canonical collect must behave as today, got $rc: $out $err" >&2; exit 1; }
+printf '%s' "$out" | jq -e --arg c "$c_report" '.status == "READY_FOR_MERGE" and .reportFile == $c and .canonicalReport == $c' >/dev/null \
+  || { echo "a canonical collect keeps its report: $out" >&2; exit 1; }
+expect_published wp-c 0 "a canonical collect publishes nothing"
+
+cg1="$(fence stage 9 wp-c "$c_report")"
+printf 'REPORT: %s\n' "$cg1" >"$c_prompt"
+printf 'g1 c\nIMPLEMENTATION_STATUS: READY_FOR_MERGE\n' >"$cg1"
+gone_c
+collect_c
+[[ $rc -eq 0 ]] || { echo "the current generation must collect, got $rc: $out $err" >&2; exit 1; }
+printf '%s' "$out" | jq -e --arg c "$c_report" --arg s "$cg1" '.status == "READY_FOR_MERGE" and .reportFile == $s and .canonicalReport == $c' >/dev/null \
+  || { echo "collect must use the staged report: $out" >&2; exit 1; }
+expect_published wp-c 1 "collect must publish the ended attempt"
+expect_bytes "$c_report" "$(cat "$cg1")" "collect must publish the staged report"
+[[ "$(cat "$c_result")" == "$out" ]] || { echo "a published collect must write its result file" >&2; exit 1; }
+
+# Interrupted results of generation 2 publish nothing.
+mint wp-c issue-implementer
+cg2="$(fence stage 9 wp-c "$c_report")"
+printf 'REPORT: %s\n' "$cg2" >"$c_prompt"
+c_published="$(cat "$c_report")"
+gone_c
+collect_c
+[[ $rc -eq 3 ]] || { echo "a missing staged report must exit 3, got $rc: $out" >&2; exit 1; }
+out_check '.status == "MISSING"' "collect: no staged report is MISSING"
+printf 'no status\n' >"$cg2"
+gone_c
+collect_c
+[[ $rc -eq 3 ]] || { echo "a malformed staged report must exit 3, got $rc: $out" >&2; exit 1; }
+out_check '.status == "AMBIGUOUS" and .reportStatus == "MALFORMED"' "collect: a malformed staged report is AMBIGUOUS"
+# A cancelled agent is BLOCKED, but its report did not end the attempt.
+printf 'g2 c\nIMPLEMENTATION_STATUS: READY_FOR_MERGE\n' >"$cg2"
+jq -c '.lastAnswer = {decision: "cancel"}' "$c_record" | tr -d '\r' >"$c_record.tmp" && mv "$c_record.tmp" "$c_record"
+gone_c
+collect_c
+[[ $rc -eq 7 ]] || { echo "a cancelled agent must exit 7, got $rc: $out" >&2; exit 1; }
+out_check '.status == "BLOCKED" and .reportStatus == "READY_FOR_MERGE"' "collect: a cancelled agent is BLOCKED"
+jq -c 'del(.lastAnswer) | .commit = "orchestrator"' "$c_record" | tr -d '\r' >"$c_record.tmp" && mv "$c_record.tmp" "$c_record"
+# READY_FOR_COMMIT is no end: the orchestrator commits and collects again.
+printf 'x\n' >"$wp_a/fence-dirty.txt"
+gone_c
+collect_c "$c_report" "$(git -C "$wp_a" rev-parse HEAD)"
+[[ $rc -eq 0 ]] || { echo "the delegated commit must exit 0, got $rc: $out" >&2; exit 1; }
+out_check '.status == "READY_FOR_COMMIT"' "collect: an uncommitted delegation is READY_FOR_COMMIT"
+# INCOMPLETE: a dirty package under the implementer's own commit.
+jq -c '.commit = "self"' "$c_record" | tr -d '\r' >"$c_record.tmp" && mv "$c_record.tmp" "$c_record"
+gone_c
+collect_c
+[[ $rc -eq 3 ]] || { echo "a dirty package must exit 3, got $rc: $out" >&2; exit 1; }
+out_check '.status == "INCOMPLETE"' "collect: a dirty package is INCOMPLETE"
+rm -f "$wp_a/fence-dirty.txt"
+expect_published wp-c 1 "interrupted results must publish nothing"
+expect_bytes "$c_report" "$c_published" "interrupted results must keep the canonical report"
+
+# A reported BLOCKED ends the attempt and publishes.
+printf 'g2 c blocked\nIMPLEMENTATION_STATUS: BLOCKED\n' >"$cg2"
+gone_c
+collect_c
+[[ $rc -eq 7 ]] || { echo "a staged BLOCKED must exit 7, got $rc: $out" >&2; exit 1; }
+out_check '.status == "BLOCKED" and .reportStatus == "BLOCKED"' "collect: a staged BLOCKED"
+expect_published wp-c 2 "a reported BLOCKED must publish"
+
+# The late generation 1 is refused without touching Herdr or a canonical byte.
+printf 'late c\nIMPLEMENTATION_STATUS: READY_FOR_MERGE\n' >"$cg1"
+c_published="$(cat "$c_report")"
+c_generations="$(cat "$generations")"
+c_result_bytes="$(cat "$c_result")"
+c_rejects="$(rejects wp-c)"
+reset_fake
+collect_c "$cg1"
+[[ $rc -eq 5 ]] || { echo "a stale collect must exit 5, got $rc: $out $err" >&2; exit 1; }
+out_check '.status == "STALE_ATTEMPT" and .reportStatus == null and .evidence.fence.generation == 1 and .evidence.fence.current == 2' "a stale collect must give no status"
+[[ "$(ncalls)" == 0 ]] || { echo "a stale collect must not consult Herdr: $(calls_joined)" >&2; exit 1; }
+printf 'REPORT: %s\n' "$cg1" >"$c_prompt"
+collect_c
+[[ $rc -eq 5 ]] || { echo "a stale prompt must exit 5 on collect, got $rc: $out" >&2; exit 1; }
+[[ "$(rejects wp-c)" == $((c_rejects + 2)) ]] || { echo "each stale collect must leave one reject record" >&2; exit 1; }
+expect_bytes "$c_report" "$c_published" "a stale collect must keep the canonical report"
+expect_bytes "$generations" "$c_generations" "a stale collect must keep the chain"
+expect_bytes "$c_result" "$c_result_bytes" "a stale collect must keep the newer result file"
+
 echo "herdr result checks passed"

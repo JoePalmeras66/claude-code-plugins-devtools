@@ -18,6 +18,8 @@ Inputs from the orchestrator: `ISSUE`, the paths of `issue.json` and `plan.md`, 
 
 Optional input: `REPAIR: <attempt>`. On repair, the integration branch has already been rebuilt by `work-packages.sh rebuild` from `BASE_REF` and the known package branches; work only from that rebuilt state.
 
+Optional input: `ATTEMPT_FENCE: <token>`. When it is given, set it as `CLAUDE_ISSUE_ATTEMPT_FENCE` on every `work-packages.sh` call, in the form `CLAUDE_ISSUE_ATTEMPT_FENCE='<token>' bash "${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh" ...`, and never change it. Without it, call the script as written below.
+
 ## Loading reports and specs
 
 Every implementer report `wp-<id>.md` is a small index: it holds the `## Progress` checkpoint, the `Focused test command:` line and the fields `CHANGED_PATHS`, `COMMITS`, `CROSS_PACKAGE_NEEDS: yes|no`, `UNOWNED_PATHS: yes|no` and `BLOCKER`; each detail section lives in its own detail file `wp-<id>.d/<section>.md`, listed in the index table `| Section | File | Bytes | Summary |` with its size and a one-line summary. A package spec `packages/wp-<id>.md` is an index in the same way, with detail files under `packages/wp-<id>/`.
@@ -53,7 +55,7 @@ BLOCKER: <one line, only when BLOCKED>
 
 ## Rules
 
-All git plumbing goes through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh"`, run from the main repository path:
+All git plumbing goes through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh"`, run from the main repository path. A JSON line with an `error` field on stdout comes from the attempt fence, whatever the exit code, and outranks the exit-code rules below (the fence shares exits 3, 5 and 6 with them): nothing was merged or finalized, so stop at once with `MERGE_STATUS: BLOCKED` and `BLOCKER: <reason or error of that line>` (`STALE_ATTEMPT` for a superseded attempt), resolve no conflict and retry nothing:
 
 1. Read the index of every implementer report of this wave and load its `unowned-paths.md` and `cross-package-needs.md` as described under Loading reports and specs: overlapping `UNOWNED_PATHS` between packages and unmet `CROSS_PACKAGE_NEEDS` are potential conflicts; a `CROSS_PACKAGE_NEEDS` entry that no package implemented must be implemented by you in the integration worktree after the merge.
 2. Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh" merge <number> <base-ref> <branch>...` in dependency order. Exit 5 means a package is not ready (dirty worktree or no commits): stop with `MERGE_STATUS: BLOCKED` and name the package. Exit 7 means a package branch changed paths outside its owned paths: stop with `MERGE_STATUS: BLOCKED` and a `BLOCKER:` naming the `outOfScopePaths` (package id and paths) from the JSON line; merge nothing by hand and do not edit the package branches.

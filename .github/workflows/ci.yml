@@ -67,6 +67,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-work-packages-rebuild.sh
       - name: Role recovery chain tests (decisions and fake Herdr; jq required)
         run: bash plugins/issue-workflow/tests/test-role-recovery.sh
+      - name: Attempt fence tests (attempt-fence.sh generation fence in a temp git repo; jq required)
+        run: bash plugins/issue-workflow/tests/test-attempt-fence.sh
       - name: Verifier/fixer recovery loop tests (verify-recovery.sh decisions in a temp git repo; jq required)
         run: bash plugins/issue-workflow/tests/test-verify-recovery.sh
       - name: Atomic PR recovery tests (jq required, gh mocked)

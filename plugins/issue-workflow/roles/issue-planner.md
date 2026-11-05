@@ -12,6 +12,8 @@ Optional input: `MODE: AUTO|APPROVE`. `APPROVE`, or no `MODE`, keeps the existin
 
 Optional replan inputs: `REPLAN: <r>` and `VERIFICATION_REPORT: <abs path>`, together with `MODE: AUTO`. Together these select AUTO replan mode; without `REPLAN`, the normal planner run is unchanged.
 
+In AUTO, `PLAN` may be a generation path below `.claude/worktrees/workflow/issue-<ISSUE>/attempts/`, with `REPORT` the same path. Use exactly the path you were given: the reference files `plan/<name>.md` and `plan/replan-<r>.md` stay next to `PLAN`, and you never write the canonical `plan.md` beside it; the orchestrator publishes the attempt.
+
 The project's build system, verification entry point, focused-test syntax, source roots and build-output directories are stated in the `## Verification` section of the repository's `CLAUDE.md` (written by `/issue-workflow:setup`); read that section before inventorying and use its facts instead of assuming a tech stack.
 
 ## Repository inventory

@@ -104,11 +104,18 @@
 #       or {"error":"invalid_transition"}, {"error":"unknown_criterion"},
 #       {"error":"criterion_required"}, {"error":"user_decision_in_auto"}
 #       (nothing written)
+#   5   {"error":"stale_attempt","reason":"STALE_ATTEMPT",...}: the token of
+#       CLAUDE_ISSUE_ATTEMPT_FENCE is not the current one (nothing written)
 #   7   complete: {"error":"not_complete"} — neither verification PASS nor
 #       verification READY_FOR_CI with fullGate PASS and fullGateHead equal to
 #       commit, closeResult is not CLOSED or a timed phase is still running;
 #       nothing written
 #   64  usage error, not inside a git repository, jq/taxonomy missing or invalid
+# Fence: with CLAUDE_ISSUE_ATTEMPT_FENCE set for the call, every command except
+# show and classify runs attempt-fence.sh fence_guard first, with the command
+# name as operation. Exit 5 above and every other refusal of the guard (3
+# no_chain, 4 invalid_generations, 6 lock_timeout, 64 malformed token) write
+# nothing. An unset variable changes nothing.
 set -euo pipefail
 
 usage() {
@@ -274,6 +281,17 @@ require_summary() {
 }
 
 fresh='{issue:$issue,mode:$mode,status:"running",recoveryCount:0}'
+
+# A stale attempt holding its token writes nothing, so the guard runs before
+# the dispatch. show and classify read only; complete is the completion marker.
+case "$command_name" in
+  show|classify) ;;
+  *)
+    # shellcheck source=attempt-fence.sh
+    source "$script_dir/attempt-fence.sh"
+    fence_guard "$issue" "$command_name" || exit $?
+    ;;
+esac
 
 case "$command_name" in
   start|ensure)

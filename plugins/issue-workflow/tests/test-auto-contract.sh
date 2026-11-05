@@ -100,6 +100,44 @@ for file in "$readme" "$architecture" "$safeguards"; do
   else pass "removed AUTO contract term detected: ${file#"$plugin_root/"}"; fi
 done
 
+# The fencing text of the contract and of each overview (issue 150).
+contract_section() { tr -d '\r' <"$contract" | awk -v heading="## $1" '$0 == heading { on = 1; next } /^## / { on = 0 } on'; }
+fencing_section="$(contract_section 'Attempt fencing')"
+for pin in 'recovery/generations.json' '<ctx>:<generation>:<attemptId>' 'attempts/<ctx>/g<generation>/' \
+  'attempt-fence.sh stage' 'attempt-fence.sh publish' 'STALE_ATTEMPT' '`stale_attempt`' '`AUTO_RECOVERABLE`' \
+  'CLAUDE_ISSUE_FENCE_LOCK_SECONDS' 'fence_guard' 'CLAUDE_ISSUE_ATTEMPT_FENCE' 'workflow-summary.sh' \
+  'work-packages.sh' '`merge`' '`finalize`' 'close-issue.sh' 'herdr-result.sh' \
+  'recovery/fence-rejects.jsonl' 'Live worktree edits are not fenced' 'drops the token' \
+  'role-recovery.sh fence <issue> <ctx> --attempt <n>'; do
+  if [[ "$fencing_section" == *"$pin"* ]]; then pass "Attempt fencing pin: $pin"
+  else fail "Attempt fencing lacks: $pin"; fi
+done
+ledger_section="$(contract_section 'Execution ledger')"
+for pin in 'recovery/generations.json' 'recovery/fence-rejects.jsonl'; do
+  if [[ "$ledger_section" == *"$pin"* ]]; then pass "Execution ledger pin: $pin"
+  else fail "Execution ledger lacks: $pin"; fi
+done
+if jq -e '.. | objects | select(has("stale_attempt")) | .stale_attempt == "AUTO_RECOVERABLE"' "$taxonomy" >/dev/null; then
+  pass 'stale_attempt stays AUTO_RECOVERABLE in the taxonomy'
+else fail 'stale_attempt is not AUTO_RECOVERABLE in the taxonomy'; fi
+for file in "$readme" "$architecture" "$safeguards"; do
+  for pin in 'attempt-fence.sh' 'STALE_ATTEMPT' '`stale_attempt`' 'recovery/fence-rejects.jsonl' 'live worktree edits' 'drops the token'; do
+    if grep -Fq -- "$pin" "$file"; then pass "fencing overview pin ${file#"$plugin_root/"}: $pin"
+    else fail "fencing overview ${file#"$plugin_root/"} lacks: $pin"; fi
+  done
+done
+if grep -Fq 'CLAUDE_ISSUE_FENCE_LOCK_SECONDS' "$readme"; then pass 'README names the fence lock knob'
+else fail 'README lacks the fence lock knob'; fi
+lifecycle="$plugin_root/skills/develop-issue/references/role-lifecycle.md"
+for pin in 'every attempt writes into its own generation directory' \
+  'attempt-fence.sh" stage <number> <ctx> <canonical report path>' '--seed-previous' \
+  'ATTEMPT_FENCE: <token>' 'downstream steps read canonical paths only' \
+  '`herdr-result.sh` exit 5 `STALE_ATTEMPT` means discard' \
+  "CLAUDE_ISSUE_ATTEMPT_FENCE='<token>'"; do
+  if grep -Fq -- "$pin" "$lifecycle"; then pass "role lifecycle fencing pin: $pin"
+  else fail "role lifecycle lacks: $pin"; fi
+done
+
 mkdir -p "$tmp/skills/develop-issue"
 copy="$tmp/skills/develop-issue/SKILL.md"
 tr -d '\r' <"$skill" >"$copy"

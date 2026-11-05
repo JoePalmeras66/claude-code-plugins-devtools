@@ -15,6 +15,7 @@ summary="$plugin_root/scripts/workflow-summary.sh"
 verify="$plugin_root/scripts/verify-recovery.sh"
 context="$plugin_root/scripts/herdr-context.sh"
 agent="$plugin_root/scripts/herdr-agent.sh"
+fence="$plugin_root/scripts/attempt-fence.sh"
 profiles_root="$(cd "$plugin_root/../.." && pwd)/herdr-plugins/issue-workflow-profiles"
 command -v jq >/dev/null
 e2e_repo auto-e2e-roles
@@ -140,18 +141,40 @@ for id in 2 3 4 5 6 13 24 26 27 28; do
     24)
       chain="$(chain_file "$id")"
       before="$(cat "$chain")"
-      report="$E2E_REPO/.claude/worktrees/workflow/issue-$id/role-report.json"
-      late_report="$E2E_TMP/late-generation-1.json"
-      jq -cn '{attempt:1,result:"READY"}' >"$late_report"
+      workflow="$E2E_REPO/.claude/worktrees/workflow/issue-$id"
+      report="$workflow/role-report.json"
+      rejects="$workflow/recovery/fence-rejects.jsonl"
+      run_script "$fence" current "$id" role-impl; expect_rc "$id" 0
+      expect_json "$id" '.generation==2'
+      token_g2="$(jq -r '.token' <<<"$result")"
+      token_g1="role-impl:1:$(jq -r '.runId' "$chain" | tr -d '\r')-role-impl-g1"
+      # The zombie of generation 1 stages through the real script, into its own directory.
+      CLAUDE_ISSUE_ATTEMPT_FENCE="$token_g1" run_script "$fence" stage "$id" role-impl "$report"; expect_rc "$id" 0
+      staged_g1="$result"
+      [[ $staged_g1 == *"/attempts/role-impl/g1/"* ]] || fail "$id" "late attempt staged outside g1: $staged_g1"
+      jq -cn '{attempt:1,result:"READY"}' >"$staged_g1"
       run_script "$recovery" fence "$id" role-impl --attempt 1; expect_rc "$id" 5
       expect_json "$id" '.error=="stale_attempt" and .current==2'
       [[ "$(cat "$chain")" == "$before" ]] || fail "$id" 'stale report changed chain'
+      run_script "$fence" publish "$id" role-impl --token "$token_g1"; expect_rc "$id" 5
+      expect_json "$id" '.error=="stale_attempt" and .reason=="STALE_ATTEMPT" and .generation==1 and .current==2'
       [[ ! -e $report ]] || fail "$id" 'stale report became authoritative'
+      jq -se 'map(select(.operation=="publish" and .requested==1 and .current==2 and .ctx=="role-impl")) | length==1' "$rejects" >/dev/null || fail "$id" 'stale publish not audited'
       run_script "$recovery" fence "$id" role-impl --attempt 2; expect_rc "$id" 0
       expect_json "$id" '.fence=="current" and .attempt==2'
-      jq -cn '{attempt:2,result:"READY"}' >"$report"
+      # Generation 2 stages and publishes; the canonical report is its own.
+      run_script "$fence" stage "$id" role-impl "$report"; expect_rc "$id" 0
+      staged_g2="$result"
+      [[ $staged_g2 == *"/attempts/role-impl/g2/"* ]] || fail "$id" "current attempt staged outside g2: $staged_g2"
+      jq -cn '{attempt:2,result:"READY"}' >"$staged_g2"
+      run_script "$fence" publish "$id" role-impl --token "$token_g2"; expect_rc "$id" 0
+      expect_json "$id" '.published==true and .generation==2'
       jq -e '.attempt==2 and .result=="READY"' "$report" >/dev/null || fail "$id" 'generation 2 report not authoritative'
+      # A second late publish changes nothing that generation 2 published.
+      run_script "$fence" publish "$id" role-impl --token "$token_g1"; expect_rc "$id" 5
+      jq -e '.attempt==2 and .result=="READY"' "$report" >/dev/null || fail "$id" 'late publish overwrote generation 2'
       [[ "$(cat "$chain")" == "$before" ]] || fail "$id" 'fence changed chain'
+      sink_assert "$id" 0 || fail "$id" 'fenced late write raised a question'
       ;;
     # auto-e2e-case: 26
     26) assert_stalled "$id"; assert_restart_runtime "$id" issue-implementer ;;

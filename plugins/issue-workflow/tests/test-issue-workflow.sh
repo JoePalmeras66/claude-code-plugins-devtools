@@ -1876,7 +1876,7 @@ grep -Fq 'codex:codex-rescue (background subagent)' README.md || { echo "README.
 grep -Fq 'codex:codex-rescue (background) -> Codex' workflow-architecture.md || { echo "workflow-architecture.md must document the rescue bridge ([S32], ISSUE-026)" >&2; exit 1; }
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the rescue bridge rules ([S32], ISSUE-026)" >&2; exit 1; }
 # The released version.
-grep -Fq '"version": "0.17.5"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.17.5" >&2; exit 1; }
+grep -Fq '"version": "0.17.6"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.17.6" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }
@@ -1944,7 +1944,8 @@ for c in "grep -nE 'foo\$' src/a.md" "awk '{print \$1}' a.txt" 'bash ${CLAUDE_PL
   expect_hook_rc "$bi_hook" 0 "$c"
 done
 
-# [S3] The plan-write hook lets Write and Edit touch only .claude/worktrees/workflow/issue-<n>/plan.md and plan/<name>.md.
+# [S3] The plan-write hook lets Write and Edit touch only .claude/worktrees/workflow/issue-<n>/plan.md and plan/<name>.md,
+# directly or inside attempts/role-plan/g<k>/.
 expect_write_rc() { # <expected-rc> <json>
   local rc
   set +e
@@ -1979,6 +1980,32 @@ expect_write_rc 2 "$(write_json Write .claude/worktrees/workflow/issue-14/plan/.
 expect_write_rc 2 "$(write_json Edit .claude/worktrees/workflow/issue-14/plan/steps.md.bak)"
 expect_write_rc 2 "$(write_json Edit .claude/worktrees/workflow/issue-14/reports/plan.md)"
 expect_write_rc 2 "$(write_json Edit .claude/worktrees/workflow/issue-14/plan.md.bak)"
+# ISSUE-150: the planner's generation directory attempts/role-plan/g<k>/ takes the same two shapes;
+# nothing else under attempts/ is writable: another context, a `..`, a deeper path, another file.
+gen=.claude/worktrees/workflow/issue-14/attempts/role-plan/g3
+expect_write_rc 0 "$(write_json Write "/c/repo/$gen/plan.md")"
+expect_write_rc 0 "$(write_json Edit "$gen/plan.md")"
+expect_write_rc 0 "$(write_json Write "$gen/plan/steps.md")"
+expect_write_rc 0 "$(write_json Edit "/c/repo/$gen/plan/acceptance-matrix.md")"
+expect_write_rc 0 "$(write_json Write 'C:\\Users\\r\\.claude\\worktrees\\workflow\\issue-14\\attempts\\role-plan\\g3\\plan.md')"
+expect_write_rc 0 "$(write_json Write 'C:\\Users\\r\\.claude\\worktrees\\workflow\\issue-14\\attempts\\role-plan\\g3\\plan\\steps.md')"
+expect_write_rc 2 "$(write_json Write .claude/worktrees/workflow/issue-14/attempts/verify/g3/plan.md)"
+expect_write_rc 2 "$(write_json Write .claude/worktrees/workflow/issue-14/attempts/wp-core/g3/plan/steps.md)"
+expect_write_rc 2 "$(write_json Write .claude/worktrees/workflow/issue-14/attempts/role-plan-x/g3/plan.md)"
+expect_write_rc 2 "$(write_json Write .claude/worktrees/workflow/issue-14/attempts/role-plan/plan.md)"
+expect_write_rc 2 "$(write_json Write .claude/worktrees/workflow/issue-14/attempts/plan.md)"
+expect_write_rc 2 "$(write_json Write .claude/worktrees/workflow/issue-14/attempts/role-plan/g/plan.md)"
+expect_write_rc 2 "$(write_json Write .claude/worktrees/workflow/issue-14/attempts/role-plan/gx/plan.md)"
+expect_write_rc 2 "$(write_json Write "$gen/../g4/plan.md")"
+expect_write_rc 2 "$(write_json Write "$gen/plan/../x.md")"
+expect_write_rc 2 "$(write_json Write "$gen/plan/sub/x.md")"
+expect_write_rc 2 "$(write_json Write "$gen/plan/x.txt")"
+expect_write_rc 2 "$(write_json Write "$gen/plan/.md")"
+expect_write_rc 2 "$(write_json Write "$gen/plan.md.bak")"
+expect_write_rc 2 "$(write_json Write "$gen/issue.json")"
+expect_write_rc 2 "$(write_json Write "$gen/plan.txt")"
+expect_write_rc 2 "$(write_json Write "$gen/reports/plan.md")"
+expect_write_rc 2 "$(write_json Write 'C:\\Users\\r\\.claude\\worktrees\\workflow\\issue-14\\attempts\\verify\\g3\\plan.md')"
 
 # [S22] The same three checkers, called provider-independently: `--command '<cmd>'` and
 # `--path '<file>'` synthesise the hook JSON themselves, so a runtime without tool-call hooks can

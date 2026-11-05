@@ -201,6 +201,7 @@
         "plugins/issue-workflow/scripts/herdr-context.sh",
         "plugins/issue-workflow/scripts/herdr-result.sh",
         "plugins/issue-workflow/scripts/role-recovery.sh",
+        "plugins/issue-workflow/scripts/attempt-fence.sh",
         "plugins/issue-workflow/scripts/browser-capability.sh",
         "plugins/issue-workflow/browser-runtime.md"
       ],
@@ -217,6 +218,7 @@
         "plugins/issue-workflow/tests/test-herdr-resume.sh",
         "plugins/issue-workflow/tests/test-herdr-smoke.sh",
         "plugins/issue-workflow/tests/test-role-recovery.sh",
+        "plugins/issue-workflow/tests/test-attempt-fence.sh",
         "plugins/issue-workflow/tests/test-browser-capability.sh",
         "plugins/issue-workflow/tests/test-browser-smoke.sh"
       ],
@@ -408,6 +410,17 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-atomic-pr-recovery.sh"
+      }
+    },
+    {
+      "id": "iw-attempt-fence",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-attempt-fence.sh"
       }
     },
     {

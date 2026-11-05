@@ -242,6 +242,9 @@ END {
 AWK
 )
 
+# shellcheck source=attempt-fence.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/attempt-fence.sh"
+
 command_name="${1:-}"
 issue="${2:-}"
 [[ -n "$command_name" ]] || usage
@@ -781,6 +784,7 @@ merge_packages() {
 }
 
 cmd_merge() {
+  fence_guard "$issue" merge || exit $?
   local base_ref="${1:-}"
   [[ -n "$base_ref" && $# -ge 2 ]] || usage
   shift
@@ -827,6 +831,7 @@ cmd_rebuild() {
 }
 
 cmd_finalize() {
+  fence_guard "$issue" finalize || exit $?
   local issue_branch="${1:-}" target current merge_base changed dirty overlap staged
   [[ -n "$issue_branch" && $# -eq 1 ]] || usage
   branch_exists "$integration_branch" || fail 2 "integration branch $integration_branch not found; run merge first"
