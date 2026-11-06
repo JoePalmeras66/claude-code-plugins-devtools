@@ -49,7 +49,7 @@ The role changes state only through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/close-i
 Report to the user:
 
 1. The path of the `CLOSE_JSON` file the role wrote, when it exists.
-2. On `ISSUE_CLOSE: CLOSED` (exit 0): the pull request, the base branch, whether the issue was closed now or was already closed (`action`), whether the local and remote feature branches were deleted, kept, or already absent, and whether the local default branch was updated, already up to date, or kept (`localBaseBranch`; on `kept`, include the reason), each from the `fields` of the result and from the report's short lines.
+2. On `ISSUE_CLOSE: CLOSED` (exit 0): the pull request, the base branch, whether the issue was closed now or was already closed (`action`), whether the local and remote feature branches were deleted, kept, or already absent, and whether the local default branch was updated, already up to date, or kept (`localBaseBranch`; on `kept`, include the reason), and, when the JSON carries `syncBranches`, the status of each sync branch (`updated`, `up-to-date`, `diverged`, `dirty`, `push-rejected`, `invalid`, `skipped`, `failed`, `missing`, or `local-failed`), each from the `fields` of the result and from the report's short lines.
 3. On `ISSUE_CLOSE: SKIPPED` (exit 0): state that the issue stays open and name the pull requests found with their states. `SKIPPED` is the correct outcome whenever no pull request whose head branch starts with `issue/<number>-` is merged into the default branch; it is never an error to work around.
 4. On `ISSUE_CLOSE: BLOCKED` (exit 7): the exact cause from `fields.BLOCKER`.
 

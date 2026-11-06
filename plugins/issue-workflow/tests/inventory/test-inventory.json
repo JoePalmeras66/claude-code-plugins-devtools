@@ -170,6 +170,7 @@
         "plugins/issue-workflow/scripts/ci-workflow.sh",
         "plugins/issue-workflow/scripts/ci-recovery.sh",
         "plugins/issue-workflow/scripts/close-issue.sh",
+        "plugins/issue-workflow/scripts/branch-sync.sh",
         "plugins/issue-workflow/scripts/auto-worktree.sh",
         "plugins/issue-workflow/scripts/release-pr.sh"
       ],

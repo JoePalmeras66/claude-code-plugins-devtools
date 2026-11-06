@@ -27,6 +27,9 @@ Each row names one repository-relative test file and a literal needle that occur
 | S-13 | AUTO/APPROVE parity | identical gate output, no release merge in either mode | `plugins/issue-workflow/tests/test-branch-policy.sh` | `ok release_auto_approve_parity` |
 | S-14 | No release start from `develop-issue` | static negative test over every issue-run file | `plugins/issue-workflow/tests/test-release-pr.sh` | `no issue-run file (develop-issue APPROVE and AUTO` |
 | S-15 | UI merge without green `required`; rollback/legacy | strict master ruleset; legacy prepare without policy | `plugins/issue-workflow/tests/test-branch-policy.sh` | `ok rulesets_versioned` |
+| S-16 | Next release after a release merge without back-sync | `release-gate` exits 7 with `base_drift`, `release-pr.sh start` with `sync_required` | `plugins/issue-workflow/tests/test-release-pr.sh` | `ok release_gate_blockade_reproduced` |
+| S-17 | Second release after `finish` and a merged sync PR | `start` creates the PR, `release-gate` reports `ready:true`, the release branch is an ancestor of the integration branch | `plugins/issue-workflow/tests/test-release-pr.sh` | `ok second_release_no_base_drift` |
+| S-18 | Real drift after the back-sync | a new release-branch commit still reports `base_drift` | `plugins/issue-workflow/tests/test-release-pr.sh` | `ok real_base_drift_still_reported` |
 
 ## Epic #283 acceptance mapping
 
@@ -93,6 +96,7 @@ Focused versus full tests, the wall-clock median and p95 for develop integration
 4. The user alone starts the release: `bash plugins/issue-workflow/scripts/release-pr.sh status`, then `bash plugins/issue-workflow/scripts/release-pr.sh start`.
 5. Gate on the exact head: `bash plugins/issue-workflow/scripts/atomic-pr.sh release-gate <pr> <head>`; the user merges only after `ready:true`.
 6. Record exactly one `required` run per unchanged head and no run after the merge.
+7. After the release merge, finish the release: `bash plugins/issue-workflow/scripts/release-pr.sh finish` (`--dry-run` first if wanted). It fast-forwards the local release branch and creates or reuses the `master -> develop` sync PR. The user merges that PR with a merge commit and keeps its head branch `master`; squash or rebase leaves `base_drift`. `release-pr.sh finish` then reports `synced`.
 
 ## Evidence template
 
@@ -126,6 +130,14 @@ Observed read-only on 2026-11-04 at HEAD 5c41554 (branch `develop`), host Window
 | `master` audit | The only `master` occurrence in `plugins/issue-workflow/scripts/config.sh` is the comment at line 92 (`e.g. master`); the roles contain none |
 | Closed-issue baseline (`updatedAt` equals `closedAt`) | #117 2026-10-15T21:54:47Z, #210 2026-10-25T17:58:49Z, #244 2026-11-02T13:06:56Z, #284 2026-11-03T04:06:23Z, #285 2026-11-02T19:18:40Z, #286 2026-10-31T05:23:04Z, #287 2026-11-03T20:41:45Z |
 
+## Release back-sync finding (#327)
+
+Result: the blockade is reproduced. In a real-git fixture (bare origin with an update hook that refuses direct pushes to `develop` and `master`) a release merges `develop` into `master` with a merge commit that `develop` does not contain. The next commit on `develop` opens the next release, and `atomic-pr.sh release-gate` exits 7 with `base_drift` because `master` is no ancestor of the head. The reproduction first ran against the unchanged `release-pr.sh`; `bash plugins/issue-workflow/tests/test-release-pr.sh` keeps it as `ok release_gate_blockade_reproduced` (S-16) and still prints that line on the merged code.
+
+Solution: the back-sync goes through a pull request, because the integration branch takes no direct push. `release-pr.sh start` refuses with `sync_required` until the release branch is an ancestor of the integration branch, and `release-pr.sh finish` (user-only, runbook step 7) fast-forwards the local release branch and creates or reuses the sync PR. It neither merges nor pushes a branch. Only a merge commit makes the release branch an ancestor of the integration branch, so the user merges the sync PR with one; squash or rebase leaves `base_drift`. After that merge the second release passes `release-gate` (`ok second_release_no_base_drift`, S-17), and a real drift is still reported (`ok real_base_drift_still_reported`, S-18). `release-gate` itself is unchanged.
+
+Limits: these results come from a local real-git fixture with a mocked `gh`. Live GitHub behaviour of the sync PR is untested: whether the rulesets accept the sync PR with `master` as head, and how it merges under them, is recorded only by a real run of runbook step 7. This section lives here because the `atomic-pr.sh prepare` PR body is a fixed template; the page is part of the PR diff.
+
 ## Safety invariants
 
 - No issue run (APPROVE or AUTO) starts, gates green or merges a release PR; `release-pr.sh` is user-only.
@@ -135,4 +147,4 @@ Observed read-only on 2026-11-04 at HEAD 5c41554 (branch `develop`), host Window
 
 ## Open items
 
-- The release phase (runbook steps 4 to 6) is pending, user-only, tracked in epic #297 Gate C; the integration phase is recorded in `## Integration phase record (2026-11-04)`.
+- The release phase (runbook steps 4 to 7) is pending, user-only, tracked in epic #297 Gate C; the integration phase is recorded in `## Integration phase record (2026-11-04)`.

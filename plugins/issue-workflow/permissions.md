@@ -17,7 +17,7 @@ This file lists every permission the issue-workflow needs, phase by phase. It is
 | `push-pr` | `atomic-pr.sh prepare` (commit, push, open the PR) | opt-in |
 | `ci-fallback` | `atomic-pr.sh local-gate` (runs the full gate on the PR head), `ci-workflow.sh disable\|enable` (changes workflow state) | opt-in |
 | `merge` | `atomic-pr.sh merge` (merges the PR after its gate) | opt-in |
-| `close` | `close-issue.sh` (closes the issue, deletes the merged branch) | opt-in |
+| `close` | `close-issue.sh` (closes the issue, deletes the merged branch); also covers its fast-forward push of `CLAUDE_ISSUE_SYNC_BRANCHES`, raw `git push` stays unprovisioned | opt-in |
 | `issue-create` | `gh issue create` | opt-in |
 
 Opt-in ids are added only when the user selects them in setup's second question, where none is preselected. Rules already in `permissions.deny` or `permissions.ask` are never added, and deny always takes precedence in Claude Code.
@@ -79,7 +79,7 @@ Columns: role, Claude tools (`agents/<role>.md`), concrete command shapes, rule 
 | same | Bash | `atomic-pr.sh local-gate <issue> <pr> <commit>` | `ci-fallback` opt-in | yes unless opted in | runs the full verification command on the PR head and writes evidence |
 | same | Bash | `atomic-pr.sh prepare` (commit + push + PR) | `push-pr` opt-in | yes unless opted in | `atomic-pr.sh verified` precondition |
 | same | Bash | `atomic-pr.sh merge` | `merge` opt-in | yes unless opted in | `atomic-pr.sh gate` (CI on exact head) |
-| `issue-close` / `close-issue` | Bash | `close-issue.sh` (`gh issue close`, branch cleanup after merge) | `close` opt-in | yes unless opted in | script checks the PR is merged |
+| `issue-close` / `close-issue` | Bash | `close-issue.sh` (`gh issue close`, branch cleanup after merge) | `close` opt-in | yes unless opted in | script checks the PR is merged; the fast-forward push of `CLAUDE_ISSUE_SYNC_BRANCHES` runs only inside `close-issue.sh`, so `close` covers it, `permissions.sh` needs no change and raw `git push` stays unprovisioned |
 
 ## Claude tool permissions vs `CLAUDE_ISSUE_VERIFIER_BASH_ALLOW`
 
