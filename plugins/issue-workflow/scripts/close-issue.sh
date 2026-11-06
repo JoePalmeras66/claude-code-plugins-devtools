@@ -220,7 +220,8 @@ if git show-ref --verify --quiet "refs/heads/$head_branch"; then
     local_branch="kept"
   fi
 fi
-if ! git fetch --prune origin; then local_sync="failed"; fi
+fetch_ok=true
+if ! git fetch --prune origin; then local_sync="failed"; fetch_ok=false; fi
 
 # Local base branch: fast-forward to origin so the merged pull request is present locally.
 # A diverged local base branch is never rewritten.
@@ -247,6 +248,57 @@ else
   echo "keeping local $base_branch: it cannot be fast-forwarded to origin/$base_branch" >&2
 fi
 
+# Branch sync (#327): fast-forward each CLAUDE_ISSUE_SYNC_BRANCHES entry to the merged
+# origin/<base>, on origin first, then locally. All checks run before the push, so a
+# refused branch stays where it is on both sides. Prints exactly one status word;
+# stdout is that word, so git output goes to stderr. A status never touches
+# local_sync or the exit code, and a missing local branch is not created.
+sync_one_branch() {
+  local branch="$1" target="$2" remote_sha precheck
+  if [[ ! "$branch" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]]; then echo invalid; return 0; fi
+  if [[ "$branch" == "$base_branch" || "$branch" == "$release_branch" ]]; then echo skipped; return 0; fi
+  if [[ "$fetch_ok" != true || -z "$target" ]]; then echo failed; return 0; fi
+  if ! remote_sha="$(git rev-parse --verify --quiet "refs/remotes/origin/$branch")"; then echo missing; return 0; fi
+  if ! git merge-base --is-ancestor "$remote_sha" "$target" >&2; then echo diverged; return 0; fi
+  precheck="$(branch_ff_precheck "$branch" "$target")" || precheck=""
+  case "$precheck" in
+    diverged | dirty) echo "$precheck"; return 0 ;;
+    up-to-date | absent | ready) ;;
+    *) echo failed; return 0 ;;
+  esac
+  if [[ "$remote_sha" == "$target" ]]; then
+    if [[ "$precheck" != ready ]]; then echo up-to-date; return 0; fi
+  elif ! git push origin "$target:refs/heads/$branch" >&2; then
+    echo push-rejected
+    return 0
+  fi
+  if [[ "$precheck" == ready ]] && ! branch_ff_apply "$branch" "$target"; then
+    echo local-failed
+    return 0
+  fi
+  echo updated
+}
+
+sync_fragment=""
+sync_list="$(sync_branches "${FENCE_ROOT:-}" || true)"
+if [[ -n "${sync_list//[[:space:]]/}" ]]; then
+  # shellcheck source=branch-sync.sh
+  source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/branch-sync.sh"
+  release_branch="$(release_branch_name || true)"
+  read -r -a sync_names <<<"${sync_list//$'\n'/ }"
+  sync_seen=" "
+  sync_entries=""
+  for sync_name in "${sync_names[@]}"; do
+    if [[ "$sync_seen" == *" $sync_name "* ]]; then continue; fi
+    sync_seen+="$sync_name "
+    sync_status="$(sync_one_branch "$sync_name" "$base_remote_sha" || true)"
+    sync_key="${sync_name//\\/\\\\}"
+    sync_key="${sync_key//\"/\\\"}"
+    sync_entries+="${sync_entries:+,}\"$sync_key\":\"${sync_status:-failed}\""
+  done
+  sync_fragment=",\"syncBranches\":{$sync_entries}"
+fi
+
 if [[ "$local_sync" == failed ]]; then echo "warning: local sync was incomplete" >&2; fi
-printf '{"issue":%s,"issueUrl":"%s","pr":%s,"prUrl":"%s","baseBranch":"%s","headBranch":"%s","mergedAt":"%s","localBranch":"%s","remoteBranch":"%s","localBaseBranch":"%s","action":"%s","localSync":"%s"}\n' \
-  "$issue" "$issue_url" "$merged_pr" "$merged_url" "$base_branch" "$head_branch" "$merged_at" "$local_branch" "$remote_branch" "$local_base_branch" "$action" "$local_sync"
+printf '{"issue":%s,"issueUrl":"%s","pr":%s,"prUrl":"%s","baseBranch":"%s","headBranch":"%s","mergedAt":"%s","localBranch":"%s","remoteBranch":"%s","localBaseBranch":"%s","action":"%s","localSync":"%s"%s}\n' \
+  "$issue" "$issue_url" "$merged_pr" "$merged_url" "$base_branch" "$head_branch" "$merged_at" "$local_branch" "$remote_branch" "$local_base_branch" "$action" "$local_sync" "$sync_fragment"

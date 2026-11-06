@@ -97,6 +97,8 @@
 #   CLAUDE_ISSUE_RELEASE_CI_CHECK            exact name of the required release check (e.g. required)
 #                                            that must be green on the release PR head; no default,
 #                                            never guessed; unset = a release merge is never allowed
+#   CLAUDE_ISSUE_SYNC_BRANCHES               optional space-separated branch names to fast-forward
+#                                            after a merge; unset = nothing changes
 
 ISSUE_WORKFLOW_CONFIG_KEYS=(
   CLAUDE_ISSUE_VERIFY_CMD
@@ -118,14 +120,22 @@ ISSUE_WORKFLOW_CONFIG_KEYS=(
 # grep/sed only, one "KEY": "value" pair per match, \" \\ \n \t unescaped.
 # A missing or unreadable file is silent; require_config still fails closed.
 load_settings_env() {
-  local top settings var value needed=false
+  local top var needed=false
   for var in "$@"; do
     [[ -n "${!var:-}" ]] || { needed=true; break; }
   done
   [[ "$needed" == true ]] || return 0
   top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
   [[ -n "$top" ]] || return 0
-  settings="$top/.claude/settings.json"
+  load_settings_file "$top/.claude/settings.json" "$@"
+}
+
+# load_settings_file <settings-file> VAR... : the file-reading part of
+# load_settings_env, for a caller that knows the file and must run no git.
+# Same rules: the environment wins, jq-free, a missing file is silent.
+load_settings_file() {
+  local settings="$1" var value
+  shift
   [[ -r "$settings" ]] || return 0
   for var in "$@"; do
     [[ -z "${!var:-}" ]] || continue
@@ -244,6 +254,18 @@ effective_base_branch() {
 release_branch_name() {
   load_settings_env CLAUDE_ISSUE_RELEASE_BRANCH || true
   printf '%s\n' "${CLAUDE_ISSUE_RELEASE_BRANCH:-}"
+}
+
+# sync_branches [<repo-root>] : print CLAUDE_ISSUE_SYNC_BRANCHES as is, or
+# nothing when it is unset. Runs no git, which is why it does not go through
+# load_settings_env: without a root only the environment counts.
+sync_branches() {
+  if [[ -n "${1:-}" ]]; then
+    load_settings_file "$1/.claude/settings.json" CLAUDE_ISSUE_SYNC_BRANCHES
+  fi
+  if [[ -n "${CLAUDE_ISSUE_SYNC_BRANCHES:-}" ]]; then
+    printf '%s\n' "$CLAUDE_ISSUE_SYNC_BRANCHES"
+  fi
 }
 
 # branch_target <base> [<head-ref>] : print legacy | integration | release |

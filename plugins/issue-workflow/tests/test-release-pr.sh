@@ -2,7 +2,8 @@
 # Explicit release start (#285): release-pr.sh creates or reuses the one
 # integration -> release PR, refuses every unclear state, never merges and
 # never dispatches a workflow; the local issue workflow never invokes it.
-# Fake gh/git on PATH, no network.
+# Release finish (#327): the back-sync after a release merge, on a real bare
+# origin at the end of this file. Fake gh/git on PATH, no network.
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,6 +30,12 @@ case "$*" in
   'fetch --quiet origin '*) [[ ! -f "$MOCK_DIR/fail-fetch" ]] ;;
   'rev-list --count origin/'*) cat "$MOCK_DIR/ahead" ;;
   'rev-parse origin/'*) printf '%s\n' "$MOCK_HEAD" ;;
+  'rev-parse --verify --quiet refs/heads/'*) exit 1 ;;
+  'diff --quiet origin/'*) if [[ -f "$MOCK_DIR/tree-equal" ]]; then exit 0; else exit 1; fi ;;
+  'merge-base --is-ancestor origin/'*)
+    [[ ! -f "$MOCK_DIR/fail-ancestor" ]] || exit 128
+    if [[ -f "$MOCK_DIR/not-ancestor" ]]; then exit 1; else exit 0; fi
+    ;;
   *) printf 'unexpected git: %s\n' "$*" >&2; exit 99 ;;
 esac
 EOF
@@ -44,10 +51,12 @@ case "$1 $2" in
 esac
 EOF
 chmod +x "$mock_dir/bin/git" "$mock_dir/bin/gh"
+saved_path="$PATH"
 export MOCK_DIR="$mock_dir" MOCK_HEAD="$sha" PATH="$mock_dir/bin:$PATH"
 
 reset() { # fresh fixture state, configured branch policy
   rm -f "$mock_dir/calls" "$mock_dir/fail-fetch" "$mock_dir/fail-gh" "$mock_dir/fail-create" "$mock_dir/default-branch"
+  rm -f "${mock_dir:?}/tree-equal" "${mock_dir:?}/not-ancestor" "${mock_dir:?}/fail-ancestor"
   printf '[]\n' >"$mock_dir/prs.json"
   printf '3\n' >"$mock_dir/ahead"
   : >"$mock_dir/calls"
@@ -55,10 +64,11 @@ reset() { # fresh fixture state, configured branch policy
   export CLAUDE_ISSUE_RELEASE_CI_CHECK='full-gate' CLAUDE_ISSUE_REPO=owner/repo
 }
 
-run() { # <expected exit> <args...> : stdout of the script in $out
+run_dir="$PWD"
+run() { # <expected exit> <args...> : stdout of the script (run in $run_dir) in $out
   local want="$1" rc=0
   shift
-  out="$(bash "$script" "$@" 2>"$tmp/stderr")" || rc=$?
+  out="$(cd "$run_dir" && bash "$script" "$@" 2>"$tmp/stderr")" || rc=$?
   [[ "$rc" -eq "$want" ]] || fail "release-pr.sh $* exited $rc, expected $want: $(cat "$tmp/stderr") $out"
   jq -e . >/dev/null <<<"$out" || fail "release-pr.sh $* printed no JSON: $out"
   [[ "$(printf '%s\n' "$out" | wc -l)" -eq 1 ]] || fail "release-pr.sh $* printed more than one line"
@@ -69,6 +79,7 @@ field() { jq -r ".$1" <<<"$out"; }
 no_forbidden_calls() {
   ! grep -qE '^gh (pr merge|workflow run)' "$mock_dir/calls" || fail "$1: forbidden gh call: $(grep -E '^gh (pr merge|workflow run)' "$mock_dir/calls")"
   ! grep -qE '^gh api .*(dispatches|merge)' "$mock_dir/calls" || fail "$1: forbidden gh api call"
+  ! grep -qE '^git push' "$mock_dir/calls" || fail "$1: forbidden git push"
 }
 
 # --- create path --------------------------------------------------------------
@@ -182,16 +193,99 @@ run 6 start
 no_forbidden_calls transient
 ok "gh and fetch failures exit 6 github_transient"
 
+# --- start: sync_required and the tree-equal release (#327) ------------------------
+reset
+touch "$mock_dir/not-ancestor"
+jq -n --arg h "$sha" '[{number:7,headRefOid:$h,isCrossRepository:false,isDraft:false,url:"u"}]' >"$mock_dir/prs.json"
+run 7 start
+[[ "$(field result)" == sync_required && "$(field pr)" == 7 && "$(field created)" == false ]] || fail "sync_required: $out"
+grep -q 'release-pr.sh finish' "$tmp/stderr" || fail "sync_required does not name release-pr.sh finish"
+! grep -q '^gh pr create' "$mock_dir/calls" || fail "sync_required: created a PR"
+jq -e 'has("localRelease") | not' <<<"$out" >/dev/null || fail "start reports localRelease: $out"
+run 0 status
+[[ "$(field result)" == reused ]] || fail "status must not report sync_required: $out"
+reset
+touch "$mock_dir/fail-ancestor"
+run 6 start
+[[ "$(field result)" == github_transient ]] || fail "merge-base failure: $out"
+no_forbidden_calls sync_required
+echo "ok start_sync_required"
+
+reset
+touch "$mock_dir/tree-equal" "$mock_dir/not-ancestor"
+run 3 start
+[[ "$(field result)" == nothing_to_release ]] || fail "tree equal: $out"
+! grep -q '^gh pr create' "$mock_dir/calls" || fail "tree equal: created a PR"
+echo "ok start_tree_equal_nothing"
+
+# --- finish: results and refusals (#327) -------------------------------------------
+reset
+touch "$mock_dir/not-ancestor"
+run 0 finish --dry-run
+[[ "$(field result)" == would_create_sync && "$(field branchTarget)" == integration && "$(field localRelease)" == absent ]] || fail "finish dry-run: $out"
+[[ "$(field pr)" == null && "$(field created)" == false ]] || fail "finish dry-run fields: $out"
+! grep -q '^gh pr create' "$mock_dir/calls" || fail "finish --dry-run ran gh pr create"
+run 0 finish
+[[ "$(field result)" == sync_pr_created && "$(field created)" == true && "$(field pr)" == 42 ]] || fail "finish create: $out"
+grep -qE '^gh pr list --repo owner/repo --state open --base develop --head master --json ' "$mock_dir/calls" || fail "finish: pr list call"
+grep -qE '^gh pr create --repo owner/repo --base develop --head master --title Sync: master -> develop --body ' "$mock_dir/calls" || fail "finish: pr create call"
+grep -q 'Merge this PR with a merge commit, never with squash or rebase' "$mock_dir/calls" || fail "finish: PR body does not require a merge commit"
+grep -q 'Never delete the head branch' "$mock_dir/calls" || fail "finish: PR body allows deleting the head branch"
+no_forbidden_calls finish
+reset
+touch "$mock_dir/not-ancestor"
+jq -n --arg h "$sha" '[{number:7,headRefOid:$h,isCrossRepository:false,isDraft:false,url:"u"}]' >"$mock_dir/prs.json"
+run 0 finish
+[[ "$(field result)" == sync_pr_reused && "$(field pr)" == 7 && "$(field created)" == false ]] || fail "finish reuse: $out"
+! grep -q '^gh pr create' "$mock_dir/calls" || fail "finish reuse: created a second PR"
+reset
+run 0 finish
+[[ "$(field result)" == synced && "$(field pr)" == null ]] || fail "finish synced: $out"
+! grep -q '^gh ' "$mock_dir/calls" || fail "finish synced: gh called"
+reset
+touch "$mock_dir/not-ancestor"
+jq -n --arg h "$sha" '[{number:8,headRefOid:$h,isCrossRepository:false,isDraft:false,url:"u"},{number:9,headRefOid:$h,isCrossRepository:false,isDraft:false,url:"v"}]' >"$mock_dir/prs.json"
+run 7 finish
+[[ "$(field result)" == release_pr_ambiguous ]] || fail "finish ambiguous: $out"
+reset
+touch "$mock_dir/not-ancestor"
+jq -n --arg h "$sha" '[{number:8,headRefOid:$h,isCrossRepository:true,isDraft:false,url:"u"}]' >"$mock_dir/prs.json"
+run 7 finish
+[[ "$(field result)" == release_pr_ambiguous ]] || fail "finish cross-repo: $out"
+! grep -q '^gh pr create' "$mock_dir/calls" || fail "finish cross-repo: created a PR"
+reset
+touch "$mock_dir/not-ancestor" "$mock_dir/fail-create"
+run 6 finish
+[[ "$(field result)" == github_transient && "$(field created)" == false ]] || fail "finish create failure: $out"
+reset
+touch "$mock_dir/not-ancestor" "$mock_dir/fail-gh"
+run 6 finish
+[[ "$(field result)" == github_transient ]] || fail "finish list failure: $out"
+reset
+touch "$mock_dir/fail-fetch"
+run 6 finish
+[[ "$(field result)" == github_transient ]] || fail "finish fetch failure: $out"
+reset
+unset CLAUDE_ISSUE_RELEASE_BRANCH
+run 7 finish
+[[ "$(field result)" == release_unconfigured && "$(field branchTarget)" == integration ]] || fail "finish unconfigured: $out"
+no_forbidden_calls finish-refusals
+ok "finish reports its result for every state and never merges or pushes"
+
 # --- usage -----------------------------------------------------------------------
 rc=0; bash "$script" merge >/dev/null 2>&1 || rc=$?
 [[ "$rc" -eq 2 ]] || fail "unknown subcommand exited $rc"
 rc=0; bash "$script" start --force >/dev/null 2>&1 || rc=$?
 [[ "$rc" -eq 2 ]] || fail "unknown option exited $rc"
+rc=0; bash "$script" finish --force >/dev/null 2>&1 || rc=$?
+[[ "$rc" -eq 2 ]] || fail "unknown finish option exited $rc"
 ok "unknown subcommands and options are usage errors"
 
 # --- the script itself never merges or dispatches -------------------------------
 ! grep -nE '(^|[^[:alnum:]_-])gh[[:space:]].*(pr[[:space:]]+merge|workflow[[:space:]]+run)' "$script" || fail "release-pr.sh contains a merge or workflow dispatch"
 ok "release-pr.sh contains no gh pr merge or gh workflow run"
+! grep -nE '(^|[^[:alnum:]_-])git[[:space:]].*push' "$script" "$plugin_root/scripts/branch-sync.sh" || fail "release-pr.sh or branch-sync.sh contains a git push"
+ok "release-pr.sh and branch-sync.sh contain no git push"
 
 # --- static negative test: the local issue workflow never invokes release-pr.sh -
 # An invocation is an executed command line (bash/sh/source/exec or a plugin
@@ -226,5 +320,237 @@ if hits="$(grep -rnE 'gh[[:space:]]+(pr[[:space:]]+merge|workflow[[:space:]]+run
   fail "develop-issue or auto-completion runs gh pr merge or gh workflow run: $hits"
 fi
 ok "no issue-run file (develop-issue APPROVE and AUTO, references, auto-completion, auto-contract, roles, agents, atomic-pr, atomic-commits-and-open-pr, close-issue, workflow-summary, herdr scripts) invokes release-pr.sh"
+
+# --- real git: the release merge and the back-sync (#327) -------------------------
+# Real git and a real bare origin, gh alone is a mock. The update hook of
+# origin.git enforces the ruleset: develop and master take only pushes of the
+# actor github, which is what gh_merge simulates. Every simulated merge is
+# --no-ff, because a fast-forward would hide the blockade.
+real_dir="$tmp/real"
+mkdir -p "$real_dir/bin"
+cat >"$real_dir/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'gh %s\n' "$*" >>"$MOCK_DIR/calls"
+sub="$1 $2"
+shift 2
+base='' head=''
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --base) base="$2"; shift ;;
+    --head) head="$2"; shift ;;
+  esac
+  shift
+done
+case "$sub" in
+  'pr view')
+    develop="$(git --git-dir="$REAL_DIR/origin.git" rev-parse refs/heads/develop | tr -d '\r')"
+    jq -n --arg head "$develop" --arg check "$CLAUDE_ISSUE_RELEASE_CI_CHECK" '{number:11,url:"https://example/pr/11",state:"OPEN",isDraft:false,
+      mergeable:"MERGEABLE",mergeStateStatus:"CLEAN",headRefName:"develop",baseRefName:"master",headRefOid:$head,reviews:[],
+      statusCheckRollup:[{name:$check,status:"COMPLETED",conclusion:"SUCCESS"}]}'
+    ;;
+  'pr list')
+    if [[ -f "$REAL_DIR/prs/$base-$head.json" ]]; then cat "$REAL_DIR/prs/$base-$head.json"; else printf '[]\n'; fi
+    ;;
+  'pr create')
+    jq -n --arg h "$head" '[{number:43,headRefOid:$h,isCrossRepository:false,isDraft:false,url:"https://github.com/owner/repo/pull/43"}]' \
+      >"$REAL_DIR/prs/$base-$head.json"
+    printf 'https://github.com/owner/repo/pull/43\n'
+    ;;
+  *) printf 'unexpected gh: %s\n' "$sub" >&2; exit 99 ;;
+esac
+EOF
+chmod +x "$real_dir/bin/gh"
+export REAL_DIR="$real_dir" PATH="$real_dir/bin:$saved_path"
+origin="$real_dir/origin.git"
+work="$real_dir/work"
+run_dir="$work"
+
+clone_as_user() { # <dir> : clone of origin with an identity
+  git clone --quiet "$origin" "$1"
+  git -C "$1" config user.name 'Fixture User'
+  git -C "$1" config user.email fixture@example.invalid
+  git -C "$1" config commit.gpgsign false
+}
+
+origin_sha() { git --git-dir="$origin" rev-parse "refs/heads/$1" | tr -d '\r'; }
+local_sha() { git -C "$work" rev-parse "refs/heads/$1" | tr -d '\r'; }
+
+new_fixture() { # fresh origin.git with master == develop, hook active, $work cloned
+  rm -rf -- "${origin:?}" "${work:?}" "${real_dir:?}/seed" "${real_dir:?}/prs"
+  mkdir -p "$real_dir/prs"
+  : >"$mock_dir/calls"
+  : >"$real_dir/pushes"
+  git init --quiet --bare -b master "$origin"
+  git init --quiet -b master "$real_dir/seed"
+  git -C "$real_dir/seed" config user.name 'Fixture User'
+  git -C "$real_dir/seed" config user.email fixture@example.invalid
+  git -C "$real_dir/seed" config commit.gpgsign false
+  printf 'base\n' >"$real_dir/seed/base.txt"
+  git -C "$real_dir/seed" add base.txt
+  git -C "$real_dir/seed" commit --quiet -m base
+  git -C "$real_dir/seed" push --quiet "$origin" master master:develop
+  cat >"$origin/hooks/update" <<'EOF'
+#!/bin/sh
+printf '%s %s\n' "$1" "${FIXTURE_ACTOR:-user}" >>"$REAL_DIR/pushes"
+case "$1" in
+  refs/heads/develop|refs/heads/master)
+    [ "${FIXTURE_ACTOR:-}" = github ] || { echo "ruleset: direct push to $1 refused" >&2; exit 1; }
+    ;;
+esac
+EOF
+  chmod +x "$origin/hooks/update"
+  clone_as_user "$work"
+  export CLAUDE_ISSUE_INTEGRATION_BRANCH=develop CLAUDE_ISSUE_RELEASE_BRANCH=master
+  export CLAUDE_ISSUE_RELEASE_CI_CHECK='full-gate' CLAUDE_ISSUE_REPO=owner/repo
+}
+
+origin_branch() { # <new branch> <from> : push a branch with one commit
+  local clone="$real_dir/commit-clone"
+  rm -rf -- "${clone:?}"
+  clone_as_user "$clone"
+  git -C "$clone" checkout --quiet -b "$1" "origin/$2"
+  printf '%s\n' "$1" >"$clone/$1.txt"
+  git -C "$clone" add "$1.txt"
+  git -C "$clone" commit --quiet -m "commit on $1"
+  git -C "$clone" push --quiet origin "$1"
+}
+
+gh_merge() { # <base> <head> : GitHub merges the PR with a merge commit
+  local clone="$real_dir/merge-clone"
+  rm -rf -- "${clone:?}"
+  clone_as_user "$clone"
+  git -C "$clone" checkout --quiet -B "$1" "origin/$1"
+  git -C "$clone" merge --quiet --no-ff --no-edit "origin/$2"
+  FIXTURE_ACTOR=github git -C "$clone" push --quiet origin "$1"
+  rm -f -- "${real_dir:?}/prs/$1-$2.json"
+}
+
+gate() { # <expected exit> : atomic-pr.sh release-gate on the live develop head, $out
+  local want="$1" rc=0
+  out="$(cd "$work" && bash "$plugin_root/scripts/atomic-pr.sh" release-gate 11 "$(origin_sha develop)" 2>"$tmp/stderr")" || rc=$?
+  [[ "$rc" -eq "$want" ]] || fail "release-gate exited $rc, expected $want: $(cat "$tmp/stderr") $out"
+  jq -e . >/dev/null <<<"$out" || fail "release-gate printed no JSON: $out"
+}
+
+new_fixture
+git -C "$work" commit --quiet --allow-empty -m 'direct commit'
+rc=0; git -C "$work" push --quiet origin HEAD:refs/heads/develop 2>/dev/null || rc=$?
+[[ "$rc" -ne 0 ]] || fail "fixture: the update hook let a direct push to develop through"
+new_fixture
+
+# The first release: develop merges into master with a merge commit, which
+# develop does not contain. The next commit on develop opens the next release.
+origin_branch feature-1 develop
+gh_merge develop feature-1
+gh_merge master develop
+origin_branch feature-2 develop
+gh_merge develop feature-2
+! git --git-dir="$origin" merge-base --is-ancestor refs/heads/master refs/heads/develop \
+  || fail "reproduction: master is an ancestor of develop, the fixture hides the blockade"
+gate 7
+[[ "$(field result)" == base_drift ]] || fail "blockade not reproduced, release-gate reported: $out"
+echo "ok release_gate_blockade_reproduced"
+
+# --- real git: the back-sync through a PR, then the second release ------------------
+assert_no_push() { # <label> <develop sha> <master sha>
+  [[ ! -s "$real_dir/pushes" ]] || fail "$1: a push reached origin.git: $(cat "$real_dir/pushes")"
+  [[ "$(origin_sha develop)" == "$2" && "$(origin_sha master)" == "$3" ]] || fail "$1: an origin branch moved"
+}
+
+run 7 start
+[[ "$(field result)" == sync_required && "$(field pr)" == null ]] || fail "real: start before the back-sync: $out"
+: >"$real_dir/pushes"
+develop_before="$(origin_sha develop)"
+master_before="$(origin_sha master)"
+local_before="$(local_sha master)"
+[[ "$local_before" != "$master_before" ]] || fail "real: local master is not behind"
+run 0 finish --dry-run
+[[ "$(field result)" == would_create_sync && "$(field localRelease)" == would-update ]] || fail "real: finish dry-run: $out"
+[[ "$(local_sha master)" == "$local_before" ]] || fail "real: finish --dry-run moved local master"
+[[ ! -e "$real_dir/prs/develop-master.json" ]] || fail "real: finish --dry-run created the sync PR"
+run 0 finish
+[[ "$(field result)" == sync_pr_created && "$(field localRelease)" == updated ]] || fail "real: finish: $out"
+[[ "$(local_sha master)" == "$master_before" ]] || fail "real: checked-out local master did not follow origin/master"
+[[ -z "$(git -C "$work" status --porcelain)" ]] || fail "real: finish left the worktree dirty"
+run 0 finish
+[[ "$(field result)" == sync_pr_reused && "$(field localRelease)" == up-to-date ]] || fail "real: second finish: $out"
+run 7 start
+[[ "$(field result)" == sync_required ]] || fail "real: start before the sync merge: $out"
+assert_no_push finish "$develop_before" "$master_before"
+no_forbidden_calls real-finish
+gh_merge develop master
+run 0 finish
+[[ "$(field result)" == synced ]] || fail "real: finish after the sync merge: $out"
+run 0 start
+[[ "$(field result)" == created ]] || fail "real: second release start: $out"
+gate 0
+jq -e '.ready == true' <<<"$out" >/dev/null || fail "real: release-gate after the sync: $out"
+git --git-dir="$origin" merge-base --is-ancestor refs/heads/master refs/heads/develop || fail "real: master is no ancestor of develop"
+echo "ok second_release_no_base_drift"
+
+origin_branch hotfix master
+gh_merge master hotfix
+gate 7
+[[ "$(field result)" == base_drift ]] || fail "real: stale head reported $out"
+echo "ok real_base_drift_still_reported"
+
+release_merged() { # fresh fixture right after a release merge, local master behind
+  new_fixture
+  origin_branch feature-1 develop
+  gh_merge develop feature-1
+  gh_merge master develop
+}
+
+release_merged
+run 3 start
+[[ "$(field result)" == nothing_to_release ]] || fail "real: start right after the release merge: $out"
+run 0 finish
+[[ "$(field result)" == sync_pr_created ]] || fail "real: finish after the release merge: $out"
+gh_merge develop master
+[[ "$(git --git-dir="$origin" rev-list --count refs/heads/master..refs/heads/develop | tr -d '\r')" -eq 1 ]] || fail "real: develop must be one sync merge ahead"
+run 3 start
+[[ "$(field result)" == nothing_to_release ]] || fail "real: the sync merge alone is a release: $out"
+ok "the back-sync merge commit alone is no release"
+
+release_merged
+git -C "$work" checkout --quiet -b elsewhere
+elsewhere="$(local_sha elsewhere)"
+run 0 finish
+[[ "$(field localRelease)" == updated && "$(local_sha master)" == "$(origin_sha master)" ]] || fail "real: not checked out: $out"
+[[ "$(local_sha elsewhere)" == "$elsewhere" ]] || fail "real: finish moved another branch"
+[[ "$(git -C "$work" symbolic-ref --short HEAD | tr -d '\r')" == elsewhere ]] || fail "real: finish changed the checkout"
+echo "ok local_master_follows"
+
+release_merged
+git -C "$work" commit --quiet --allow-empty -m 'local only'
+diverged="$(local_sha master)"
+run 0 finish
+[[ "$(field localRelease)" == diverged && "$(field result)" == sync_pr_created ]] || fail "real: diverged: $out"
+[[ "$(local_sha master)" == "$diverged" ]] || fail "real: finish moved a diverged local master"
+grep -q 'stays unchanged: diverged' "$tmp/stderr" || fail "real: diverged not reported on stderr"
+echo "ok local_master_diverged_reported"
+
+release_merged
+printf 'local change\n' >"$work/dirty.txt"
+dirty="$(local_sha master)"
+run 0 finish
+[[ "$(field localRelease)" == dirty && "$(local_sha master)" == "$dirty" ]] || fail "real: dirty: $out"
+[[ -f "$work/dirty.txt" ]] || fail "real: finish removed a local change"
+release_merged
+git -C "$work" checkout --quiet -b elsewhere
+git -C "$work" branch --quiet -D master
+run 0 finish
+[[ "$(field localRelease)" == absent ]] || fail "real: absent: $out"
+release_merged
+git -C "$work" checkout --quiet -b elsewhere
+blocked="$(local_sha master)"
+: >"$work/.git/refs/heads/master.lock"
+run 0 finish
+[[ "$(field localRelease)" == failed && "$(field result)" == sync_pr_created ]] || fail "real: failed: $out"
+rm -f -- "${work:?}/.git/refs/heads/master.lock"
+[[ "$(local_sha master)" == "$blocked" ]] || fail "real: a failed update moved local master"
+no_forbidden_calls real-local
+ok "a dirty, absent or locked local master stays as it is and is reported"
 
 echo "all release-pr tests passed"
