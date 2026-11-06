@@ -32,6 +32,8 @@ error() { printf '{"error":"%s"}\n' "$1"; exit "$2"; }
 command -v jq >/dev/null 2>&1 || usage
 # shellcheck source=attempt-fence.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/attempt-fence.sh"
+# shellcheck source=execution-ledger.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/execution-ledger.sh"
 cmd="${1:-}" issue="${2:-}" ctx="${3:-}"
 [[ "$issue" =~ ^[1-9][0-9]{0,8}$ && "$ctx" =~ ^[a-z][a-z0-9-]*$ ]] || usage
 case "$cmd" in
@@ -119,6 +121,30 @@ decision() {
       class:(if $stop != "" then $tax.stopReasons[$stop] elif $signal != "" then $tax.technicalSignals[$signal]
         elif $reason == "stalled" then $tax.stopReasons.stalled else "AUTO_RECOVERABLE" end)}' | tr -d '\r'
 }
+# One ledger transition per begin or next, after fence_lock_release, so no
+# nested lock order exists. The mutation is already authorized and a mint may
+# just have superseded the token of the caller, so the hook runs without it.
+# <state> is the ledger state to set, empty to keep it. deadlineAt goes in as
+# epoch seconds; execution-ledger.sh stores it as ISO UTC.
+ledger_transition() {
+  local arg args=(--ctx "$ctx") phase=''
+  case "$ctx" in
+    role-plan) phase=planning ;;
+    role-wpp) phase=packagePlanning ;;
+    single|wp-*) phase=implementation ;;
+    role-merge) phase=integration ;;
+    role-verify) phase=acceptanceVerification ;;
+    role-fix) phase=fix ;;
+    role-close) phase=close ;;
+  esac
+  if [[ -n "$phase" ]]; then args+=(--phase "$phase"); fi
+  if [[ -n "$1" ]]; then args+=(--state "$1"); fi
+  while IFS= read -r arg; do args+=("$arg"); done < <(jq -r '
+    ["--role",.role],["--attempt-id",.attemptId],["--generation",.generation],
+    ["--stall-deadline",.deadlineAt],["--profile-stage",.stage],["--use-fallback",(.fallbackUsed // false)]
+    | select(.[1] != null) | .[]' <<<"$state" | tr -d '\r')
+  CLAUDE_ISSUE_ATTEMPT_FENCE='' ledger_hook "$issue" transition "${args[@]}"
+}
 if [[ "$cmd" == begin ]]; then
   authorize_mutation
   circuits="$(read_circuits)" || usage
@@ -136,6 +162,7 @@ if [[ "$cmd" == begin ]]; then
       autoDenyUntil:null,lastEvent:null,events:[]} + $identity' | tr -d '\r')"
   write "$state"
   fence_lock_release
+  ledger_transition running
   jq -c '. + {useFallback:.fallbackUsed}' <<<"$state" | tr -d '\r'
   exit 0
 fi
@@ -220,5 +247,9 @@ if [[ "$event" == exhausted ]]; then
 fi
 write "$state"
 fence_lock_release
+case "$action" in
+  restart|fallback) ledger_transition recovering ;;
+  *) ledger_transition '' ;;
+esac
 printf '%s\n' "$result"
 [[ "$action" != fail ]] || exit 7

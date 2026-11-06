@@ -244,6 +244,8 @@ AWK
 
 # shellcheck source=attempt-fence.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/attempt-fence.sh"
+# shellcheck source=execution-ledger.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/execution-ledger.sh"
 
 command_name="${1:-}"
 issue="${2:-}"
@@ -785,7 +787,7 @@ merge_packages() {
 
 cmd_merge() {
   fence_guard "$issue" merge || exit $?
-  local base_ref="${1:-}"
+  local base_ref="${1:-}" head
   [[ -n "$base_ref" && $# -ge 2 ]] || usage
   shift
   git rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null || fail 2 "base ref $base_ref not found"
@@ -803,8 +805,10 @@ cmd_merge() {
     || fail 5 "integration worktree $integration_path has uncommitted changes or an unresolved merge"
   validate_package_readiness "$base_ref" "$@"
   merge_packages false "$@"
+  head="$(git rev-parse "$integration_branch")"
   printf '{"issue":%s,"conflict":false,"integrationBranch":"%s","path":"%s","merged":%s,"head":"%s"}\n' \
-    "$issue" "$integration_branch" "$integration_path" "$merged_packages" "$(git rev-parse "$integration_branch")"
+    "$issue" "$integration_branch" "$integration_path" "$merged_packages" "$head"
+  ledger_hook "$issue" checkpoint merge_complete --key "$head" --head "$head"
 }
 
 cmd_rebuild() {
@@ -832,7 +836,7 @@ cmd_rebuild() {
 
 cmd_finalize() {
   fence_guard "$issue" finalize || exit $?
-  local issue_branch="${1:-}" target current merge_base changed dirty overlap staged
+  local issue_branch="${1:-}" target current merge_base changed dirty overlap staged head
   [[ -n "$issue_branch" && $# -eq 1 ]] || usage
   branch_exists "$integration_branch" || fail 2 "integration branch $integration_branch not found; run merge first"
   integration_path="$(worktree_of_branch "$integration_branch")"
@@ -876,10 +880,13 @@ cmd_finalize() {
     fail 6 "squash of $integration_branch into $issue_branch failed; inspect 'git status' in $target"
   fi
   staged="$(git -C "$target" diff --cached --name-only | tr '\n' ' ')"
+  # delete_branches removes the integration branch, so its tip is read here.
+  head="$(git rev-parse "$integration_branch")"
   remove_worktrees true
   delete_branches true
   printf '{"issue":%s,"issueBranch":"%s","squashedFrom":"%s","staged":%s,"removedWorktrees":%s,"deletedBranches":%s}\n' \
     "$issue" "$issue_branch" "$(git rev-parse "$merge_base")" "$(json_array ${staged})" "$removed_worktrees" "$deleted_branches"
+  ledger_hook "$issue" checkpoint merge_complete --key final --head "$head"
 }
 
 cmd_cleanup() {

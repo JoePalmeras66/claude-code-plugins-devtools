@@ -92,7 +92,21 @@ Run summary: record `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" se
 
 In AUTO, on resume between merge and close, read the Execution Ledger in `auto-contract.md` before any irreversible step, then confirm external merge and close state before repeating either action. For a resumed `role-close` attempt, use `--fallback` on the first `herdr-agent.sh start` when `role-recovery.sh begin` returns `useFallback:true`; before accepting its report or result, run `role-recovery.sh fence <issue> role-close --attempt <attempt>`. Exit 5 means discard the stale output and await the current attempt without asking the user.
 
-After a process abort, first run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/completion-state.sh" <issue> <pr>` from the main repository. On exit 6 `github_transient`, retry within `CLAUDE_ISSUE_MAX_GH_RETRIES`; never infer completion from a failed query. For `next:"gate"`, rerun A1 prepare idempotently, then A2. For `next:"close"`, run A4. For `next:"cleanup"`, perform best-effort worktree and Herdr cleanup, then `complete <issue>`. For `next:"done"`, run `complete <issue>`. For `next:"stop"`, stop as `merge_failed`.
+After a process abort, first run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/execution-ledger.sh" resume <issue> --pr <pr>` from the main repository, omitting `--pr` while no PR number is known. `resume` runs before any prepare, because `guard prepare` knows only recorded or reconciled merges; it calls `completion-state.sh` itself, reconciles the ledger with GitHub, and its `next` alone decides the step. On exit 6 (`github_transient` or `lock_timeout`), retry within `CLAUDE_ISSUE_MAX_GH_RETRIES`; never infer completion from a failed query. On exit 7, `ledger_corrupt`, record `stop <issue> ledger_corrupt` and stop. On exit 3 `no_ledger` the run has no ledger: run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/completion-state.sh" <issue> <pr>` under the same retry rule and act on its `next` (`gate` as `prepare` below, then the rest as below, its `done` as `complete`).
+
+Never repeat a step listed in `skip`. `pr` and `head` of the JSON are `<pr>` and `<commit>` of the steps below.
+
+| `next` | Step |
+|---|---|
+| `prepare` | A0, then A1 |
+| `ci` | A2 |
+| `gate` | the A2 gate with its event mapping, then A3 |
+| `close` | A4 |
+| `cleanup` | best-effort worktree and Herdr cleanup, then `complete <issue>` |
+| `complete` | `complete <issue>` |
+| `done` | nothing: the run already completed |
+| `stop` | stop as `merge_failed` |
+| `plan`, `implement`, `fix`, `verify` | the step of the `develop-issue` skill with that purpose; this path starts again at A0 after its `VERIFICATION` result |
 
 ## Outcomes
 
@@ -104,15 +118,19 @@ In AUTO, every "human intervention required" outcome below is a classified, non-
 - `ISSUE_CLOSE: SKIPPED` (exit 0 with status `SKIPPED`): human intervention required; the issue stays open.
 - `ISSUE_CLOSE: BLOCKED` with `EXIT: 6`, or `MISSING` or `MALFORMED`: inspect completion state and retry A4 in a fresh context when it says `close`; stop only after its retry budget is exhausted. Other `BLOCKED` verdicts (exit 7) require human intervention with the cause from `fields.BLOCKER`.
 - A terminal CI wait or gate failure, unavailable CI (`wait-ci` exit 5 or failed fallback), `ci_recovery_exhausted` (A2), or a terminal merge failure (A3): human intervention required, with the PR URL and script output; the branch and PR are preserved.
+- `execution-ledger.sh guard` refusal `ledger_corrupt`: A1 `prepare` or A3 `merge` exit 7 with `"result":"ledger_corrupt"`, or A4 `ISSUE_CLOSE: BLOCKED` with `EXIT: 7` and `ledger_corrupt` in `fields.BLOCKER`. The repository, the PR and the issue are untouched: human intervention required, with `ledger_corrupt` instead of `prepare_failed`, `merge_failed` or `close_blocked`. Never repair the ledger by hand; `quarantine` is the explicit recovery of a later rerun (`auto-contract.md`).
+- A1 `prepare` exit 7 with `"result":"already_merged"`: the ledger holds `merged`, so no commit, push or second PR happened. This is neither a stop nor `prepare_failed`: run `execution-ledger.sh resume` as under Restart and follow its `next`, which leads to A4 for a merged PR and back to A1 once `resume` has revoked a `merged` that GitHub does not confirm.
 - Worktree or Herdr cleanup failure after a confirmed merge: report the failure and continue to the close result or completion. A confirmed `mergedAt` is authoritative.
 
 Never close the issue, delete a branch or comment on the issue through an alternate path. Never report autonomous completion unless the PR is demonstrably merged and either the `issue-close` role finished with `ISSUE_CLOSE: CLOSED` or `completion-state.sh` confirms the issue is closed.
 
-Run summary of each outcome, written to `.claude/worktrees/workflow/issue-<issue>/workflow-summary.json` through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh"`: after `CLOSED` run `complete <issue>`; every human-intervention outcome runs `stop <issue> <reason>` with exactly one reason code — failed prepare `prepare_failed`, terminal CI wait `ci_wait_failed`, unavailable CI or failed fallback `ci_unavailable`, missing full gate (`wait-ci` exit 3 after `READY_FOR_CI`, or `verified` exit 7 `full_gate_missing`) `full_gate_missing`, terminal gate `gate_failed`, exhausted CI, review or gate repair `ci_recovery_exhausted`, rejected merge `merge_failed`, missing `mergedAt` `merge_unconfirmed`, `SKIPPED` `close_skipped`, `BLOCKED` `close_blocked`, exit 3 of the close report `close_no_verdict`, an unresolved runtime or profile refusal `runtime_failure`. The summary is an audit index only: it is never read for a decision, a failed summary write is reported but never changes a gate, a verdict or the outcome, and no cleanup deletes it.
+Run summary of each outcome, written to `.claude/worktrees/workflow/issue-<issue>/workflow-summary.json` through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh"`: after `CLOSED` run `complete <issue>`; every human-intervention outcome runs `stop <issue> <reason>` with exactly one reason code — failed prepare `prepare_failed`, a corrupt ledger `ledger_corrupt`, terminal CI wait `ci_wait_failed`, unavailable CI or failed fallback `ci_unavailable`, missing full gate (`wait-ci` exit 3 after `READY_FOR_CI`, or `verified` exit 7 `full_gate_missing`) `full_gate_missing`, terminal gate `gate_failed`, exhausted CI, review or gate repair `ci_recovery_exhausted`, rejected merge `merge_failed`, missing `mergedAt` `merge_unconfirmed`, `SKIPPED` `close_skipped`, `BLOCKED` `close_blocked`, exit 3 of the close report `close_no_verdict`, an unresolved runtime or profile refusal `runtime_failure`. The summary is an audit index only: it is never read for a decision, a failed summary write is reported but never changes a gate, a verdict or the outcome, and no cleanup deletes it.
 
 | Outcome | Reason |
 |---|---|
 | Prepare fails | `prepare_failed` |
+| Prepare, merge or close is refused by a corrupt ledger, or `resume` exits 7 | `ledger_corrupt` |
+| Prepare reports `already_merged` | no stop reason: `resume` decides the next step |
 | CI wait fails | `ci_wait_failed` |
 | CI is unavailable or its fallback fails | `ci_unavailable` |
 | Required full gate is missing | `full_gate_missing` |

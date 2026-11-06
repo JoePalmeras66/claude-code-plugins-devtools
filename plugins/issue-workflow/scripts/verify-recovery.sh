@@ -18,6 +18,8 @@ error() { printf '{"error":"%s"}\n' "$1"; exit "$2"; }
 command -v jq >/dev/null 2>&1 || usage
 # shellcheck source=attempt-fence.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/attempt-fence.sh"
+# shellcheck source=execution-ledger.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/execution-ledger.sh"
 cmd="${1:-}" issue="${2:-}"
 [[ "$issue" =~ ^[1-9][0-9]{0,8}$ ]] || usage
 case "$cmd" in
@@ -122,6 +124,23 @@ decision() {
         elif $stop!="" then $tax.stopReasons[$stop]
         else "AUTO_RECOVERABLE" end)}' | tr -d '\r'
 }
+# Best effort after the state write, outside the fence lock. A pass that was
+# not accepted is recorded as FAIL; a verdict is never promoted here.
+ledger_record_decision() {
+  local verdict=FAIL auto_head
+  case "$event" in
+    pass|fail)
+      [[ "$action" != complete ]] || verdict=PASS
+      auto_head="$(fence_paths "$issue" && git -C "$FENCE_ROOT/.claude/worktrees/issue-$issue/auto" rev-parse HEAD 2>/dev/null | tr -d '\r')" || auto_head=''
+      if [[ -n "$auto_head" ]]; then
+        ledger_hook "$issue" checkpoint verifier_verdict --key "$verdict" --head "$auto_head"
+      else
+        ledger_hook "$issue" checkpoint verifier_verdict --key "$verdict"
+      fi
+      ;;
+    fix_ready) if [[ "$action" == verify ]]; then ledger_hook "$issue" checkpoint fixer_handoff; fi ;;
+  esac
+}
 if [[ "$cmd" == begin ]]; then
   authorize_mutation
   [[ -f "$issue_file" && -f "$matrix_file" ]] || error missing_input 3
@@ -217,5 +236,6 @@ state="$(jq -c --argjson result "$result" --arg event "$event" --arg expect "$ne
    | .events += [{event:$event,decision:$result}]' <<<"$state" | tr -d '\r')"
 write "$state"
 fence_lock_release
+ledger_record_decision
 printf '%s\n' "$result"
 [[ "$action" != fail ]] || exit 7

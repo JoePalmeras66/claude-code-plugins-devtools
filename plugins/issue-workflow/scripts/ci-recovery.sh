@@ -36,6 +36,8 @@ esac
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=config.sh
 source "$script_dir/config.sh"
+# shellcheck source=execution-ledger.sh
+source "$script_dir/execution-ledger.sh"
 for var in CLAUDE_ISSUE_MAX_CI_FIXES CLAUDE_ISSUE_MAX_CI_WAIT_ROUNDS CLAUDE_ISSUE_MAX_GH_RETRIES CLAUDE_ISSUE_MAX_HEAD_DRIFTS CLAUDE_ISSUE_MAX_BASE_SYNCS CLAUDE_ISSUE_MAX_MERGE_ATTEMPTS CLAUDE_ISSUE_CI_POLL_SECONDS; do
   case "$var" in
     CLAUDE_ISSUE_MAX_CI_FIXES|CLAUDE_ISSUE_MAX_GH_RETRIES) default=3 ;;
@@ -185,5 +187,9 @@ state="$(jq -c --argjson result "$result" --arg event "$event" --arg expect "$ne
      else . end
    | .events += [{event:$event,reviews:$reviews,decision:$result}]' <<<"$state" | tr -d '\r')"
 write "$state"
+# Action gate: the event carried the bound head, a requery proves nothing.
+if [[ ( "$event" == ci_success || "$event" == ci_not_required ) && "$action" == gate ]]; then
+  ledger_hook "$issue" checkpoint ci_passed --pr "$(jq -r '.pr' <<<"$state" | tr -d '\r')" --head "$head"
+fi
 printf '%s\n' "$result"
 [[ "$action" != fail ]] || exit 7

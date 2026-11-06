@@ -30,6 +30,12 @@
 # acceptanceUnfulfillable after stopReason. Writes migrate schema 1, deriving
 # the stop class/outcome from failure-taxonomy.json; show never writes.
 #
+# Execution ledger: when the issue has one, set with planApproval=auto-approved
+# records the checkpoint plan_accepted, recover a transition --add-recovery, and
+# stop and complete finish the ledger. These hooks run after the write and leave
+# the summary bytes, the exit code and stdout alone; a hook failure is one stderr
+# line. Without a ledger they cost two file tests and spawn nothing.
+#
 # Timings: absent until the first timing call, then appended after
 # closeResult as {"schema":1,"abortedPhase":null|<phase>,<phase>:{...},...}
 # with the phases preflight selection planning packagePlanning implementation
@@ -293,6 +299,18 @@ case "$command_name" in
     ;;
 esac
 
+# The ledger lives in the main repository, so inside a linked worktree (.git is
+# a file) only ledger_hook can tell; the summary path decides everywhere else.
+has_ledger() { [[ -f "$workflow_dir/recovery/ledger.jsonl" || -f .git ]]; }
+
+# feed_ledger <command> [args...]: one ledger hook, after the summary write.
+feed_ledger() {
+  has_ledger || return 0
+  # shellcheck source=execution-ledger.sh
+  source "$script_dir/execution-ledger.sh"
+  ledger_hook "$issue" "$@"
+}
+
 case "$command_name" in
   start|ensure)
     mode="$3"
@@ -307,13 +325,14 @@ case "$command_name" in
   set)
     shift 2
     # Validate every pair before anything is written.
-    patch="{"
+    patch="{" plan_approval=""
     for pair in "$@"; do
       [[ "$pair" == *=* ]] || reject_set rule pair_requires_equals
       key="${pair%%=*}"
       # Only a key from the fixed list is ever echoed; an unknown key is not.
       [[ "$key" =~ ^[A-Za-z]+$ && "$settable_keys" == *" $key "* ]] || reject_set rule unknown_key
       literal="$(value_json "$key" "${pair#*=}" 2>/dev/null)" || reject_set key "$key"
+      [[ "$key" != planApproval ]] || plan_approval="${pair#*=}"
       [[ "$patch" == "{" ]] || patch+=","
       patch+="\"$key\":$literal"
     done
@@ -331,6 +350,7 @@ case "$command_name" in
       | if ($patch | has("commit")) and ($patch | has("fullGate") | not) and $patch.commit != $old.fullGateHead
         then (if .fullGate == "PASS" then .fullGate = "CI_PENDING" else . end) | .fullGateHead = null | .fullGateSource = null
         else . end' --argjson patch "$patch"
+    [[ "$plan_approval" != auto-approved ]] || feed_ledger checkpoint plan_accepted
     ;;
   metric)
     action="$3" counter="$4" n="${5-1}"
@@ -367,6 +387,11 @@ case "$command_name" in
     write '.status = "stopped" | .stopReason = $reason | .failureClass = $taxonomy.stopReasons[$reason]
       | .finalOutcome = $taxonomy.classes[.failureClass].finalOutcome
       | if .timings then .timings |= tstop(nowiso) else . end' --arg reason "$reason"
+    if has_ledger; then
+      # A stop without a terminal class has no outcome and finishes nothing.
+      final_outcome="$(jq -r '.finalOutcome // empty' "$summary" | tr -d '')" || final_outcome=""
+      [[ -z "$final_outcome" ]] || feed_ledger finish "$final_outcome"
+    fi
     ;;
   recover)
     recovery_class="$3"
@@ -375,6 +400,7 @@ case "$command_name" in
     jq -e '.status == "running"' "$summary" >/dev/null || error 3 invalid_transition
     jq -e '(.recoveryCount // 0) | type == "number" and . < 99' "$summary" >/dev/null || error 3 invalid_value
     write '.recoveryCount += 1'
+    feed_ledger transition --add-recovery
     ;;
   unfulfillable)
     criterion="$3"
@@ -441,6 +467,7 @@ case "$command_name" in
     jq -e '(.verification == "PASS" or (.verification == "READY_FOR_CI" and .fullGate == "PASS" and .fullGateHead != null and .fullGateHead == .commit)) and .closeResult == "CLOSED"' "$summary" >/dev/null || error 7 not_complete
     jq -e "$defs"' .timings == null or (.timings | running_phases | length) == 0' "$summary" >/dev/null || error 7 not_complete
     write '.status = "completed" | .stopReason = null | .failureClass = null | .finalOutcome = "completed" | if .timings then .timings |= tcomplete(nowiso) else . end'
+    feed_ledger finish completed
     ;;
   timing)
     action="$3" phase="$4" attempt="" at=""

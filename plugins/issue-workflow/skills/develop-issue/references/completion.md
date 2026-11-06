@@ -51,6 +51,7 @@ For `AUTO`, the specific acceptance, replan and repair rows below take precedenc
 | `ci` mode: `wait-ci` exit 3 `not_configured` after `VERIFICATION: READY_FOR_CI` (Completion, AUTO) | `full_gate_missing` |
 | `wait-ci` exit 5 `ci_unavailable`, or failed `ci-workflow.sh disable`, status or `local-gate` (Completion, AUTO) | `ci_unavailable` |
 | CI, review or gate repair budget exhausted (Completion, `AUTO`) | `ci_recovery_exhausted` |
+| `AUTO` ledger invalid: exit 7 `ledger_corrupt` of `execution-ledger.sh begin`, `resume` or `guard` (any step, no question; the next run calls `quarantine` first, [run-summary.md](run-summary.md)) | `ledger_corrupt` |
 | a Herdr/provider runtime failure or a refused start (`gates_unenforceable`, profile codes) | `runtime_failure` |
 | the user cancels a dialog or stops a wait | `user_cancelled` |
 

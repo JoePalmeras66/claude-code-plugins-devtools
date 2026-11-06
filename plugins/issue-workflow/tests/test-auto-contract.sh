@@ -108,12 +108,14 @@ for pin in 'recovery/generations.json' '<ctx>:<generation>:<attemptId>' 'attempt
   'CLAUDE_ISSUE_FENCE_LOCK_SECONDS' 'fence_guard' 'CLAUDE_ISSUE_ATTEMPT_FENCE' 'workflow-summary.sh' \
   'work-packages.sh' '`merge`' '`finalize`' 'close-issue.sh' 'herdr-result.sh' \
   'recovery/fence-rejects.jsonl' 'Live worktree edits are not fenced' 'drops the token' \
-  'role-recovery.sh fence <issue> <ctx> --attempt <n>'; do
+  'role-recovery.sh fence <issue> <ctx> --attempt <n>' 'execution-ledger.sh'; do
   if [[ "$fencing_section" == *"$pin"* ]]; then pass "Attempt fencing pin: $pin"
   else fail "Attempt fencing lacks: $pin"; fi
 done
 ledger_section="$(contract_section 'Execution ledger')"
-for pin in 'recovery/generations.json' 'recovery/fence-rejects.jsonl'; do
+for pin in 'recovery/generations.json' 'recovery/fence-rejects.jsonl' 'recovery/ledger.jsonl' \
+  'execution-ledger.sh resume' 'ledger_corrupt' 'execution-ledger.sh guard' 'quarantine' \
+  'GitHub wins for external state' 'No free text and no secrets' 'A ledger hook failure never changes a gate'; do
   if [[ "$ledger_section" == *"$pin"* ]]; then pass "Execution ledger pin: $pin"
   else fail "Execution ledger lacks: $pin"; fi
 done
@@ -213,12 +215,12 @@ sort "$tmp/taxonomy-rows" >"$tmp/taxonomy-sorted"
 duplicates="$(cut -f1 "$tmp/contract-rows" | sort | uniq -d)"
 if [[ -z "$duplicates" ]]; then pass 'contract stop codes are unique'
 else fail "contract duplicate stop codes: $duplicates"; fi
-if [[ "$(wc -l <"$tmp/contract-rows")" -eq 37 ]] &&
-   [[ "$(wc -l <"$tmp/taxonomy-rows")" -eq 37 ]] &&
+if [[ "$(wc -l <"$tmp/contract-rows")" -eq 38 ]] &&
+   [[ "$(wc -l <"$tmp/taxonomy-rows")" -eq 38 ]] &&
    cmp -s "$tmp/contract-sorted" "$tmp/taxonomy-sorted"; then
-  pass 'contract has exactly the 37 taxonomy codes and classes'
+  pass 'contract has exactly the 38 taxonomy codes and classes'
 else
-  fail 'contract stop codes or classes differ from the 37 taxonomy entries'
+  fail 'contract stop codes or classes differ from the 38 taxonomy entries'
 fi
 
 contract_body="$(tr -d '\r' <"$contract")"
