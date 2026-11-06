@@ -38,6 +38,7 @@ Every stop code has exactly one class. The producer column identifies the workfl
 | `implementation_blocked` | `IMPLEMENTATION_DEFECT` | develop-issue step 4 |
 | `integration_evidence_missing` | `AUTO_PRECONDITION_FAILED` | auto-completion step A2b: `gate` finds no `verified` selective or local evidence for the exact PR head of an integration PR (#286) |
 | `invalid_configuration` | `AUTO_PRECONDITION_FAILED` | develop-issue steps 2, 3, 4b.3, 4e.3, 6 |
+| `ledger_corrupt` | `AUTO_TECHNICAL_FAILED` | `execution-ledger.sh resume` or `guard` |
 | `merge_failed` | `AUTO_TECHNICAL_FAILED` | auto-completion step A3 |
 | `merge_repair_exhausted` | `IMPLEMENTATION_DEFECT` | develop-issue step 4b.6 |
 | `merge_unconfirmed` | `AUTO_TECHNICAL_FAILED` | auto-completion step A3 |
@@ -83,7 +84,7 @@ Every `role-recovery.sh begin`, and every `next` that returns `restart` or `fall
 
 Staged writes keep a late attempt away from the canonical files. An attempt writes into `attempts/<ctx>/g<generation>/`, the path printed by `attempt-fence.sh stage`, which mirrors the workflow directory. `attempt-fence.sh publish <issue> <ctx> --token <token>` moves that staged tree to its canonical paths under the fence lock and records `publishedGeneration` last; publishing the same generation again is idempotent. `herdr-result.sh` publishes an accepted or `BLOCKED` report before it returns, so downstream steps read canonical paths only, never `attempts/`. Without a chain, `stage` and `publish` are pass-through.
 
-A superseded token is refused with exit 5, the JSON error `stale_attempt` (the signal in `failure-taxonomy.json`, class `AUTO_RECOVERABLE`) and the JSON reason `STALE_ATTEMPT`, and every refusal adds one record to `recovery/fence-rejects.jsonl`. The guarded operations are `publish`, the role result of `herdr-result.sh`, every writing `workflow-summary.sh` command, `work-packages.sh` `merge` and `finalize`, and `close-issue.sh`. `workflow-summary.sh`, `work-packages.sh` and `close-issue.sh` run the guard `fence_guard`, which checks `CLAUDE_ISSUE_ATTEMPT_FENCE` and is a no-op when it is unset. `CLAUDE_ISSUE_FENCE_LOCK_SECONDS` (default `30`, positive) bounds the fence lock: a lock is broken only when it is at least that old and its owner process is gone, and a waiter that gives up gets exit 6 `lock_timeout` with nothing written.
+A superseded token is refused with exit 5, the JSON error `stale_attempt` (the signal in `failure-taxonomy.json`, class `AUTO_RECOVERABLE`) and the JSON reason `STALE_ATTEMPT`, and every refusal adds one record to `recovery/fence-rejects.jsonl`. The guarded operations are `publish`, the role result of `herdr-result.sh`, every writing `workflow-summary.sh` command, `work-packages.sh` `merge` and `finalize`, `close-issue.sh`, and every appending `execution-ledger.sh` command. `workflow-summary.sh`, `work-packages.sh`, `close-issue.sh` and `execution-ledger.sh` run the guard `fence_guard`, which checks `CLAUDE_ISSUE_ATTEMPT_FENCE` and is a no-op when it is unset. `CLAUDE_ISSUE_FENCE_LOCK_SECONDS` (default `30`, positive) bounds the fence lock: a lock is broken only when it is at least that old and its owner process is gone, and a waiter that gives up gets exit 6 `lock_timeout` with nothing written.
 
 In AUTO, call `role-recovery.sh fence <issue> <ctx> --attempt <n>` before accepting any role report or result. The attempt number belongs to the agent invocation that produced the output. Exit 0 confirms the current attempt. Exit 5 with `stale_attempt` means discard the output, including any verdict or proposed action, and continue from the current persisted chain. A stale attempt is handled without seeking input; AUTO continues from the persisted chain.
 
@@ -91,7 +92,74 @@ The fencing has two limits. Live worktree edits are not fenced: staging covers t
 
 ## Execution ledger
 
-The authoritative persisted ledger consists of the workflow summary, `recovery/*.json` role and verification chains, `recovery/circuits.json`, `recovery/generations.json` (generation, attempt and `publishedGeneration` per context), `recovery/fence-rejects.jsonl` (append-only, one record per reject with time, ctx, role, operation, requested and current generation), the CI recovery state, and merge and close readback. On resume, read these records before deciding the next action. Re-check irreversible merge and close steps through readback of the external state instead of repeating them from an uncertain local state.
+The develop-issue ledger preamble and Resume procedure follow. In `AUTO`, the Execution Ledger is the persisted resume authority, even though the ordinary run summary is only an audit index. The orchestrator makes exactly these ledger calls: `begin`, `resume`, `quarantine` (below) and `checkpoint package_complete` (develop-issue step 4d). The scripts feed every other record through their hooks. `APPROVE` makes no ledger call.
+
+Ledger start, before the first summary call of an `AUTO` run, from the main repository:
+
+1. Quarantine, only when the previous run of this issue stopped with `ledger_corrupt`: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" show <number>` reports `stopReason` `ledger_corrupt` (a non-zero exit means no previous stop). This is the only read of the summary for a decision, and it uses only that field. Then the explicit first ledger call of this run is `bash "${CLAUDE_PLUGIN_ROOT}/scripts/execution-ledger.sh" quarantine <number>`. Exit 0 continues with `begin`, and so does exit 3 (`no_ledger`, `not_corrupt`). Any other exit stops as `runtime_failure`. Never quarantine for any other reason, and never repair the ledger by hand.
+2. Begin: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/execution-ledger.sh" begin <number> --mode AUTO --input-head <git rev-parse HEAD> --branch issue/<number>-<short-slug>`, using the same branch name as the later `auto-worktree.sh ensure`. It prints `{runId,resumed}`.
+3. Summary: on `resumed:false` run `start` as usual. On `resumed:true` run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" ensure <number> AUTO` instead of `start`, so the summary of the interrupted run survives, then continue with Resume below.
+
+Exit 7 of `begin`, `resume` or a `guard` (`result:"ledger_corrupt"`) stops the run without a question: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" ensure <number> AUTO`, then `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" stop <number> ledger_corrupt`, whose reason the next run reads in preamble step 1. Exit 7 of `guard prepare` with `result:"already_merged"` is no corruption: run Resume instead of prepare. Any other non-zero exit of `begin` stops as `runtime_failure`.
+
+Resume: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/execution-ledger.sh" resume <number> [--pr <n>]` reconciles with GitHub and prints `{runId,action,next,lastSafeCheckpoint,completed,completedPackages,pr,head,reconciled,revoked,skip,class}`. Act only on `next`, never on the summary, a report or a memory of the earlier run. Exit 6 (`github_transient`, `lock_timeout`) never counts as state: rerun `resume` within `CLAUDE_ISSUE_MAX_GH_RETRIES`, then stop as `runtime_failure`. Never repeat a step that `skip` lists (`pr_create`, `merge`, `close`).
+
+In this `next` table, numbered steps and Completion steps (A0–A4) mean the develop-issue steps:
+
+| `next` | Continue with |
+|---|---|
+| `plan` | step 2 |
+| `implement` | step 3, then step 4 without the packages in `completedPackages` |
+| `verify` | step 5 |
+| `fix` | step 6 |
+| `prepare` | Completion, always `atomic-pr.sh verified` (A0) first, then prepare (A1) |
+| `ci` | Completion, wait for CI (A2) |
+| `gate` | Completion, gate (A2) |
+| `close` | Completion, close (A4) |
+| `cleanup` | best-effort worktree and Herdr cleanup, then `complete <number>` |
+| `complete`, `done` | `complete <number>` |
+| `stop` | `stop <number> <stopReason>` of the output (`merge_failed`) |
+
+Develop-issue step 4d, in `AUTO`, after an accepted implementer result (exit 0; for `READY_FOR_COMMIT` only after `work-packages.sh commit` succeeded) run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/execution-ledger.sh" checkpoint <number> package_complete --key <ctx> --commit <commit>`. `<commit>` is `git rev-parse issue/<number>-wp-<id>` in the main repository for a package and `git -C <auto> rev-parse HEAD` for `single`. A repeat appends nothing. A non-zero exit is reported in the final summary like a summary call and never changes the result or the next step; a corrupt ledger is refused by the next `guard`.
+
+`recovery/ledger.jsonl` is the resume authority of an AUTO run. `execution-ledger.sh` is its only writer; `recovery/ledger-head.json` (`{schema,seq,hash}`) is written after the log. The supporting records are the `recovery/*.json` role and verification chains, `recovery/circuits.json`, `recovery/generations.json` (generation, attempt and `publishedGeneration` per context), `recovery/fence-rejects.jsonl` (append-only, one record per reject with time, ctx, role, operation, requested and current generation), the CI recovery state, and merge and close readback. They keep their own rules; on resume none of them overrides the ledger, and the workflow summary stays an audit index.
+
+Each line is one full snapshot with the fixed key order `schema`, `seq`, `at`, `event`, `checkpoint`, `key`, `source`, `runId`, `issue`, `pr`, `phase`, `role`, `ctx`, `attemptId`, `generation`, `startedAt`, `updatedAt`, `lastMaterialProgressAt`, `stallDeadline`, `state`, `inputHeadSha`, `outputCommitSha`, `evidenceRefs`, `recoveryCount`, `profile` (`stage`, `useFallback`), `finalOutcome`, `prevHash`, `hash`. `event` is `begin`, `transition`, `checkpoint`, `reconcile`, `revoke`, `reopen` or `finish`; `state` is `running`, `recovering`, `stopped` or `completed`; `source` is `local` or `github`. The legal state moves are `running` to and from `recovering`, `running` or `recovering` to `stopped` or `completed`, and `stopped` to `running`.
+
+The checkpoints are `plan_accepted`, `package_complete`, `merge_complete`, `verifier_verdict`, `fixer_handoff`, `pr_created`, `ci_passed`, `merged` and `issue_closed`. A repeat of the same checkpoint, `key` and head while it is not revoked appends nothing. `key` is the package id for `package_complete`, the merge head or `final` for `merge_complete`, and the verdict `PASS`, `READY_FOR_CI` or `FAIL` for `verifier_verdict`.
+
+Hash chain: `hash` is the SHA-256 over `jq -cS` of the record without `hash`; `prevHash` is the `hash` of the preceding record, and the first record carries `genesis`. An append is atomic (a same-directory temp file, then `mv -f`, then the head file), so a kill leaves no torn line. A head exactly one record behind the log is the legal crash window and is repaired on the next append; a head ahead of the log, or an equal `seq` with another hash, is `truncated`. `execution-ledger.sh verify <issue>` checks the whole chain and every field; `begin`, `resume` and `guard` run it.
+
+No free text and no secrets: every value is an enum, integer, SHA, role, ctx, `key` pattern or an `evidenceRefs` path. `evidenceRefs` holds at most 16 paths relative to the workflow directory, without `..` and without credential prefixes. A record over 4096 bytes is refused. A refusal is exit 4 `invalid_value` naming the field, writes nothing and never echoes the value; a secret placed by hand makes the ledger corrupt.
+
+- `execution-ledger.sh begin <issue> --mode AUTO --input-head <sha> --branch <branch>` creates the run under the lock. An open ledger returns the same `runId` with `resumed:true`; a `stopped` ledger appends `reopen`, raises `recoveryCount` by one and also returns `resumed:true`; a `completed` ledger is archived as `recovery/ledger-<runId>.jsonl` and a new run starts.
+- `execution-ledger.sh checkpoint <issue> <name> [--key --pr --head --commit --evidence <ref>...]` records a checkpoint and updates `lastMaterialProgressAt`. `transition`, `finish`, and the read-only `show` and `log` cover the rest of the run.
+- `execution-ledger.sh resume <issue> [--pr <n>]` reconciles and derives the next action. Without a ledger it exits 3.
+- `execution-ledger.sh guard <issue> <prepare|merge|close>` runs before an irreversible step. It exits 0 without a ledger or when the ledger is valid, and exit 7 with `result:"ledger_corrupt"` when it is invalid; for `prepare` it also exits 7 with `result:"already_merged"` when `merged` is held.
+- `execution-ledger.sh quarantine <issue>` moves an invalid log and its head to `recovery/ledger-corrupt-<epoch>.jsonl` and `.head.json` and prints the path; on a valid ledger it exits 3 `not_corrupt`. It is the explicit technical recovery of the following rerun, never automatic.
+
+GitHub wins for external state. `resume` takes the PR from `--pr`, the ledger, or the highest-numbered PR of the branch, then runs `completion-state.sh` and reconciles one record per difference with `source:"github"`. A failed query never counts as state: exit 6 ends `resume` with nothing appended. GitHub ahead: a PR without `pr_created`, a MERGED PR without `merged`, or a CLOSED issue without `issue_closed` is adopted by `reconcile`. Ledger ahead: `merged` on an OPEN PR revokes `merged` and `ci_passed`; `issue_closed` on an OPEN issue revokes it; `ci_passed` on another head than the PR head revokes it; `verifier_verdict` `PASS` or `READY_FOR_CI` on another head than an OPEN PR head revokes it. A repeated `resume` appends nothing.
+
+The decision order takes the first match:
+
+1. PR CLOSED unmerged: `stop` with `merge_failed`.
+2. `finalOutcome` completed: `done`.
+3. `merged` held: the `next` of `completion-state.sh`, mapped to `close`, `cleanup` or `complete`.
+4. `ci_passed` held: `gate`.
+5. `pr_created` held: `ci`.
+6. Latest verdict `PASS` or `READY_FOR_CI`: `prepare`.
+7. Latest of verdict `FAIL` and `fixer_handoff`: `fix` for the verdict, `verify` for the handoff.
+8. `merge_complete` with key `final` or `package_complete` with key `single`: `verify`.
+9. Any other `package_complete` or `merge_complete`, or `plan_accepted`: `implement`.
+10. Otherwise `plan`.
+
+The output names `runId`, `action`, `next`, `lastSafeCheckpoint`, `completed`, `completedPackages`, `pr`, `head`, `reconciled`, `revoked`, `skip` and `class:"AUTO_RECOVERABLE"`. `skip` lists the irreversible steps not to repeat (`pr_create`, `merge`, `close`). Re-check irreversible merge and close steps through this readback of the external state instead of repeating them from an uncertain local state.
+
+A corrupt or inconsistent ledger fails closed. `verify` reports one of `malformed_line`, `schema`, `seq_gap`, `hash_mismatch`, `chain_break`, `run_mismatch`, `illegal_transition`, `invalid_value` or `truncated`. `resume` then exits 7 with `action:"technical_recovery"`, `stopReason:"ledger_corrupt"` and `class:"AUTO_TECHNICAL_FAILED"` and appends nothing; `guard` refuses prepare, merge and close the same way. The run records `stop <n> ledger_corrupt`, never continues blindly, and never repairs the ledger by hand.
+
+A ledger hook failure never changes a gate. The library call `ledger_hook` returns at once without a ledger and otherwise runs after the external step already happened: on failure it prints one stderr line and returns 0, and the next `resume` reconciles the gap. Only `guard` refuses a step, and only on an invalid ledger; `ledger_guard` returns 0 without a ledger.
+
+Exit codes of `execution-ledger.sh`: 0 success, 3 `no_ledger` (or `not_corrupt`), 4 `invalid_value` or `invalid_configuration`, 5 `stale_attempt`, 6 `lock_timeout` or `github_transient`, 7 `ledger_corrupt`, 64 usage.
 
 ## Circuit breaker
 

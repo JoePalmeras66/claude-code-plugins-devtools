@@ -27,6 +27,11 @@ exit 6: github_transient (a GitHub read failed, or gate mergeability is UNKNOWN)
 merge exit 0: merged (including a reconciled prior merge).
 merge exit 6: merge_state_unknown or a transient GitHub read failure.
 merge exit 7: gate rejection, closed_unmerged, or merge_rejected.
+Execution ledger (only with an existing ledger of the issue): prepare and an
+  unmerged merge refuse a corrupt ledger (ledger_corrupt, exit 7), prepare also
+  a recorded merge (already_merged, exit 7), both print the guard JSON and leave
+  the repository untouched; lock_timeout exits 6. merge of a merged PR needs no
+  readable ledger.
 
 Branch policy (#286; active when CLAUDE_ISSUE_INTEGRATION_BRANCH is set):
   Issue PRs target the integration branch (config.sh effective_base_branch;
@@ -202,6 +207,29 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$script_dir/config.sh"
 # shellcheck source=merge-strategy.sh
 source "$script_dir/merge-strategy.sh"
+if [[ "$cmd" == prepare || "$cmd" == merge ]]; then
+  # shellcheck source=execution-ledger.sh
+  source "$script_dir/execution-ledger.sh"
+fi
+
+# The ledger stays optional: without one the CLI is never started, so its own
+# configuration checks cannot change prepare or merge. A resolver failure stays
+# silent and counts as no ledger. fence_paths goes through the git common dir.
+pr_ledger_present() {
+  ( fence_paths "$issue"     && [[ -f "$FENCE_RECOVERY/ledger.jsonl" || -f "$FENCE_RECOVERY/ledger-head.json" ]] ) 2>/dev/null
+}
+
+pr_ledger_guard() {
+  pr_ledger_present || return 0
+  ledger_guard "$issue" "$1" || exit $?
+}
+
+# pr_ledger_merged <head>: an empty head falls back to the head of the ledger.
+pr_ledger_merged() {
+  local head="${1//$''/}" args=(--pr "$pr")
+  [[ -z "$head" ]] || args+=(--head "$head")
+  ledger_hook "$issue" checkpoint merged "${args[@]}"
+}
 load_settings_env CLAUDE_ISSUE_CI_CHECK CLAUDE_ISSUE_CI_TIMEOUT_SECONDS CLAUDE_ISSUE_CI_POLL_SECONDS
 ci_check="${CLAUDE_ISSUE_CI_CHECK:-}"
 policy_active=false
@@ -314,6 +342,7 @@ branch="$(git branch --show-current)"
 
 case "$cmd" in
   prepare)
+    pr_ledger_guard prepare
     if [[ "$(git rev-parse --git-dir)" != "$(git rev-parse --git-common-dir)" ]]; then
       resolve_main_root
       auto_root="$main_root/.claude/worktrees/issue-$issue/auto"
@@ -360,6 +389,7 @@ EOF
       pr_url="$(gh pr create --repo "$repo" --base "$base" --head "$branch" --title "$issue_title" --body-file "$body")"
       pr_number="$(gh pr view "$pr_url" --repo "$repo" --json number --jq .number)"
     fi
+    ledger_hook "$issue" checkpoint pr_created --pr "$pr_number" --head "$commit"
     gh pr view "$pr_number" --repo "$repo" --json number,url,headRefName,baseRefName,mergeStateStatus,isDraft,statusCheckRollup       --jq '{pr:.number,url,head:.headRefName,base:.baseRefName,mergeStateStatus,isDraft,checks:[.statusCheckRollup[]? | {name:(.name // .context // ""),status:(.status // ""),conclusion:(.conclusion // "")}]}' \
       | jq -c --arg commit "$commit" --argjson commitCreated "$commit_created" '. + {commit:$commit,commitCreated:$commitCreated}'
     ;;
@@ -741,6 +771,7 @@ EOF
     fi
     if jq -e '.state == "MERGED" and .mergedAt != null and .mergedAt != ""' <<<"$merge_info" >/dev/null; then
       strategy="$(merge_strategy_method "$repo" "$base")" || strategy=""
+      pr_ledger_merged "$(jq -r '.headRefOid // ""' <<<"$merge_info")"
       jq -c --arg strategy "$strategy" \
         '{merged:true,pr:.number,url,mergedAt,mergeCommit:(.mergeCommit.oid // null),
           mergeStrategy:(if $strategy == "" then null else $strategy end),
@@ -773,6 +804,7 @@ EOF
     ci_poll="${CLAUDE_ISSUE_CI_POLL_SECONDS:-30}"
     [[ "$max_retries" =~ ^[1-9][0-9]*$ ]] || fail 64 "CLAUDE_ISSUE_MAX_GH_RETRIES must be a positive integer"
     [[ "$ci_poll" =~ ^[1-9][0-9]*$ ]] || fail 64 "CLAUDE_ISSUE_CI_POLL_SECONDS must be a positive integer"
+    pr_ledger_guard merge
     merge_exit=0
     gh pr merge "$pr" --repo "$repo" "$method" ${match_head[@]+"${match_head[@]}"} --delete-branch || merge_exit=$?
     reconciled=false
@@ -780,6 +812,7 @@ EOF
     for (( attempt=1; attempt<=max_retries; attempt++ )); do
       if merge_info="$(gh pr view "$pr" --repo "$repo" --json number,state,mergedAt,url,mergeCommit,headRefOid,mergeStateStatus)"; then
         if jq -e '.mergedAt != null and .mergedAt != ""' <<<"$merge_info" >/dev/null; then
+          pr_ledger_merged "${merge_head:-$(jq -r '.headRefOid // ""' <<<"$merge_info")}"
           jq -c --arg strategy "$strategy" --arg head "$merge_head" \
             --argjson reconciled "$reconciled" \
             --argjson mergeExit "$merge_exit" \

@@ -97,6 +97,7 @@
     "work_packages_blocked": "AUTO_TECHNICAL_FAILED",
     "replan_budget_exhausted": "AUTO_TECHNICAL_FAILED",
     "prepare_failed": "AUTO_TECHNICAL_FAILED",
+    "ledger_corrupt": "AUTO_TECHNICAL_FAILED",
     "merge_failed": "AUTO_TECHNICAL_FAILED",
     "merge_unconfirmed": "AUTO_TECHNICAL_FAILED",
     "close_skipped": "AUTO_TECHNICAL_FAILED",

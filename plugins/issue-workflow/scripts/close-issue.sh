@@ -123,6 +123,18 @@ fi
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/attempt-fence.sh"
 fence_guard "$issue" close || exit $?
 
+# A corrupt ledger refuses the close, also before the first GitHub write. The CLI
+# needs jq, a repository and a valid lock setting even when no ledger exists, so
+# it only runs with a ledger: without one nothing changes.
+# shellcheck source=execution-ledger.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/execution-ledger.sh"
+ledger_present=false
+if fence_paths "$issue" 2>/dev/null \
+  && [[ -f "$FENCE_RECOVERY/ledger.jsonl" || -f "$FENCE_RECOVERY/ledger-head.json" ]]; then
+  ledger_present=true
+  ledger_guard "$issue" close || exit $?
+fi
+
 # GitHub state is authoritative; reconcile it before touching local refs.
 remote_check() {
   local response attempt
@@ -175,6 +187,16 @@ if [[ "$issue_state" == "OPEN" ]]; then
 else
   echo "issue #$issue is already closed; only cleaning up branch $head_branch" >&2
   action="branch-cleanup"
+fi
+
+# Only a closed readback is a checkpoint; a missing one is reconciled by resume.
+if [[ "$ledger_present" == true ]]; then
+  closed_state="$(gh_retry issue view "$issue" --repo "$repo" --json state --jq '.state' 2>/dev/null || true)"
+  if [[ "$closed_state" == "CLOSED" ]]; then
+    ledger_hook "$issue" checkpoint issue_closed --pr "$merged_pr"
+  else
+    echo "issue #$issue did not read back as closed; no issue_closed checkpoint recorded" >&2
+  fi
 fi
 
 # Local cleanup is best effort. Never lose the successful GitHub reconciliation.

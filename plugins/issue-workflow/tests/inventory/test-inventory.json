@@ -202,6 +202,7 @@
         "plugins/issue-workflow/scripts/herdr-result.sh",
         "plugins/issue-workflow/scripts/role-recovery.sh",
         "plugins/issue-workflow/scripts/attempt-fence.sh",
+        "plugins/issue-workflow/scripts/execution-ledger.sh",
         "plugins/issue-workflow/scripts/browser-capability.sh",
         "plugins/issue-workflow/browser-runtime.md"
       ],
@@ -237,7 +238,8 @@
       "paths": [],
       "configPaths": [],
       "testPaths": [
-        "plugins/issue-workflow/tests/test-herdr-workflow.sh"
+        "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+        "plugins/issue-workflow/tests/test-execution-ledger.sh"
       ],
       "interfaces": [
         "issue-workflow.herdr-workflow"
@@ -421,6 +423,17 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-attempt-fence.sh"
+      }
+    },
+    {
+      "id": "iw-execution-ledger",
+      "domain": "herdr-workflow",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-execution-ledger.sh"
       }
     },
     {

@@ -25,10 +25,10 @@ if [[ -z "$repo" ]]; then
   repo="$(gh_retry repo view --json nameWithOwner --jq '.nameWithOwner' 2>/dev/null)" || transient
 fi
 
-pr_info="$(gh_retry pr view "$pr" --repo "$repo" --json state,mergedAt,headRefName,url \
-  --jq '"\(.state)\t\(.mergedAt // "-")\t\(.headRefName)\t\(.url)"' 2>/dev/null)" || transient
+pr_info="$(gh_retry pr view "$pr" --repo "$repo" --json state,mergedAt,headRefName,url,headRefOid \
+  --jq '"\(.state)\t\(.mergedAt // "-")\t\(.headRefName)\t\(.url)\t\(.headRefOid // "-")"' 2>/dev/null)" || transient
 [[ -n "$pr_info" ]] || transient
-IFS=$'\t' read -r pr_state merged_at head_branch pr_url <<<"$pr_info"
+IFS=$'\t' read -r pr_state merged_at head_branch pr_url pr_head <<<"$pr_info"
 [[ "$merged_at" != - ]] || merged_at=''
 [[ "$pr_state" == OPEN || "$pr_state" == CLOSED || "$pr_state" == MERGED ]] || transient
 [[ -n "$head_branch" ]] || transient
@@ -76,5 +76,9 @@ fi
 
 merged_json=null
 if [[ -n "$merged_at" ]]; then merged_json="\"$merged_at\""; fi
-printf '{"issue":%s,"pr":%s,"prState":"%s","mergedAt":%s,"issueState":"%s","remoteBranch":"%s","worktree":"%s","next":"%s"}\n' \
-  "$issue" "$pr" "$pr_state" "$merged_json" "$issue_state" "$remote_branch" "$worktree" "$next"
+# The fifth field is optional: an absent or "-" head prints as null.
+pr_head="${pr_head%$'\r'}"
+head_json=null
+if [[ -n "$pr_head" && "$pr_head" != - ]]; then head_json="\"$pr_head\""; fi
+printf '{"issue":%s,"pr":%s,"prState":"%s","mergedAt":%s,"issueState":"%s","remoteBranch":"%s","worktree":"%s","next":"%s","head":%s}\n' \
+  "$issue" "$pr" "$pr_state" "$merged_json" "$issue_state" "$remote_branch" "$worktree" "$next" "$head_json"

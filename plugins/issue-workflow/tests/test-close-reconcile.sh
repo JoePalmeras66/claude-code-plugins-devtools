@@ -26,7 +26,11 @@ case "$1 $2" in
     fi ;;
   'pr view')
     if [[ "$SCENARIO" == pr_open ]]; then state=OPEN; date=-; else state=MERGED; date=2026-01-01T00:00:00Z; fi
-    printf '%s\t%s\tissue/7-demo\thttps://example/pr/70\n' "$state" "$date" ;;
+    case "$SCENARIO" in
+      head_present) printf '%s\t%s\tissue/7-demo\thttps://example/pr/70\tabc123def456\n' "$state" "$date" ;;
+      head_dash) printf '%s\t%s\tissue/7-demo\thttps://example/pr/70\t-\n' "$state" "$date" ;;
+      *) printf '%s\t%s\tissue/7-demo\thttps://example/pr/70\n' "$state" "$date" ;;
+    esac ;;
   'api repos/owner/repo/branches/issue/7-demo')
     if [[ "$SCENARIO" == completion_absent ]] || [[ -f "$CASE_DIR/deleted" ]] || { [[ "$SCENARIO" == branch_absent && -f "$CASE_DIR/delete-attempted" ]]; }; then
       echo 'HTTP 404 Not Found' >&2; exit 1
@@ -95,6 +99,11 @@ run_case close-issue.sh no_pr 3 no_pr
 run_case close-issue.sh unmerged 5 unmerged
 
 run_case completion-state.sh normal 0 restart 70; expect '"next":"close"'
+expect '"head":null'
+grep -qF -- '--json state,mergedAt,headRefName,url,headRefOid --jq' "$case_dir/calls"
+run_case completion-state.sh head_present 0 head_present 70; expect '"head":"abc123def456"'
+expect '"next":"close"'
+run_case completion-state.sh head_dash 0 head_dash 70; expect '"head":null'
 run_case completion-state.sh pr_open 0 pr_open 70; expect '"next":"gate"'
 mkdir -p "$tmp/repo/.claude/worktrees/issue-7/auto"
 : >"$tmp/repo/.claude/worktrees/issue-7/auto/.git"
