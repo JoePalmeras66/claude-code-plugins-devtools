@@ -838,6 +838,161 @@ INI
 
 failed=0
 issue_cursor=100
+beat() { # <attempt> <kind>
+  run "$ledger" heartbeat "$issue" --ctx wp-a --attempt-id "$1" --generation 1 --kind "$2" --stall-deadline 2030-01-01T00:00:00Z
+}
+stall() { run "$ledger" stalled "$issue" --ctx wp-a --attempt-id "$1" --generation 1; }
+age_progress() { # the last record claims an old material progress; the chain stays intact
+  edit_hashed "$(lines)" '.lastMaterialProgressAt = "2020-01-01T00:00:00Z"'
+  sync_head
+}
+
+case_heartbeat() {
+  fixture_run
+  age_progress
+  run "$ledger" transition "$issue" --phase fix
+  check 0 '.recorded == true'
+  last '.lastMaterialProgressAt == "2020-01-01T00:00:00Z"'
+  beat wp-a-1-x commit
+  check 0 '.recorded == true'
+  last '.event == "heartbeat" and .key == "commit" and .ctx == "wp-a" and .attemptId == "wp-a-1-x"
+    and .generation == 1 and .stallDeadline == "2030-01-01T00:00:00Z" and .schema == 1 and .checkpoint == null
+    and .lastMaterialProgressAt == .at'
+  # An epoch deadline is normalised as in transition.
+  run "$ledger" heartbeat "$issue" --ctx wp-a --attempt-id wp-a-1-x --generation 1 --kind diff --stall-deadline 1893456000
+  check 0 '.recorded == true'
+  last '.stallDeadline == "2030-01-01T00:00:00Z" and .key == "diff"'
+  run "$ledger" verify "$issue"
+  check 0 '.valid == true'
+  run "$ledger" show "$issue"
+  check 0 '.completed == ["plan_accepted","package_complete"] and .lastSafeCheckpoint == "package_complete" and .event == "heartbeat"'
+}
+
+case_liveness_refused() {
+  start_run
+  freeze
+  run "$ledger" heartbeat "$issue" --ctx wp-a --attempt-id a --generation 1 --kind commit
+  want 64
+  run "$ledger" heartbeat "$issue" --ctx wp-a --attempt-id a --generation 1 --stall-deadline 1893456000
+  want 64
+  run "$ledger" stalled "$issue" --ctx wp-a --attempt-id a
+  want 64
+  run "$ledger" stalled "$issue" --ctx wp-a --attempt-id a --generation 1 --kind commit
+  want 64
+  beat wp-a '../kind'
+  check 4 '.field == "key"'
+  beat 'bad attempt' commit
+  check 4 '.field == "attemptId"'
+  run "$ledger" stalled "$issue" --ctx 'Bad Ctx' --attempt-id a --generation 1
+  check 4 '.field == "ctx"'
+  run "$ledger" heartbeat "$issue" --ctx wp-a --attempt-id a --generation x --kind commit --stall-deadline 1893456000
+  check 4 '.field == "generation"'
+  run "$ledger" heartbeat "$issue" --ctx wp-a --attempt-id a --generation 1 --kind commit --stall-deadline soon
+  check 4 '.field == "stallDeadline"'
+  frozen 'refused liveness event'
+}
+
+case_stalled_once() {
+  fixture_run
+  age_progress
+  stall wp-a-1-x
+  check 0 '.recorded == true'
+  last '.event == "stalled" and .key == "stall_budget_exceeded" and .attemptId == "wp-a-1-x"
+    and .lastMaterialProgressAt == "2020-01-01T00:00:00Z"'
+  freeze
+  stall wp-a-1-x
+  check 0 '.recorded == false and .duplicate == true'
+  frozen 'repeated stalled'
+  [[ "$(grep -c '"event":"stalled"' "$log")" -eq 1 ]] || die 'stalled twice'
+  # A bad value stays refused on a repeat.
+  run "$ledger" stalled "$issue" --ctx 'Bad Ctx' --attempt-id wp-a-1-x --generation 1
+  check 4 '.field == "ctx"'
+  frozen 'refused repeat'
+  # A heartbeat in between changes nothing; a new attempt stalls on its own.
+  beat wp-a-2-y commit
+  check 0 '.recorded == true'
+  stall wp-a-1-x
+  check 0 '.duplicate == true'
+  stall wp-a-2-y
+  check 0 '.recorded == true'
+  run "$ledger" verify "$issue"
+  check 0 '.valid == true'
+}
+
+case_stalled_forged() {
+  fixture_run
+  stall wp-a-1-x
+  check 0 '.recorded == true'
+  # A correctly chained copy of the stalled record: only the rule can catch it.
+  rehash "$(jq -c '.seq += 1 | .prevHash = .hash' <<<"$(last_record)" | tr -d '\r')" >>"$log"
+  sync_head
+  run "$ledger" verify "$issue"
+  check 7 '.valid == false and .reason == "illegal_transition"'
+  run "$ledger" guard "$issue" merge
+  check 7 '.result == "ledger_corrupt" and .reason == "illegal_transition"'
+  expect_corrupt illegal_transition
+}
+
+case_liveness_values_forged() {
+  fixture_run
+  stall wp-a-1-x
+  check 0 '.recorded == true'
+  freeze
+  # The chain holds, the value does not: verify rejects what the CLI never writes.
+  edit_hashed 4 '.key = "other"'
+  sync_head
+  run "$ledger" verify "$issue"
+  check 7 '.reason == "invalid_value"'
+  cp "$MOCK_DIR/frozen" "$log"
+  edit_hashed 4 '.attemptId = null'
+  sync_head
+  run "$ledger" verify "$issue"
+  check 7 '.reason == "invalid_value"'
+}
+
+case_old_ledger_valid() {
+  # A ledger without either event keeps schema 1 and the same keys, and stays valid.
+  fixture_run
+  mark verifier_verdict --key PASS --head "$H"
+  run "$ledger" verify "$issue"
+  check 0 '.valid == true and .records == 4'
+  beat wp-a-1-x commit
+  check 0 '.recorded == true'
+  jq -es 'all(.[]; .schema == 1 and (keys_unsorted | length) == 28)' "$log" >/dev/null || die 'schema changed'
+  jq -es 'map(keys_unsorted) | unique | length == 1' "$log" >/dev/null || die 'key order changed'
+}
+
+case_resume_ignores_liveness() {
+  through_pr
+  github OPEN OPEN
+  run "$ledger" resume "$issue" --pr 10
+  want 0
+  local plain="$out"
+  beat wp-a-1-x commit
+  check 0 '.recorded == true'
+  stall wp-a-1-x
+  check 0 '.recorded == true'
+  run "$ledger" resume "$issue" --pr 10
+  want 0
+  jq -e --argjson plain "$plain" '. == $plain' <<<"$out" >/dev/null || die "resume changed: $plain / $out"
+}
+
+case_liveness_hook() {
+  fixture_run
+  (
+    . "$ledger"
+    cd "$repo"
+    ledger_hook "$issue" heartbeat --ctx wp-a --attempt-id a --generation 1 --kind commit --stall-deadline 1893456000
+    ledger_hook "$issue" stalled --ctx wp-a --attempt-id a --generation 1
+    ledger_hook "$issue" stalled --ctx wp-a --attempt-id a --generation 1
+    # A refused value fails only its own record, never the caller.
+    ledger_hook "$issue" stalled --ctx 'Bad Ctx' --attempt-id b --generation 1 2>/dev/null
+    ledger_hook $((issue + 1)) stalled --ctx wp-a --attempt-id a --generation 1
+  )
+  [[ "$(lines)" -eq 5 ]] || die "hook records: $(lines)"
+  [[ ! -e "$workflow/../issue-$((issue + 1))/recovery/ledger.jsonl" ]] || die 'hook created a ledger'
+}
+
 next_issue() { issue_cursor=$((issue_cursor + 10)); }
 case_body() { # <issue> <function>
   set -eE
@@ -912,6 +1067,16 @@ run_batch \
   'no secret in ledger file' case_no_secret_file \
   'stale attempt refused' case_stale_attempt \
   'recovery scripts feed ledger' case_recovery_feed
+run_batch \
+  'heartbeat recorded' case_heartbeat \
+  'liveness values refused' case_liveness_refused \
+  'stalled once per attempt' case_stalled_once \
+  'forged second stalled rejected' case_stalled_forged
+run_batch \
+  'forged liveness values rejected' case_liveness_values_forged \
+  'old ledger stays valid' case_old_ledger_valid \
+  'resume ignores liveness events' case_resume_ignores_liveness \
+  'hook writes liveness events' case_liveness_hook
 run_batch 'summary feeds ledger' case_summary_feed
 run_case 'prepare refused after merge' case_prepare_after_merge
 run_case 'prepare reuses PR after restart' case_prepare_reuses_pr

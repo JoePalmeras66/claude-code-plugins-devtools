@@ -325,4 +325,223 @@ for bad in 0 abc; do
   assert "$rc" 4; assert "$out" '{"error":"invalid_configuration"}'
 done
 unset CLAUDE_ISSUE_FENCE_LOCK_SECONDS
+
+# Material progress (issue 152): check is the stall authority. The monotonic
+# clock is the test seam; wall-clock time never decides a stall.
+clock="$tmp/monotonic"
+tick() { printf '%s\n' "$1" >"$clock"; }
+check() { run "$chain" check 9 role-test "$@"; }
+export CLAUDE_ISSUE_MONOTONIC_FILE="$clock" CLAUDE_ISSUE_STALL_BUDGET_SECONDS=100
+tick 1000
+# begin writes the progress block; a refused budget mints and writes nothing.
+begin
+jq -e '.progress == {budgetSeconds:100,lastMaterialMono:1000,fingerprints:{},spoolOffset:0,spoolPane:null}
+  and .stalledAttempts == [] and .lastStall == null' "$file" >/dev/null
+export CLAUDE_ISSUE_STALL_BUDGET_SECONDS_ISSUE_IMPLEMENTER=40
+begin; assert "$(field .progress.budgetSeconds)" 40
+unset CLAUDE_ISSUE_STALL_BUDGET_SECONDS_ISSUE_IMPLEMENTER
+begin
+cp "$file" "$tmp/chain-before"; cp "$generations" "$tmp/generations-before"
+CLAUDE_ISSUE_STALL_BUDGET_SECONDS=abc run "$chain" begin 9 role-test --role issue-implementer; assert "$rc" 4
+[[ "$err" == *invalid_configuration* ]] || exit 1
+CLAUDE_ISSUE_MONOTONIC_FILE="$tmp/no-clock" run "$chain" begin 9 role-test --role issue-implementer; assert "$rc" 4
+[[ "$err" == *monotonic_unavailable* ]] || exit 1
+CLAUDE_ISSUE_STALL_BUDGET_SECONDS=abc run "$chain" next 9 role-test --event transient; assert "$rc" 4
+cmp -s "$tmp/chain-before" "$file"; cmp -s "$tmp/generations-before" "$generations"
+for bad in '--pr abc' '--pr 0' '--worktree' '--other x' '--pr 1 --pr 2'; do
+  # shellcheck disable=SC2086
+  check $bad; assert "$rc" 64
+done
+run "$chain" next 9 role-test --event stalled --attempt 0; assert "$rc" 64
+run "$chain" next 9 role-test --event stalled --attempt 1 --attempt 1; assert "$rc" 64
+
+# The stall sequence of next, once per attempt, with exit 8 and a fresh attempt.
+begin
+check; assert "$rc" 0; assert "$out" ''
+tick 1099; check; assert "$rc" 0; assert "$out" ''
+assert "$(field .attempt)" 1
+tick 1100; old_generation="$(field .generation)"; old_attempt_id="$(field .attemptId)"
+check; assert "$rc" 8
+jq -e '.action=="restart" and .stage=="primary" and .attempt==2 and .class=="STALLED" and .reason=="stalled" and has("replayed")==false' <<<"$out" >/dev/null
+assert "$(field .generation)" "$((old_generation + 1))"
+[[ "$(field .attemptId)" != "$old_attempt_id" ]] || exit 1
+jq -e '.stallRestarts==1 and .stalledAttempts==[1] and .lastStall.action=="restart" and .lastEvent.event=="stalled"
+  and .progress.lastMaterialMono==1100 and .progress.fingerprints=={}' "$file" >/dev/null
+cp "$file" "$tmp/chain-before"
+check; assert "$rc" 0; assert "$out" ''
+assert "$(field .attempt)" 2
+# A repeat for the stalled attempt replays and changes nothing, in any order.
+cp "$file" "$tmp/chain-before"
+run "$chain" next 9 role-test --event stalled --attempt 1; assert "$rc" 0
+jq -e '.action=="restart" and .attempt==2 and .replayed==true' <<<"$out" >/dev/null
+cmp -s "$tmp/chain-before" "$file"
+run "$chain" next 9 role-test --event transient --attempt 1; assert "$rc" 5
+assert "$out" '{"error":"stale_attempt"}'
+cmp -s "$tmp/chain-before" "$file"
+run "$chain" next 9 role-test --event dialog --attempt 2; assert "$rc" 0
+tick 1200; check; assert "$rc" 8
+jq -e '.action=="fallback" and .stage=="fallback" and .useFallback==true and .attempt==3' <<<"$out" >/dev/null
+assert "$(field '.stalledAttempts | length')" 2
+tick 1300; check; assert "$rc" 7
+jq -e '.action=="fail" and .stopReason=="stalled" and .signal=="stall_budget_exceeded" and has("replayed")==false' <<<"$out" >/dev/null
+cp "$file" "$tmp/chain-before"; first_fail="$out"
+tick 9000; check; assert "$rc" 7
+assert "$out" "$(jq -c '. + {replayed:true}' <<<"$first_fail" | tr -d '\r')"
+cmp -s "$tmp/chain-before" "$file"
+next stalled; assert "$rc" 7
+jq -e '.action=="fail" and .replayed==true' <<<"$out" >/dev/null
+cmp -s "$tmp/chain-before" "$file"
+assert "$(field '[.events[] | select(.event=="stalled")] | length')" 3
+# The stall of next counts for the same attempt.
+tick 1000; begin
+next stalled; assert "$rc" 0; assert "$(field .attempt)" 2
+assert "$(field '.stalledAttempts[0]')" 1
+assert "$(field .progress.lastMaterialMono)" 1000
+next stalled; assert "$rc" 0
+jq -e '.action=="fallback" and has("replayed")==false' <<<"$out" >/dev/null
+# A restart of another cause also opens a fresh budget.
+tick 1000; begin; tick 1050
+next transient; assert "$rc" 0; assert "$(field .progress.lastMaterialMono)" 1050
+assert "$(field '.stalledAttempts | length')" 0
+run "$chain" next 9 role-test --event stalled --attempt 1; assert "$rc" 5
+tick 1149; check; assert "$rc" 0
+# With nothing configured the absolute deadline still comes first.
+tick 1000; begin; rewrite_deadline 0; tick 5000
+check; assert "$rc" 7
+jq -e '.signal=="recovery_deadline_exceeded" and .stopReason=="stalled"' <<<"$out" >/dev/null
+assert "$(field '.stalledAttempts | length')" 0
+assert "$(field .attempt)" 1
+# A chain of an older version only has the absolute deadline.
+begin; tick 9000
+temp="$(mktemp "$(dirname "$file")/.legacy.XXXXXX")"
+jq -c 'del(.progress, .stalledAttempts, .lastStall)' "$file" | tr -d '\r' >"$temp"; mv "$temp" "$file"
+check; assert "$rc" 0; assert "$out" ''
+expect stalled 0 restart primary STALLED '' ''
+assert "$(field '.stalledAttempts[0]')" 1
+# A reboot lowers the clock: rebase, no stall, and the budget counts from there.
+tick 5000; begin
+tick 7; check; assert "$rc" 0; assert "$out" ''
+assert "$(field .progress.lastMaterialMono)" 7
+tick 106; check; assert "$rc" 0
+tick 107; check; assert "$rc" 8
+# A lock timeout decides nothing.
+tick 1000; begin; tick 2000; cp "$file" "$tmp/chain-before"
+mkdir "$(dirname "$file")/.fence.lock"
+echo "$$" >"$(dirname "$file")/.fence.lock/owner"
+CLAUDE_ISSUE_FENCE_LOCK_SECONDS=1 run "$chain" check 9 role-test; assert "$rc" 6
+assert "$out" '{"error":"lock_timeout"}'
+rm -rf "$(dirname "$file")/.fence.lock"
+cmp -s "$tmp/chain-before" "$file"
+# A stale fence token of the caller is refused before anything is decided.
+stale_token="role-test:$(field .generation):stale"
+CLAUDE_ISSUE_ATTEMPT_FENCE="$stale_token" run "$chain" check 9 role-test; assert "$rc" 5
+cmp -s "$tmp/chain-before" "$file"
+
+# Two concurrent checks, then check and next: one transition each, in chain and ledger.
+ledger="$plugin_root/scripts/execution-ledger.sh"
+ledger_log="$repo/.claude/worktrees/workflow/issue-9/recovery/ledger.jsonl"
+ledger_events() { jq -s --arg event "$1" '[.[] | select(.event==$event)] | length' "$ledger_log" | tr -d ''; }
+rm -f "$ledger_log"
+run "$ledger" begin 9 --mode AUTO --input-head "$(printf 'a%.0s' {1..40})" --branch issue/9; assert "$rc" 0
+tick 1000; begin; tick 2000
+for round in 1 2; do
+  for i in 1 2; do
+    (rc=0; cd "$repo"; bash "$chain" check 9 role-test >"$tmp/concurrent-$i.out" 2>/dev/null || rc=$?; echo "$rc" >"$tmp/concurrent-$i.rc") &
+  done
+  wait
+  rcs="$(cat "$tmp/concurrent-1.rc" "$tmp/concurrent-2.rc" | tr -d '\r' | sort | tr '\n' ' ')"
+  case "$round:$rcs" in
+    1:'0 8 '|1:'8 8 ') ;;
+    2:'0 7 '|2:'7 7 ') ;;
+    *) echo "bad concurrent exit codes: round $round: $rcs" >&2; exit 1 ;;
+  esac
+  [[ "$round" == 2 ]] || { temp="$(mktemp "$(dirname "$file")/.stage.XXXXXX")"
+    jq -c '.stage="fallback"' "$file" | tr -d '\r' >"$temp"; mv "$temp" "$file"
+    tick 3000; }
+done
+assert "$(field '[.events[] | select(.event=="stalled")] | length')" 2
+assert "$(field '.stalledAttempts | length')" 2
+assert "$(field .attempt)" 2
+assert "$(ledger_events stalled)" 2
+tick 1000; begin; tick 2000; before_stalled="$(ledger_events stalled)"
+(cd "$repo" && bash "$chain" check 9 role-test >/dev/null 2>&1 || true) &
+(cd "$repo" && bash "$chain" next 9 role-test --event stalled --attempt 1 >/dev/null 2>&1 || true) &
+wait
+assert "$(field '[.events[] | select(.event=="stalled")] | length')" 1
+assert "$(field .attempt)" 2
+assert "$(ledger_events stalled)" "$((before_stalled + 1))"
+run "$ledger" verify 9; assert "$rc" 0
+
+# Material sources: one heartbeat per check, of the first changed kind, and the
+# ledger deadline is wall-clock now + budget, not the role deadline.
+wt="$tmp/worktree"; git init -q "$wt"
+git -C "$wt" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+pane_record() {
+  local temp
+  mkdir -p "$(dirname "$herdr_record")"
+  temp="$(mktemp "$(dirname "$herdr_record")/.record.XXXXXX")"
+  jq -cn --arg pane "$1" '{agentPaneId:$pane}' | tr -d '\r' >"$temp"
+  mv "$temp" "$herdr_record"
+}
+spool_dir="$repo/.claude/worktrees/workflow/progress"; mkdir -p "$spool_dir"
+last_entry() { tail -n 1 "$ledger_log" | tr -d ''; }
+pane_record pane-a
+printf 'command\n' >"$spool_dir/pane-a.spool"
+tick 1000; begin
+assert "$(field .progress.spoolOffset)" 8
+assert "$(field .progress.spoolPane)" pane-a
+wall="$(date -u +%s)"
+stall_deadline="$(last_entry | jq -r '.stallDeadline | fromdate' | tr -d '\r')"
+(( stall_deadline >= wall + 90 && stall_deadline <= wall + 100 )) || { echo "ledger stall deadline: $stall_deadline at $wall" >&2; exit 1; }
+tick 1010; check --worktree "$wt"; assert "$rc" 0
+assert "$(field .progress.lastMaterialMono)" 1000
+assert "$(field '.progress.fingerprints | keys | length')" 7
+heartbeats="$(ledger_events heartbeat)"
+tick 1020; check --worktree "$wt"; assert "$rc" 0
+assert "$(ledger_events heartbeat)" "$heartbeats"
+printf 'x\n' >"$wt/change"
+printf 'command\ntool hash\n' >>"$spool_dir/pane-a.spool"
+tick 1090; check --worktree "$wt"; assert "$rc" 0; assert "$out" ''
+assert "$(field .progress.lastMaterialMono)" 1090
+assert "$(ledger_events heartbeat)" "$((heartbeats + 1))"
+assert "$(last_entry | jq -r .key | tr -d '\r')" tool
+tick 1189; check --worktree "$wt"; assert "$rc" 0
+tick 1190; check --worktree "$wt"; assert "$rc" 8
+# The new attempt runs in a new pane, whose spool starts at 0.
+assert "$(field .progress.spoolPane)" pane-a
+offset="$(field .progress.spoolOffset)"
+assert "$offset" "$(wc -c <"$spool_dir/pane-a.spool" | tr -d ' ')"
+pane_record pane-b
+printf 'command\n' >"$spool_dir/pane-b.spool"
+tick 1200; check --worktree "$wt"; assert "$rc" 0
+jq -e '.progress.spoolOffset==0 and .progress.spoolPane=="pane-b" and .progress.fingerprints.command=="1"' "$file" >/dev/null
+printf 'command\n' >>"$spool_dir/pane-b.spool"
+tick 1250; check --worktree "$wt"; assert "$rc" 0
+assert "$(field .progress.lastMaterialMono)" 1250
+assert "$(field .progress.fingerprints.command)" 2
+# The same pane keeps its offset after a restart.
+tick 1000; begin; tick 1001; check; next transient; assert "$rc" 0
+offset="$(field .progress.spoolOffset)"
+assert "$offset" "$(wc -c <"$spool_dir/pane-b.spool" | tr -d ' ')"
+tick 1002; check; assert "$rc" 0
+assert "$(field .progress.spoolOffset)" "$offset"
+# Identical pane output and an idle agent status are no input: only time passes.
+tick 1000; begin; check; assert "$rc" 0
+for now_tick in 1040 1080; do tick "$now_tick"; check; assert "$rc" 0; done
+tick 1102; check; assert "$rc" 8
+# The probe runs outside the fence lock: gh may be slow.
+fake_bin="$tmp/bin"; mkdir -p "$fake_bin"
+printf '%s\n' '#!/usr/bin/env bash' \
+  "if [[ -d \"$(dirname "$file")/.fence.lock\" ]]; then echo locked; else echo free; fi >>\"$tmp/gh-calls\"" \
+  'echo "{\"state\":\"OPEN\",\"headRefOid\":\"$(cat "'"$tmp"'/gh-head")\",\"statusCheckRollup\":[]}"' >"$fake_bin/gh"
+chmod +x "$fake_bin/gh"
+echo head-1 >"$tmp/gh-head"
+tick 1000; begin
+PATH="$fake_bin:$PATH" run "$chain" check 9 role-test --pr 5; assert "$rc" 0
+echo head-2 >"$tmp/gh-head"
+tick 1050; PATH="$fake_bin:$PATH" run "$chain" check 9 role-test --pr 5; assert "$rc" 0
+assert "$(field .progress.lastMaterialMono)" 1050
+assert "$(sort -u "$tmp/gh-calls" | tr -d '\r')" free
+assert "$(last_entry | jq -r .key | tr -d '\r')" github
+unset CLAUDE_ISSUE_MONOTONIC_FILE CLAUDE_ISSUE_STALL_BUDGET_SECONDS
 echo 'test-role-recovery: ok'

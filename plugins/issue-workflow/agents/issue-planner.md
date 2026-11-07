@@ -17,6 +17,10 @@ hooks:
       hooks:
         - type: command
           command: bash "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/restrict-plan-write.sh"
+  PostToolUse:
+    - hooks:
+        - type: command
+          command: bash "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/record-tool-progress.sh"
 ---
 
 # Role: issue-planner

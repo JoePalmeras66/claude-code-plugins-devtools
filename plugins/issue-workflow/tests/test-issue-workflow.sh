@@ -553,8 +553,9 @@ declare -A baseline_tools=(
   [implementation-fixer]='Read, Edit, Write, Grep, Glob, Bash, Agent'
   [issue-close]='Bash'
 )
-# Hook registrations (PreToolUse `type: command` entries) exist only in the planner, the implementer
-# and the fixer (no-full-gate, ISSUE-062).
+# Gate registrations (PreToolUse `type: command` entries, counted inside the PreToolUse block) exist
+# only in the planner, the implementer and the fixer (no-full-gate, ISSUE-062). Every agent registers
+# the progress PostToolUse hook exactly once; an agent without gates may register only that hook.
 declare -A baseline_hooks=([issue-planner]=3 [issue-implementer]=2 [implementation-fixer]=1)
 for agent in "${all_agents[@]}"; do
   f="$agents/$agent.md"
@@ -563,11 +564,17 @@ for agent in "${all_agents[@]}"; do
   grep -Fxq "tools: ${baseline_tools[$agent]}" <<<"$frontmatter" || { echo "$agent must keep tools '${baseline_tools[$agent]}'" >&2; exit 1; }
   hooks_n="$(grep -c '^hooks:$' <<<"$frontmatter" || true)"
   commands_n="$(grep -c 'type: command' <<<"$frontmatter" || true)"
+  pre_block="$(awk '/^  PreToolUse:$/ {on=1; next} /^[^ ]|^  [^ ]/ {on=0} on' <<<"$frontmatter")"
+  post_block="$(awk '/^  PostToolUse:$/ {on=1; next} /^[^ ]|^  [^ ]/ {on=0} on' <<<"$frontmatter")"
+  pre_commands_n="$(grep -c 'type: command' <<<"$pre_block" || true)"
+  post_commands_n="$(grep -c 'type: command' <<<"$post_block" || true)"
+  progress_n="$(grep -c 'command: bash "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/record-tool-progress.sh"$' <<<"$post_block" || true)"
+  [[ "$hooks_n" -eq 1 && "$post_commands_n" -eq 1 && "$progress_n" -eq 1 ]] || { echo "$agent must register the progress PostToolUse hook exactly once and no other PostToolUse hook, got hooks=$hooks_n post_commands=$post_commands_n progress=$progress_n" >&2; exit 1; }
   if [[ -n "${baseline_hooks[$agent]:-}" ]]; then
-    [[ "$hooks_n" -eq 1 && "$commands_n" -eq "${baseline_hooks[$agent]}" ]] || { echo "$agent must register exactly ${baseline_hooks[$agent]} PreToolUse command hook(s), got hooks=$hooks_n commands=$commands_n" >&2; exit 1; }
-    grep -q '^  PreToolUse:$' <<<"$frontmatter" || { echo "$agent hooks must be PreToolUse hooks" >&2; exit 1; }
+    grep -q '^  PreToolUse:$' <<<"$frontmatter" || { echo "$agent gates must be PreToolUse hooks" >&2; exit 1; }
+    [[ "$pre_commands_n" -eq "${baseline_hooks[$agent]}" && "$commands_n" -eq "$((baseline_hooks[$agent] + 1))" ]] || { echo "$agent must register exactly ${baseline_hooks[$agent]} PreToolUse command hook(s), got pre_commands=$pre_commands_n commands=$commands_n" >&2; exit 1; }
   else
-    [[ "$hooks_n" -eq 0 && "$commands_n" -eq 0 ]] || { echo "$agent must not register hooks" >&2; exit 1; }
+    [[ "$commands_n" -eq 1 ]] && ! grep -q '^  PreToolUse:$' <<<"$frontmatter" || { echo "$agent must register only the progress PostToolUse hook, got commands=$commands_n" >&2; exit 1; }
   fi
 done
 # [S28] The architecture describes the end state: section 6 lists the roles by what they do, not by
@@ -1575,6 +1582,7 @@ grep -Fq 'the verifier as the only PASS authority' "$arch" || { echo "$arch must
 
 # [S37] AUTO interaction and failure-class regression coverage lives in test-auto-contract.sh and test-failure-taxonomy.sh.
 # [S38] AUTO capability preflight: tests/test-auto-preflight.sh, tests/test-auto-preflight-github.sh
+# [S39] AUTO stall detection on material progress: tests/test-role-recovery.sh, tests/test-execution-ledger.sh, tests/test-auto-contract.sh
 # Safeguard matrix: every safeguard row S<n> of safeguards.md is anchored by a [S<n>] marker in this
 # test and vice versa, so the matrix, the tests and the migration ownership cannot drift apart.
 matrix=safeguards.md
@@ -1876,7 +1884,7 @@ grep -Fq 'codex:codex-rescue (background subagent)' README.md || { echo "README.
 grep -Fq 'codex:codex-rescue (background) -> Codex' workflow-architecture.md || { echo "workflow-architecture.md must document the rescue bridge ([S32], ISSUE-026)" >&2; exit 1; }
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the rescue bridge rules ([S32], ISSUE-026)" >&2; exit 1; }
 # The released version.
-grep -Fq '"version": "0.17.8"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.17.8" >&2; exit 1; }
+grep -Fq '"version": "0.17.9"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.17.9" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }

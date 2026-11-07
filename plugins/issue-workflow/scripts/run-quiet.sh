@@ -16,6 +16,8 @@ set -u
 
 # shellcheck source=config.sh
 source "$(dirname "${BASH_SOURCE[0]}")/config.sh"
+# shellcheck source=progress-note.sh
+source "$(dirname "${BASH_SOURCE[0]}")/progress-note.sh"
 require_config CLAUDE_ISSUE_SIGNAL_PATTERN
 
 [[ $# -ge 2 ]] || { echo "usage: run-quiet.sh <log-file> <command> [args...]" >&2; exit 64; }
@@ -29,6 +31,7 @@ mkdir -p "$(dirname "$log")" || exit 64
 # their plain console themselves when stdout is not a terminal.
 "$@" >"$log" 2>&1 </dev/null
 rc=$?
+progress_note command
 
 signal="$CLAUDE_ISSUE_SIGNAL_PATTERN"
 total="$(wc -l < "$log" | tr -d ' ')"

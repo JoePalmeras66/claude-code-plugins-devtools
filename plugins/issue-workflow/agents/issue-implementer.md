@@ -12,6 +12,10 @@ hooks:
           command: bash "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/require-run-quiet.sh"
         - type: command
           command: bash "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/deny-full-gate.sh"
+  PostToolUse:
+    - hooks:
+        - type: command
+          command: bash "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/record-tool-progress.sh"
 ---
 
 # Role: issue-implementer

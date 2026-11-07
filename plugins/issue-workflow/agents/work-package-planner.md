@@ -5,6 +5,11 @@ tools: Read, Grep, Glob, Bash, Write, Agent
 disallowedTools: Edit, NotebookEdit
 permissionMode: default
 maxTurns: 40
+hooks:
+  PostToolUse:
+    - hooks:
+        - type: command
+          command: bash "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/record-tool-progress.sh"
 ---
 
 # Role: work-package-planner

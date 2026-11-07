@@ -101,6 +101,7 @@
       "paths": [
         "plugins/issue-workflow/scripts/config.sh",
         "plugins/issue-workflow/scripts/run-quiet.sh",
+        "plugins/issue-workflow/scripts/progress-note.sh",
         "plugins/issue-workflow/scripts/parallel-gate.sh",
         "plugins/issue-workflow/scripts/verify-tasks.sh",
         "plugins/issue-workflow/scripts/selective-tasks.sh",
@@ -202,6 +203,8 @@
         "plugins/issue-workflow/scripts/herdr-context.sh",
         "plugins/issue-workflow/scripts/herdr-result.sh",
         "plugins/issue-workflow/scripts/role-recovery.sh",
+        "plugins/issue-workflow/scripts/material-progress.sh",
+        "plugins/issue-workflow/scripts/hooks/record-tool-progress.sh",
         "plugins/issue-workflow/scripts/attempt-fence.sh",
         "plugins/issue-workflow/scripts/execution-ledger.sh",
         "plugins/issue-workflow/scripts/browser-capability.sh",
@@ -220,6 +223,8 @@
         "plugins/issue-workflow/tests/test-herdr-resume.sh",
         "plugins/issue-workflow/tests/test-herdr-smoke.sh",
         "plugins/issue-workflow/tests/test-role-recovery.sh",
+        "plugins/issue-workflow/tests/test-material-progress.sh",
+        "plugins/issue-workflow/tests/fixtures/stall",
         "plugins/issue-workflow/tests/test-attempt-fence.sh",
         "plugins/issue-workflow/tests/test-browser-capability.sh",
         "plugins/issue-workflow/tests/test-browser-smoke.sh"
@@ -856,6 +861,17 @@
       }
     },
     {
+      "id": "iw-material-progress",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-material-progress.sh"
+      }
+    },
+    {
       "id": "iw-merge-reconcile",
       "domain": "pr",
       "class": "integration",
@@ -1238,6 +1254,10 @@
     {
       "path": "plugins/issue-workflow/scripts/permissions.sh",
       "reason": "security risk path: permission rules of every role"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/progress-note.sh",
+      "reason": "sourced by run-quiet.sh, parallel-gate.sh and verify-tasks.sh inside every test run (runner risk path)"
     },
     {
       "path": "plugins/issue-workflow/scripts/roles.sh",

@@ -31,7 +31,7 @@ For `AUTO`, the specific acceptance, replan and repair rows below take precedenc
 | `AUTO` capability preflight fails after selection (step 3) | `preflight_failed` |
 | invalid configuration value (any step) | `invalid_configuration` |
 | `AUTO` dialog not resolvable by policy resume or unknown runtime state (step 4c) | `runtime_dialog` |
-| `AUTO` wait/stall budget or role runtime deadline exhausted through `role-recovery.sh` (step 4e.3) | `stalled` |
+| `AUTO` stall budget or role runtime deadline exhausted through `role-recovery.sh check` (step 4e.3) | `stalled` |
 | `WORK PACKAGES: BLOCKED`, `waves` exit 3 (step 3) | `work_packages_blocked` |
 | `AUTO` manifest still invalid after bounded replans (step 3) | `replan_budget_exhausted` |
 | `IMPLEMENTATION_STATUS: BLOCKED`, turn or wait budget exhausted (step 4; APPROVE also uses this for second `exhausted`) | `implementation_blocked` |
