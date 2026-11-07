@@ -295,6 +295,45 @@ unbound_escalations="$(tr -d '\r' <"$skill" | awk 'tolower($0) ~ /escalate/ && $
 if [[ -z "$unbound_escalations" ]]; then pass 'SKILL escalation requires verify-recovery.sh'
 else fail "SKILL escalation without verify-recovery.sh: $unbound_escalations"; fi
 
+# Stall rules of issue 152. Only the contract and the safeguard matrix are read here.
+for pin in \
+  'is the only AUTO stall authority' \
+  '`max_wait_rounds` is not an AUTO limit and keeps its APPROVE meaning' \
+  'a new tool call with a successful result (`tool`)' \
+  'a completed command (`command`)' \
+  'a new test or verification result (`test`)' \
+  'a relevant file change (`file`)' \
+  'a new structured role checkpoint (`checkpoint`)' \
+  'new evidence (`evidence`)' \
+  'defined GitHub or PR state progress (`github`)' \
+  'repeated status messages' \
+  'identical observe output' \
+  'a `working` or `still thinking` status' \
+  'pure token or text production' \
+  'Pane text and agent status are never an input' \
+  '| 8 | Stalled; the printed decision is `restart` or `fallback` |' \
+  '| 7 | The printed decision is `fail`' \
+  'never also call `next --event stalled`' \
+  'exactly once per attempt' \
+  'at most one `stalled` event' \
+  '`replayed:true`' \
+  'CLAUDE_ISSUE_STALL_BUDGET_SECONDS_<ROLE>' \
+  'Pure liveness never writes a heartbeat'; do
+  if [[ "$contract_body" == *"$pin"* ]]; then pass "contract stall pin: $pin"
+  else fail "contract lacks stall pin: $pin"; fi
+done
+for gone in 'Visible progress never extends' 'next --event stalled` unconditionally' 'deterministic per-attempt wait limit'; do
+  if [[ "$contract_body" == *"$gone"* ]]; then fail "contract keeps the old stall rule: $gone"
+  else pass "contract dropped: $gone"; fi
+done
+s39_row="$(tr -d '\r' <"$safeguards" | grep -E '^\| S39 \|' || true)"
+for pin in 'role-recovery.sh check' 'tool, command, test, file, checkpoint, evidence, github' 'exit 8' 'exit 7' 'exactly once' '`replayed:true`' 'ISSUE-085'; do
+  if [[ "$s39_row" == *"$pin"* ]]; then pass "S39 pin: $pin"
+  else fail "S39 row lacks: $pin"; fi
+done
+if [[ -n "$s39_row" ]] && (( $(awk -F'|' '{print NF}' <<<"$s39_row") == 7 )); then pass 'S39 row has the five matrix columns'
+else fail 'S39 row must have the five matrix columns'; fi
+
 if (( failures > 0 )); then
   printf '%s test(s) failed\n' "$failures" >&2
   exit 1

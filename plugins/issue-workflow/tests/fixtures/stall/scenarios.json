@@ -1,0 +1,202 @@
+{
+  "schema": 1,
+  "scenarios": [
+    {
+      "name": "steady-test-results-long-gate",
+      "description": "A gate that lasts many budgets stays alive on its test results, and stalls after the last one.",
+      "budget": 100,
+      "start": 1000,
+      "steps": [
+        {"mono": 1000, "expect": "alive", "last": 1000},
+        {"mono": 1090, "do": [{"type": "spool", "arg": "test"}], "expect": "alive", "last": 1090},
+        {"mono": 1180, "do": [{"type": "spool", "arg": "test"}], "expect": "alive", "last": 1180},
+        {"mono": 1270, "do": [{"type": "spool", "arg": "test"}], "expect": "alive", "last": 1270},
+        {"mono": 1360, "do": [{"type": "spool", "arg": "test"}], "expect": "alive", "last": 1360},
+        {"mono": 1459, "expect": "alive", "last": 1360},
+        {"mono": 1460, "expect": "stalled"}
+      ]
+    },
+    {
+      "name": "event-one-second-before-budget",
+      "description": "An event at budget - 1 opens a full new budget.",
+      "budget": 100,
+      "start": 1000,
+      "steps": [
+        {"mono": 1000, "expect": "alive", "last": 1000},
+        {"mono": 1099, "do": [{"type": "tool", "arg": "Read", "arg2": "a.txt"}], "expect": "alive", "last": 1099},
+        {"mono": 1198, "expect": "alive", "last": 1099},
+        {"mono": 1199, "expect": "stalled"}
+      ]
+    },
+    {
+      "name": "event-exactly-at-budget",
+      "description": "A change seen in the same check that reaches the budget wins over the stall.",
+      "budget": 100,
+      "start": 1000,
+      "steps": [
+        {"mono": 1000, "expect": "alive", "last": 1000},
+        {"mono": 1100, "do": [{"type": "file", "arg": "at-budget.txt"}], "expect": "alive", "last": 1100},
+        {"mono": 1200, "expect": "stalled"}
+      ]
+    },
+    {
+      "name": "silence-exactly-at-budget",
+      "description": "Silence stalls exactly at the budget, not one second earlier.",
+      "budget": 100,
+      "start": 1000,
+      "steps": [
+        {"mono": 1000, "expect": "alive", "last": 1000},
+        {"mono": 1099, "expect": "alive", "last": 1000},
+        {"mono": 1100, "expect": "stalled"}
+      ]
+    },
+    {
+      "name": "text-only",
+      "description": "Pane text that changes in every round is no material progress.",
+      "budget": 100,
+      "start": 1000,
+      "pane": true,
+      "steps": [
+        {"mono": 1000, "expect": "alive", "last": 1000},
+        {"mono": 1040, "do": [{"type": "pane", "arg": "Reasoning about step one"}], "expect": "alive", "last": 1000},
+        {"mono": 1080, "do": [{"type": "pane", "arg": "Reasoning about step two"}], "expect": "alive", "last": 1000},
+        {"mono": 1100, "do": [{"type": "pane", "arg": "Reasoning about step three"}], "expect": "stalled"}
+      ]
+    },
+    {
+      "name": "repeated-working",
+      "description": "The same working output in every round is no material progress.",
+      "budget": 100,
+      "start": 1000,
+      "pane": true,
+      "steps": [
+        {"mono": 1000, "expect": "alive", "last": 1000},
+        {"mono": 1050, "do": [{"type": "pane", "arg": "Working"}], "expect": "alive", "last": 1000},
+        {"mono": 1100, "do": [{"type": "pane", "arg": "Working"}], "expect": "stalled"}
+      ]
+    },
+    {
+      "name": "identical-repeated-tool-calls",
+      "description": "An identical tool call counts once per attempt, so a loop of it stalls.",
+      "budget": 100,
+      "start": 1000,
+      "steps": [
+        {"mono": 1000, "expect": "alive", "last": 1000},
+        {"mono": 1010, "do": [{"type": "tool", "arg": "Bash", "arg2": "git status"}], "expect": "alive", "last": 1010},
+        {"mono": 1060, "do": [{"type": "tool", "arg": "Bash", "arg2": "git status"}], "expect": "alive", "last": 1010},
+        {"mono": 1109, "do": [{"type": "tool", "arg": "Bash", "arg2": "git status"}], "expect": "alive", "last": 1010},
+        {"mono": 1110, "do": [{"type": "tool", "arg": "Bash", "arg2": "git status"}], "expect": "stalled"}
+      ]
+    },
+    {
+      "name": "periodic-distinct-tool-calls",
+      "description": "Distinct tool calls below the budget spacing keep an attempt alive far beyond the budget.",
+      "budget": 100,
+      "start": 1000,
+      "steps": [
+        {"mono": 1000, "expect": "alive", "last": 1000},
+        {"mono": 1060, "do": [{"type": "tool", "arg": "Read", "arg2": "one.txt"}], "expect": "alive", "last": 1060},
+        {"mono": 1120, "do": [{"type": "tool", "arg": "Read", "arg2": "two.txt"}], "expect": "alive", "last": 1120},
+        {"mono": 1180, "do": [{"type": "tool", "arg": "Read", "arg2": "three.txt"}], "expect": "alive", "last": 1180},
+        {"mono": 1240, "do": [{"type": "tool", "arg": "Read", "arg2": "four.txt"}], "expect": "alive", "last": 1240},
+        {"mono": 1300, "do": [{"type": "tool", "arg": "Read", "arg2": "five.txt"}], "expect": "alive", "last": 1300}
+      ]
+    },
+    {
+      "name": "failing-gh",
+      "description": "A failing gh keeps the old fingerprint: neither progress nor an error, and the same head after it is no progress.",
+      "budget": 100,
+      "start": 1000,
+      "pr": 5,
+      "steps": [
+        {"mono": 1000, "do": [{"type": "gh", "arg": "head-1"}], "expect": "alive", "last": 1000},
+        {"mono": 1050, "do": [{"type": "gh-fail"}], "expect": "alive", "last": 1000},
+        {"mono": 1099, "do": [{"type": "gh", "arg": "head-1"}], "expect": "alive", "last": 1000},
+        {"mono": 1100, "do": [{"type": "gh-fail"}], "expect": "stalled"}
+      ]
+    },
+    {
+      "name": "failing-gh-then-new-head",
+      "description": "A new head after a gh failure is real progress, measured against the kept fingerprint.",
+      "budget": 100,
+      "start": 1000,
+      "pr": 5,
+      "steps": [
+        {"mono": 1000, "do": [{"type": "gh", "arg": "head-1"}], "expect": "alive", "last": 1000},
+        {"mono": 1050, "do": [{"type": "gh-fail"}], "expect": "alive", "last": 1000},
+        {"mono": 1090, "do": [{"type": "gh", "arg": "head-2"}], "expect": "alive", "last": 1090}
+      ]
+    },
+    {
+      "name": "baseline-first-probe",
+      "description": "The first probe of an attempt is its baseline: what it finds is no progress.",
+      "budget": 100,
+      "start": 1000,
+      "steps": [
+        {"mono": 1090, "do": [{"type": "file", "arg": "before-baseline.txt"}, {"type": "checkpoint", "arg": "before-baseline.md"}], "expect": "alive", "last": 1000},
+        {"mono": 1099, "expect": "alive", "last": 1000},
+        {"mono": 1100, "expect": "stalled"}
+      ]
+    },
+    {
+      "name": "reboot-rebase",
+      "description": "A monotonic value below lastMaterialMono rebases to now, reports no stall and counts the budget from there.",
+      "budget": 100,
+      "start": 5000,
+      "steps": [
+        {"mono": 5000, "expect": "alive", "last": 5000},
+        {"mono": 7, "expect": "alive", "last": 7},
+        {"mono": 106, "expect": "alive", "last": 7},
+        {"mono": 107, "expect": "stalled"}
+      ]
+    },
+    {
+      "name": "wall-clock-none",
+      "description": "The control of the two jump scenarios: the same monotonic timeline without a jump.",
+      "budget": 100,
+      "start": 1000,
+      "steps": [
+        {"mono": 1000, "expect": "alive", "last": 1000},
+        {"mono": 1050, "expect": "alive", "last": 1000},
+        {"mono": 1099, "expect": "alive", "last": 1000},
+        {"mono": 1100, "expect": "stalled"}
+      ]
+    },
+    {
+      "name": "wall-clock-jump-forward",
+      "description": "The wall clock jumps two hours forward, below the absolute deadline: the stall stays at its monotonic second.",
+      "budget": 100,
+      "start": 1000,
+      "steps": [
+        {"mono": 1000, "expect": "alive", "last": 1000},
+        {"mono": 1050, "do": [{"type": "wall", "arg": 7200}], "expect": "alive", "last": 1000},
+        {"mono": 1099, "expect": "alive", "last": 1000},
+        {"mono": 1100, "expect": "stalled"}
+      ]
+    },
+    {
+      "name": "wall-clock-jump-backward",
+      "description": "The wall clock jumps a day backward: the stall stays at its monotonic second.",
+      "budget": 100,
+      "start": 1000,
+      "steps": [
+        {"mono": 1000, "expect": "alive", "last": 1000},
+        {"mono": 1050, "do": [{"type": "wall", "arg": -86400}], "expect": "alive", "last": 1000},
+        {"mono": 1099, "expect": "alive", "last": 1000},
+        {"mono": 1100, "expect": "stalled"}
+      ]
+    },
+    {
+      "name": "resume-near-budget",
+      "description": "A safe resume keeps the attempt and is no progress, so the budget of the attempt still ends on time.",
+      "budget": 100,
+      "start": 1000,
+      "steps": [
+        {"mono": 1000, "expect": "alive", "last": 1000},
+        {"mono": 1095, "do": [{"type": "resume"}], "expect": "alive", "last": 1000},
+        {"mono": 1099, "expect": "alive", "last": 1000},
+        {"mono": 1100, "expect": "stalled"}
+      ]
+    }
+  ]
+}

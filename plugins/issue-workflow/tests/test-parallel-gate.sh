@@ -28,6 +28,7 @@ pass() { printf 'ok: %s\n' "$*"; }
 
 # fixture <name> <exit code> [serial]: a test file that counts its runs,
 # records its TMPDIR and appends start/end lines to the shared order file.
+# A requested rendezvous waits for peer starts, with a bounded timeout.
 fixture() {
   local name="$1" code="$2" serial="${3:-}"
   {
@@ -36,8 +37,19 @@ fixture() {
     cat <<EOF
 echo "run $name" >>"\$PG_FX_STATE/count-$name"
 printf '%s\n' "\$TMPDIR" >"\$PG_FX_STATE/tmpdir-$name"
+delay_var="PG_FX_START_DELAY_$name"
+if [[ -n \${!delay_var:-} ]]; then sleep "\${!delay_var}"; fi
 echo "start $name" >>"\$PG_FX_STATE/order"
-sleep 1
+if [[ -n \${PG_FX_RENDEZVOUS:-} ]]; then
+  deadline=\$((SECONDS + \${PG_FX_RENDEZVOUS_TIMEOUT:-60}))
+  while (( SECONDS < deadline )); do
+    starts=\$(grep -c '^start ' "\$PG_FX_STATE/order" || true)
+    (( starts >= PG_FX_RENDEZVOUS )) && break
+    sleep 0.1
+  done
+else
+  sleep 1
+fi
 echo "fixture $name output line"
 echo "end $name" >>"\$PG_FX_STATE/order"
 exit $code
@@ -57,6 +69,17 @@ gate() {
   echo "$rc"
 }
 
+order_concurrent() {
+  local line starts=0
+  while IFS= read -r line; do
+    case $line in
+      'start '*) starts=$((starts + 1)) ;;
+      'end '*) (( starts >= 2 )) && return 0 || return 1 ;;
+    esac
+  done <"$PG_FX_STATE/order"
+  return 1
+}
+
 fixture pass_a 0
 fixture pass_b 0
 fixture pass_c 0
@@ -66,7 +89,7 @@ fixture serial_one 0 serial
 # T1 (A5): two passing parallel files -> exit 0, both PASS, each ran once,
 # each with its own TMPDIR.
 reset_state
-rc="$(gate "$tmp/t1.out" --jobs 2 --log-dir "$tmp/logs1" "$fx/pass_a.sh" "$fx/pass_b.sh")"
+rc="$(PG_FX_RENDEZVOUS=2 gate "$tmp/t1.out" --jobs 2 --log-dir "$tmp/logs1" "$fx/pass_a.sh" "$fx/pass_b.sh")"
 [[ $rc == 0 ]] && pass "T1 exit 0" || fail "T1 exit $rc: $(cat "$tmp/t1.out")"
 grep -qE "^PASS $fx/pass_a.sh exit=0 [0-9]+ms$" "$tmp/t1.out" && grep -qE "^PASS $fx/pass_b.sh exit=0 [0-9]+ms$" "$tmp/t1.out" \
   && pass "T1 both PASS" || fail "T1 PASS lines: $(cat "$tmp/t1.out")"
@@ -78,9 +101,19 @@ ta="$(cat "$PG_FX_STATE/tmpdir-pass_a")"; tb="$(cat "$PG_FX_STATE/tmpdir-pass_b"
 [[ -f $tmp/logs1/pass_a.sh.log && -f $tmp/logs1/pass_b.sh.log ]] && grep -q 'fixture pass_a output line' "$tmp/logs1/pass_a.sh.log" \
   && pass "T1 own log per file" || fail "T1 logs missing"
 # Both started before either ended: the two files really ran concurrently.
-first_end="$(grep -n '^end ' "$PG_FX_STATE/order" | head -1 | cut -d: -f1)"
-last_start="$(grep -n '^start ' "$PG_FX_STATE/order" | tail -1 | cut -d: -f1)"
-(( last_start < first_end )) && pass "T1 ran concurrently" || fail "T1 order: $(tr '\n' ' ' <"$PG_FX_STATE/order")"
+order_concurrent && pass "T1 ran concurrently" || fail "T1 order: $(tr '\n' ' ' <"$PG_FX_STATE/order")"
+
+# T1b: a delayed second start still overlaps with the first worker.
+reset_state
+rc="$(PG_FX_RENDEZVOUS=2 PG_FX_START_DELAY_pass_b=2 gate "$tmp/t1b.out" --jobs 2 --log-dir "$tmp/logs1b" "$fx/pass_a.sh" "$fx/pass_b.sh")"
+[[ $rc == 0 ]] && pass "T1b exit 0" || fail "T1b exit $rc: $(cat "$tmp/t1b.out")"
+order_concurrent && pass "T1b ran concurrently" || fail "T1b order: $(tr '\n' ' ' <"$PG_FX_STATE/order")"
+
+# T1c: serial workers must fail the strict concurrency check.
+reset_state
+rc="$(PG_FX_RENDEZVOUS=2 PG_FX_RENDEZVOUS_TIMEOUT=1 gate "$tmp/t1c.out" --jobs 1 --log-dir "$tmp/logs1c" "$fx/pass_a.sh" "$fx/pass_b.sh")"
+[[ $rc == 0 ]] && pass "T1c exit 0" || fail "T1c exit $rc: $(cat "$tmp/t1c.out")"
+order_concurrent && fail "T1c order: $(tr '\n' ' ' <"$PG_FX_STATE/order")" || pass "T1c ran serially"
 
 # T2 (A4): one failing parallel file -> exit 1, failed=1, the others still ran.
 reset_state

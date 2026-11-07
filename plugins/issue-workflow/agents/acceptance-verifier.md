@@ -5,6 +5,12 @@ tools: Read, Grep, Glob, Bash, Write, Agent, ToolSearch, mcp__claude-in-chrome__
 disallowedTools: Edit, NotebookEdit
 permissionMode: default
 maxTurns: 60
+hooks:
+  PostToolUse:
+    - matcher: "*"
+      hooks:
+        - type: command
+          command: bash "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/record-tool-progress.sh"
 ---
 
 # Role: acceptance-verifier

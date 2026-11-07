@@ -16,6 +16,8 @@
 #   [--generation n] [--stall-deadline iso|epoch] [--profile-stage s]
 #   [--use-fallback [true|false]] [--add-recovery]
 # checkpoint <issue> <name> [--key k] [--pr n] [--head sha] [--commit sha] [--evidence ref...]
+# heartbeat <issue> --ctx c --attempt-id a --generation n --kind k --stall-deadline iso|epoch
+# stalled <issue> --ctx c --attempt-id a --generation n   once per attemptId
 # finish <issue> <outcome>
 # show <issue>, log <issue>, verify <issue>     read-only
 # guard <issue> <prepare|merge|close>           before an irreversible step
@@ -46,17 +48,20 @@ def sha: type == "string" and test("^[0-9a-f]{7,64}$");
 def iso: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$");
 def safe: pat("^[A-Za-z0-9._/-]{1,200}$") and (contains("..") | not);
 def nullor(f): . == null or f;
+def attempt_id: pat("^[A-Za-z0-9._:-]{1,200}$");
 def checkpoints: ["plan_accepted","package_complete","merge_complete","verifier_verdict","fixer_handoff","pr_created","ci_passed","merged","issue_closed"];
 def phases: ["preflight","selection","planning","packagePlanning","implementation","integration","acceptanceVerification","fix","ciWait","merge","close"];
 def key_valid($r):
-  if $r.checkpoint == "verifier_verdict" then oneof(["PASS","READY_FOR_CI","FAIL"])
+  if $r.event == "heartbeat" then safe
+  elif $r.event == "stalled" then . == "stall_budget_exceeded"
+  elif $r.checkpoint == "verifier_verdict" then oneof(["PASS","READY_FOR_CI","FAIL"])
   elif $r.checkpoint == "merge_complete" then . == "final" or sha
   elif $r.checkpoint == "package_complete" then safe
   else nullor(safe) end;
 def invalid_field($outcomes):
   . as $r
   | [["at", ($r.at | iso)],
-     ["event", ($r.event | oneof(["begin","transition","checkpoint","reconcile","revoke","reopen","finish"]))],
+     ["event", ($r.event | oneof(["begin","transition","checkpoint","reconcile","revoke","reopen","finish","heartbeat","stalled"]))],
      ["checkpoint", (if ($r.event | oneof(["checkpoint","reconcile","revoke"])) then ($r.checkpoint | oneof(checkpoints)) else $r.checkpoint == null end)],
      ["key", ($r.key | key_valid($r))],
      ["source", ($r.source | oneof(["local","github"]))],
@@ -66,7 +71,7 @@ def invalid_field($outcomes):
      ["phase", ($r.phase | nullor(oneof(phases)))],
      ["role", ($r.role | nullor(pat("^[a-z][a-z0-9:-]{0,63}$")))],
      ["ctx", ($r.ctx | nullor(pat("^[a-z][a-z0-9-]{0,63}$")))],
-     ["attemptId", ($r.attemptId | nullor(pat("^[A-Za-z0-9._:-]{1,200}$")))],
+     ["attemptId", ($r.attemptId | if ($r.event | oneof(["heartbeat","stalled"])) then attempt_id else nullor(attempt_id) end)],
      ["generation", ($r.generation | nullor(count))],
      ["startedAt", ($r.startedAt | iso)],
      ["updatedAt", ($r.updatedAt | iso)],
@@ -100,9 +105,11 @@ def verify_step($line; $outcomes):
     elif $r.prevHash != (.last // "genesis") then .reason = "chain_break"
     elif .seq > 0 and ($r.runId != .runId or $r.issue != .issue) then .reason = "run_mismatch"
     elif (.seq == 0 and ($r.event != "begin" or $r.state != "running"))
-      or (.seq > 0 and ($r.event == "begin" or (legal(.state; $r.state) | not))) then .reason = "illegal_transition"
+      or (.seq > 0 and ($r.event == "begin" or (legal(.state; $r.state) | not)))
+      or ($r.event == "stalled" and any(.stalled[]; . == $r.attemptId)) then .reason = "illegal_transition"
     elif ($r | invalid_field($outcomes)) != null or ($text | utf8bytelength) > 4096 then .reason = "invalid_value"
-    else .penult = .last | .last = $r.hash | .seq = $r.seq | .runId = $r.runId | .issue = $r.issue | .state = $r.state end;
+    else .penult = .last | .last = $r.hash | .seq = $r.seq | .runId = $r.runId | .issue = $r.issue | .state = $r.state
+      | .stalled += (if $r.event == "stalled" then [$r.attemptId] else [] end) end;
 def ledger_fold:
   . as $all
   | (reduce $all[] as $r ([];
@@ -151,7 +158,7 @@ def resume_next($cs):
 ledger_jq() { jq "$@" | tr -d '\r'; }
 
 ledger_usage() {
-  echo 'usage: execution-ledger.sh begin <issue> --mode AUTO --input-head <sha> --branch <branch> | transition <issue> [--phase p] [--role r] [--ctx c] [--state s] [--attempt-id a] [--generation n] [--stall-deadline t] [--profile-stage s] [--use-fallback [true|false]] [--add-recovery] | checkpoint <issue> <name> [--key k] [--pr n] [--head sha] [--commit sha] [--evidence ref...] | finish <issue> <outcome> | show|log|verify|quarantine <issue> | guard <issue> <prepare|merge|close> | resume <issue> [--pr n]' >&2
+  echo 'usage: execution-ledger.sh begin <issue> --mode AUTO --input-head <sha> --branch <branch> | transition <issue> [--phase p] [--role r] [--ctx c] [--state s] [--attempt-id a] [--generation n] [--stall-deadline t] [--profile-stage s] [--use-fallback [true|false]] [--add-recovery] | checkpoint <issue> <name> [--key k] [--pr n] [--head sha] [--commit sha] [--evidence ref...] | heartbeat <issue> --ctx c --attempt-id a --generation n --kind k --stall-deadline t | stalled <issue> --ctx c --attempt-id a --generation n | finish <issue> <outcome> | show|log|verify|quarantine <issue> | guard <issue> <prepare|merge|close> | resume <issue> [--pr n]' >&2
   exit 64
 }
 
@@ -200,7 +207,7 @@ ledger_verify_files() {
   paste -d ' ' "$tmp/hashes" "$tmp/lines" >"$tmp/joined"
   [[ ! -f "$LEDGER_HEAD" ]] || stored="$(tr -d '\r' <"$LEDGER_HEAD")"
   LEDGER_VERDICT="$(ledger_jq -cRn --arg head "$stored" --argjson outcomes "$LEDGER_OUTCOMES" "$LEDGER_DEFS"'
-    reduce inputs as $line ({seq:0,last:null,penult:null,runId:null,issue:null,state:null,reason:null};
+    reduce inputs as $line ({seq:0,last:null,penult:null,runId:null,issue:null,state:null,reason:null,stalled:[]};
       if .reason then . else verify_step($line; $outcomes) end)
     | if .reason == null then .reason = head_reason($head; .seq; .last; .penult) else . end
     | if .reason then {valid:false,reason:.reason} else {valid:true,seq:.seq,records:.seq} end' "$tmp/joined")"
@@ -250,7 +257,7 @@ ledger_build() {
     | {schema:1,seq:(($base.seq // 0) + 1),at:$now,event:$m.event,checkpoint:$m.checkpoint,key:$m.key,
        source:$m.source,runId:$m.runId,issue:$m.issue,pr:$m.pr,phase:$m.phase,role:$m.role,ctx:$m.ctx,
        attemptId:$m.attemptId,generation:$m.generation,startedAt:$m.startedAt,updatedAt:$now,
-       lastMaterialProgressAt:(if $m.event == "checkpoint" then $now else $m.lastMaterialProgressAt end),
+       lastMaterialProgressAt:(if $m.event == "checkpoint" or $m.event == "heartbeat" then $now else $m.lastMaterialProgressAt end),
        stallDeadline:$m.stallDeadline,state:$m.state,inputHeadSha:$m.inputHeadSha,
        outputCommitSha:$m.outputCommitSha,evidenceRefs:$m.evidenceRefs,
        recoveryCount:($m.recoveryCount + (if $m.event == "reopen" or $over.addRecovery then 1 else 0 end)),
@@ -296,6 +303,13 @@ ledger_set_str() { LEDGER_OVER="$(ledger_jq -c --arg k "$1" --arg v "$2" '.[$k] 
 ledger_set_int() {
   [[ "$2" =~ ^(0|[1-9][0-9]{0,8})$ ]] || ledger_refuse "$1"
   LEDGER_OVER="$(ledger_jq -c --arg k "$1" --argjson v "$2" '.[$k] = $v' <<<"$LEDGER_OVER")"
+}
+
+ledger_set_deadline() {
+  ledger_set_str stallDeadline "$1"
+  if [[ "$1" =~ ^[0-9]{1,10}$ ]]; then
+    LEDGER_OVER="$(ledger_jq -c '.stallDeadline |= (tonumber | todate)' <<<"$LEDGER_OVER")"
+  fi
 }
 
 ledger_cmd_begin() {
@@ -404,12 +418,7 @@ ledger_cmd_transition() {
       --attempt-id) ledger_set_str attemptId "$2" ;;
       --generation) ledger_set_int generation "$2" ;;
       --profile-stage) ledger_set_str profileStage "$2" ;;
-      --stall-deadline)
-        ledger_set_str stallDeadline "$2"
-        if [[ "$2" =~ ^[0-9]{1,10}$ ]]; then
-          LEDGER_OVER="$(ledger_jq -c '.stallDeadline |= (tonumber | todate)' <<<"$LEDGER_OVER")"
-        fi
-        ;;
+      --stall-deadline) ledger_set_deadline "$2" ;;
       *) ledger_usage ;;
     esac
     shift 2
@@ -448,6 +457,62 @@ ledger_cmd_checkpoint() {
   if (( rc != 0 )); then printf '%s\n' "$fold"; exit "$rc"; fi
   duplicate="$(ledger_jq -r --argjson o "$LEDGER_OVER" '
     . as $fold | any(.held[]; .checkpoint == $o.checkpoint and .key == $o.key and .head == ($o.inputHeadSha // $fold.head))' <<<"$fold")"
+  if [[ "$duplicate" == true ]]; then
+    printf '{"recorded":false,"duplicate":true}\n'
+    return 0
+  fi
+  ledger_write
+  ledger_jq -cn --argjson seq "$LEDGER_SEQ" '{recorded:true,seq:$seq}'
+}
+
+# Sets LEDGER_OVER for heartbeat and stalled: every option is required.
+ledger_liveness_args() {
+  local event="$1" ctx='' attempt='' generation='' kind='' deadline=''
+  shift
+  while (( $# )); do
+    (( $# >= 2 )) || ledger_usage
+    case "$1" in
+      --ctx) ctx="$2" ;;
+      --attempt-id) attempt="$2" ;;
+      --generation) generation="$2" ;;
+      --kind) [[ "$event" == heartbeat ]] || ledger_usage; kind="$2" ;;
+      --stall-deadline) [[ "$event" == heartbeat ]] || ledger_usage; deadline="$2" ;;
+      *) ledger_usage ;;
+    esac
+    shift 2
+  done
+  [[ -n "$ctx" && -n "$attempt" && -n "$generation" ]] || ledger_usage
+  [[ "$event" == stalled || ( -n "$kind" && -n "$deadline" ) ]] || ledger_usage
+  LEDGER_OVER="{\"event\":\"$event\"}"
+  ledger_set_str ctx "$ctx"
+  ledger_set_str attemptId "$attempt"
+  ledger_set_int generation "$generation"
+  if [[ "$event" == heartbeat ]]; then
+    ledger_set_str key "$kind"
+    ledger_set_deadline "$deadline"
+  else
+    ledger_set_str key stall_budget_exceeded
+  fi
+}
+
+ledger_cmd_heartbeat() {
+  local issue="$1"
+  shift
+  ledger_liveness_args heartbeat "$@"
+  ledger_open_append "$issue"
+  ledger_record
+}
+
+ledger_cmd_stalled() {
+  local issue="$1" duplicate
+  shift
+  ledger_liveness_args stalled "$@"
+  ledger_open_append "$issue"
+  # Validate first: a refused value stays refused on a repeat for the attempt.
+  ledger_build
+  duplicate="$(ledger_jq -s --argjson o "$LEDGER_OVER" \
+    'any(.[]; .event == "stalled" and .attemptId == $o.attemptId)' "$LEDGER_LOG" 2>/dev/null)" \
+    || ledger_corrupt malformed_line
   if [[ "$duplicate" == true ]]; then
     printf '{"recorded":false,"duplicate":true}\n'
     return 0
@@ -614,7 +679,7 @@ ledger_cmd_resume() {
 ledger_main() {
   local cmd="${1:-}" issue="${2:-}"
   case "$cmd" in
-    begin|transition|checkpoint|finish|show|log|verify|guard|quarantine|resume) ;;
+    begin|transition|checkpoint|heartbeat|stalled|finish|show|log|verify|guard|quarantine|resume) ;;
     *) ledger_usage ;;
   esac
   [[ "$issue" =~ ^[1-9][0-9]{0,8}$ ]] || ledger_usage
@@ -636,6 +701,8 @@ ledger_main() {
     begin) ledger_cmd_begin "$issue" "$@" ;;
     transition) ledger_cmd_transition "$issue" "$@" ;;
     checkpoint) ledger_cmd_checkpoint "$issue" "$@" ;;
+    heartbeat) ledger_cmd_heartbeat "$issue" "$@" ;;
+    stalled) ledger_cmd_stalled "$issue" "$@" ;;
     finish) ledger_cmd_finish "$issue" "$@" ;;
     show)
       [[ -f "$LEDGER_LOG" ]] || ledger_die no_ledger 3

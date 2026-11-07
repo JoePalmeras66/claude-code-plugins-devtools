@@ -4,19 +4,39 @@
 # for the fence generation of attempt-fence.sh, which it raises and never resets;
 # next raises it on restart and fallback. Both mint under the fence lock before
 # the chain is written, so that a bump and a publish serialize. The chain carries
-# runId, generation and attemptId additively.
-# check <issue> <ctx> exits 0 before the deadline, or 7 with a stalled fail JSON.
-# next <issue> <ctx> --event stalled|exhausted|transient|invariant|no_fallback|dialog|unknown_state|auto_deny
+# runId, generation and attemptId additively, and .progress
+# {budgetSeconds,lastMaterialMono,fingerprints,spoolOffset,spoolPane}, renewed for
+# every new attempt, .stalledAttempts and .lastStall. Budget and clock come from
+# material-progress.sh; lastMaterialMono is monotonic seconds. spoolOffset is valid
+# for spoolPane only: a role in another pane has its own spool, which check reads
+# from 0.
+# check <issue> <ctx> [--worktree p] [--pr n] is the only AUTO stall authority:
+# the absolute deadline first (exit 7 with a stalled fail JSON, nothing written),
+# then material progress. The probe runs before the fence lock, because gh can be
+# slow; the chain is re-read and decided under it. A change moves lastMaterialMono
+# and appends one ledger heartbeat with the first changed kind. A monotonic value
+# below lastMaterialMono (reboot) rebases to now and reports no stall. At
+# budgetSeconds without material progress it applies the `next --event stalled`
+# decision, prints it and exits 8 on restart or fallback, 7 on fail. Otherwise it
+# exits 0 silently. A chain without .progress only has the absolute deadline.
+# Every attempt stalls once: a repeat, from check or from next --event stalled,
+# replays .lastStall with replayed:true and changes nothing. That includes a check
+# that saw an attempt which another process stalled while this one probed.
+# next <issue> <ctx> --event stalled|exhausted|transient|invariant|no_fallback|dialog|unknown_state|auto_deny [--attempt <n>]
+# --attempt names the attempt the caller acted on. A stale one replays on
+# --event stalled and otherwise, or with nothing to replay, exits 5 {error:stale_attempt}.
+# Without it next --event stalled needs no budget: it stalls the current attempt.
 # fence <issue> <ctx> --attempt <n> checks the current attempt and leaves the
 # chain untouched; a stale attempt appends one record to recovery/fence-rejects.jsonl.
 # auto_deny optionally accepts --countdown <seconds> (0 to 99999; default 0).
 # prints {action,stage,useFallback,attempt,reason,stopReason,signal,class},
 # appends the event, and exits 0 for restart/fallback/resume/wait or 7 for fail.
+# Both next and the decision of check hold the fence lock from read to write.
 # show <issue> <ctx> prints the chain. Missing chains exit 3 {error:no_chain};
 # stale tokens on begin/next exit 5 {error:stale_attempt}; bad positive-integer knobs
 # exit 4 {error:invalid_configuration}; an unreadable generations file exits 4
 # {error:invalid_generations}; a fence lock timeout exits 6 {error:lock_timeout}
-# with nothing written; usage exits 64.
+# with nothing written; material-progress.sh exits 4 on stderr; usage exits 64.
 # Knobs: CLAUDE_ISSUE_MAX_STALL_RESTARTS=1,
 # CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES=2, CLAUDE_ISSUE_MAX_SAFE_CONTINUES=3,
 # CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES=180,
@@ -27,21 +47,45 @@
 # temporary file and mv. Recovery class is read from failure-taxonomy.json.
 set -euo pipefail
 
-usage() { echo 'usage: role-recovery.sh begin <issue> <ctx> --role <role> | check|show <issue> <ctx> | fence <issue> <ctx> --attempt <n> | next <issue> <ctx> --event <event> [--countdown <seconds> for auto_deny]' >&2; exit 64; }
+usage() { echo 'usage: role-recovery.sh begin <issue> <ctx> --role <role> | check <issue> <ctx> [--worktree <path>] [--pr <n>] | show <issue> <ctx> | fence <issue> <ctx> --attempt <n> | next <issue> <ctx> --event <event> [--attempt <n>] [--countdown <seconds> for auto_deny]' >&2; exit 64; }
 error() { printf '{"error":"%s"}\n' "$1"; exit "$2"; }
 command -v jq >/dev/null 2>&1 || usage
 # shellcheck source=attempt-fence.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/attempt-fence.sh"
 # shellcheck source=execution-ledger.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/execution-ledger.sh"
+# shellcheck source=material-progress.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/material-progress.sh"
 cmd="${1:-}" issue="${2:-}" ctx="${3:-}"
 [[ "$issue" =~ ^[1-9][0-9]{0,8}$ && "$ctx" =~ ^[a-z][a-z0-9-]*$ ]] || usage
+event='' countdown='' requested_attempt='' worktree='' pr=''
 case "$cmd" in
   begin) [[ $# -eq 5 && "$4" == --role && "$5" != '' ]] || usage ;;
   next)
-    [[ ( $# -eq 5 || ( $# -eq 7 && "$5" == auto_deny && "$6" == --countdown && "$7" =~ ^[0-9]{1,5}$ ) )
-      && "$4" == --event && "$5" =~ ^(stalled|exhausted|transient|invariant|no_fallback|dialog|unknown_state|auto_deny)$ ]] || usage ;;
-  check|show) [[ $# -eq 3 ]] || usage ;;
+    [[ "${4:-}" == --event && "${5:-}" =~ ^(stalled|exhausted|transient|invariant|no_fallback|dialog|unknown_state|auto_deny)$ ]] || usage
+    event="$5"
+    set -- "${@:6}"
+    while (( $# )); do
+      (( $# >= 2 )) || usage
+      case "$1" in
+        --countdown) [[ "$event" == auto_deny && -z "$countdown" && "$2" =~ ^[0-9]{1,5}$ ]] || usage; countdown="$2" ;;
+        --attempt) [[ -z "$requested_attempt" && "$2" =~ ^[1-9][0-9]*$ ]] || usage; requested_attempt="$2" ;;
+        *) usage ;;
+      esac
+      shift 2
+    done ;;
+  check)
+    set -- "${@:4}"
+    while (( $# )); do
+      (( $# >= 2 )) || usage
+      case "$1" in
+        --worktree) [[ -z "$worktree" && -n "$2" ]] || usage; worktree="$2" ;;
+        --pr) [[ -z "$pr" && "$2" =~ ^[1-9][0-9]*$ ]] || usage; pr="$2" ;;
+        *) usage ;;
+      esac
+      shift 2
+    done ;;
+  show) [[ $# -eq 3 ]] || usage ;;
   fence) [[ $# -eq 5 && "$4" == --attempt && "$5" =~ ^[1-9][0-9]*$ ]] || usage ;;
   *) usage ;;
 esac
@@ -113,6 +157,97 @@ authorize_mutation() {
   fence_lock_acquire || error lock_timeout 6
   fence_authorize "$token_ctx" "role-$cmd"
 }
+# Holds the fence lock for a read that decides; the caller writes and releases.
+lock_chain() {
+  fence_paths "$issue" || usage
+  [[ -n "$FENCE_LOCK_HELD" ]] || fence_lock_acquire || error lock_timeout 6
+}
+read_chain() { state="$(jq -ce 'select(.schema == 1)' "$file" | tr -d '\r')" || usage; }
+read_position() {
+  stage="$(jq -r '.stage' <<<"$state" | tr -d '\r')"
+  attempt="$(jq -r '.attempt' <<<"$state" | tr -d '\r')"
+  deadline="$(jq -r '.deadlineAt' <<<"$state" | tr -d '\r')"
+  [[ "$deadline" =~ ^[0-9]+$ ]] || usage
+  fallback=false
+  if [[ "$stage" == fallback ]]; then fallback=true; fi
+}
+# fence_paths must have run.
+current_pane() {
+  jq -r '.agentPaneId // empty' "$FENCE_WORKFLOW/herdr/$ctx.json" 2>/dev/null | tr -d '\r' || true
+}
+# Sets progress_state, the .progress of a new attempt. Runs before any mint, so
+# that a refusal of the library leaves generation and chain untouched.
+fresh_progress() {
+  local budget mono pane offset=0 spool
+  budget="$(progress_budget "$1")" || exit "$?"
+  mono="$(progress_now)" || exit "$?"
+  fence_paths "$issue" || usage
+  pane="$(current_pane)"
+  if [[ -n "$pane" ]]; then
+    spool="$FENCE_ROOT/.claude/worktrees/workflow/progress/$(progress_sanitize_pane "$pane").spool"
+    if [[ -f "$spool" ]]; then offset="$(wc -c <"$spool" | tr -d ' ')"; fi
+  fi
+  progress_state="$(jq -cn --argjson budget "$budget" --argjson mono "$mono" --argjson offset "$offset" --arg pane "$pane" \
+    '{budgetSeconds:$budget,lastMaterialMono:$mono,fingerprints:{},spoolOffset:$offset,
+      spoolPane:(if $pane == "" then null else $pane end)}' | tr -d '\r')"
+}
+# A restart replaces the pane after the mint, so the offset of the old pane does
+# not fit the spool of the new one. Runs before the probe, which reads the chain.
+rebind_spool() {
+  local pane
+  fence_paths "$issue" || usage
+  pane="$(current_pane)"
+  [[ -n "$pane" && "$pane" != "$(jq -r '.progress.spoolPane // empty' <<<"$state" | tr -d '\r')" ]] || return 0
+  authorize_mutation
+  lock_chain
+  read_chain
+  if [[ "$(jq -r '.generation' <<<"$state" | tr -d '\r')" == "$seen_generation" ]]; then
+    state="$(jq -c --arg pane "$pane" '.progress.spoolOffset=0 | .progress.spoolPane=$pane' <<<"$state" | tr -d '\r')"
+    write "$state"
+  fi
+  fence_lock_release
+}
+attempt_stalled() {
+  jq -e --argjson attempt "$1" '.lastStall != null and any(.stalledAttempts[]?; . == $attempt)' <<<"$state" >/dev/null
+}
+# Prints the decision of the attempt's stall again; nothing is written.
+replay_stall() {
+  local result
+  result="$(jq -c '.lastStall + {replayed:true}' <<<"$state" | tr -d '\r')"
+  printf '%s\n' "$result"
+  [[ "$(jq -r '.action' <<<"$result" | tr -d '\r')" != fail ]] || exit 7
+  [[ "$cmd" != check ]] || exit 8
+  exit 0
+}
+# Under the fence lock, on the re-read chain. Returns only for a stall, with the
+# new fingerprints in state and event=stalled; every other outcome exits here.
+decide_progress() {
+  local changed kind='' mono last budget old saved
+  if attempt_stalled "$seen_attempt"; then replay_stall; fi
+  [[ "$(jq -r '.generation' <<<"$state" | tr -d '\r')" == "$seen_generation" ]] || exit 0
+  mono="$(progress_now)" || exit "$?"
+  last="$(jq -r '.progress.lastMaterialMono' <<<"$state" | tr -d '\r')"
+  budget="$(jq -r '.progress.budgetSeconds' <<<"$state" | tr -d '\r')"
+  [[ "$last" =~ ^[0-9]+$ && "$budget" =~ ^[0-9]+$ ]] || usage
+  old="$(jq -r '.progress.fingerprints | to_entries[] | "\(.key) \(.value)"' <<<"$state" | tr -d '\r')"
+  changed="$(progress_diff "$old" "$probed")"
+  kind="${changed%%$'\n'*}"
+  if [[ -n "$kind" ]] || (( mono < last )); then last="$mono"; fi
+  saved="$state"
+  state="$(jq -c --argjson last "$last" --arg probed "$probed" \
+    '.progress.lastMaterialMono=$last
+     | .progress.fingerprints=($probed | split("\n") | map(select(. != "") | split(" ") | {key:.[0],value:.[1]}) | from_entries)' \
+    <<<"$state" | tr -d '\r')"
+  if (( mono - last >= budget )); then event=stalled; return 0; fi
+  [[ "$state" == "$saved" ]] || write "$state"
+  fence_lock_release
+  if [[ -n "$kind" ]]; then
+    CLAUDE_ISSUE_ATTEMPT_FENCE='' ledger_hook "$issue" heartbeat --ctx "$ctx" \
+      --attempt-id "$(jq -r '.attemptId' <<<"$state" | tr -d '\r')" --generation "$seen_generation" \
+      --kind "$kind" --stall-deadline "$((now + budget))"
+  fi
+  exit 0
+}
 decision() {
   jq -cn --arg action "$1" --arg stage "$2" --argjson fallback "$3" --argjson attempt "$4" \
     --arg reason "$5" --arg stop "$6" --arg signal "$7" --argjson tax "$taxonomy" \
@@ -124,10 +259,11 @@ decision() {
 # One ledger transition per begin or next, after fence_lock_release, so no
 # nested lock order exists. The mutation is already authorized and a mint may
 # just have superseded the token of the caller, so the hook runs without it.
-# <state> is the ledger state to set, empty to keep it. deadlineAt goes in as
-# epoch seconds; execution-ledger.sh stores it as ISO UTC.
+# <state> is the ledger state to set, empty to keep it. A set state starts an
+# attempt, so it also sets the stall deadline: wall-clock now + budget as epoch
+# seconds, which execution-ledger.sh stores as ISO UTC. It is display only.
 ledger_transition() {
-  local arg args=(--ctx "$ctx") phase=''
+  local arg args=(--ctx "$ctx") phase='' budget
   case "$ctx" in
     role-plan) phase=planning ;;
     role-wpp) phase=packagePlanning ;;
@@ -138,10 +274,13 @@ ledger_transition() {
     role-close) phase=close ;;
   esac
   if [[ -n "$phase" ]]; then args+=(--phase "$phase"); fi
-  if [[ -n "$1" ]]; then args+=(--state "$1"); fi
+  if [[ -n "$1" ]]; then
+    budget="$(jq -r '.progress.budgetSeconds' <<<"$state" | tr -d '\r')"
+    args+=(--state "$1" --stall-deadline "$((now + budget))")
+  fi
   while IFS= read -r arg; do args+=("$arg"); done < <(jq -r '
     ["--role",.role],["--attempt-id",.attemptId],["--generation",.generation],
-    ["--stall-deadline",.deadlineAt],["--profile-stage",.stage],["--use-fallback",(.fallbackUsed // false)]
+    ["--profile-stage",.stage],["--use-fallback",(.fallbackUsed // false)]
     | select(.[1] != null) | .[]' <<<"$state" | tr -d '\r')
   CLAUDE_ISSUE_ATTEMPT_FENCE='' ledger_hook "$issue" transition "${args[@]}"
 }
@@ -153,13 +292,14 @@ if [[ "$cmd" == begin ]]; then
     '.roles[$role] | .state == "OPEN" and (.until | type == "number" and . > $now)' <<<"$circuits" >/dev/null; then
     circuit=OPEN
   fi
+  fresh_progress "$5"
   mint_identity "$5"
   state="$(jq -cn --arg role "$5" --arg ctx "$ctx" --arg circuit "$circuit" --argjson now "$now" \
-    --argjson minutes "$CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES" --argjson identity "$fence_identity" \
+    --argjson minutes "$CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES" --argjson identity "$fence_identity" --argjson progress "$progress_state" \
     '{schema:1,role:$role,ctx:$ctx,startedAt:$now,deadlineAt:($now+$minutes*60),
       stage:(if $circuit == "OPEN" then "fallback" else "primary" end),attempt:1,circuit:$circuit,
       stallRestarts:0,transientRetries:0,safeContinues:0,fallbackUsed:($circuit == "OPEN"),
-      autoDenyUntil:null,lastEvent:null,events:[]} + $identity' | tr -d '\r')"
+      autoDenyUntil:null,lastEvent:null,events:[],stalledAttempts:[],lastStall:null,progress:$progress} + $identity' | tr -d '\r')"
   write "$state"
   fence_lock_release
   ledger_transition running
@@ -168,7 +308,8 @@ if [[ "$cmd" == begin ]]; then
 fi
 [[ "$cmd" != next ]] || authorize_mutation
 [[ -f "$file" ]] || error no_chain 3
-state="$(jq -ce 'select(.schema == 1)' "$file" | tr -d '\r')" || usage
+[[ "$cmd" != next ]] || lock_chain
+read_chain
 if [[ "$cmd" == show ]]; then printf '%s\n' "$state"; exit 0; fi
 if [[ "$cmd" == fence ]]; then
   jq -cn --argjson requested "$5" --argjson current "$(jq -r '.attempt' <<<"$state")" \
@@ -182,16 +323,33 @@ if [[ "$cmd" == fence ]]; then
     "$(jq -r '.attempt' <<<"$state" | tr -d '\r')" || true
   exit 5
 fi
-stage="$(jq -r '.stage' <<<"$state" | tr -d '\r')"
-attempt="$(jq -r '.attempt' <<<"$state" | tr -d '\r')"
-deadline="$(jq -r '.deadlineAt' <<<"$state" | tr -d '\r')"
-[[ "$deadline" =~ ^[0-9]+$ ]] || usage
-fallback=false; [[ "$stage" == fallback ]] && fallback=true
+read_position
 if [[ "$cmd" == check ]]; then
   if (( now >= deadline )); then decision fail "$stage" "$fallback" "$attempt" deadline stalled recovery_deadline_exceeded; exit 7; fi
-  exit 0
+  jq -e '.progress | type == "object"' <<<"$state" >/dev/null || exit 0
+  seen_attempt="$attempt"
+  seen_generation="$(jq -r '.generation' <<<"$state" | tr -d '\r')"
+  rebind_spool
+  probe_args=()
+  if [[ -n "$worktree" ]]; then probe_args+=(--worktree "$worktree"); fi
+  if [[ -n "$pr" ]]; then probe_args+=(--pr "$pr"); fi
+  probed="$(progress_probe "$issue" "$ctx" "$seen_generation" ${probe_args[@]+"${probe_args[@]}"})" || exit "$?"
+  authorize_mutation
+  lock_chain
+  [[ -f "$file" ]] || error no_chain 3
+  read_chain
+  read_position
+  decide_progress
+elif [[ -n "$requested_attempt" && "$requested_attempt" != "$attempt" ]]; then
+  if [[ "$event" == stalled ]] && jq -e '.lastStall != null' <<<"$state" >/dev/null; then replay_stall; fi
+  error stale_attempt 5
+elif [[ "$event" == stalled ]] && attempt_stalled "$attempt"; then
+  replay_stall
 fi
-event="$5" action='' stop='' signal='' counter=''
+action='' stop='' signal='' counter=''
+stalled_attempt="$attempt"
+stalled_attempt_id="$(jq -r '.attemptId // empty' <<<"$state" | tr -d '\r')"
+stalled_generation="$(jq -r '.generation // empty' <<<"$state" | tr -d '\r')"
 auto_deny_until='null'
 if [[ "$event" == invariant ]]; then
   action=fail stop=runtime_invariant
@@ -200,8 +358,7 @@ elif [[ "$event" == auto_deny ]]; then
     && "$(jq -r '.autoDenyUntil' <<<"$state" | tr -d '\r')" != null ]]; then
     auto_deny_until="$(jq -r '.autoDenyUntil' <<<"$state" | tr -d '\r')"
   else
-    countdown="${7:-0}"
-    auto_deny_until=$((now + 10#$countdown + CLAUDE_ISSUE_AUTO_DENY_GRACE_SECONDS))
+    auto_deny_until=$((now + 10#${countdown:-0} + CLAUDE_ISSUE_AUTO_DENY_GRACE_SECONDS))
   fi
   if (( now < auto_deny_until && now < deadline )); then action=wait
   else action=fail stop=runtime_dialog signal=unknown_runtime_state; fi
@@ -232,14 +389,18 @@ fi
 if [[ "$action" == fallback ]]; then stage=fallback fallback=true; fi
 fence_identity='{}'
 if [[ "$action" == restart || "$action" == fallback ]]; then
+  role="$(jq -r '.role' <<<"$state" | tr -d '\r')"
+  fresh_progress "$role"
   attempt=$((attempt + 1))
-  mint_identity "$(jq -r '.role' <<<"$state" | tr -d '\r')"
+  mint_identity "$role"
+  fence_identity="$(jq -c --argjson progress "$progress_state" '. + {progress:$progress}' <<<"$fence_identity" | tr -d '\r')"
 fi
 result="$(decision "$action" "$stage" "$fallback" "$attempt" "$event" "$stop" "$signal")"
-state="$(jq -c --argjson result "$result" --arg event "$event" --argjson now "$now" --arg counter "$counter" --argjson autoDenyUntil "$auto_deny_until" --argjson identity "$fence_identity" \
+state="$(jq -c --argjson result "$result" --arg event "$event" --argjson now "$now" --arg counter "$counter" --argjson autoDenyUntil "$auto_deny_until" --argjson identity "$fence_identity" --argjson stalled "$stalled_attempt" \
   '. + $identity | .stage=$result.stage | .fallbackUsed=(.fallbackUsed or $result.useFallback) | .attempt=$result.attempt
    | if $counter != "" then .[$counter] += 1 else . end
    | if $event == "auto_deny" then .autoDenyUntil=$autoDenyUntil else . end
+   | if $event == "stalled" then .stalledAttempts=((.stalledAttempts // []) + [$stalled]) | .lastStall=$result else . end
    | .lastEvent={event:$event,at:$now,decision:$result}
    | .events += [{event:$event,at:$now,decision:$result}]' <<<"$state" | tr -d '\r')"
 if [[ "$event" == exhausted ]]; then
@@ -247,9 +408,14 @@ if [[ "$event" == exhausted ]]; then
 fi
 write "$state"
 fence_lock_release
+if [[ "$event" == stalled ]]; then
+  CLAUDE_ISSUE_ATTEMPT_FENCE='' ledger_hook "$issue" stalled --ctx "$ctx" \
+    --attempt-id "$stalled_attempt_id" --generation "$stalled_generation"
+fi
 case "$action" in
   restart|fallback) ledger_transition recovering ;;
   *) ledger_transition '' ;;
 esac
 printf '%s\n' "$result"
 [[ "$action" != fail ]] || exit 7
+[[ "$cmd" != check ]] || exit 8

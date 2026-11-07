@@ -5,6 +5,12 @@ tools: Bash
 disallowedTools: Write, Edit, NotebookEdit, Agent
 permissionMode: default
 maxTurns: 6
+hooks:
+  PostToolUse:
+    - matcher: "*"
+      hooks:
+        - type: command
+          command: bash "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/record-tool-progress.sh"
 ---
 
 # Role: issue-close

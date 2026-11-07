@@ -10,6 +10,11 @@ hooks:
       hooks:
         - type: command
           command: bash "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/deny-full-gate.sh"
+  PostToolUse:
+    - matcher: "*"
+      hooks:
+        - type: command
+          command: bash "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/record-tool-progress.sh"
 ---
 
 # Role: implementation-fixer

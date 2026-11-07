@@ -1,5 +1,5 @@
 {
-  "description": "issue-workflow gate adapter for Codex: runs the run-quiet gate and the no-full-gate gate of the issue-workflow plugin before every shell call (the first hook blocks build calls outside run-quiet.sh, the second blocks the complete verification command). Replace <ISSUE_WORKFLOW_PLUGIN_ROOT> with the absolute path of plugins/issue-workflow, install this file as ~/.codex/hooks.json and trust it once; only then may a role profile assert `gates = hooks`.",
+  "description": "issue-workflow gate adapter for Codex: runs the run-quiet gate and the no-full-gate gate of the issue-workflow plugin before every shell call (the first hook blocks build calls outside run-quiet.sh, the second blocks the complete verification command), and records every finished shell call as tool progress afterwards (record-tool-progress.sh, not a gate: it never blocks). Replace <ISSUE_WORKFLOW_PLUGIN_ROOT> with the absolute path of plugins/issue-workflow, install this file as ~/.codex/hooks.json and trust it once; only then may a role profile assert `gates = hooks`.",
   "hooks": {
     "PreToolUse": [
       {
@@ -13,6 +13,18 @@
           {
             "type": "command",
             "command": "bash <ISSUE_WORKFLOW_PLUGIN_ROOT>/scripts/hooks/deny-full-gate.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "shell_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash <ISSUE_WORKFLOW_PLUGIN_ROOT>/scripts/hooks/record-tool-progress.sh",
             "timeout": 10
           }
         ]

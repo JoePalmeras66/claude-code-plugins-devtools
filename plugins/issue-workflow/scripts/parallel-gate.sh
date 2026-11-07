@@ -28,6 +28,9 @@
 #   run-quiet.sh <log> bash plugins/issue-workflow/scripts/parallel-gate.sh plugins/issue-workflow/tests/test-*.sh
 set -u
 
+# shellcheck source=progress-note.sh
+source "$(dirname "${BASH_SOURCE[0]}")/progress-note.sh"
+
 serial_marker='^# issue-workflow: serial-only'
 
 usage() {
@@ -139,7 +142,9 @@ now_ms() {
   fi
 }
 
-# run_one <index>: runs the file with its own TMPDIR and writes "<rc> <ms>".
+# run_one <index>: runs the file with its own TMPDIR, writes "<rc> <ms>" and
+# notes one test result: here, not in the parent, because the final `wait`
+# reaps every remaining worker at once and the serial group has no reaper.
 run_one() {
   local i="$1" t start rc
   t="$work/tmp/$i"
@@ -148,6 +153,7 @@ run_one() {
   TMPDIR="$t" bash "${files[$i]}" >"${logs[$i]}" 2>&1 </dev/null
   rc=$?
   printf '%s %s\n' "$rc" "$(( $(now_ms) - start ))" >"$work/res/$i"
+  progress_note test
 }
 
 for i in "${parallel_idx[@]}"; do

@@ -4,6 +4,8 @@ set -u
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$script_dir/config.sh"
+# shellcheck source=progress-note.sh
+. "$script_dir/progress-note.sh"
 
 # wait --out-dir DIR [--timeout SECONDS] blocks until DIR/aggregate.md exists.
 # Exit codes of wait: 0 aggregate present (prints its TASKS_VERDICT:/TASKS: lines,
@@ -197,7 +199,8 @@ write_evidence() {
       "${ids[$i]}" "${criteria[$i]}" "${kinds[$i]}" "${commands[$i]}" "$code" "$ms" "$result" "${groups[$i]}" "$out_dir/logs/${ids[$i]}.log"
     [[ -z $reason ]] || printf 'Reason: %s\n' "$reason"
   } > "$tmp"
-  mv -f "$tmp" "$file"
+  mv -f "$tmp" "$file" || return
+  progress_note test
 }
 
 aggregate() {

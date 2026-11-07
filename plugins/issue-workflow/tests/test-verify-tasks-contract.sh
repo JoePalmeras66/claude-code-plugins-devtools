@@ -61,12 +61,26 @@ else
   pass 'no-wait-loop check rejects a contract without the rule'
 fi
 
-if [[ "$(sed -n '8p' "$adapter" | tr -d '\r')" == '---' &&
-      -z "$(sed -n '9p' "$adapter" | tr -d '\r')" ]] &&
-   diff -q <(tr -d '\r' < "$role") <(tail -n +10 "$adapter" | tr -d '\r') >/dev/null; then
+adapter_body_matches_role() {
+  local file="$1" closing
+  closing="$(awk '{ sub(/\r$/, ""); if ($0 == "---" && ++delimiters == 2) { print NR; exit } }' "$file")"
+  [[ -n $closing ]] &&
+    [[ -z "$(sed -n "$((closing + 1))p" "$file" | tr -d '\r')" ]] &&
+    diff -q <(tr -d '\r' < "$role") <(tail -n +"$((closing + 2))" "$file" | tr -d '\r') >/dev/null
+}
+
+if adapter_body_matches_role "$adapter"; then
   pass 'role and adapter bodies match after frontmatter'
 else
   fail 'role and adapter bodies match after frontmatter'
+fi
+
+cp "$adapter" "$rule_tmp/changed-body.md"
+printf '\nbody differs\n' >> "$rule_tmp/changed-body.md"
+if adapter_body_matches_role "$rule_tmp/changed-body.md"; then
+  fail 'role and adapter body check rejects a changed body'
+else
+  pass 'role and adapter body check rejects a changed body'
 fi
 
 for planner in "$plugin_root/roles/issue-planner.md" "$plugin_root/agents/issue-planner.md"; do

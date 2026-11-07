@@ -99,6 +99,13 @@
 #                                            never guessed; unset = a release merge is never allowed
 #   CLAUDE_ISSUE_SYNC_BRANCHES               optional space-separated branch names to fast-forward
 #                                            after a merge; unset = nothing changes
+#   CLAUDE_ISSUE_STALL_BUDGET_SECONDS        positive integer, AUTO seconds without material progress
+#                                            before role-recovery.sh check stalls an attempt, default
+#                                            1800 (scripts/material-progress.sh)
+#   CLAUDE_ISSUE_STALL_BUDGET_SECONDS_<ROLE> the same for one role, overrides the key above; <ROLE>
+#                                            in uppercase, `-` becomes `_`. A project gate outside
+#                                            parallel-gate.sh emits nothing during its run, so a
+#                                            long one needs a budget for the role running it
 
 ISSUE_WORKFLOW_CONFIG_KEYS=(
   CLAUDE_ISSUE_VERIFY_CMD

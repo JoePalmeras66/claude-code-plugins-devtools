@@ -154,6 +154,14 @@ the shell tool's `tool_name` is `shell_command`. If your Codex build names it di
 matcher that never fires means no gate at all. `codex --help` documents no hook listing command, so
 verify with a throw-away build call in a scratch repository before trusting the setup.
 
+The adapter also carries one `PostToolUse` matcher group for the same `shell_command` tool with one
+command and a 10 s timeout: `bash <plugin root>/scripts/hooks/record-tool-progress.sh`. It is not a
+gate: it records a finished shell call as the tool signal of the agent's material progress, prints
+nothing and always exits 0, so it can never block a call. An install without this hook (an older copy
+of the adapter, or a merge that dropped it) loses only the tool signal, not the file, test and
+checkpoint signals; `gates = hooks` stays valid, because it asserts the `PreToolUse` checkers alone.
+Re-install and re-trust the adapter to gain the signal.
+
 `mode` is opaque to the workflow and is mapped by `args` alone: for Codex, `mode = background` is
 documentation for the human and `args = -m ${model} --profile background` is what actually starts a
 background profile (`codex -p <name>` layers `$CODEX_HOME/<name>.config.toml` on the base config).

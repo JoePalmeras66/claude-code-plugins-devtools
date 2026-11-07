@@ -4,6 +4,12 @@ description: Merge the parallel work-package branches of one issue into a single
 tools: Read, Edit, Write, Grep, Glob, Bash, Agent
 permissionMode: default
 maxTurns: 40
+hooks:
+  PostToolUse:
+    - matcher: "*"
+      hooks:
+        - type: command
+          command: bash "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/record-tool-progress.sh"
 ---
 
 # Role: implementation-merger
