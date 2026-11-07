@@ -193,6 +193,104 @@ else
   fail "manifest $manifest is missing"
 fi
 
+# ---------------------------------------------------------------- events (issue 332)
+# run_dir <events dir>: the single run directory under it.
+run_dir() { local d; for d in "$1"/parallel-gate-*; do [[ -d $d ]] && printf '%s\n' "$d"; done; }
+# count_ev <jsonl> <event>
+count_ev() { if [[ -f $1 ]]; then grep -c "\"event\":\"$2\"" "$1" || true; else echo 0; fi; }
+
+# E1 (AC-2, A5 compatibility): T2's run has one START and one END per file,
+# END exit/status equal the PASS/FAIL line, one run_id, an extra timing line.
+ev2="$(run_dir "$tmp/logs2/events")"
+if [[ -n $ev2 && -f $ev2/run.jsonl ]]; then
+  pass "E1 default events dir <log-dir>/events"
+  run_id="$(grep -o '"run_id":"[^"]*"' "$ev2/run.jsonl" | head -1)"
+  for n in broken pass_a pass_b pass_c; do
+    k="$ev2/$n.sh.jsonl"
+    [[ $(count_ev "$k" QUEUED) == 1 && $(count_ev "$k" START) == 1 && $(count_ev "$k" END) == 1 ]] \
+      && pass "E1 $n one QUEUED/START/END" || fail "E1 $n events: $(cat "$k" 2>/dev/null)"
+    [[ -n $run_id && $(grep -c -F "$run_id" "$k") == 3 ]] && pass "E1 $n same run_id" || fail "E1 $n run_id"
+    grep -q "\"id\":\"$fx/$n.sh\",\"group\":\"parallel\"" "$k" && pass "E1 $n id and group" || fail "E1 $n id: $(cat "$k")"
+  done
+  grep -q '"event":"END".*"exit":3,"status":"FAIL"' "$ev2/broken.sh.jsonl" && pass "E1 FAIL END matches exit=3" || fail "E1 broken END: $(cat "$ev2/broken.sh.jsonl")"
+  grep -q '"event":"END".*"exit":0,"status":"PASS"' "$ev2/pass_a.sh.jsonl" && pass "E1 PASS END matches exit=0" || fail "E1 pass_a END"
+  grep -q '"event":"RUN_END".*"exit":1,"status":"FAIL"' "$ev2/run.jsonl" && pass "E1 RUN_END exit 1" || fail "E1 RUN_END: $(cat "$ev2/run.jsonl")"
+  grep -qE "^parallel-gate: events=$ev2 timing=$ev2/timing.json total_wall_ms=[0-9]+$" "$tmp/t2.out" \
+    && pass "E1 timing line" || fail "E1 timing line: $(cat "$tmp/t2.out")"
+  [[ "$(tail -n 1 "$tmp/t2.out")" == "parallel-gate: events="* && "$(tail -n 2 "$tmp/t2.out" | head -1)" == 'parallel-gate: files=4 parallel=4 serial=0 failed=1 jobs=2' ]] \
+    && pass "E1 timing line right after the summary" || fail "E1 tail: $(tail -n 2 "$tmp/t2.out")"
+  [[ -s $ev2/timing.json ]] && grep -q '"total_wall_ms":[0-9]' "$ev2/timing.json" && pass "E1 timing.json" || fail "E1 timing.json missing"
+else
+  fail "E1 no run dir under $tmp/logs2/events"
+fi
+
+# E2: the serial-only fixture of T3 has group serial.
+ev3="$(run_dir "$tmp/logs3/events")"
+grep -q '"event":"START".*"group":"serial"' "${ev3:-/nonexistent}/serial_one.sh.jsonl" 2>/dev/null \
+  && pass "E2 serial-only group serial" || fail "E2 serial group: $(cat "${ev3:-/nonexistent}/serial_one.sh.jsonl" 2>/dev/null)"
+
+# E3 (AC-1): the slow file ends only after the fast file's START line exists in
+# the events dir (bounded wait), so START is written live, not at the end.
+cat >"$fx/fast.sh" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+cat >"$fx/slow.sh" <<'EOF'
+#!/usr/bin/env bash
+deadline=$((SECONDS + 30))
+while (( SECONDS < deadline )); do
+  for f in "$PG_FX_EVENTS"/parallel-gate-*/fast.sh.jsonl; do
+    if [[ -f $f ]] && grep -q '"event":"START"' "$f"; then
+      echo seen >"$PG_FX_STATE/live-start"
+      exit 0
+    fi
+  done
+  sleep 0.1
+done
+echo timeout >"$PG_FX_STATE/live-start"
+exit 1
+EOF
+reset_state
+rc="$(PG_FX_EVENTS="$tmp/ev3" gate "$tmp/e3.out" --jobs 2 --log-dir "$tmp/logs-e3" --events-dir "$tmp/ev3" "$fx/slow.sh" "$fx/fast.sh")"
+[[ $rc == 0 && "$(cat "$PG_FX_STATE/live-start" 2>/dev/null)" == seen ]] && pass "E3 live START visible before the slow file ends" \
+  || fail "E3 rc=$rc live=$(cat "$PG_FX_STATE/live-start" 2>/dev/null): $(cat "$tmp/e3.out")"
+ev_e3="$(run_dir "$tmp/ev3")"
+[[ -n $ev_e3 && ! -d $tmp/logs-e3/events ]] && pass "E3 --events-dir honoured" || fail "E3 events dir"
+
+# E4 (AC-3): TERM to the gate during a running fixture yields END status TERM
+# (exit 143) in run.jsonl and RUN_END TERM, never PASS; the gate does not hang.
+cat >"$fx/hold.sh" <<'EOF'
+#!/usr/bin/env bash
+deadline=$((SECONDS + 20))
+while (( SECONDS < deadline )) && [[ ! -e $PG_FX_STATE/release ]]; do sleep 0.1; done
+exit 0
+EOF
+reset_state
+PG_FX_STATE="$PG_FX_STATE" bash "$gate_sh" --jobs 2 --log-dir "$tmp/logs-e4" --events-dir "$tmp/ev4" "$fx/hold.sh" >"$tmp/e4.out" 2>&1 </dev/null &
+gate_pid=$!
+started=false
+for _ in $(seq 1 150); do
+  for f in "$tmp/ev4"/parallel-gate-*/hold.sh.jsonl; do
+    [[ -f $f ]] && grep -q '"event":"START"' "$f" && started=true
+  done
+  $started && break
+  sleep 0.1
+done
+$started && pass "E4 hold started" || fail "E4 hold never started"
+kill -TERM "$gate_pid" 2>/dev/null || true
+rc=0
+wait "$gate_pid" || rc=$?
+touch "$PG_FX_STATE/release"
+[[ $rc == 143 ]] && pass "E4 gate exit 143" || fail "E4 gate exit $rc: $(cat "$tmp/e4.out")"
+ev_e4="$(run_dir "$tmp/ev4")"
+grep -q "\"event\":\"END\",.*\"id\":\"$fx/hold.sh\".*\"exit\":143,\"status\":\"TERM\"" "${ev_e4:-/nonexistent}/run.jsonl" 2>/dev/null \
+  && pass "E4 END status TERM" || fail "E4 END: $(cat "${ev_e4:-/nonexistent}/run.jsonl" 2>/dev/null)"
+grep -q '"event":"RUN_END".*"exit":143,"status":"TERM"' "${ev_e4:-/nonexistent}/run.jsonl" 2>/dev/null \
+  && pass "E4 RUN_END TERM" || fail "E4 RUN_END"
+! grep -qh '"status":"PASS"' "${ev_e4:-/nonexistent}"/*.jsonl 2>/dev/null && ! grep -q '^PASS ' "$tmp/e4.out" \
+  && pass "E4 never PASS" || fail "E4 PASS recorded"
+grep -q '"status":"TERM"' "${ev_e4:-/nonexistent}/timing.json" 2>/dev/null && pass "E4 timing.json TERM" || fail "E4 timing.json"
+
 if (( failures > 0 )); then
   echo "test-parallel-gate: $failures failure(s)" >&2
   exit 1

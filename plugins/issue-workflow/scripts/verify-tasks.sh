@@ -6,6 +6,8 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$script_dir/config.sh"
 # shellcheck source=progress-note.sh
 . "$script_dir/progress-note.sh"
+# shellcheck source=runner-events.sh
+. "$script_dir/runner-events.sh"
 
 # wait --out-dir DIR [--timeout SECONDS] blocks until DIR/aggregate.md exists.
 # Exit codes of wait: 0 aggregate present (prints its TASKS_VERDICT:/TASKS: lines,
@@ -156,7 +158,7 @@ fi
 # Exactly one table row is accepted. The optional Reason line is informational.
 read_evidence() {
   local file="$1" expected="$2" line n=0
-  evidence_result='' evidence_ms=''
+  evidence_result='' evidence_ms='' evidence_exit=''
   [[ -r $file ]] || return 1
   while IFS= read -r line || [[ -n $line ]]; do
     line="${line%$'\r'}"
@@ -180,7 +182,7 @@ read_evidence() {
           FAIL) [[ ${f[4]} =~ ^[0-9]+$ && ${f[4]} != 0 ]] || return 1 ;;
           BLOCKED) [[ ${f[4]} == - ]] || return 1 ;;
         esac
-        evidence_result="${f[6]}"; evidence_ms="${f[5]}" ;;
+        evidence_result="${f[6]}"; evidence_ms="${f[5]}"; evidence_exit="${f[4]}" ;;
       *) return 1 ;;
     esac
     n=$((n + 1))
@@ -231,21 +233,59 @@ mkdir -p "$out_dir/tasks" "$out_dir/logs" || exit 3
 tmp_base="${TMPDIR:-${TEMP:-/tmp}}"
 if [[ $tmp_base == *\\* || $tmp_base == [A-Za-z]:* ]] && command -v cygpath >/dev/null 2>&1; then tmp_base="$(cygpath -u "$tmp_base")"; fi
 work="$(mktemp -d "$tmp_base/verify-tasks.XXXXXX")" || exit 3
+mkdir -p "$work/started" || exit 3
 cleanup() { local pids; pids="$(jobs -pr)"; [[ -z $pids ]] || kill $pids 2>/dev/null || true; rm -rf "$work"; }
+# Timing events (issue 332): ids, groups and codes only, never a task command.
+runner_events_init "$out_dir/events" verify-tasks
+events_report() {
+  [[ -n $RUNNER_EVENTS_RUN_DIR ]] || return 0
+  bash "$script_dir/runner-events.sh" report "$RUNNER_EVENTS_RUN_DIR" --out "$out_dir/timing.json" >/dev/null 2>&1 || true
+}
+# A started task without END is marked INT/TERM; $work/started/<index> holds its start ms.
+on_signal() {
+  local status="$1" code="$2" f i start
+  trap '' INT TERM
+  for f in "$work"/started/*; do
+    [[ -f $f ]] || continue
+    i="${f##*/}"; start=''
+    { read -r start < "$f"; } 2>/dev/null || true
+    runner_event_end "${ids[$i]}" "${ids[$i]}" "${groups[$i]}" "$code" "$status" "${start:--}"
+  done
+  runner_events_finish "$code" "$status"
+  events_report
+  exit "$code"
+}
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'on_signal INT 130' INT
+trap 'on_signal TERM 143' TERM
 
 run_one() {
-  local i="$1" start rc ms result
+  local i="$1" start rc ms result event_start
   mkdir -p "$work/tmp/${ids[$i]}"
+  runner_event_start "${ids[$i]}" "${ids[$i]}" "${groups[$i]}"
+  event_start="$_RE_NOW"
+  printf '%s\n' "$event_start" > "$work/started/$i"
   start="$(now_ms)"
   TMPDIR="$work/tmp/${ids[$i]}" bash -c "${commands[$i]}" >"$out_dir/logs/${ids[$i]}.log" 2>&1 </dev/null
   rc=$?
   ms=$(( $(now_ms) - start ))
   result=PASS; (( rc == 0 )) || result=FAIL
+  runner_event_end "${ids[$i]}" "${ids[$i]}" "${groups[$i]}" "$rc" "$result" "$event_start"
+  rm -f "$work/started/$i"
   write_evidence "$i" "$result" "$rc" "$ms"
 }
+
+# A task that never starts gets END without START: BLOCKED has exit null and no duration.
+end_not_run() {
+  runner_event_end "${ids[$1]}" "${ids[$1]}" "${groups[$1]}" "$3" "$2" -
+}
+
+for i in "${!ids[@]}"; do
+  [[ ${groups[$i]} != parallel ]] || runner_event_queued "${ids[$i]}" "${ids[$i]}" parallel
+done
+for i in "${topo[@]}"; do
+  [[ ${groups[$i]} != serial ]] || runner_event_queued "${ids[$i]}" "${ids[$i]}" serial
+done
 
 parallel_count=0; serial_count=0
 for i in "${!ids[@]}"; do
@@ -268,11 +308,16 @@ for i in "${topo[@]}"; do
   fi
   if [[ -n $blocked_by ]]; then
     : > "$out_dir/logs/${ids[$i]}.log"
+    end_not_run "$i" BLOCKED -
     write_evidence "$i" BLOCKED - 0 "dependency $blocked_by"
   elif [[ ${kinds[$i]} == browser || ${kinds[$i]} == subagent ]]; then
     if ! read_evidence "$out_dir/tasks/${ids[$i]}.md" "${ids[$i]}"; then
       : > "$out_dir/logs/${ids[$i]}.log"
+      end_not_run "$i" BLOCKED -
       write_evidence "$i" BLOCKED - 0 'external verifier required'
+    else
+      # Evidence recorded by an external verifier: its result, without a runner span.
+      end_not_run "$i" "$evidence_result" "$evidence_exit"
     fi
   else
     run_one "$i"
@@ -288,7 +333,21 @@ for i in "${!ids[@]}"; do
   [[ $result != BLOCKED ]] || blocked=$((blocked+1))
   printf '%s %s group=%s %sms\n' "$result" "${ids[$i]}" "${groups[$i]}" "$ms"
 done
+# RUN_END and timing.json precede aggregate.md, so a waiter that sees the
+# aggregate also sees the timing; the run exit mirrors aggregate's verdict.
+run_rc=0
+(( blocked == 0 && ${#ids[@]} > 0 )) || run_rc=7
+(( failed == 0 )) || run_rc=1
+runner_events_finish "$run_rc"
+events_report
 aggregate; rc=$?
 printf 'verify-tasks: tasks=%s parallel=%s serial=%s failed=%s blocked=%s jobs=%s\n' \
   "${#ids[@]}" "$parallel_count" "$serial_count" "$failed" "$blocked" "$jobs_n"
+events_line='-' timing_line='-' total_wall=null
+if [[ -n $RUNNER_EVENTS_RUN_DIR && -f $out_dir/timing.json ]]; then
+  events_line="$RUNNER_EVENTS_RUN_DIR" timing_line="$out_dir/timing.json"
+  total_wall="$(jq -r '.total_wall_ms // "null"' "$out_dir/timing.json" 2>/dev/null | tr -d '\r')" || total_wall=null
+  [[ -n $total_wall ]] || total_wall=null
+fi
+printf 'verify-tasks: events=%s timing=%s total_wall_ms=%s\n' "$events_line" "$timing_line" "$total_wall"
 exit "$rc"

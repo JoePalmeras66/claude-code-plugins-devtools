@@ -378,6 +378,19 @@ expect_rc 0 'local gate PASS'
 jq -e --arg sha "$gate_commit" --arg log "$repo/.claude/worktrees/workflow/issue-$issue/logs/local-gate-$gate_commit.log" \
   '.issue == 11 and .pr == 42 and .commit == $sha and .command == "true" and .exitCode == 0 and .result == "PASS" and .log == $log and (.startedAt | length > 0) and (.finishedAt | length > 0)' \
   "$gate_evidence" >/dev/null || fail 'local gate PASS evidence differs'
+jq -e --arg sha "$gate_commit" --arg events "$repo/.claude/worktrees/workflow/issue-$issue/runner-events" \
+  '(.startedAtMs | type == "number") and (.finishedAtMs | type == "number") and (.wallMs | type == "number")
+   and .wallMs >= 0 and .wallMs == (.finishedAtMs - .startedAtMs)
+   and (.runId | test("^local-gate-" + $sha + "-[0-9]+$")) and .eventsDir == $events' \
+  "$gate_evidence" >/dev/null || fail 'local gate PASS timing/correlation fields differ'
+
+rm -f "$gate_marker"
+gate_command='printf "%s\n%s\n" "$CLAUDE_ISSUE_RUNNER_PARENT_RUN_ID" "$CLAUDE_ISSUE_RUNNER_EVENTS_DIR" >"$VERIFY_MARKER"'
+run_gate
+expect_rc 0 'local gate exports runner correlation'
+jq -e --arg run "$(sed -n 1p "$gate_marker" | tr -d '\r')" --arg events "$(sed -n 2p "$gate_marker" | tr -d '\r')" \
+  '.runId == $run and .eventsDir == $events and ($run | length > 0)' "$gate_evidence" >/dev/null \
+  || fail 'local gate child did not receive runner parent run id and events dir'
 
 gate_command='exit 3'
 run_gate

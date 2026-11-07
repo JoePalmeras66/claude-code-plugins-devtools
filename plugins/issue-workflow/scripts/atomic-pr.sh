@@ -533,9 +533,23 @@ EOF
     log="$evidence_dir/logs/local-gate-$commit.log"
     evidence="$evidence_dir/full-gate-$commit.json"
     mkdir -p "$evidence_dir/logs"
+    gate_now_ms() {
+      local t
+      if [[ -n "${EPOCHREALTIME:-}" ]]; then
+        t="${EPOCHREALTIME/[,.]/}"
+        printf '%s\n' "$((10#${t:0:${#t}-3}))"
+      else
+        printf '%s000\n' "$(date +%s)"
+      fi
+    }
     started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    started_ms="$(gate_now_ms)"
+    run_id="local-gate-$commit-$started_ms"
+    events_dir="$evidence_dir/runner-events"
     verify_exit=0
-    bash -c "$CLAUDE_ISSUE_VERIFY_CMD" >"$log" 2>&1 || verify_exit=$?
+    CLAUDE_ISSUE_RUNNER_PARENT_RUN_ID="$run_id" CLAUDE_ISSUE_RUNNER_EVENTS_DIR="$events_dir" \
+      bash -c "$CLAUDE_ISSUE_VERIFY_CMD" >"$log" 2>&1 || verify_exit=$?
+    finished_ms="$(gate_now_ms)"
     finished_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     final_head="$(git rev-parse HEAD)" || fail 7 "cannot resolve local HEAD after verification"
     final_head="${final_head//$'\r'/}"
@@ -551,9 +565,12 @@ EOF
     jq -cn --argjson issue "$issue" --argjson pr "$pr" --arg commit "$commit" \
       --arg command "$CLAUDE_ISSUE_VERIFY_CMD" --argjson exitCode "$verify_exit" \
       --arg result "$gate_result" --arg startedAt "$started_at" --arg finishedAt "$finished_at" \
-      --arg log "$log" \
+      --arg log "$log" --argjson startedAtMs "$started_ms" --argjson finishedAtMs "$finished_ms" \
+      --arg runId "$run_id" --arg eventsDir "$events_dir" \
       '{issue:$issue,pr:$pr,commit:$commit,command:$command,exitCode:$exitCode,
-        result:$result,startedAt:$startedAt,finishedAt:$finishedAt,log:$log}' >"$evidence_tmp"
+        result:$result,startedAt:$startedAt,finishedAt:$finishedAt,log:$log,
+        startedAtMs:$startedAtMs,finishedAtMs:$finishedAtMs,wallMs:($finishedAtMs - $startedAtMs),
+        runId:$runId,eventsDir:$eventsDir}' >"$evidence_tmp"
     mv -f "$evidence_tmp" "$evidence"
     trap - EXIT
     jq -c . "$evidence"

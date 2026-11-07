@@ -51,7 +51,7 @@ Independent read-only detail-file subagents may be started together in one messa
 
 ## Writes
 
-The only files you may create are the report at the supplied `REPORT` path (`verification-<attempt>.md` under `.claude/worktrees/workflow/issue-<number>/`) and its detail files `verification-<attempt>.d/*.md`, `verification-<attempt>.d/tasks.md`, `verification-<attempt>.d/tasks/<id>.md`, `verification-<attempt>.d/aggregate.md`, and `verification-<attempt>.d/logs/` (the task evidence, aggregate, and logs are written by `verify-tasks.sh`). Run the evidence-impact resolver yourself; its output belongs in those detail files.
+The only files you may create are the report at the supplied `REPORT` path (`verification-<attempt>.md` under `.claude/worktrees/workflow/issue-<number>/`) and its detail files `verification-<attempt>.d/*.md`, `verification-<attempt>.d/tasks.md`, `verification-<attempt>.d/tasks/<id>.md`, `verification-<attempt>.d/aggregate.md`, `verification-<attempt>.d/logs/`, `verification-<attempt>.d/events/`, and `verification-<attempt>.d/timing.json` (the task evidence, aggregate, logs, runner events, and timing report are written by `verify-tasks.sh`). Run the evidence-impact resolver yourself; its output belongs in those detail files.
 The detail files also include `verification-<attempt>.d/mandatory.md`, `verification-<attempt>.d/selection-check.md`, and `verification-<attempt>.d/full-gate.md` (the full-gate decision record) in every attempt, plus `verification-<attempt>.d/selection-raw.md` and `verification-<attempt>.d/selection.md` when selection is available.
 
 ## Gates
@@ -86,11 +86,13 @@ The details live in `verification-<attempt>.d/`, one file per section:
 - `tasks/<id>.md`: observed evidence for each task; `verify-tasks.sh` writes command task evidence, while the verifier writes evidence returned by optional subagents;
 - `aggregate.md`: `verify-tasks.sh` task summary with `TASKS_VERDICT:` and `TASKS:` lines;
 - `logs/`: command output written by `verify-tasks.sh`;
+- `events/`: the `iw.runner-event` JSONL run directory written by `verify-tasks.sh` (see `runner-events-contract.md`); objective timing facts only, never a verdict;
+- `timing.json`: the `iw.runner-timing` report written by `verify-tasks.sh` from `events/`; report-only, it never makes a task or criterion `PASS`;
 - `snapshot.md`: the current evidence-impact snapshot, written in phase-1 step 1;
 - `evidence.md`: every attempt, one row per criterion and verification item in `| Criterion | Kind | Paths | Evidence | Head | Result | Reusable | Always | Source |` format. `Kind` is `command`, `test`, or `browser`; `Paths` lists tested paths and declared dependencies, or `unknown`; `Evidence` is the command or a `browser.md` reference; `Head` is `git rev-parse HEAD` for fresh rows and the original head for reused rows; `Result` is the observed result; `Reusable` is `yes` or `no`, with the reason for `no` in `risks.md`; `Always: yes` applies to security, safety, test-integrity, and cross-cutting criteria; `Source` is `fresh` or `verification-<n>`;
 - `impact.md`: the resolver output in `| Criterion | Decision | Reason | Source | Head |` rows, or the reason reuse was unavailable;
 - `failures.md`: failing test/error excerpts sufficient for a fixer;
-- `commands.md`: the exact commands and exit codes, the `verify-tasks.sh` command, its summary line and jobs value, `FULL_GATE_DECISION: <decision> | risk: <RISK> | reason: <REASON>` in every attempt, and whether and why the full gate ran or was skipped;
+- `commands.md`: the exact commands and exit codes, the `verify-tasks.sh` command, its summary line and jobs value, its `verify-tasks: events=<run dir> timing=<out-dir>/timing.json total_wall_ms=<n>` line, `FULL_GATE_DECISION: <decision> | risk: <RISK> | reason: <REASON>` in every attempt, and whether and why the full gate ran or was skipped;
 - `risks.md`: regressions and residual risks;
 - `browser.md`: only when a criterion needs a rendered UI — first the `BROWSER_CAPABILITY` (and `BROWSER_REASON`) observed and the `APP_URL` used, then per criterion the URL, the steps, the observed result, console errors and failed requests, and a screenshot or recording reference where useful.
 

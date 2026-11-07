@@ -147,6 +147,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-skill-loading.sh
       - name: Gate timing tests (gate-timing.sh; temp dir)
         run: bash plugins/issue-workflow/tests/test-gate-timing.sh
+      - name: Runner events tests (runner-events.sh library and report CLI with a fake clock; temp dir)
+        run: bash plugins/issue-workflow/tests/test-runner-events.sh
       - name: Parallel full gate documentation tests (verifier, setup, README)
         run: bash plugins/issue-workflow/tests/test-gate-docs.sh
       - name: Parallel verification task tests (verify-tasks.sh; temp dir)

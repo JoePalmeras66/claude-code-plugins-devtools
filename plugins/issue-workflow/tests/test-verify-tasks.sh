@@ -259,5 +259,57 @@ done
 rc="$(invoke "$tmp/t9-classify.out" classify)"
 check 'T9 classify without tasks still 64' test "$rc" = 64
 
+# T10: runner events and timing.json (issue 332): ids, groups and codes only.
+md_field() { awk -F'|' -v c="$2" 'NR == 3 { v = $c; gsub(/^ +| +$/, "", v); print v }' "$1"; }
+# Long overlapping spans keep the sum of spans above the runner's own fork overhead.
+printf '#!/usr/bin/env bash\nsleep 3\n' > "$tmp/fx/slow.sh"
+reset_state
+table "$tmp/t10.md" \
+  "$(row a test "bash $tmp/fx/slow.sh" - no)" \
+  "$(row b test "bash $tmp/fx/slow.sh" - no)" \
+  "$(row c test "bash $tmp/fx/slow.sh" - no)" \
+  "$(row bad test "bash $tmp/fx/fail.sh" - no)" \
+  "$(row child command "bash $tmp/fx/order.sh child" bad no)"
+rc="$(invoke "$tmp/t10.out" run --tasks "$tmp/t10.md" --out-dir "$tmp/t10" --jobs 4)"
+check 'T10 run exit 1 unchanged' test "$rc" = 1
+run_dirs=("$tmp/t10/events"/verify-tasks-*)
+check 'T10 one run directory' test "${#run_dirs[@]}" = 1 -a -f "${run_dirs[0]}/run.jsonl"
+run_dir="${run_dirs[0]}"
+run_id="$(jq -r 'select(.event == "RUN_START") | .run_id' "$run_dir/run.jsonl" | tr -d '\r')"
+check 'T10 RUN_START runner' test "$(jq -r 'select(.event == "RUN_START") | .runner' "$run_dir/run.jsonl" | tr -d '\r')" = verify-tasks
+check 'T10 RUN_END exit 1 FAIL' test "$(jq -r 'select(.event == "RUN_END") | "\(.exit) \(.status)"' "$run_dir/run.jsonl" | tr -d '\r')" = '1 FAIL'
+for id in a b c bad; do
+  ev="$run_dir/$id.jsonl"; group=parallel; [[ $id != bad ]] || group=serial
+  check "T10 $id one START" test "$(jq -r 'select(.event == "START") | .id' "$ev" | grep -c .)" = 1
+  check "T10 $id one END" test "$(jq -r 'select(.event == "END") | .id' "$ev" | grep -c .)" = 1
+  check "T10 $id same run_id" test -z "$(jq -r --arg r "$run_id" 'select(.run_id != $r) | .event' "$ev")"
+  end="$(jq -r 'select(.event == "END") | "\(.exit) \(.status) \(.group)"' "$ev" | tr -d '\r')"
+  check "T10 $id END matches evidence" test "$end" = "$(md_field "$tmp/t10/tasks/$id.md" 6) $(md_field "$tmp/t10/tasks/$id.md" 8) $group"
+done
+check 'T10 bad END exit 5 FAIL' test "$(jq -r 'select(.event == "END") | "\(.exit) \(.status)"' "$run_dir/bad.jsonl" | tr -d '\r')" = '5 FAIL'
+check 'T10 PASS duration positive' test "$(jq -r 'select(.event == "END") | .duration_ms > 0' "$run_dir/a.jsonl" | tr -d '\r')" = true
+check 'T10 blocked child has no START' test -z "$(jq -r 'select(.event == "START") | .id' "$run_dir/child.jsonl")"
+check 'T10 blocked child END' test "$(jq -c 'select(.event == "END") | [.status, .exit, .duration_ms, .group]' "$run_dir/child.jsonl" | tr -d '\r')" = '["BLOCKED",null,null,"serial"]'
+check 'T10 blocked child evidence' grep -q '| - | 0 | BLOCKED | serial |' "$tmp/t10/tasks/child.md"
+check 'T10 no command text in events' test -z "$(grep -rlF -e "$tmp/fx" -e 'fail.sh' -e 'order.sh' "$tmp/t10/events" "$tmp/t10/timing.json")"
+check 'T10 timing.json exists' test -f "$tmp/t10/timing.json"
+check 'T10 timing child BLOCKED' test "$(jq -c '.tasks[] | select(.id == "child") | [.status, .active_ms]' "$tmp/t10/timing.json" | tr -d '\r')" = '["BLOCKED",null]'
+wall="$(jq -r '.total_wall_ms' "$tmp/t10/timing.json" | tr -d '\r')"
+longest="$(jq -r '[.active_ms[] | numbers] | max' "$tmp/t10/timing.json" | tr -d '\r')"
+span_sum="$(jq -r '[.active_ms[] | numbers] | add' "$tmp/t10/timing.json" | tr -d '\r')"
+check 'T10 wall >= longest span' test "$wall" -ge "$longest"
+check 'T10 overlapping spans not summed' test "$wall" -le "$span_sum"
+check 'T10 summary line kept' grep -qx 'verify-tasks: tasks=5 parallel=3 serial=2 failed=1 blocked=1 jobs=4' "$tmp/t10.out"
+check 'T10 timing line last' test "$(tail -1 "$tmp/t10.out")" = "verify-tasks: events=$run_dir timing=$tmp/t10/timing.json total_wall_ms=$wall"
+check 'T10 timing line after summary' grep -q '^verify-tasks: tasks=' <<< "$(tail -2 "$tmp/t10.out" | head -1)"
+check 'T10 aggregate unchanged' test "$(cat "$tmp/t10/aggregate.md")" = "$(printf '| Id | Result | Evidence |\n|---|---|---|\n| a | PASS | %s |\n| b | PASS | %s |\n| c | PASS | %s |\n| bad | FAIL | %s |\n| child | BLOCKED | %s |\nTASKS_VERDICT: FAIL\nTASKS: 3/1/1' "$tmp/t10/tasks/a.md" "$tmp/t10/tasks/b.md" "$tmp/t10/tasks/c.md" "$tmp/t10/tasks/bad.md" "$tmp/t10/tasks/child.md")"
+rc="$(invoke "$tmp/t10-wait.out" wait --out-dir "$tmp/t10" --timeout 5)"
+check 'T10 wait unchanged' test "$rc:$(cat "$tmp/t10-wait.out")" = $'0:TASKS_VERDICT: FAIL\nTASKS: 3/1/1'
+# The off switch writes no events; the line stays and says so.
+rc=0; CLAUDE_ISSUE_RUNNER_EVENTS=off bash "$runner" run --tasks "$tmp/t1.md" --out-dir "$tmp/t10-off" --jobs 2 >"$tmp/t10-off.out" 2>&1 </dev/null || rc=$?
+check 'T10 events off exit 0' test "$rc" = 0
+check 'T10 events off no events dir' test ! -e "$tmp/t10-off/events" -a ! -e "$tmp/t10-off/timing.json"
+check 'T10 events off line' test "$(tail -1 "$tmp/t10-off.out")" = 'verify-tasks: events=- timing=- total_wall_ms=null'
+
 if (( failures )); then printf 'test-verify-tasks: %s failure(s)\n' "$failures" >&2; exit 1; fi
 printf 'test-verify-tasks: all passed\n'
