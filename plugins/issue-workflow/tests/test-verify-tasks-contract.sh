@@ -87,6 +87,31 @@ for planner in "$plugin_root/roles/issue-planner.md" "$plugin_root/agents/issue-
   has "$planner" "${planner#"$plugin_root/"}: depends marker" '`depends` marker'
 done
 
+# Issue #332: runner-events contract and the verifier's events/timing outputs.
+events_contract="$plugin_root/runner-events-contract.md"
+for needle in \
+  '"iw.runner-event"' \
+  '`version` | `1`' \
+  '"iw.runner-timing"' \
+  'Statuses are `PASS`, `FAIL`, `BLOCKED`, `TERM`, `INT` and `TIMEOUT`; the report adds `NOT_STARTED` and `MISSING_END`.' \
+  'Only `PASS` is a pass: `FAIL`, `BLOCKED`, `TERM`, `INT`, `TIMEOUT`, `NOT_STARTED` and `MISSING_END` are never PASS.' \
+  'No command, argument or stdout/stderr content or length is ever copied into an event or the report' \
+  'they never decide whether a gate passed'; do
+  has "$events_contract" "runner-events-contract.md: $needle" "$needle"
+done
+
+for verifier in "$role" "$adapter"; do
+  name="${verifier#"$plugin_root/"}"
+  for needle in \
+    '`verification-<attempt>.d/events/`' \
+    '`verification-<attempt>.d/timing.json`' \
+    '- `events/`: the `iw.runner-event` JSONL run directory written by `verify-tasks.sh`' \
+    '- `timing.json`: the `iw.runner-timing` report written by `verify-tasks.sh`' \
+    'its `verify-tasks: events=<run dir> timing=<out-dir>/timing.json total_wall_ms=<n>` line'; do
+    has "$verifier" "$name: $needle" "$needle"
+  done
+done
+
 readme="$plugin_root/README.md"
 for needle in \
   'CLAUDE_ISSUE_VERIFY_TASK_PARALLEL' \

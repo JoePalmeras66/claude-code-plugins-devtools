@@ -104,6 +104,7 @@
         "plugins/issue-workflow/scripts/progress-note.sh",
         "plugins/issue-workflow/scripts/parallel-gate.sh",
         "plugins/issue-workflow/scripts/verify-tasks.sh",
+        "plugins/issue-workflow/scripts/runner-events.sh",
         "plugins/issue-workflow/scripts/selective-tasks.sh",
         "plugins/issue-workflow/scripts/change-impact.sh",
         "plugins/issue-workflow/scripts/test-inventory.sh",
@@ -111,7 +112,8 @@
         "plugins/issue-workflow/scripts/evidence-impact.sh",
         "plugins/issue-workflow/scripts/selective-shadow.sh",
         "plugins/issue-workflow/scripts/dependency-manifests.txt",
-        "plugins/issue-workflow/test-inventory-contract.md"
+        "plugins/issue-workflow/test-inventory-contract.md",
+        "plugins/issue-workflow/runner-events-contract.md"
       ],
       "configPaths": [
         "plugins/issue-workflow/examples/test-inventory"
@@ -128,6 +130,7 @@
         "plugins/issue-workflow/tests/test-full-gate-policy.sh",
         "plugins/issue-workflow/tests/test-verify-tasks.sh",
         "plugins/issue-workflow/tests/test-parallel-gate.sh",
+        "plugins/issue-workflow/tests/test-runner-events.sh",
         "plugins/issue-workflow/tests/serial-only.txt",
         "plugins/issue-workflow/tests/test-gate-config.sh",
         "plugins/issue-workflow/tests/test-repo-test-inventory.sh"
@@ -990,6 +993,17 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-role-recovery.sh"
+      }
+    },
+    {
+      "id": "iw-runner-events",
+      "domain": "selection",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-runner-events.sh"
       }
     },
     {

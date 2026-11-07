@@ -103,9 +103,19 @@
 #                                            before role-recovery.sh check stalls an attempt, default
 #                                            1800 (scripts/material-progress.sh)
 #   CLAUDE_ISSUE_STALL_BUDGET_SECONDS_<ROLE> the same for one role, overrides the key above; <ROLE>
-#                                            in uppercase, `-` becomes `_`. A project gate outside
-#                                            parallel-gate.sh emits nothing during its run, so a
-#                                            long one needs a budget for the role running it
+#                                            in uppercase, `-` becomes `_`. parallel-gate.sh emits
+#                                            live runner events during its run (material progress);
+#                                            a project gate outside parallel-gate.sh emits nothing
+#                                            during its run, so a long one needs a budget for the
+#                                            role running it
+#   Runner live events (#332; scripts/runner-events.sh):
+#   CLAUDE_ISSUE_RUNNER_EVENTS               `on` | `off`, default on; `off` = the runner emits no
+#                                            live events
+#   CLAUDE_ISSUE_RUNNER_EVENTS_DIR           directory the runner writes its live event files to
+#   CLAUDE_ISSUE_RUNNER_PARENT_RUN_ID        run id of the parent run, links nested runner events
+#                                            to the run that started them
+#   CLAUDE_ISSUE_RUNNER_FAKE_CLOCK           tests only: fixed clock for deterministic event
+#                                            timestamps; never set it outside tests
 
 ISSUE_WORKFLOW_CONFIG_KEYS=(
   CLAUDE_ISSUE_VERIFY_CMD
