@@ -1,0 +1,1465 @@
+{
+  "meta": {
+    "head": "2b5a9f25f06d96160cf86895a4950280c8da5783",
+    "tree": "6764677098deb64a1d4e230e58c0ca02fc11585f",
+    "worktreeClean": true,
+    "host": "JP-Trading-Server",
+    "platform": "MINGW64_NT-10.0-20348 3.6.7-fb42d713.x86_64 x86_64",
+    "platformKind": "mingw64",
+    "bashVersion": "5.3.9(1)-release",
+    "jqVersion": "jq-1.8.2",
+    "gitVersion": "git version 2.54.0.windows.1",
+    "cpus": 8,
+    "loadStart": 20.31,
+    "loadEnd": 2.08,
+    "utcStart": "2026-11-07T18:56:25Z",
+    "utcEnd": "2026-11-08T00:15:46Z",
+    "runsPerFile": 3,
+    "variant": "both",
+    "ioSource": "none",
+    "command": [
+      "spawn-profile.sh",
+      "run",
+      "--out",
+      "<tmp>/s333",
+      "--runs",
+      "3",
+      "--variant",
+      "both",
+      "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+      "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "plugins/issue-workflow/tests/test-herdr-answer.sh"
+    ],
+    "files": [
+      "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+      "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "plugins/issue-workflow/tests/test-herdr-answer.sh"
+    ],
+    "platforms": [
+      "MINGW64_NT-10.0-20348 3.6.7-fb42d713.x86_64 x86_64"
+    ],
+    "inputs": [
+      {
+        "host": "JP-Trading-Server",
+        "platform": "MINGW64_NT-10.0-20348 3.6.7-fb42d713.x86_64 x86_64",
+        "platformKind": "mingw64",
+        "head": "2b5a9f25f06d96160cf86895a4950280c8da5783",
+        "tree": "6764677098deb64a1d4e230e58c0ca02fc11585f",
+        "worktreeClean": true,
+        "utcStart": "2026-11-07T18:56:25Z",
+        "utcEnd": "2026-11-08T00:15:46Z",
+        "loadStart": 20.31,
+        "loadEnd": 2.08,
+        "cpus": 8,
+        "bashVersion": "5.3.9(1)-release",
+        "jqVersion": "jq-1.8.2",
+        "gitVersion": "git version 2.54.0.windows.1",
+        "command": [
+          "spawn-profile.sh",
+          "run",
+          "--out",
+          "<tmp>/s333",
+          "--runs",
+          "3",
+          "--variant",
+          "both",
+          "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+          "plugins/issue-workflow/tests/test-herdr-agent.sh",
+          "plugins/issue-workflow/tests/test-herdr-answer.sh"
+        ],
+        "nullReasons": {}
+      }
+    ],
+    "nullReasons": {}
+  },
+  "runs": [
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+      "variant": "baseline",
+      "run": 1,
+      "wallMs": 1085908,
+      "userMs": 212959,
+      "sysMs": 503674,
+      "waitMs": 369275,
+      "waitIsEstimate": true,
+      "ioReadBlocks": null,
+      "ioWriteBlocks": null,
+      "volCtxSwitches": null,
+      "invCtxSwitches": null,
+      "exit": 0,
+      "marker": true,
+      "logLines": 1,
+      "testSha": "971e02789da0daeae68c4b38cd6c3d4a952c96dc",
+      "nullReasons": {
+        "ioReadBlocks": "io-unavailable-mingw64",
+        "ioWriteBlocks": "io-unavailable-mingw64",
+        "volCtxSwitches": "io-unavailable-mingw64",
+        "invCtxSwitches": "io-unavailable-mingw64"
+      },
+      "platform": "mingw64",
+      "host": "JP-Trading-Server"
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+      "variant": "profiled",
+      "run": 1,
+      "wallMs": 1275628,
+      "userMs": 256429,
+      "sysMs": 587866,
+      "waitMs": 431333,
+      "waitIsEstimate": true,
+      "ioReadBlocks": null,
+      "ioWriteBlocks": null,
+      "volCtxSwitches": null,
+      "invCtxSwitches": null,
+      "exit": 0,
+      "marker": true,
+      "logLines": 1,
+      "testSha": "971e02789da0daeae68c4b38cd6c3d4a952c96dc",
+      "nullReasons": {
+        "ioReadBlocks": "io-unavailable-mingw64",
+        "ioWriteBlocks": "io-unavailable-mingw64",
+        "volCtxSwitches": "io-unavailable-mingw64",
+        "invCtxSwitches": "io-unavailable-mingw64"
+      },
+      "platform": "mingw64",
+      "host": "JP-Trading-Server"
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+      "variant": "baseline",
+      "run": 2,
+      "wallMs": 1062660,
+      "userMs": 215628,
+      "sysMs": 494366,
+      "waitMs": 352666,
+      "waitIsEstimate": true,
+      "ioReadBlocks": null,
+      "ioWriteBlocks": null,
+      "volCtxSwitches": null,
+      "invCtxSwitches": null,
+      "exit": 0,
+      "marker": true,
+      "logLines": 1,
+      "testSha": "971e02789da0daeae68c4b38cd6c3d4a952c96dc",
+      "nullReasons": {
+        "ioReadBlocks": "io-unavailable-mingw64",
+        "ioWriteBlocks": "io-unavailable-mingw64",
+        "volCtxSwitches": "io-unavailable-mingw64",
+        "invCtxSwitches": "io-unavailable-mingw64"
+      },
+      "platform": "mingw64",
+      "host": "JP-Trading-Server"
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+      "variant": "profiled",
+      "run": 2,
+      "wallMs": 1521059,
+      "userMs": 269783,
+      "sysMs": 612038,
+      "waitMs": 639238,
+      "waitIsEstimate": true,
+      "ioReadBlocks": null,
+      "ioWriteBlocks": null,
+      "volCtxSwitches": null,
+      "invCtxSwitches": null,
+      "exit": 0,
+      "marker": true,
+      "logLines": 1,
+      "testSha": "971e02789da0daeae68c4b38cd6c3d4a952c96dc",
+      "nullReasons": {
+        "ioReadBlocks": "io-unavailable-mingw64",
+        "ioWriteBlocks": "io-unavailable-mingw64",
+        "volCtxSwitches": "io-unavailable-mingw64",
+        "invCtxSwitches": "io-unavailable-mingw64"
+      },
+      "platform": "mingw64",
+      "host": "JP-Trading-Server"
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+      "variant": "baseline",
+      "run": 3,
+      "wallMs": 1212239,
+      "userMs": 220873,
+      "sysMs": 517364,
+      "waitMs": 474002,
+      "waitIsEstimate": true,
+      "ioReadBlocks": null,
+      "ioWriteBlocks": null,
+      "volCtxSwitches": null,
+      "invCtxSwitches": null,
+      "exit": 0,
+      "marker": true,
+      "logLines": 1,
+      "testSha": "971e02789da0daeae68c4b38cd6c3d4a952c96dc",
+      "nullReasons": {
+        "ioReadBlocks": "io-unavailable-mingw64",
+        "ioWriteBlocks": "io-unavailable-mingw64",
+        "volCtxSwitches": "io-unavailable-mingw64",
+        "invCtxSwitches": "io-unavailable-mingw64"
+      },
+      "platform": "mingw64",
+      "host": "JP-Trading-Server"
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+      "variant": "profiled",
+      "run": 3,
+      "wallMs": 1275051,
+      "userMs": 259604,
+      "sysMs": 577795,
+      "waitMs": 437652,
+      "waitIsEstimate": true,
+      "ioReadBlocks": null,
+      "ioWriteBlocks": null,
+      "volCtxSwitches": null,
+      "invCtxSwitches": null,
+      "exit": 0,
+      "marker": true,
+      "logLines": 1,
+      "testSha": "971e02789da0daeae68c4b38cd6c3d4a952c96dc",
+      "nullReasons": {
+        "ioReadBlocks": "io-unavailable-mingw64",
+        "ioWriteBlocks": "io-unavailable-mingw64",
+        "volCtxSwitches": "io-unavailable-mingw64",
+        "invCtxSwitches": "io-unavailable-mingw64"
+      },
+      "platform": "mingw64",
+      "host": "JP-Trading-Server"
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "variant": "baseline",
+      "run": 1,
+      "wallMs": 1548728,
+      "userMs": 296028,
+      "sysMs": 698215,
+      "waitMs": 554485,
+      "waitIsEstimate": true,
+      "ioReadBlocks": null,
+      "ioWriteBlocks": null,
+      "volCtxSwitches": null,
+      "invCtxSwitches": null,
+      "exit": 0,
+      "marker": true,
+      "logLines": 1,
+      "testSha": "558221381db7c601d082450890b354068081a76f",
+      "nullReasons": {
+        "ioReadBlocks": "io-unavailable-mingw64",
+        "ioWriteBlocks": "io-unavailable-mingw64",
+        "volCtxSwitches": "io-unavailable-mingw64",
+        "invCtxSwitches": "io-unavailable-mingw64"
+      },
+      "platform": "mingw64",
+      "host": "JP-Trading-Server"
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "variant": "profiled",
+      "run": 1,
+      "wallMs": 1734778,
+      "userMs": 344312,
+      "sysMs": 800229,
+      "waitMs": 590237,
+      "waitIsEstimate": true,
+      "ioReadBlocks": null,
+      "ioWriteBlocks": null,
+      "volCtxSwitches": null,
+      "invCtxSwitches": null,
+      "exit": 0,
+      "marker": true,
+      "logLines": 1,
+      "testSha": "558221381db7c601d082450890b354068081a76f",
+      "nullReasons": {
+        "ioReadBlocks": "io-unavailable-mingw64",
+        "ioWriteBlocks": "io-unavailable-mingw64",
+        "volCtxSwitches": "io-unavailable-mingw64",
+        "invCtxSwitches": "io-unavailable-mingw64"
+      },
+      "platform": "mingw64",
+      "host": "JP-Trading-Server"
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "variant": "baseline",
+      "run": 2,
+      "wallMs": 1436534,
+      "userMs": 288995,
+      "sysMs": 681229,
+      "waitMs": 466310,
+      "waitIsEstimate": true,
+      "ioReadBlocks": null,
+      "ioWriteBlocks": null,
+      "volCtxSwitches": null,
+      "invCtxSwitches": null,
+      "exit": 0,
+      "marker": true,
+      "logLines": 1,
+      "testSha": "558221381db7c601d082450890b354068081a76f",
+      "nullReasons": {
+        "ioReadBlocks": "io-unavailable-mingw64",
+        "ioWriteBlocks": "io-unavailable-mingw64",
+        "volCtxSwitches": "io-unavailable-mingw64",
+        "invCtxSwitches": "io-unavailable-mingw64"
+      },
+      "platform": "mingw64",
+      "host": "JP-Trading-Server"
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "variant": "profiled",
+      "run": 2,
+      "wallMs": 1609222,
+      "userMs": 341714,
+      "sysMs": 760256,
+      "waitMs": 507252,
+      "waitIsEstimate": true,
+      "ioReadBlocks": null,
+      "ioWriteBlocks": null,
+      "volCtxSwitches": null,
+      "invCtxSwitches": null,
+      "exit": 0,
+      "marker": true,
+      "logLines": 1,
+      "testSha": "558221381db7c601d082450890b354068081a76f",
+      "nullReasons": {
+        "ioReadBlocks": "io-unavailable-mingw64",
+        "ioWriteBlocks": "io-unavailable-mingw64",
+        "volCtxSwitches": "io-unavailable-mingw64",
+        "invCtxSwitches": "io-unavailable-mingw64"
+      },
+      "platform": "mingw64",
+      "host": "JP-Trading-Server"
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "variant": "baseline",
+      "run": 3,
+      "wallMs": 1606086,
+      "userMs": 302583,
+      "sysMs": 704829,
+      "waitMs": 598674,
+      "waitIsEstimate": true,
+      "ioReadBlocks": null,
+      "ioWriteBlocks": null,
+      "volCtxSwitches": null,
+      "invCtxSwitches": null,
+      "exit": 0,
+      "marker": true,
+      "logLines": 1,
+      "testSha": "558221381db7c601d082450890b354068081a76f",
+      "nullReasons": {
+        "ioReadBlocks": "io-unavailable-mingw64",
+        "ioWriteBlocks": "io-unavailable-mingw64",
+        "volCtxSwitches": "io-unavailable-mingw64",
+        "invCtxSwitches": "io-unavailable-mingw64"
+      },
+      "platform": "mingw64",
+      "host": "JP-Trading-Server"
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "variant": "profiled",
+      "run": 3,
+      "wallMs": 1642876,
+      "userMs": 343346,
+      "sysMs": 779949,
+      "waitMs": 519581,
+      "waitIsEstimate": true,
+      "ioReadBlocks": null,
+      "ioWriteBlocks": null,
+      "volCtxSwitches": null,
+      "invCtxSwitches": null,
+      "exit": 0,
+      "marker": true,
+      "logLines": 1,
+      "testSha": "558221381db7c601d082450890b354068081a76f",
+      "nullReasons": {
+        "ioReadBlocks": "io-unavailable-mingw64",
+        "ioWriteBlocks": "io-unavailable-mingw64",
+        "volCtxSwitches": "io-unavailable-mingw64",
+        "invCtxSwitches": "io-unavailable-mingw64"
+      },
+      "platform": "mingw64",
+      "host": "JP-Trading-Server"
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-answer.sh",
+      "variant": "baseline",
+      "run": 1,
+      "wallMs": 324785,
+      "userMs": 67183,
+      "sysMs": 159902,
+      "waitMs": 97700,
+      "waitIsEstimate": true,
+      "ioReadBlocks": null,
+      "ioWriteBlocks": null,
+      "volCtxSwitches": null,
+      "invCtxSwitches": null,
+      "exit": 0,
+      "marker": true,
+      "logLines": 1,
+      "testSha": "bf982a1713b3482223bdf4bef36ead14abddd5a4",
+      "nullReasons": {
+        "ioReadBlocks": "io-unavailable-mingw64",
+        "ioWriteBlocks": "io-unavailable-mingw64",
+        "volCtxSwitches": "io-unavailable-mingw64",
+        "invCtxSwitches": "io-unavailable-mingw64"
+      },
+      "platform": "mingw64",
+      "host": "JP-Trading-Server"
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-answer.sh",
+      "variant": "profiled",
+      "run": 1,
+      "wallMs": 381427,
+      "userMs": 82318,
+      "sysMs": 187958,
+      "waitMs": 111151,
+      "waitIsEstimate": true,
+      "ioReadBlocks": null,
+      "ioWriteBlocks": null,
+      "volCtxSwitches": null,
+      "invCtxSwitches": null,
+      "exit": 0,
+      "marker": true,
+      "logLines": 1,
+      "testSha": "bf982a1713b3482223bdf4bef36ead14abddd5a4",
+      "nullReasons": {
+        "ioReadBlocks": "io-unavailable-mingw64",
+        "ioWriteBlocks": "io-unavailable-mingw64",
+        "volCtxSwitches": "io-unavailable-mingw64",
+        "invCtxSwitches": "io-unavailable-mingw64"
+      },
+      "platform": "mingw64",
+      "host": "JP-Trading-Server"
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-answer.sh",
+      "variant": "baseline",
+      "run": 2,
+      "wallMs": 330244,
+      "userMs": 68323,
+      "sysMs": 157639,
+      "waitMs": 104282,
+      "waitIsEstimate": true,
+      "ioReadBlocks": null,
+      "ioWriteBlocks": null,
+      "volCtxSwitches": null,
+      "invCtxSwitches": null,
+      "exit": 0,
+      "marker": true,
+      "logLines": 1,
+      "testSha": "bf982a1713b3482223bdf4bef36ead14abddd5a4",
+      "nullReasons": {
+        "ioReadBlocks": "io-unavailable-mingw64",
+        "ioWriteBlocks": "io-unavailable-mingw64",
+        "volCtxSwitches": "io-unavailable-mingw64",
+        "invCtxSwitches": "io-unavailable-mingw64"
+      },
+      "platform": "mingw64",
+      "host": "JP-Trading-Server"
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-answer.sh",
+      "variant": "profiled",
+      "run": 2,
+      "wallMs": 382190,
+      "userMs": 80483,
+      "sysMs": 185783,
+      "waitMs": 115924,
+      "waitIsEstimate": true,
+      "ioReadBlocks": null,
+      "ioWriteBlocks": null,
+      "volCtxSwitches": null,
+      "invCtxSwitches": null,
+      "exit": 0,
+      "marker": true,
+      "logLines": 1,
+      "testSha": "bf982a1713b3482223bdf4bef36ead14abddd5a4",
+      "nullReasons": {
+        "ioReadBlocks": "io-unavailable-mingw64",
+        "ioWriteBlocks": "io-unavailable-mingw64",
+        "volCtxSwitches": "io-unavailable-mingw64",
+        "invCtxSwitches": "io-unavailable-mingw64"
+      },
+      "platform": "mingw64",
+      "host": "JP-Trading-Server"
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-answer.sh",
+      "variant": "baseline",
+      "run": 3,
+      "wallMs": 338619,
+      "userMs": 67656,
+      "sysMs": 164150,
+      "waitMs": 106813,
+      "waitIsEstimate": true,
+      "ioReadBlocks": null,
+      "ioWriteBlocks": null,
+      "volCtxSwitches": null,
+      "invCtxSwitches": null,
+      "exit": 0,
+      "marker": true,
+      "logLines": 1,
+      "testSha": "bf982a1713b3482223bdf4bef36ead14abddd5a4",
+      "nullReasons": {
+        "ioReadBlocks": "io-unavailable-mingw64",
+        "ioWriteBlocks": "io-unavailable-mingw64",
+        "volCtxSwitches": "io-unavailable-mingw64",
+        "invCtxSwitches": "io-unavailable-mingw64"
+      },
+      "platform": "mingw64",
+      "host": "JP-Trading-Server"
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-answer.sh",
+      "variant": "profiled",
+      "run": 3,
+      "wallMs": 385450,
+      "userMs": 81336,
+      "sysMs": 188040,
+      "waitMs": 116074,
+      "waitIsEstimate": true,
+      "ioReadBlocks": null,
+      "ioWriteBlocks": null,
+      "volCtxSwitches": null,
+      "invCtxSwitches": null,
+      "exit": 0,
+      "marker": true,
+      "logLines": 1,
+      "testSha": "bf982a1713b3482223bdf4bef36ead14abddd5a4",
+      "nullReasons": {
+        "ioReadBlocks": "io-unavailable-mingw64",
+        "ioWriteBlocks": "io-unavailable-mingw64",
+        "volCtxSwitches": "io-unavailable-mingw64",
+        "invCtxSwitches": "io-unavailable-mingw64"
+      },
+      "platform": "mingw64",
+      "host": "JP-Trading-Server"
+    }
+  ],
+  "instrumentation": [
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "baselineRuns": 3,
+      "profiledRuns": 3,
+      "baselineMedianMs": 1548728,
+      "profiledMedianMs": 1642876,
+      "deltaMs": 94148,
+      "deltaPct": 6.1,
+      "spreadOverlap": false,
+      "sameHost": true,
+      "variants": {
+        "baseline": {
+          "wallMs": {
+            "median": 1548728,
+            "p95": 1606086,
+            "min": 1436534,
+            "max": 1606086
+          },
+          "userMs": {
+            "median": 296028,
+            "p95": 302583,
+            "min": 288995,
+            "max": 302583
+          },
+          "sysMs": {
+            "median": 698215,
+            "p95": 704829,
+            "min": 681229,
+            "max": 704829
+          },
+          "waitMs": {
+            "median": 554485,
+            "p95": 598674,
+            "min": 466310,
+            "max": 598674
+          }
+        },
+        "profiled": {
+          "wallMs": {
+            "median": 1642876,
+            "p95": 1734778,
+            "min": 1609222,
+            "max": 1734778
+          },
+          "userMs": {
+            "median": 343346,
+            "p95": 344312,
+            "min": 341714,
+            "max": 344312
+          },
+          "sysMs": {
+            "median": 779949,
+            "p95": 800229,
+            "min": 760256,
+            "max": 800229
+          },
+          "waitMs": {
+            "median": 519581,
+            "p95": 590237,
+            "min": 507252,
+            "max": 590237
+          }
+        }
+      }
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-answer.sh",
+      "baselineRuns": 3,
+      "profiledRuns": 3,
+      "baselineMedianMs": 330244,
+      "profiledMedianMs": 382190,
+      "deltaMs": 51946,
+      "deltaPct": 15.7,
+      "spreadOverlap": false,
+      "sameHost": true,
+      "variants": {
+        "baseline": {
+          "wallMs": {
+            "median": 330244,
+            "p95": 338619,
+            "min": 324785,
+            "max": 338619
+          },
+          "userMs": {
+            "median": 67656,
+            "p95": 68323,
+            "min": 67183,
+            "max": 68323
+          },
+          "sysMs": {
+            "median": 159902,
+            "p95": 164150,
+            "min": 157639,
+            "max": 164150
+          },
+          "waitMs": {
+            "median": 104282,
+            "p95": 106813,
+            "min": 97700,
+            "max": 106813
+          }
+        },
+        "profiled": {
+          "wallMs": {
+            "median": 382190,
+            "p95": 385450,
+            "min": 381427,
+            "max": 385450
+          },
+          "userMs": {
+            "median": 81336,
+            "p95": 82318,
+            "min": 80483,
+            "max": 82318
+          },
+          "sysMs": {
+            "median": 187958,
+            "p95": 188040,
+            "min": 185783,
+            "max": 188040
+          },
+          "waitMs": {
+            "median": 115924,
+            "p95": 116074,
+            "min": 111151,
+            "max": 116074
+          }
+        }
+      }
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+      "baselineRuns": 3,
+      "profiledRuns": 3,
+      "baselineMedianMs": 1085908,
+      "profiledMedianMs": 1275628,
+      "deltaMs": 189720,
+      "deltaPct": 17.5,
+      "spreadOverlap": false,
+      "sameHost": true,
+      "variants": {
+        "baseline": {
+          "wallMs": {
+            "median": 1085908,
+            "p95": 1212239,
+            "min": 1062660,
+            "max": 1212239
+          },
+          "userMs": {
+            "median": 215628,
+            "p95": 220873,
+            "min": 212959,
+            "max": 220873
+          },
+          "sysMs": {
+            "median": 503674,
+            "p95": 517364,
+            "min": 494366,
+            "max": 517364
+          },
+          "waitMs": {
+            "median": 369275,
+            "p95": 474002,
+            "min": 352666,
+            "max": 474002
+          }
+        },
+        "profiled": {
+          "wallMs": {
+            "median": 1275628,
+            "p95": 1521059,
+            "min": 1275051,
+            "max": 1521059
+          },
+          "userMs": {
+            "median": 259604,
+            "p95": 269783,
+            "min": 256429,
+            "max": 269783
+          },
+          "sysMs": {
+            "median": 587866,
+            "p95": 612038,
+            "min": 577795,
+            "max": 612038
+          },
+          "waitMs": {
+            "median": 437652,
+            "p95": 639238,
+            "min": 431333,
+            "max": 639238
+          }
+        }
+      }
+    }
+  ],
+  "exeClasses": [
+    {
+      "platform": "mingw64",
+      "file": "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "class": "bash",
+      "runs": 3,
+      "count": 2242,
+      "totalMs": null,
+      "meanMs": null,
+      "gap": "exit-trap-owned"
+    },
+    {
+      "platform": "mingw64",
+      "file": "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "class": "coreutils",
+      "runs": 3,
+      "count": 11946,
+      "totalMs": 486377.956,
+      "meanMs": 41.148
+    },
+    {
+      "platform": "mingw64",
+      "file": "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "class": "git",
+      "runs": 3,
+      "count": 876,
+      "totalMs": 38298.688,
+      "meanMs": 44.413
+    },
+    {
+      "platform": "mingw64",
+      "file": "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "class": "herdr",
+      "runs": 3,
+      "count": 1338,
+      "totalMs": 33990.227,
+      "meanMs": 25.632
+    },
+    {
+      "platform": "mingw64",
+      "file": "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "class": "jq",
+      "runs": 3,
+      "count": 8865,
+      "totalMs": 467183.88,
+      "meanMs": 53.917
+    },
+    {
+      "platform": "mingw64",
+      "file": "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "class": "sleep",
+      "runs": 3,
+      "count": 144,
+      "totalMs": 10013.373,
+      "meanMs": 67.048
+    },
+    {
+      "platform": "mingw64",
+      "file": "plugins/issue-workflow/tests/test-herdr-answer.sh",
+      "class": "bash",
+      "runs": 3,
+      "count": 935,
+      "totalMs": null,
+      "meanMs": null,
+      "gap": "exit-trap-owned"
+    },
+    {
+      "platform": "mingw64",
+      "file": "plugins/issue-workflow/tests/test-herdr-answer.sh",
+      "class": "coreutils",
+      "runs": 3,
+      "count": 3230,
+      "totalMs": 113743.008,
+      "meanMs": 35.245
+    },
+    {
+      "platform": "mingw64",
+      "file": "plugins/issue-workflow/tests/test-herdr-answer.sh",
+      "class": "git",
+      "runs": 3,
+      "count": 234,
+      "totalMs": 9348.813,
+      "meanMs": 40.054
+    },
+    {
+      "platform": "mingw64",
+      "file": "plugins/issue-workflow/tests/test-herdr-answer.sh",
+      "class": "herdr",
+      "runs": 3,
+      "count": 384,
+      "totalMs": 5328.279,
+      "meanMs": 13.852
+    },
+    {
+      "platform": "mingw64",
+      "file": "plugins/issue-workflow/tests/test-herdr-answer.sh",
+      "class": "jq",
+      "runs": 3,
+      "count": 2537,
+      "totalMs": 116429.993,
+      "meanMs": 45.924
+    },
+    {
+      "platform": "mingw64",
+      "file": "plugins/issue-workflow/tests/test-herdr-answer.sh",
+      "class": "sleep",
+      "runs": 3,
+      "count": 1,
+      "totalMs": 46.838,
+      "meanMs": 48.616
+    },
+    {
+      "platform": "mingw64",
+      "file": "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+      "class": "bash",
+      "runs": 3,
+      "count": 1392,
+      "totalMs": null,
+      "meanMs": null,
+      "gap": "exit-trap-owned"
+    },
+    {
+      "platform": "mingw64",
+      "file": "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+      "class": "coreutils",
+      "runs": 3,
+      "count": 8774,
+      "totalMs": 378465.096,
+      "meanMs": 45.644
+    },
+    {
+      "platform": "mingw64",
+      "file": "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+      "class": "git",
+      "runs": 3,
+      "count": 1459,
+      "totalMs": 77306.354,
+      "meanMs": 54.255
+    },
+    {
+      "platform": "mingw64",
+      "file": "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+      "class": "herdr",
+      "runs": 3,
+      "count": 813,
+      "totalMs": 64128.057,
+      "meanMs": 84.816
+    },
+    {
+      "platform": "mingw64",
+      "file": "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+      "class": "jq",
+      "runs": 3,
+      "count": 6313,
+      "totalMs": 351128.824,
+      "meanMs": 59.659
+    },
+    {
+      "platform": "mingw64",
+      "file": "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+      "class": "sleep",
+      "runs": 3,
+      "count": 3,
+      "totalMs": 323.89,
+      "meanMs": 85.514
+    }
+  ],
+  "hotspots": [
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr.sh:96",
+      "function": "require_jq",
+      "exe": "jq",
+      "count": 8697,
+      "totalMs": 429638.419,
+      "rank": 1
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr.sh:168",
+      "function": "cmd_call",
+      "exe": "jq",
+      "count": 7470,
+      "totalMs": 374748.547,
+      "rank": 2
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr.sh:139",
+      "function": "cmd_call",
+      "exe": "mktemp",
+      "count": 7605,
+      "totalMs": 263905.871,
+      "rank": 3
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr.sh:58",
+      "function": "main",
+      "exe": "dirname",
+      "count": 6522,
+      "totalMs": 227034.593,
+      "rank": 4
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr-agent.sh:456",
+      "function": "load_record_fields",
+      "exe": "jq",
+      "count": 3813,
+      "totalMs": 201716.306,
+      "rank": 5
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr.sh:1",
+      "function": "main",
+      "exe": "rm",
+      "count": 6333,
+      "totalMs": 193655.586,
+      "rank": 6
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr.sh:191",
+      "function": "cmd_call",
+      "exe": "cat",
+      "count": 6384,
+      "totalMs": 183284.92,
+      "rank": 7
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr-agent.sh:396",
+      "function": "reply_extract",
+      "exe": "jq",
+      "count": 2550,
+      "totalMs": 139893.413,
+      "rank": 8
+    },
+    {
+      "callsite": "herdr-plugins/issue-workflow-profiles/bin/profiles.sh:460",
+      "function": "emit_profile",
+      "exe": "tr",
+      "count": 942,
+      "totalMs": 123411.532,
+      "rank": 9
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr-agent.sh:480",
+      "function": "update_record",
+      "exe": "mv",
+      "count": 1812,
+      "totalMs": 115078.006,
+      "rank": 10
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr-agent.sh:479",
+      "function": "update_record",
+      "exe": "tr",
+      "count": 1812,
+      "totalMs": 105754.99,
+      "rank": 11
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr-agent.sh:479",
+      "function": "update_record",
+      "exe": "jq",
+      "count": 1812,
+      "totalMs": 104358.914,
+      "rank": 12
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr-context.sh:123",
+      "function": "main",
+      "exe": "jq",
+      "count": 1752,
+      "totalMs": 87648.249,
+      "rank": 13
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr-context.sh:170",
+      "function": "write_record",
+      "exe": "tr",
+      "count": 783,
+      "totalMs": 79434.92,
+      "rank": 14
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr-context.sh:116",
+      "function": "main",
+      "exe": "git",
+      "count": 1752,
+      "totalMs": 76326.47,
+      "rank": 15
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr-agent.sh:431",
+      "function": "main",
+      "exe": "jq",
+      "count": 1533,
+      "totalMs": 74459.679,
+      "rank": 16
+    },
+    {
+      "callsite": "plugins/issue-workflow/tests/fakes/herdr:88",
+      "function": "main",
+      "exe": "jq",
+      "count": 957,
+      "totalMs": 70936.197,
+      "rank": 17
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr.sh:1",
+      "function": "profile_call",
+      "exe": "rm",
+      "count": 2175,
+      "totalMs": 69862.829,
+      "rank": 18
+    },
+    {
+      "callsite": "plugins/issue-workflow/tests/fakes/herdr:88",
+      "function": "main",
+      "exe": "tr",
+      "count": 957,
+      "totalMs": 67504.096,
+      "rank": 19
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr-agent.sh:423",
+      "function": "main",
+      "exe": "git",
+      "count": 1536,
+      "totalMs": 65172.591,
+      "rank": 20
+    }
+  ],
+  "gaps": [
+    {
+      "path": ".runs[0].ioReadBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[0].ioWriteBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[0].volCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[0].invCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[1].ioReadBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[1].ioWriteBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[1].volCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[1].invCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[2].ioReadBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[2].ioWriteBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[2].volCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[2].invCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[3].ioReadBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[3].ioWriteBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[3].volCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[3].invCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[4].ioReadBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[4].ioWriteBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[4].volCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[4].invCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[5].ioReadBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[5].ioWriteBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[5].volCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[5].invCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[6].ioReadBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[6].ioWriteBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[6].volCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[6].invCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[7].ioReadBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[7].ioWriteBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[7].volCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[7].invCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[8].ioReadBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[8].ioWriteBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[8].volCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[8].invCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[9].ioReadBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[9].ioWriteBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[9].volCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[9].invCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[10].ioReadBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[10].ioWriteBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[10].volCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[10].invCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[11].ioReadBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[11].ioWriteBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[11].volCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[11].invCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[12].ioReadBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[12].ioWriteBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[12].volCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[12].invCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[13].ioReadBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[13].ioWriteBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[13].volCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[13].invCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[14].ioReadBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[14].ioWriteBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[14].volCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[14].invCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[15].ioReadBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[15].ioWriteBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[15].volCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[15].invCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[16].ioReadBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[16].ioWriteBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[16].volCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[16].invCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[17].ioReadBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[17].ioWriteBlocks",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[17].volCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".runs[17].invCtxSwitches",
+      "reason": "io-unavailable-mingw64"
+    },
+    {
+      "path": ".exeClasses[0].totalMs",
+      "reason": "exit-trap-owned"
+    },
+    {
+      "path": ".exeClasses[0].meanMs",
+      "reason": "exit-trap-owned"
+    },
+    {
+      "path": ".exeClasses[6].totalMs",
+      "reason": "exit-trap-owned"
+    },
+    {
+      "path": ".exeClasses[6].meanMs",
+      "reason": "exit-trap-owned"
+    },
+    {
+      "path": ".exeClasses[12].totalMs",
+      "reason": "exit-trap-owned"
+    },
+    {
+      "path": ".exeClasses[12].meanMs",
+      "reason": "exit-trap-owned"
+    },
+    {
+      "path": ".exeClasses",
+      "reason": "uncounted: exec <cmd>, calls by absolute path, command <name>, env -i, xargs/timeout/find -exec children and non-bash children"
+    },
+    {
+      "path": ".runs[].waitMs",
+      "reason": "estimate: wall - user - sys, floor 0"
+    },
+    {
+      "path": ".exeClasses[platform=linux,file=plugins/issue-workflow/tests/test-herdr-agent.sh,class=bash]",
+      "reason": "linux-host-unavailable"
+    },
+    {
+      "path": ".exeClasses[platform=linux,file=plugins/issue-workflow/tests/test-herdr-answer.sh,class=bash]",
+      "reason": "linux-host-unavailable"
+    },
+    {
+      "path": ".exeClasses[platform=linux,file=plugins/issue-workflow/tests/test-herdr-workflow.sh,class=bash]",
+      "reason": "linux-host-unavailable"
+    },
+    {
+      "path": ".exeClasses[platform=linux,file=plugins/issue-workflow/tests/test-herdr-agent.sh,class=coreutils]",
+      "reason": "linux-host-unavailable"
+    },
+    {
+      "path": ".exeClasses[platform=linux,file=plugins/issue-workflow/tests/test-herdr-answer.sh,class=coreutils]",
+      "reason": "linux-host-unavailable"
+    },
+    {
+      "path": ".exeClasses[platform=linux,file=plugins/issue-workflow/tests/test-herdr-workflow.sh,class=coreutils]",
+      "reason": "linux-host-unavailable"
+    },
+    {
+      "path": ".exeClasses[platform=linux,file=plugins/issue-workflow/tests/test-herdr-agent.sh,class=git]",
+      "reason": "linux-host-unavailable"
+    },
+    {
+      "path": ".exeClasses[platform=linux,file=plugins/issue-workflow/tests/test-herdr-answer.sh,class=git]",
+      "reason": "linux-host-unavailable"
+    },
+    {
+      "path": ".exeClasses[platform=linux,file=plugins/issue-workflow/tests/test-herdr-workflow.sh,class=git]",
+      "reason": "linux-host-unavailable"
+    },
+    {
+      "path": ".exeClasses[platform=linux,file=plugins/issue-workflow/tests/test-herdr-agent.sh,class=herdr]",
+      "reason": "linux-host-unavailable"
+    },
+    {
+      "path": ".exeClasses[platform=linux,file=plugins/issue-workflow/tests/test-herdr-answer.sh,class=herdr]",
+      "reason": "linux-host-unavailable"
+    },
+    {
+      "path": ".exeClasses[platform=linux,file=plugins/issue-workflow/tests/test-herdr-workflow.sh,class=herdr]",
+      "reason": "linux-host-unavailable"
+    },
+    {
+      "path": ".exeClasses[platform=linux,file=plugins/issue-workflow/tests/test-herdr-agent.sh,class=jq]",
+      "reason": "linux-host-unavailable"
+    },
+    {
+      "path": ".exeClasses[platform=linux,file=plugins/issue-workflow/tests/test-herdr-answer.sh,class=jq]",
+      "reason": "linux-host-unavailable"
+    },
+    {
+      "path": ".exeClasses[platform=linux,file=plugins/issue-workflow/tests/test-herdr-workflow.sh,class=jq]",
+      "reason": "linux-host-unavailable"
+    },
+    {
+      "path": ".exeClasses[platform=linux,file=plugins/issue-workflow/tests/test-herdr-agent.sh,class=sleep]",
+      "reason": "linux-host-unavailable"
+    },
+    {
+      "path": ".exeClasses[platform=linux,file=plugins/issue-workflow/tests/test-herdr-answer.sh,class=sleep]",
+      "reason": "linux-host-unavailable"
+    },
+    {
+      "path": ".exeClasses[platform=linux,file=plugins/issue-workflow/tests/test-herdr-workflow.sh,class=sleep]",
+      "reason": "linux-host-unavailable"
+    }
+  ]
+}

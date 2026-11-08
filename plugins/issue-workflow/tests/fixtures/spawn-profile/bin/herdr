@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Fake herdr for tests/test-spawn-profile.sh: builtins only, called by absolute
+# path so the profiler sees one bash start of class herdr.
+printf 'herdr fake %s\n' "$*"
