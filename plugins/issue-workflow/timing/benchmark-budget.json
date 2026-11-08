@@ -10,5 +10,12 @@
     "unnecessaryFullGateRuns": 0,
     "devServerStartsNonUi": 0
   },
-  "metrics": {}
+  "metrics": {},
+  "verifier": {
+    "decision": "warn",
+    "medianPct": 25,
+    "p95Pct": 50,
+    "minDeltaMs": 5000,
+    "childProcessesMin": 10
+  }
 }

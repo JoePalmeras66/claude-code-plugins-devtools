@@ -1,6 +1,6 @@
 # Workflow benchmark (issue #123)
 
-Measures workflow phase durations and counters with [`workflow-benchmark.sh`](../tests/timing/workflow-benchmark.sh). The committed JSON sets are deterministic fixtures for validating the tool; real before/after measurements are pending.
+Measures workflow phase durations and counters with [`workflow-benchmark.sh`](../tests/timing/workflow-benchmark.sh). The committed JSON sets are deterministic fixtures for validating the tool; real before/after workflow measurements are pending. Verifier measurements are in [Verifier timings](#verifier-timings).
 
 ## Protocol
 
@@ -69,7 +69,7 @@ The `trend` fixture output is:
 {"trend":"ok","warnings":[]}
 ```
 
-**Real measurements: pending.** At least three real runs per scenario and set are deferred to a follow-up issue. No real-run result is inferred from the fixtures.
+**Real workflow measurements: pending.** At least three real runs per scenario and set are deferred to a follow-up issue. No real workflow result is inferred from the fixtures; the separate verifier measurement is in [Verifier timings](#verifier-timings).
 
 | Scenario | Before runs | After runs | Median delta ms | p95 delta ms | Status |
 |---|---:|---:|---:|---:|---|
@@ -81,3 +81,86 @@ The `trend` fixture output is:
 | S6-failure-recovery | pending | pending | pending | pending | **pending** |
 
 Epic-level traceability: [epic-116.md](epic-116.md).
+
+## Verifier timings
+
+### Data model and protocol
+
+Each benchmark run may have an optional `verifier` key. Its value is `{"schema":"iw.verifier-bench","version":1,"timing":<iw.runner-timing v1 report|null>,"spawn":{"childProcesses":<number|null>,"userMs":<number|null>,"sysMs":<number|null>,"profilerOverheadPct":<number|null>}|null,"waitMode":"event"|"polling"|null,"head":<40-hex SHA|null>,"configFingerprint":<string|null>}`. The workflow-summary schema remains 2; the verifier data is attached to the benchmark run object, not to that summary.
+
+From the repository root, attach a timing report with:
+
+```text
+workflow-benchmark.sh attach <run.json|-> [--timing file] [--spawn-profile file --spawn-file test-path] [--wait-mode event|polling] [--config fingerprint] [--head sha]
+```
+
+`-` starts with a completed base run; a JSON file supplies an existing run. `attach` writes the augmented run to standard output. The timing file is `verification-<attempt>.d/timing.json` from verify-tasks or `<events dir>/<run id>/timing.json` from parallel-gate. The optional spawn profile is `plugins/issue-workflow/timing/spawn-profile.json` produced by `tests/timing/spawn-profile.sh`; supply both `--spawn-profile` and `--spawn-file` to select a test path. Without a supplied timing or spawn profile, the corresponding field is `null`.
+
+The report derives these values from `timing`; all timing values are integer milliseconds:
+
+| Field | Definition |
+|---|---|
+| `wallMs` | `total_wall_ms`, from `RUN_START` to `RUN_END`. |
+| `queueWaitMs` | Length of the union of task `[queued_ms,start_ms]` intervals. |
+| `workerBusyMs` | Length of the union of task `[start_ms,end_ms]` intervals, capped at `wallMs` (always `<= wallMs`). |
+| `reportTailMs` | `report_end_ms - run_end_ms`. |
+| `criticalPathMs` | `max(end_ms) - run_start_ms`; `criticalTest` is the id of that task, with the smallest id breaking ties. |
+| `cpuMs` | `spawn.userMs + spawn.sysMs`, only when both are numbers. |
+| `childProcesses`, `profilerOverheadPct` | Copied from `spawn` when numeric. |
+
+Overlapping intervals are merged as a union and never summed. A run is `unavailable` without `timing`; it is `incomplete` when `run_end_ms` is null, status is `MISSING_END`, `missing`, `aborted`, or `not_started` is non-empty, or `invalid_lines > 0`; otherwise it is `complete`. Report statistics use complete runs. Every missing value is the string `"unavailable"`, never `0`.
+
+The verifier budget is `{"decision":"warn","medianPct":25,"p95Pct":50,"minDeltaMs":5000,"childProcessesMin":10}`. `trend` warns when an available verifier metric rises by more than 25% at the median or 50% at p95, with an increase of at least 5,000 ms for fields ending in `Ms`, or at least 10 for `childProcesses`; other metrics use the percentage threshold alone. This is a warn/pilot budget, never a CI failure. The committed `warn` decision also keeps verifier warnings non-failing under local `trend --strict`; a `pilot` decision would make them exit 4 with `--strict`.
+
+### Reproducible comparison
+
+**Fixture comparison.** From the repository root, with `bench` and `F` defined as below:
+
+```bash
+bench() { bash plugins/issue-workflow/tests/timing/workflow-benchmark.sh "$@"; }
+F=plugins/issue-workflow/tests/fixtures/benchmark
+bench report "$F/verifier-before.json" --scenarios "$F/verifier-scenarios.json"
+bench report "$F/verifier-after.json" --scenarios "$F/verifier-scenarios.json"
+bench compare "$F/verifier-before.json" "$F/verifier-after.json" --scenarios "$F/verifier-scenarios.json"
+```
+
+Scenario `V1-verifier-gate` has three complete `PASS` runs per set, test list `[A,B]`, critical test `B`, fixture head `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`, and config `verifier-fixture-v1`. The before set uses `polling`; the after set uses `event`.
+
+| Metric | Before raw values | Before median | Before p95 | After raw values | After median | After p95 |
+|---|---|---:|---:|---|---:|---:|
+| `wallMs` | [11000,12000,13000] | 12000 | 13000 | [8500,9000,9500] | 9000 | 9500 |
+| `queueWaitMs` | [400,400,400] | 400 | 400 | [400,400,400] | 400 | 400 |
+| `workerBusyMs` | [1500,1500,1500] | 1500 | 1500 | [1500,1500,1500] | 1500 | 1500 |
+| `reportTailMs` | [200,200,200] | 200 | 200 | [200,200,200] | 200 | 200 |
+| `criticalPathMs` | [1500,1500,1500] | 1500 | 1500 | [1500,1500,1500] | 1500 | 1500 |
+| `cpuMs` | [1200,1235,1270] | 1235 | 1270 | [1200,1235,1270] | 1235 | 1270 |
+| `childProcesses` | [22,24,26] | 24 | 26 | [10,12,14] | 12 | 14 |
+| `profilerOverheadPct` | [2.5,2.5,2.5] | 2.5 | 2.5 | [2.5,2.5,2.5] | 2.5 | 2.5 |
+
+The `wallMs` median delta is -3000 ms (-25%) and p95 delta is -3500 ms (-26.9%); `childProcesses` median delta is -12 (-50%) and p95 delta is -12 (-46.2%). `criticalPathMs`, `queueWaitMs`, `workerBusyMs`, `reportTailMs`, `cpuMs`, and `profilerOverheadPct` have zero deltas. `compare` exits 0 with `sameTestList=true` and `sameVerifierResult=true`.
+
+**Real local measurement (2026-11-08).** Host: Windows Server 2022 Standard 10.0.20348, Git Bash, `nproc` 8 (parallel-gate default jobs 8). All six runs used HEAD `049f4e109619abbffb3d41a44ad765d71c69d4e9`, config `parallel-gate-jobs8`, wait mode `event`, and this fixed test list in the same order:
+
+1. `plugins/issue-workflow/tests/test-runner-events.sh`
+2. `plugins/issue-workflow/tests/test-selective-verifier-contract.sh`
+3. `plugins/issue-workflow/tests/test-workflow-benchmark.sh`
+
+For each run, the recorded procedure was `bash plugins/issue-workflow/scripts/parallel-gate.sh --log-dir <tmp> --events-dir <tmp> <the 3 files>`, followed by `bench attach <base run.json> --timing <events>/<run id>/timing.json --wait-mode event --config parallel-gate-jobs8 --head <HEAD>`. Three attached runs per set were collected as `{"V1-verifier-gate":[run,run,run]}` outside the repository. The sets were inspected with `bench report <set> --scenarios "$F/verifier-scenarios.json"` and compared with `bench compare <before> <after> --scenarios "$F/verifier-scenarios.json"`. No spawn profile was taken.
+
+| Metric | Before raw values | Before median | Before p95 | Before spread | After raw values | After median | After p95 | After spread |
+|---|---|---:|---:|---:|---|---:|---:|---:|
+| `wallMs` | [28431,32836,36205] | 32836 | 36205 | 7774 | [27870,29308,29595] | 29308 | 29595 | 1725 |
+| `queueWaitMs` | [309,478,628] | 478 | 628 | 319 | [304,364,371] | 364 | 371 | 67 |
+| `workerBusyMs` | [28239,32506,35920] | 32506 | 35920 | 7681 | [27680,29045,29412] | 29045 | 29412 | 1732 |
+| `reportTailMs` | [16,18,26] | 18 | 26 | 10 | [18,20,23] | 20 | 23 | 5 |
+| `criticalPathMs` | [28409,32786,36185] | 32786 | 36185 | 7776 | [27850,29275,29569] | 29275 | 29569 | 1719 |
+| `cpuMs` | `"unavailable"` | `"unavailable"` | `"unavailable"` | `"unavailable"` | `"unavailable"` | `"unavailable"` | `"unavailable"` | `"unavailable"` |
+| `childProcesses` | `"unavailable"` | `"unavailable"` | `"unavailable"` | `"unavailable"` | `"unavailable"` | `"unavailable"` | `"unavailable"` | `"unavailable"` |
+| `profilerOverheadPct` | `"unavailable"` | `"unavailable"` | `"unavailable"` | `"unavailable"` | `"unavailable"` | `"unavailable"` | `"unavailable"` | `"unavailable"` |
+
+| Set | Critical test |
+|---|---|
+| Before | `test-workflow-benchmark.sh` |
+| After | `test-workflow-benchmark.sh` |
+
+All three files passed in every run (exit 0); both sets had three complete `PASS` runs, and `compare` exited 0 with `sameTestList=true` and `sameVerifierResult=true`. The `wallMs` median delta was -3528 ms (-10.7%) and p95 delta was -6610 ms (-18.3%); the `criticalPathMs` median delta was -3511 ms (-10.7%) and p95 delta was -6616 ms (-18.3%). With the same code, HEAD, and test list, the difference is run-to-run noise (before `wallMs` spread 7774 ms versus after 1725 ms). This shows reproducibility and unchanged results and test coverage, not a speedup.
