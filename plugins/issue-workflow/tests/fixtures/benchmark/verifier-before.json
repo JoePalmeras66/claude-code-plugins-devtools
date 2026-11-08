@@ -1,0 +1,238 @@
+{
+  "V1-verifier-gate": [
+    {
+      "status": "completed",
+      "verifier": {
+        "schema": "iw.verifier-bench",
+        "version": 1,
+        "timing": {
+          "schema": "iw.runner-timing",
+          "version": 1,
+          "run_id": "v1-before-1",
+          "runner": "verifier",
+          "status": "PASS",
+          "pass": true,
+          "exit": 0,
+          "run_start_ms": 1794115200000,
+          "run_end_ms": 1794115211000,
+          "total_wall_ms": 11000,
+          "parallel_span_ms": 1500,
+          "serial_ms": 0,
+          "report_end_ms": 1794115211200,
+          "queue_wait_ms": {
+            "B": 400,
+            "A": 0
+          },
+          "active_ms": {
+            "B": 1000,
+            "A": 1000
+          },
+          "tasks": [
+            {
+              "id": "B",
+              "group": "parallel",
+              "status": "PASS",
+              "exit": 0,
+              "queued_ms": 1794115200100,
+              "start_ms": 1794115200500,
+              "end_ms": 1794115201500,
+              "queue_wait_ms": 400,
+              "active_ms": 1000
+            },
+            {
+              "id": "A",
+              "group": "parallel",
+              "status": "PASS",
+              "exit": 0,
+              "queued_ms": 1794115200000,
+              "start_ms": 1794115200000,
+              "end_ms": 1794115201000,
+              "queue_wait_ms": 0,
+              "active_ms": 1000
+            }
+          ],
+          "missing": [],
+          "aborted": [],
+          "not_started": [],
+          "invalid_lines": 0,
+          "correlation": {
+            "run_id": "v1-before-1",
+            "parent_run_id": null,
+            "runner": "verifier",
+            "attempt": {
+              "ctx": "V1-verifier-gate",
+              "generation": 1
+            },
+            "herdr_pane": null,
+            "clock": "epoch-ms"
+          }
+        },
+        "spawn": {
+          "childProcesses": 22,
+          "userMs": 900,
+          "sysMs": 300,
+          "profilerOverheadPct": 2.5
+        },
+        "waitMode": "polling",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "configFingerprint": "verifier-fixture-v1"
+      }
+    },
+    {
+      "status": "completed",
+      "verifier": {
+        "schema": "iw.verifier-bench",
+        "version": 1,
+        "timing": {
+          "schema": "iw.runner-timing",
+          "version": 1,
+          "run_id": "v1-before-2",
+          "runner": "verifier",
+          "status": "PASS",
+          "pass": true,
+          "exit": 0,
+          "run_start_ms": 1794115260000,
+          "run_end_ms": 1794115272000,
+          "total_wall_ms": 12000,
+          "parallel_span_ms": 1500,
+          "serial_ms": 0,
+          "report_end_ms": 1794115272200,
+          "queue_wait_ms": {
+            "B": 400,
+            "A": 0
+          },
+          "active_ms": {
+            "B": 1000,
+            "A": 1000
+          },
+          "tasks": [
+            {
+              "id": "B",
+              "group": "parallel",
+              "status": "PASS",
+              "exit": 0,
+              "queued_ms": 1794115260100,
+              "start_ms": 1794115260500,
+              "end_ms": 1794115261500,
+              "queue_wait_ms": 400,
+              "active_ms": 1000
+            },
+            {
+              "id": "A",
+              "group": "parallel",
+              "status": "PASS",
+              "exit": 0,
+              "queued_ms": 1794115260000,
+              "start_ms": 1794115260000,
+              "end_ms": 1794115261000,
+              "queue_wait_ms": 0,
+              "active_ms": 1000
+            }
+          ],
+          "missing": [],
+          "aborted": [],
+          "not_started": [],
+          "invalid_lines": 0,
+          "correlation": {
+            "run_id": "v1-before-2",
+            "parent_run_id": null,
+            "runner": "verifier",
+            "attempt": {
+              "ctx": "V1-verifier-gate",
+              "generation": 1
+            },
+            "herdr_pane": null,
+            "clock": "epoch-ms"
+          }
+        },
+        "spawn": {
+          "childProcesses": 24,
+          "userMs": 925,
+          "sysMs": 310,
+          "profilerOverheadPct": 2.5
+        },
+        "waitMode": "polling",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "configFingerprint": "verifier-fixture-v1"
+      }
+    },
+    {
+      "status": "completed",
+      "verifier": {
+        "schema": "iw.verifier-bench",
+        "version": 1,
+        "timing": {
+          "schema": "iw.runner-timing",
+          "version": 1,
+          "run_id": "v1-before-3",
+          "runner": "verifier",
+          "status": "PASS",
+          "pass": true,
+          "exit": 0,
+          "run_start_ms": 1794115320000,
+          "run_end_ms": 1794115333000,
+          "total_wall_ms": 13000,
+          "parallel_span_ms": 1500,
+          "serial_ms": 0,
+          "report_end_ms": 1794115333200,
+          "queue_wait_ms": {
+            "B": 400,
+            "A": 0
+          },
+          "active_ms": {
+            "B": 1000,
+            "A": 1000
+          },
+          "tasks": [
+            {
+              "id": "B",
+              "group": "parallel",
+              "status": "PASS",
+              "exit": 0,
+              "queued_ms": 1794115320100,
+              "start_ms": 1794115320500,
+              "end_ms": 1794115321500,
+              "queue_wait_ms": 400,
+              "active_ms": 1000
+            },
+            {
+              "id": "A",
+              "group": "parallel",
+              "status": "PASS",
+              "exit": 0,
+              "queued_ms": 1794115320000,
+              "start_ms": 1794115320000,
+              "end_ms": 1794115321000,
+              "queue_wait_ms": 0,
+              "active_ms": 1000
+            }
+          ],
+          "missing": [],
+          "aborted": [],
+          "not_started": [],
+          "invalid_lines": 0,
+          "correlation": {
+            "run_id": "v1-before-3",
+            "parent_run_id": null,
+            "runner": "verifier",
+            "attempt": {
+              "ctx": "V1-verifier-gate",
+              "generation": 1
+            },
+            "herdr_pane": null,
+            "clock": "epoch-ms"
+          }
+        },
+        "spawn": {
+          "childProcesses": 26,
+          "userMs": 950,
+          "sysMs": 320,
+          "profilerOverheadPct": 2.5
+        },
+        "waitMode": "polling",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "configFingerprint": "verifier-fixture-v1"
+      }
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "scenarios": [
+    {
+      "id": "V1-verifier-gate",
+      "browser": false,
+      "fixLoop": false,
+      "ciWait": false,
+      "fullGateMode": "local",
+      "description": "Fixture data for a local verifier gate."
+    }
+  ]
+}
