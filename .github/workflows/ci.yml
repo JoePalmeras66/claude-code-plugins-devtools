@@ -163,6 +163,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-evidence-reuse-contract.sh
       - name: Workflow benchmark fixture tests (jq required)
         run: bash plugins/issue-workflow/tests/test-workflow-benchmark.sh
+      - name: Spawn profile harness fixture tests (spawn-profile.sh run/report; temp dir; jq required)
+        run: bash plugins/issue-workflow/tests/test-spawn-profile.sh
       - name: Browser capability tests (browser-capability.sh classify/probe-prompt/main-probe)
         run: bash plugins/issue-workflow/tests/test-browser-capability.sh
       - name: Browser smoke test (opt-in real Herdr pane; self-skipping in CI)
