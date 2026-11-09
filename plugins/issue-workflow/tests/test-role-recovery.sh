@@ -487,12 +487,13 @@ spool_dir="$repo/.claude/worktrees/workflow/progress"; mkdir -p "$spool_dir"
 last_entry() { tail -n 1 "$ledger_log" | tr -d ''; }
 pane_record pane-a
 printf 'command\n' >"$spool_dir/pane-a.spool"
+wall_before="$(date -u +%s)"
 tick 1000; begin
+wall_after="$(date -u +%s)"
 assert "$(field .progress.spoolOffset)" 8
 assert "$(field .progress.spoolPane)" pane-a
-wall="$(date -u +%s)"
 stall_deadline="$(last_entry | jq -r '.stallDeadline | fromdate' | tr -d '\r')"
-(( stall_deadline >= wall + 90 && stall_deadline <= wall + 100 )) || { echo "ledger stall deadline: $stall_deadline at $wall" >&2; exit 1; }
+(( stall_deadline >= wall_before + 90 && stall_deadline <= wall_after + 100 )) || { echo "ledger stall deadline: $stall_deadline between $wall_before and $wall_after" >&2; exit 1; }
 tick 1010; check --worktree "$wt"; assert "$rc" 0
 assert "$(field .progress.lastMaterialMono)" 1000
 assert "$(field '.progress.fingerprints | keys | length')" 7

@@ -353,6 +353,7 @@
       "testPaths": [
         "plugins/issue-workflow/tests/timing",
         "plugins/issue-workflow/tests/fixtures/benchmark",
+        "plugins/issue-workflow/tests/fixtures/linux-pilot",
         "plugins/issue-workflow/tests/fixtures/selective-eval",
         "plugins/issue-workflow/tests/fixtures/spawn-profile",
         "plugins/issue-workflow/tests/test-gate-timing.sh",
@@ -360,6 +361,7 @@
         "plugins/issue-workflow/tests/test-workflow-benchmark.sh",
         "plugins/issue-workflow/tests/test-selective-eval.sh",
         "plugins/issue-workflow/tests/test-repo-shadow.sh",
+        "plugins/issue-workflow/tests/test-linux-pilot.sh",
         "plugins/issue-workflow/tests/test-spawn-profile.sh"
       ],
       "interfaces": [
@@ -863,6 +865,17 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-issue-workflow.sh"
+      }
+    },
+    {
+      "id": "iw-linux-pilot",
+      "domain": "timing",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-linux-pilot.sh"
       }
     },
     {

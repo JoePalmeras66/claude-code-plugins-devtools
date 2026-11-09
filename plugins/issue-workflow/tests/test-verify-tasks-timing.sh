@@ -15,12 +15,20 @@ tmp="$(fixture_tmpdir claude-verify-tasks-timing-test)"
 trap 'rm -rf "$tmp" || true' EXIT
 export CLAUDE_ISSUE_VERIFY_TASK_JOBS=4
 
+{
+  printf '| Id | Criterion | Kind | Command | Depends | Mutates |\n'
+  printf '|---|---|---|---|---|---|\n'
+  for i in 1 2 3 4; do
+    printf '| sleep%s | sleep%s | command | sleep 3 | - | no |\n' "$i" "$i"
+  done
+} >"$tmp/tasks.md"
+
 failures=0
 fail() { printf 'FAIL: %s\n' "$*" >&2; failures=$((failures + 1)); }
 pass() { printf 'ok: %s\n' "$*"; }
 
 rc=0
-bash "$tool" --jobs 4 --json "$tmp/result.json" >"$tmp/stdout" 2>"$tmp/stderr" </dev/null || rc=$?
+bash "$tool" --tasks "$tmp/tasks.md" --jobs 4 --json "$tmp/result.json" >"$tmp/stdout" 2>"$tmp/stderr" </dev/null || rc=$?
 [[ $rc == 0 ]] && pass 'timing exit 0' || fail "timing exit $rc: $(cat "$tmp/stderr")"
 
 line="$(cat "$tmp/stdout")"

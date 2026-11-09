@@ -261,8 +261,8 @@ check 'T9 classify without tasks still 64' test "$rc" = 64
 
 # T10: runner events and timing.json (issue 332): ids, groups and codes only.
 md_field() { awk -F'|' -v c="$2" 'NR == 3 { v = $c; gsub(/^ +| +$/, "", v); print v }' "$1"; }
-# Long overlapping spans keep the sum of spans above the runner's own fork overhead.
-printf '#!/usr/bin/env bash\nsleep 3\n' > "$tmp/fx/slow.sh"
+# Six-second overlapping spans keep the sum of spans above the runner's own fork overhead.
+printf '#!/usr/bin/env bash\nsleep 6\n' > "$tmp/fx/slow.sh"
 reset_state
 table "$tmp/t10.md" \
   "$(row a test "bash $tmp/fx/slow.sh" - no)" \
