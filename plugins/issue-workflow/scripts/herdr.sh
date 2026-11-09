@@ -35,6 +35,8 @@
 #                                `--session <name>` (isolated named server)
 #   jq                           hard prerequisite of the Herdr scripts; the
 #                                pre-existing scripts stay jq-free
+#   IW_HERDR_JQ_CHECKED          internal PATH-scoped marker for a successful
+#                                jq probe; not a user setting
 #
 # Exit codes of `call`:
 #   0   Herdr succeeded; the CLI's envelope {"id": "cli:...", "result": {...}}
@@ -55,7 +57,8 @@
 # again or compare it byte by byte.
 set -euo pipefail
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+script_dir="${BASH_SOURCE[0]%/*}"
+[[ "${BASH_SOURCE[0]}" == */* ]] || script_dir=.
 # The Herdr plugin that resolves a logical workflow role to a runtime.
 profiles_plugin_id="issue-workflow.profiles"
 
@@ -91,6 +94,9 @@ MSG
 }
 
 require_jq() {
+  if [[ ${IW_HERDR_JQ_CHECKED+x} && "${IW_HERDR_JQ_CHECKED-}" == "$PATH" ]]; then
+    return 0
+  fi
   # `jq --version` rather than `command -v`: a broken shim must fail here, not
   # halfway through a call.
   if ! jq --version >/dev/null 2>&1; then
@@ -101,6 +107,7 @@ on the PATH of the Claude Code session.
 MSG
     exit 64
   fi
+  export IW_HERDR_JQ_CHECKED="$PATH"
 }
 
 session_args=()
@@ -131,17 +138,39 @@ read_source() {
 
 cmd_call() {
   [[ $# -gt 0 ]] || usage
-  local bin rc class mode
+  local bin rc class mode line= call_attempt=0 call_n noclobber_was_set=false
   resolve_bin
   bin="$resolved_bin"
   require_jq
   # Not local: the EXIT trap runs after the function returned.
-  call_dir="$(mktemp -d "${TMPDIR:-/tmp}/herdr-call.XXXXXX")"
-  call_out="$call_dir/out"
-  call_err="$call_dir/err"
-  trap 'rm -rf "$call_dir"' EXIT
+  [[ $- != *C* ]] || noclobber_was_set=true
+  set -C
+  while :; do
+    call_attempt=$((call_attempt + 1))
+    call_n="$BASHPID.$call_attempt.$RANDOM"
+    call_out="${TMPDIR:-/tmp}/herdr-call.$$.$call_n.out"
+    call_err="${TMPDIR:-/tmp}/herdr-call.$$.$call_n.err"
+    call_class="${TMPDIR:-/tmp}/herdr-call.$$.$call_n.class"
+    if : 2>/dev/null >"$call_out"; then
+      if : 2>/dev/null >"$call_err"; then
+        if : 2>/dev/null >"$call_class"; then
+          break
+        fi
+        rm -f "$call_out" "$call_err"
+      else
+        rm -f "$call_out"
+      fi
+    fi
+    if (( call_attempt >= 100 )); then
+      [[ $noclobber_was_set == true ]] || set +C
+      printf 'herdr.sh: cannot create temporary files in %s\n' "${TMPDIR:-/tmp}" >&2
+      exit 1
+    fi
+  done
+  [[ $noclobber_was_set == true ]] || set +C
+  trap 'rm -f "$call_out" "$call_err" "$call_class"' EXIT
   set +e
-  "$bin" "${session_args[@]}" "$@" </dev/null >"$call_out" 2>"$call_err"
+  "$bin" "${session_args[@]}" "$@" </dev/null >|"$call_out" 2>|"$call_err"
   rc=$?
   set -e
   case "$rc" in
@@ -170,8 +199,8 @@ cmd_call() {
         elif $mode == "read" and ((last | type == "object" and (.type == "pane_read" or .result.type == "pane_read")) | not) then "wrap_read"
         elif (last == null or last == false) then "invalid"
         elif (last | type == "object" and has("id") and has("result")) then "envelope", (.[] | (try .result) | tojson)
-        else "passthrough" end' "$call_out" >"$call_dir/class" 2>/dev/null; then
-        IFS= read -r class <"$call_dir/class" || true
+        else "passthrough" end' "$call_out" >|"$call_class" 2>/dev/null; then
+        IFS= read -r class <"$call_class" || true
         class="${class%$'\r'}"
       elif [[ "$mode" != normal ]]; then
         class="wrap_$mode"
@@ -185,10 +214,15 @@ cmd_call() {
           jq -Rsc --arg source "$read_source_value" '{type: "pane_read", read: {source: $source, format: "text", text: .}}' "$call_out" | tr -d '\r'
           return 0 ;;
         envelope)
-          { IFS= read -r class || true; cat; } <"$call_dir/class" | tr -d '\r'
+          {
+            IFS= read -r class || true
+            while IFS= read -r line; do printf '%s\n' "${line//$'\r'/}"; done
+            [[ -z $line ]] || printf '%s' "${line//$'\r'/}"
+          } <"$call_class"
           return 0 ;;
         passthrough)
-          cat "$call_out"
+          while IFS= read -r line; do printf '%s\n' "$line"; done <"$call_out"
+          [[ -z $line ]] || printf '%s' "$line"
           return 0 ;;
       esac
       {

@@ -1,0 +1,351 @@
+﻿{
+  "issue": 336,
+  "source": "plugins/issue-workflow/timing/spawn-profile.md",
+  "host": {
+    "name": "JP-Trading-Server",
+    "platform": "MINGW64_NT-10.0-20348 3.6.7-fb42d713.x86_64 x86_64",
+    "platformKind": "mingw64",
+    "cpus": 8,
+    "bash": "5.3.9(1)-release",
+    "jq": "jq-1.8.2",
+    "git": "git version 2.54.0.windows.1"
+  },
+  "before": {
+    "head": "f7d70cd8933851e31ba19979afde02460d9584c5",
+    "outDir": "C:/s336-before",
+    "loadStart": 2.04,
+    "loadEnd": 4.06,
+    "utcStart": "2026-11-09T11:15:27Z",
+    "utcEnd": "2026-11-09T16:30:03Z"
+  },
+  "after": {
+    "head": "60f26a9e1b1d8cee8a5928e93005673d6b2409ab",
+    "outDir": "C:/s336-after",
+    "loadStart": 2.04,
+    "loadEnd": 4.06,
+    "utcStart": "2026-11-09T11:15:27Z",
+    "utcEnd": "2026-11-09T15:53:05Z"
+  },
+  "files": [
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+      "before": {
+        "runs": 3,
+        "medianMs": 1127571,
+        "p95Ms": 1153112,
+        "minMs": 985012,
+        "maxMs": 1153112,
+        "exit": 0,
+        "marker": true,
+        "logLines": 1,
+        "testSha": "971e02789da0daeae68c4b38cd6c3d4a952c96dc"
+      },
+      "after": {
+        "runs": 3,
+        "medianMs": 1029004,
+        "p95Ms": 1038769,
+        "minMs": 881706,
+        "maxMs": 1038769,
+        "exit": 0,
+        "marker": true,
+        "logLines": 1,
+        "testSha": "971e02789da0daeae68c4b38cd6c3d4a952c96dc"
+      }
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "before": {
+        "runs": 3,
+        "medianMs": 1488025,
+        "p95Ms": 1527052,
+        "minMs": 1397369,
+        "maxMs": 1527052,
+        "exit": 0,
+        "marker": true,
+        "logLines": 1,
+        "testSha": "558221381db7c601d082450890b354068081a76f"
+      },
+      "after": {
+        "runs": 3,
+        "medianMs": 1288341,
+        "p95Ms": 1289010,
+        "minMs": 1263803,
+        "maxMs": 1289010,
+        "exit": 0,
+        "marker": true,
+        "logLines": 1,
+        "testSha": "558221381db7c601d082450890b354068081a76f"
+      }
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-answer.sh",
+      "before": {
+        "runs": 3,
+        "medianMs": 327763,
+        "p95Ms": 350647,
+        "minMs": 320859,
+        "maxMs": 350647,
+        "exit": 0,
+        "marker": true,
+        "logLines": 1,
+        "testSha": "bf982a1713b3482223bdf4bef36ead14abddd5a4"
+      },
+      "after": {
+        "runs": 3,
+        "medianMs": 321418,
+        "p95Ms": 334223,
+        "minMs": 316489,
+        "maxMs": 334223,
+        "exit": 0,
+        "marker": true,
+        "logLines": 1,
+        "testSha": "bf982a1713b3482223bdf4bef36ead14abddd5a4"
+      }
+    }
+  ],
+  "callsites": [
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr.sh:58",
+      "function": "main",
+      "exe": "dirname",
+      "candidate": 4,
+      "issue175": {
+        "count": 6522,
+        "totalMs": 227034.593
+      },
+      "before": {
+        "count": 6522,
+        "totalMs": 206803.009
+      },
+      "after": {
+        "count": 0,
+        "totalMs": 0
+      },
+      "sameHost": true,
+      "kept": true,
+      "reason": "Removed dirname by deriving script_dir with Bash parameter expansion."
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr.sh:96",
+      "function": "require_jq",
+      "exe": "jq",
+      "candidate": 1,
+      "issue175": {
+        "count": 8697,
+        "totalMs": 429638.419
+      },
+      "before": {
+        "count": 8697,
+        "totalMs": 444271.774
+      },
+      "after": {
+        "count": 0,
+        "totalMs": 0
+      },
+      "sameHost": true,
+      "kept": true,
+      "reason": "Removed repeated jq --version probes with the PATH-scoped checked marker."
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr.sh:139",
+      "function": "cmd_call",
+      "exe": "mktemp",
+      "candidate": 3,
+      "issue175": {
+        "count": 7605,
+        "totalMs": 263905.871
+      },
+      "before": {
+        "count": 7605,
+        "totalMs": 250291.594
+      },
+      "after": {
+        "count": 0,
+        "totalMs": 0
+      },
+      "sameHost": true,
+      "kept": true,
+      "reason": "Removed mktemp -d by creating unique files with Bash noclobber."
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr.sh:188",
+      "function": "cmd_call",
+      "exe": "jq",
+      "candidate": 2,
+      "issue175": {
+        "count": 7470,
+        "totalMs": 374748.547
+      },
+      "before": {
+        "count": 7470,
+        "totalMs": 385894.372
+      },
+      "after": {
+        "count": 7470,
+        "totalMs": 455051.971
+      },
+      "sameHost": true,
+      "kept": true,
+      "reason": "Unchanged anchor of candidate 2, not a removal target; candidate 2 removed the class-file cat at herdr.sh:191 (6,384 to 0)."
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr.sh:191",
+      "function": "cmd_call",
+      "exe": "cat",
+      "candidate": 2,
+      "issue175": {
+        "count": 6384,
+        "totalMs": 183284.92
+      },
+      "before": {
+        "count": 6384,
+        "totalMs": 192744.531
+      },
+      "after": {
+        "count": 0,
+        "totalMs": 0
+      },
+      "sameHost": true,
+      "kept": true,
+      "reason": "Removed cat from the envelope and passthrough output paths by reading with Bash builtins."
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr-agent.sh:431",
+      "function": "main",
+      "exe": "jq",
+      "candidate": 6,
+      "issue175": {
+        "count": 1533,
+        "totalMs": 74459.679
+      },
+      "before": {
+        "count": 1533,
+        "totalMs": 79568.996
+      },
+      "after": {
+        "count": 1533,
+        "totalMs": 80408.96
+      },
+      "sameHost": true,
+      "kept": true,
+      "reason": "Exports IW_HERDR_JQ_CHECKED=$PATH so the child herdr-context.sh:123 skips its own jq --version probe (1,752 to 0); this first check stays at 1,533 in fresh agent processes by design."
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr-context.sh:123",
+      "function": "main",
+      "exe": "jq",
+      "candidate": 6,
+      "issue175": {
+        "count": 1752,
+        "totalMs": 87648.249
+      },
+      "before": {
+        "count": 1752,
+        "totalMs": 90988.62
+      },
+      "after": {
+        "count": 0,
+        "totalMs": 0
+      },
+      "sameHost": true,
+      "kept": true,
+      "reason": "Removed repeated jq --version probes for context calls using the PATH-scoped marker."
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr-agent.sh:456",
+      "function": "load_record_fields",
+      "exe": "jq",
+      "candidate": 5,
+      "issue175": {
+        "count": 3813,
+        "totalMs": 201716.306
+      },
+      "before": {
+        "count": 3813,
+        "totalMs": 206145.807
+      },
+      "after": {
+        "count": 2001,
+        "totalMs": 112687.594
+      },
+      "sameHost": true,
+      "kept": true,
+      "reason": "Removed reload jq calls after update_record by assigning fields from the update jq result."
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr-agent.sh:479",
+      "function": "update_record",
+      "exe": "tr",
+      "candidate": 5,
+      "issue175": {
+        "count": 1812,
+        "totalMs": 105754.99
+      },
+      "before": {
+        "count": 1812,
+        "totalMs": 104241.924
+      },
+      "after": {
+        "count": 0,
+        "totalMs": 0
+      },
+      "sameHost": true,
+      "kept": true,
+      "reason": "Removed tr -d carriage-return pipe from update_record; Bash strips carriage returns."
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr-agent.sh:480",
+      "function": "update_record",
+      "exe": "mv",
+      "candidate": 5,
+      "issue175": {
+        "count": 1812,
+        "totalMs": 115078.006
+      },
+      "before": {
+        "count": 1812,
+        "totalMs": 104549.766
+      },
+      "after": {
+        "count": 1812,
+        "totalMs": 106868.635
+      },
+      "sameHost": true,
+      "kept": true,
+      "reason": "Unchanged anchor of candidate 5, not a removal target; candidate 5 removed tr -d '\\r' at herdr-agent.sh:479 (1,812 to 0) and reduced load_record_fields jq at :456 (3,813 to 2,001)."
+    },
+    {
+      "callsite": "plugins/issue-workflow/scripts/herdr-agent.sh:482",
+      "function": "update_record",
+      "exe": "jq",
+      "candidate": 5,
+      "issue175": {
+        "count": 1812,
+        "totalMs": 104358.914
+      },
+      "before": {
+        "count": 1812,
+        "totalMs": 108070.584
+      },
+      "after": {
+        "count": 1812,
+        "totalMs": 105899.033
+      },
+      "sameHost": true,
+      "kept": true,
+      "reason": "Unchanged anchor of candidate 5, not a removal target; candidate 5 removed tr -d '\\r' at herdr-agent.sh:479 (1,812 to 0) and reduced load_record_fields jq at :456 (3,813 to 2,001)."
+    }
+  ],
+  "testsUnchanged": {
+    "files": [
+      "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+      "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "plugins/issue-workflow/tests/test-herdr-answer.sh"
+    ],
+    "sha": [
+      "971e02789da0daeae68c4b38cd6c3d4a952c96dc",
+      "558221381db7c601d082450890b354068081a76f",
+      "bf982a1713b3482223bdf4bef36ead14abddd5a4"
+    ]
+  }
+}

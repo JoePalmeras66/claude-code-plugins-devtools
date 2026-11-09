@@ -16,6 +16,7 @@ wp_sh="$plugin_root/scripts/work-packages.sh"
 fake="$plugin_root/tests/fakes/herdr"
 
 jq --version >/dev/null 2>&1 || { echo "jq is required to run this test" >&2; exit 1; }
+real_jq="$(type -P jq)"
 [[ -x "$ctx_sh" ]] || { echo "scripts/herdr-context.sh must exist and be executable" >&2; exit 1; }
 [[ -x "$fake" ]] || { echo "tests/fakes/herdr must exist and be executable" >&2; exit 1; }
 bash -n "$ctx_sh"
@@ -57,6 +58,30 @@ run_ctx() {
   out="$(cat "$tmp/out")"
   err="$(cat "$tmp/err")"
 }
+
+# A stale marker must probe the new PATH; a matching marker skips the probe.
+failing_jq_dir="$tmp/failing-jq"
+forwarding_jq_dir="$tmp/forwarding-jq"
+mkdir -p "$failing_jq_dir" "$forwarding_jq_dir"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$failing_jq_dir/jq"
+cat >"$forwarding_jq_dir/jq" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$HERDR_TEST_JQ_LOG"
+"$HERDR_TEST_REAL_JQ" "$@"
+SH
+chmod +x "$failing_jq_dir/jq" "$forwarding_jq_dir/jq"
+PATH="$failing_jq_dir:$PATH" IW_HERDR_JQ_CHECKED=stale run_ctx cleanup 11
+[[ $rc -eq 64 && "$err" == *"jq is required by the Herdr scripts of the issue-workflow plugin"* ]] \
+  || { echo "stale jq marker must recheck jq: rc=$rc $err" >&2; exit 1; }
+shim_path="$forwarding_jq_dir:$PATH"
+HERDR_TEST_REAL_JQ="$real_jq" HERDR_TEST_JQ_LOG="$tmp/jq-calls" \
+  PATH="$shim_path" IW_HERDR_JQ_CHECKED="$shim_path" run_ctx cleanup 11
+[[ $rc -eq 0 && "$out" == '{"closed":0}' && ! -e "$tmp/jq-calls" ]] \
+  || { echo "matching jq marker must skip the version probe: rc=$rc $err" >&2; exit 1; }
+HERDR_TEST_REAL_JQ="$real_jq" HERDR_TEST_JQ_LOG="$tmp/jq-calls" PATH="$shim_path" jq -n '1' >"$tmp/jq-out"
+[[ "$(tr -d '\r' <"$tmp/jq-out")" == 1 && "$(cat "$tmp/jq-calls")" == '-n 1' ]] \
+  || { echo "logging jq shim must forward to the real jq without a version call" >&2; exit 1; }
+
 ncalls() { if [[ -f "$fake_dir/calls.jsonl" ]]; then wc -l <"$fake_dir/calls.jsonl" | tr -d ' '; else echo 0; fi; }
 call_n() { sed -n "${1}p" "$fake_dir/calls.jsonl"; }
 # calls_joined: one line per call, argv joined with spaces, lines separated by `|`.

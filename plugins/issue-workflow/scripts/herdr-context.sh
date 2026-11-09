@@ -120,7 +120,10 @@ root="${git_paths[0]}"
 [[ "${git_paths[1]}" == "${git_paths[2]}" ]] \
   || fail 2 "run herdr-context.sh from the main working tree, not from a linked worktree"
 cd "$root"
-jq --version >/dev/null 2>&1 || fail 64 "jq is required by the Herdr scripts of the issue-workflow plugin"
+if [[ ! -v IW_HERDR_JQ_CHECKED || "$IW_HERDR_JQ_CHECKED" != "$PATH" ]]; then
+  jq --version >/dev/null 2>&1 || fail 64 "jq is required by the Herdr scripts of the issue-workflow plugin"
+  export IW_HERDR_JQ_CHECKED="$PATH"
+fi
 
 if [[ "$issue" == select ]]; then
   workflow_dir=".claude/worktrees/workflow/select"
