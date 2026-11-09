@@ -1,0 +1,5 @@
+test-atomic-pr-recovery.sh: platform-branch cygpath converts the fake clock path on Windows
+test-browser-capability.sh: platform-branch Windows registry checks versus non-Windows manifest path checks
+test-herdr-agent.sh: platform-branch cygpath converts fake clock paths on Windows
+test-profiles.sh: platform-branch MSYS jq path rewriting changes expected config paths
+test-spawn-profile.sh: platform-branch cygpath adds a Windows temp path leak check

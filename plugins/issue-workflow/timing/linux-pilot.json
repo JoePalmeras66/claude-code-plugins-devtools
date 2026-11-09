@@ -1,0 +1,253 @@
+{
+  "kind": "iw.linux-pilot",
+  "evidenceAuthority": "none",
+  "reusable": false,
+  "fingerprint": "a9a9ef393cbfc17c9831447064a16d37eddd6958",
+  "variants": [
+    {
+      "variant": "windows",
+      "runs": 3,
+      "medianMs": 1624592,
+      "p95Ms": 1930654,
+      "minMs": 1517196,
+      "maxMs": 1930654,
+      "failedRuns": 0
+    },
+    {
+      "variant": "linux",
+      "runs": 3,
+      "medianMs": 127061,
+      "p95Ms": 133756,
+      "minMs": 122315,
+      "maxMs": 133756,
+      "failedRuns": 0
+    }
+  ],
+  "difference": {
+    "ms": 1497531,
+    "percent": 92.17889784019619
+  },
+  "matrix": [
+    {
+      "file": "plugins/issue-workflow/tests/test-evidence-impact.sh",
+      "windows": [
+        {
+          "result": "PASS",
+          "assertions": 32
+        },
+        {
+          "result": "PASS",
+          "assertions": 32
+        },
+        {
+          "result": "PASS",
+          "assertions": 32
+        }
+      ],
+      "linux": [
+        {
+          "result": "PASS",
+          "assertions": 32
+        },
+        {
+          "result": "PASS",
+          "assertions": 32
+        },
+        {
+          "result": "PASS",
+          "assertions": 32
+        }
+      ]
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-full-gate-policy.sh",
+      "windows": [
+        {
+          "result": "PASS",
+          "assertions": 46
+        },
+        {
+          "result": "PASS",
+          "assertions": 46
+        },
+        {
+          "result": "PASS",
+          "assertions": 46
+        }
+      ],
+      "linux": [
+        {
+          "result": "PASS",
+          "assertions": 46
+        },
+        {
+          "result": "PASS",
+          "assertions": 46
+        },
+        {
+          "result": "PASS",
+          "assertions": 46
+        }
+      ]
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "windows": [
+        {
+          "result": "PASS",
+          "assertions": 0
+        },
+        {
+          "result": "PASS",
+          "assertions": 0
+        },
+        {
+          "result": "PASS",
+          "assertions": 0
+        }
+      ],
+      "linux": [
+        {
+          "result": "PASS",
+          "assertions": 0
+        },
+        {
+          "result": "PASS",
+          "assertions": 0
+        },
+        {
+          "result": "PASS",
+          "assertions": 0
+        }
+      ]
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-answer.sh",
+      "windows": [
+        {
+          "result": "PASS",
+          "assertions": 0
+        },
+        {
+          "result": "PASS",
+          "assertions": 0
+        },
+        {
+          "result": "PASS",
+          "assertions": 0
+        }
+      ],
+      "linux": [
+        {
+          "result": "PASS",
+          "assertions": 0
+        },
+        {
+          "result": "PASS",
+          "assertions": 0
+        },
+        {
+          "result": "PASS",
+          "assertions": 0
+        }
+      ]
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+      "windows": [
+        {
+          "result": "PASS",
+          "assertions": 0
+        },
+        {
+          "result": "PASS",
+          "assertions": 0
+        },
+        {
+          "result": "PASS",
+          "assertions": 0
+        }
+      ],
+      "linux": [
+        {
+          "result": "PASS",
+          "assertions": 0
+        },
+        {
+          "result": "PASS",
+          "assertions": 0
+        },
+        {
+          "result": "PASS",
+          "assertions": 0
+        }
+      ]
+    },
+    {
+      "file": "plugins/issue-workflow/tests/test-parallel-gate.sh",
+      "windows": [
+        {
+          "result": "PASS",
+          "assertions": 71
+        },
+        {
+          "result": "PASS",
+          "assertions": 71
+        },
+        {
+          "result": "PASS",
+          "assertions": 71
+        }
+      ],
+      "linux": [
+        {
+          "result": "PASS",
+          "assertions": 71
+        },
+        {
+          "result": "PASS",
+          "assertions": 71
+        },
+        {
+          "result": "PASS",
+          "assertions": 71
+        }
+      ]
+    }
+  ],
+  "parity": "PARITY",
+  "platformOnly": [
+    {
+      "file": "plugins/issue-workflow/tests/test-herdr-agent.sh",
+      "windows": [
+        {
+          "result": "PASS",
+          "assertions": 0
+        },
+        {
+          "result": "PASS",
+          "assertions": 0
+        },
+        {
+          "result": "PASS",
+          "assertions": 0
+        }
+      ],
+      "linux": [
+        {
+          "result": "PASS",
+          "assertions": 0
+        },
+        {
+          "result": "PASS",
+          "assertions": 0
+        },
+        {
+          "result": "PASS",
+          "assertions": 0
+        }
+      ]
+    }
+  ],
+  "hypothesis": "confirmed"
+}

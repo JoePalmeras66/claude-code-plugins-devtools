@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage_error() {
+  printf 'fake wsl.exe: expected -d <distro> [--cd <dir>] -- <cmd> [args...]\n' >&2
+  exit 64
+}
+
+[[ $# -ge 4 && $1 == -d && -n $2 ]] || usage_error
+distro=$2
+shift 2
+
+cd_dir=
+if [[ ${1-} == --cd ]]; then
+  [[ $# -ge 3 && -n $2 ]] || usage_error
+  cd_dir=$2
+  shift 2
+fi
+[[ $# -ge 2 && $1 == -- && -n $2 ]] || usage_error
+shift
+
+if [[ $distro != "${IW_PILOT_FAKE_DISTRO:-Ubuntu}" ]]; then
+  printf 'fake wsl.exe: unknown distro: %s\n' "$distro" >&2
+  exit 1
+fi
+
+root=${IW_PILOT_FAKE_ROOT:-}
+if [[ -z $root || ! -d $root || ( $root != /* && ! $root =~ ^[A-Za-z]:[/\\] ) ]]; then
+  printf 'fake wsl.exe: IW_PILOT_FAKE_ROOT must be an absolute local directory\n' >&2
+  exit 64
+fi
+
+map_path() {
+  local value=$1
+  if [[ $value == /* && ! -e $value && ! -L $value ]]; then
+    value="${root}${value}"
+    mkdir -p "${value%/*}"
+  fi
+  printf '%s' "$value"
+}
+
+if [[ -n $cd_dir ]]; then
+  cd_dir=$(map_path "$cd_dir")
+  mkdir -p "$cd_dir"
+  cd "$cd_dir"
+fi
+
+if [[ $# -eq 1 && $1 == true ]]; then
+  exit 0
+fi
+if [[ $1 == command && ${2-} == -v ]]; then
+  [[ $# -eq 3 && -n $3 ]] || usage_error
+  if [[ ${IW_PILOT_FAKE_NO_JQ:-} == 1 && $3 == jq ]]; then
+    exit 1
+  fi
+  command -v "$3"
+  exit $?
+fi
+
+cmd=$(map_path "$1")
+shift
+args=()
+previous=
+for arg in "$@"; do
+  mapped=$(map_path "$arg")
+  if [[ $cmd == tar && $previous == -C ]]; then
+    mkdir -p "$mapped"
+  fi
+  args+=("$mapped")
+  previous=$arg
+done
+exec "$cmd" "${args[@]}"
