@@ -324,7 +324,122 @@ for sub in "call agent list" probe; do
   [[ "$err" == *"jq is required"* ]] || { echo "no-jq diagnostic must name jq: $err" >&2; exit 1; }
   [[ -z "$out" && ! -f "$fake_dir/calls.jsonl" ]] || { echo "without jq herdr must not be invoked" >&2; exit 1; }
 done
+
+# A jq marker is valid only for the exact PATH it records. A stale marker must
+# still probe the failing shim before either subcommand can invoke Herdr.
+for sub in "call agent list" probe; do
+  reset_fake
+  stale_tmp="$tmp/stale-jq-${sub%% *}"
+  mkdir -p "$stale_tmp"
+  # shellcheck disable=SC2086
+  run_env TMPDIR="$stale_tmp" IW_HERDR_JQ_CHECKED="$base_path" PATH="$tmp/shim:$tmp/bin:$base_path" -- $sub
+  [[ $rc -eq 64 && "$err" == *"jq is required"* ]] || { echo "stale jq marker must not bypass the $sub prerequisite: $rc $err" >&2; exit 1; }
+  [[ -z "$out" && ! -f "$fake_dir/calls.jsonl" ]] || { echo "stale jq marker must not invoke Herdr" >&2; exit 1; }
+done
 rm -f "$tmp/shim/jq"
+
+# A matching marker skips only the version probe; an absent marker probes once.
+real_jq="$(command -v jq)"
+count_path="$tmp/shim:$tmp/bin:$base_path"
+cat >"$tmp/shim/jq" <<'JQ_SHIM'
+#!/usr/bin/env bash
+if [[ ${1:-} == --version ]]; then printf 'version\n' >>"$IW_TEST_JQ_LOG"; fi
+exec "$IW_TEST_REAL_JQ" "$@"
+JQ_SHIM
+chmod +x "$tmp/shim/jq"
+for marker in matching absent; do
+  reset_fake
+  scenario 'agent list' 0 '{"type":"agent_list"}\n'
+  count_tmp="$tmp/count-jq-$marker"
+  mkdir -p "$count_tmp"
+  count_log="$count_tmp/versions"
+  if [[ $marker == matching ]]; then
+    run_env TMPDIR="$count_tmp" PATH="$count_path" IW_HERDR_JQ_CHECKED="$count_path" \
+      IW_TEST_JQ_LOG="$count_log" IW_TEST_REAL_JQ="$real_jq" -- call agent list
+    [[ ! -s "$count_log" ]] || { echo "a matching jq marker must skip --version" >&2; exit 1; }
+  else
+    unset IW_HERDR_JQ_CHECKED
+    run_env TMPDIR="$count_tmp" PATH="$count_path" IW_TEST_JQ_LOG="$count_log" \
+      IW_TEST_REAL_JQ="$real_jq" -- call agent list
+    [[ -f "$count_log" && "$(wc -l <"$count_log")" -eq 1 ]] || { echo "an absent jq marker must probe --version exactly once" >&2; exit 1; }
+  fi
+  [[ $rc -eq 0 && "$out" == '{"type":"agent_list"}' ]] || { echo "counting jq shim must preserve a successful call: $rc $err" >&2; exit 1; }
+done
+rm -f "$tmp/shim/jq"
+
+# Each call gets its own TMPDIR; all three temporary file types must disappear
+# on every exit path, including malformed JSON and unexpected Herdr failures.
+no_call_temps() {
+  local leftover=( "$1"/herdr-call.* )
+  [[ ! -e "${leftover[0]}" ]] || { echo "call left temporary files in $1" >&2; exit 1; }
+}
+reset_fake
+passthrough_reply='{"type":"agent_list"}\r\n{"type":"second"}'
+scenario 'agent list' 0 "$passthrough_reply"
+call_tmp="$tmp/call-passthrough"; mkdir -p "$call_tmp"
+printf '%b' "$passthrough_reply" >"$call_tmp/expected"
+run_env TMPDIR="$call_tmp" PATH="$tmp/bin:$base_path" -- call agent list
+[[ $rc -eq 0 ]] || { echo "CRLF passthrough call must succeed: $rc $err" >&2; exit 1; }
+cmp -s "$call_tmp/expected" "$tmp/out" || { echo "CRLF reply without trailing newline must pass through byte-identically" >&2; exit 1; }
+no_call_temps "$call_tmp"
+
+reset_fake
+scenario 'workspace get stream' 0 '{"id":"a","result":{"type":"first"}}\n{"id":"b","result":{"type":"second"}}\n'
+call_tmp="$tmp/call-envelope-stream"; mkdir -p "$call_tmp"
+printf '%s\n' '{"type":"first"}' '{"type":"second"}' >"$call_tmp/expected"
+run_env TMPDIR="$call_tmp" PATH="$tmp/bin:$base_path" -- call workspace get stream
+[[ $rc -eq 0 ]] || { echo "envelope stream call must succeed: $rc $err" >&2; exit 1; }
+cmp -s "$call_tmp/expected" "$tmp/out" || { echo "envelope stream must print the same compact lines" >&2; exit 1; }
+no_call_temps "$call_tmp"
+
+reset_fake
+scenario 'agent get cleanup' 1 '' '{"id":"r1","error":{"code":"agent_blocked","message":"waiting"}}\n'
+call_tmp="$tmp/call-error"; mkdir -p "$call_tmp"
+printf '%s\n' '{"error":{"code":"agent_blocked","message":"waiting"}}' >"$call_tmp/expected"
+run_env TMPDIR="$call_tmp" PATH="$tmp/bin:$base_path" -- call agent get cleanup
+[[ $rc -eq 1 ]] || { echo "JSON error call must exit 1: $rc $err" >&2; exit 1; }
+cmp -s "$call_tmp/expected" "$tmp/out" || { echo "exit-1 error JSON must stay normalized" >&2; exit 1; }
+no_call_temps "$call_tmp"
+
+reset_fake
+scenario '--cleanup-error' 2 '' 'unknown option: --cleanup-error\n'
+call_tmp="$tmp/call-syntax"; mkdir -p "$call_tmp"
+run_env TMPDIR="$call_tmp" PATH="$tmp/bin:$base_path" -- call --cleanup-error
+[[ $rc -eq 2 && "$err" == 'unknown option: --cleanup-error' && -z "$out" ]] || { echo "syntax error must pass stderr through and exit 2: $rc $err" >&2; exit 1; }
+no_call_temps "$call_tmp"
+
+reset_fake
+scenario 'workspace get cleanup-invalid' 0 '{invalid json}\n' 'extra stderr\n'
+call_tmp="$tmp/call-invalid"; mkdir -p "$call_tmp"
+run_env TMPDIR="$call_tmp" PATH="$tmp/bin:$base_path" -- call workspace get cleanup-invalid
+[[ $rc -eq 65 && -z "$out" && "$err" == *"no valid JSON"* && "$err" == *"--- stdout ---"* && "$err" == *"{invalid json}"* && "$err" == *"--- stderr ---"* && "$err" == *"extra stderr"* ]] || { echo "invalid JSON must exit 65 with stdout/stderr dump: $rc $err" >&2; exit 1; }
+no_call_temps "$call_tmp"
+
+reset_fake
+scenario 'pane run cleanup' 137 '' 'killed\n'
+call_tmp="$tmp/call-unexpected"; mkdir -p "$call_tmp"
+run_env TMPDIR="$call_tmp" PATH="$tmp/bin:$base_path" -- call pane run cleanup
+[[ $rc -eq 70 && "$err" == *"unexpected status 137"* ]] || { echo "unexpected Herdr status must exit 70: $rc $err" >&2; exit 1; }
+no_call_temps "$call_tmp"
+
+# Profile only exec calls made by herdr.sh: the fake may use jq and tr itself.
+reset_fake
+scenario 'agent list' 0 '{"type":"agent_list"}\n'
+spawn_tmp="$tmp/call-spawn"; mkdir -p "$spawn_tmp"
+spawn_log="$spawn_tmp/spawn.tsv"
+run_env TMPDIR="$spawn_tmp" PATH="$tmp/bin:$base_path" IW_HERDR_JQ_CHECKED="$tmp/bin:$base_path" \
+  BASH_ENV="$plugin_root/tests/timing/spawn-profile-hook.sh" IW_SPAWN_PROFILE_LOG="$spawn_log" -- call agent list
+[[ $rc -eq 0 && "$out" == '{"type":"agent_list"}' && -f "$spawn_log" ]] || { echo "profiled passthrough call must succeed: $rc $err" >&2; exit 1; }
+awk -F '\t' '$1 == "exec" && $5 ~ /(^|[\\/])herdr[.]sh:[0-9]+$/ {
+  if ($2 == "jq") jq_count++
+  if ($2 ~ /^(mktemp|dirname|cat|tr)$/) forbidden = forbidden " " $2
+} END {
+  if (jq_count != 1 || forbidden != "") {
+    printf "herdr.sh spawn budget: jq=%d forbidden=%s\n", jq_count, forbidden > "/dev/stderr"
+    exit 1
+  }
+}' "$spawn_log"
+no_call_temps "$spawn_tmp"
 
 # The fake itself: no HERDR_FAKE_DIR exits 70, an unmatched argv answers like a Herdr error (exit 1, JSON
 # stderr), comment and empty lines in the scenario are ignored, and the first matching record wins.

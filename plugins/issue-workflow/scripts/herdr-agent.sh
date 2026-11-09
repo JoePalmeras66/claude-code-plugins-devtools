@@ -428,7 +428,10 @@ git_common_dir="${git_paths#*$'\n'}"
 [[ "$git_dir" == "$git_common_dir" ]] \
   || fail 2 "run herdr-agent.sh from the main working tree, not from a linked worktree"
 cd "$root"
-jq --version >/dev/null 2>&1 || fail 64 "jq is required by the Herdr scripts of the issue-workflow plugin"
+if [[ ! -v IW_HERDR_JQ_CHECKED || "$IW_HERDR_JQ_CHECKED" != "$PATH" ]]; then
+  jq --version >/dev/null 2>&1 || fail 64 "jq is required by the Herdr scripts of the issue-workflow plugin"
+  export IW_HERDR_JQ_CHECKED="$PATH"
+fi
 
 if [[ "$issue" == select ]]; then
   workflow_dir=".claude/worktrees/workflow/select"
@@ -451,9 +454,10 @@ resolve_context() {
   load_record_fields
 }
 
-load_record_fields() {
-  local fields
-  fields="$(printf '%s' "$record" | jq -r '[(.paneId // ""), .workspaceId, (.tabId // ""), (.role // ""), (.agentName // ""), (.agentPaneId // ""), (.agentKind // ""), (.statusKey // ""), (.reportPath // ""), .lastPrompt.seq, (.lastPrompt.outcome // ""), (.lastPrompt.marker // ""), (.profile.exhausted // ""), (.profile.busy // ""), (.profile.profile // ""), has("backgroundBusy"), ((.lastPrompt.seq // 0) + 1), (.startedAt // ""), has("delegateLost")] | @sh')"
+record_fields_filter='[(.paneId // ""), .workspaceId, (.tabId // ""), (.role // ""), (.agentName // ""), (.agentPaneId // ""), (.agentKind // ""), (.statusKey // ""), (.reportPath // ""), .lastPrompt.seq, (.lastPrompt.outcome // ""), (.lastPrompt.marker // ""), (.profile.exhausted // ""), (.profile.busy // ""), (.profile.profile // ""), has("backgroundBusy"), ((.lastPrompt.seq // 0) + 1), (.startedAt // ""), has("delegateLost")] | @sh'
+
+assign_record_fields() {
+  local fields="$1"
   fields="${fields%$'\r'}"
   eval "set -- $fields"
   record_pane_id="${1:-}" record_workspace_id="${2:-}" record_tab_id="${3:-}" record_role="${4:-}"
@@ -471,15 +475,30 @@ load_record_fields() {
   done
 }
 
+load_record_fields() {
+  local fields
+  fields="$(printf '%s' "$record" | jq -r "$record_fields_filter")"
+  assign_record_fields "$fields"
+}
+
 # update_record <jq filter> [jq args...]: rewrites the record atomically and
 # reloads $record.
 update_record() {
-  local filter="$1"
+  local filter="$1" line1 line2
   shift
-  jq -c "$filter" "$@" <"$record_file" | tr -d '\r' >"$record_file.tmp"
+  jq -r "($filter) | (tojson, ($record_fields_filter))" "$@" <"$record_file" >"$record_file.tmp" || return
+  # @sh can contain embedded newlines; keep the complete second jq value.
+  {
+    IFS= read -r line1 || return
+    IFS= read -r -d '' line2 || [[ -n "$line2" ]] || return
+  } <"$record_file.tmp"
+  line1="${line1%$'\r'}"
+  line2="${line2%$'\n'}"
+  line2="${line2%$'\r'}"
+  printf '%s\n' "$line1" >"$record_file.tmp"
   mv "$record_file.tmp" "$record_file"
-  record="$(<"$record_file")"
-  load_record_fields
+  record="$line1"
+  assign_record_fields "$line2"
 }
 
 # prompt_report_path: the trimmed value of the last `REPORT:` line of the
