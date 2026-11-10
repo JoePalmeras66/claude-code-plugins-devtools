@@ -128,6 +128,8 @@ selective-tasks.sh check --tasks <tasks.md> --out-dir <dir> --criteria-count <n>
 
 `build` exits 0 on success, 3 for an input or inventory problem, and 64 for a usage error. `check` exits 0/1/7 for its verdict, 3 for an input or inventory problem, and 64 for a usage error.
 
+`build` reads the inventory with one `jq` process per run, resolves only the selected ids, and fails closed with exit 3 (`malformed inventory`) on a missing, duplicate, non-object or invalid selected entry, an unreadable inventory, or a truncated/mismatched batch result; outputs are unchanged from before.
+
 `selection.md` contains these lines and table header:
 
 ```text

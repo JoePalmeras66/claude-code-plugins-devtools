@@ -120,6 +120,7 @@
       ],
       "testPaths": [
         "plugins/issue-workflow/tests/fixtures/test-inventory",
+        "plugins/issue-workflow/tests/fixtures/selective-tasks",
         "plugins/issue-workflow/tests/lib",
         "plugins/issue-workflow/tests/inventory",
         "plugins/issue-workflow/tests/test-test-inventory.sh",
