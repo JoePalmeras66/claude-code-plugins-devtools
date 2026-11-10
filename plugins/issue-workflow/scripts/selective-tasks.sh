@@ -2,6 +2,7 @@
 # Build selected verification tasks and check their evidence and criterion coverage.
 # Usage: selective-tasks.sh build --selection FILE --inventory JSON --mandatory FILE --out FILE --decisions FILE
 #        selective-tasks.sh check --tasks FILE --out-dir DIR --criteria-count N [--decisions FILE] [--reused AC-1,AC-2]
+# Build starts exactly one jq process per run, including when no tests are selected.
 set -euo pipefail
 export LC_ALL=C
 
@@ -130,28 +131,67 @@ if [[ $action == build ]]; then
   parse_task_ids "$mandatory"
   for id in "${!task_ids[@]}"; do [[ $id != SEL-* ]] || malformed tasks; done
   parse_selection "$selection"
-  jq -e '(.tests | type) == "array"' "$inventory" >/dev/null 2>&1 || malformed inventory
-  declare -a selected_rows=()
+  declare -a selected_ids=() selected_indices=() selected_rows=() batch_fields=() batch_statuses=() batch_kinds=() batch_commands=()
   for i in "${!test_ids[@]}"; do
     [[ ${test_decisions[$i]} == selected ]] || continue
-    id="${test_ids[$i]}"
+    selected_ids+=("${test_ids[$i]}"); selected_indices+=("$i")
+  done
+  selected_ids_arg="$(IFS=' '; printf '%s' "${selected_ids[*]}")"
+  tmp_batch="$(atomic_temp "$out")" || exit 3
+  trap 'rm -f "$tmp_batch"' EXIT
+  batch_malformed=0
+  jq -j --arg ids "$selected_ids_arg" '
+    def resolve($id):
+      (try (
+        [.tests[] | select(.id == $id)] as $matches
+        | if ($matches | length) == 1 then $matches[0] else error("missing or duplicate test") end
+        | if type == "object" then . else error("invalid test") end
+        | . as $entry
+        | ($entry.command | if has("explicit") then .explicit else .args end) as $value
+        | if ($value | type) == "string" and (($value | test("[|\\r\\n]")) | not)
+          then . else error("invalid command") end
+        | ($entry.command.explicit) as $e
+        | if ($e | type) == "string" and ($e | length) > 0 then
+            [$id, "ok", "test", $e]
+          else
+            ($entry.command.args) as $args
+            | if ($args | type) == "string" then . else error("invalid args") end
+            | ($args | sub("\n+$"; "")) as $text
+            | if ([$entry.adapter // empty | strings | sub("[\r\n]+$"; "")] == ["shell-internal"]
+                  and [$entry.command.capability // empty | strings | sub("[\r\n]+$"; "")] == ["verify.focused"])
+              then [$id, "ok", "test", "bash " + $text]
+              else [$id, "ok", "subagent", "capability:" + $id + " " + $text] end
+          end
+      ) catch [$id, "bad", "", ""])
+      | map(. + "\u0000") | join("");
+    if (.tests | type) != "array" then error("invalid tests") else
+      "OK\u0000",
+      (. as $root | ($ids | split(" ") | map(select(length > 0))[]) as $id | $root | resolve($id))
+    end
+  ' "$inventory" > "$tmp_batch" 2>/dev/null || batch_malformed=1
+  field=''
+  while IFS= read -r -d '' field; do batch_fields+=("$field"); done < "$tmp_batch"
+  [[ -z $field ]] || batch_malformed=1
+  rm -f "$tmp_batch"
+  trap - EXIT
+  [[ ${batch_fields[0]:-} == OK && ${#batch_fields[@]} -eq $((1 + 4 * ${#selected_ids[@]})) ]] || batch_malformed=1
+  if [[ $batch_malformed == 0 ]]; then
+    for i in "${!selected_ids[@]}"; do
+      offset=$((1 + 4 * i))
+      [[ ${batch_fields[$offset]} == "${selected_ids[$i]}" ]] || batch_malformed=1
+      batch_statuses+=("${batch_fields[$((offset + 1))]}")
+      batch_kinds+=("${batch_fields[$((offset + 2))]}")
+      batch_commands+=("${batch_fields[$((offset + 3))]}")
+    done
+  fi
+  [[ $batch_malformed == 0 ]] || malformed inventory
+  for i in "${!selected_ids[@]}"; do
+    id="${selected_ids[$i]}"
     [[ -z ${task_ids[SEL-$id]+x} ]] || malformed tasks
-    entry="$(jq -ce --arg id "$id" '[.tests[] | select(.id == $id)] | if length == 1 then .[0] else error("missing or duplicate test") end' "$inventory" 2>/dev/null)" || malformed inventory
-    jq -e '
-      (.command | if has("explicit") then .explicit else .args end) as $value
-      | ($value | type) == "string" and (($value | test("[|\\r\\n]")) | not)
-    ' <<< "$entry" >/dev/null 2>&1 || malformed inventory
-    command="$(jq -er '.command.explicit // empty | select(type == "string")' <<< "$entry" 2>/dev/null)" || command=''
-    kind=test
-    if [[ -z $command ]]; then
-      args="$(jq -er '.command.args | select(type == "string")' <<< "$entry" 2>/dev/null)" || malformed inventory
-      adapter="$(jq -r '.adapter // empty' <<< "$entry")"
-      capability="$(jq -r '.command.capability // empty' <<< "$entry")"
-      if [[ $capability == verify.focused && $adapter == shell-internal ]]; then command="bash $args"
-      else kind=subagent; command="capability:$id $args"; fi
-    fi
+    [[ ${batch_statuses[$i]} == ok ]] || malformed inventory
+    command="${batch_commands[$i]}"; kind="${batch_kinds[$i]}"
     [[ -n $command && $command != *'|'* && $command != *$'\r'* && $command != *$'\n'* ]] || malformed inventory
-    selected_rows+=("| SEL-$id | selected:${reasons[$i]} | $kind | $command | - | no |")
+    selected_rows+=("| SEL-$id | selected:${reasons[${selected_indices[$i]}]} | $kind | $command | - | no |")
   done
   tmp_out="$(atomic_temp "$out")" || exit 3
   tmp_decisions="$(atomic_temp "$decisions")" || { rm -f "$tmp_out"; exit 3; }

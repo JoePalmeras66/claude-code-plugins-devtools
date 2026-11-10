@@ -260,4 +260,191 @@ ok 'NOT_SELECTED previous evidence requires reverify'
 invoke 64 bash "$builder" build --selection "$selection"
 invoke 64 bash "$builder" check --tasks "$tasks" --out-dir "$out_dir" --criteria-count nope
 ok 'usage errors return 64'
+
+# Compare the batch builder with the frozen per-test builder using identical inputs.
+cp -R "$plugin_root/scripts" "$tmp/legacy-scripts"
+cp "$plugin_root/tests/fixtures/selective-tasks/legacy-selective-tasks.sh" "$tmp/legacy-scripts/selective-tasks.sh"
+legacy_builder="$tmp/legacy-scripts/selective-tasks.sh"
+real_jq="$(command -v jq)"
+mkdir -p "$tmp/bin"
+cat <<SH | atomic "$tmp/bin/jq"
+#!/usr/bin/env bash
+printf 'jq\n' >> "\$JQ_COUNT_LOG"
+exec "$real_jq" "\$@"
+SH
+chmod +x "$tmp/bin/jq"
+parity_selection="$tmp/parity-selection.raw"
+parity_inventory="$tmp/parity-inventory.json"
+parity_mandatory="$tmp/parity-mandatory.md"
+parity_fp="$(printf 'parity fixture' | git hash-object --stdin)"
+table "$parity_mandatory" \
+  "$(row AC-1 AC-1 command true - no)" "$(row AC-2 AC-2 command true - no)" \
+  "$(row ALWAYS-integrity integrity command true - no)"
+
+# Arguments are mode followed by id/decision/reason triples.
+write_selection() {
+  local mode="$1" id decision reason selected=0 not_selected=0; shift
+  {
+    printf 'SELECTION=%s\nBASE: %s\nHEAD: %s\nWORKTREE: included\nFINGERPRINT: %s\n' \
+      "$mode" "$parity_fp" "$parity_fp" "$parity_fp"
+    while (( $# )); do
+      id="$1"; decision="$2"; reason="$3"; shift 3
+      printf 'DECISION %s %s %s %s\n' "$id" "$decision" "$reason" \
+        "$(printf '%s %s' "$parity_fp" "$id" | git hash-object --stdin)"
+      if [[ $decision == selected ]]; then selected=$((selected + 1)); else not_selected=$((not_selected + 1)); fi
+    done
+    printf 'SELECTED: %s\nNOT_SELECTED: %s\n' "$selected" "$not_selected"
+  } | atomic "$parity_selection"
+}
+
+parity() {
+  local case_name="$1" expected="${2:-0}" side script rc legacy_rc='' new_rc='' count
+  local case_dir="$tmp/parity-$case_name"
+  mkdir -p "$case_dir/legacy/check" "$case_dir/new/check"
+  for side in legacy new; do
+    if [[ $side == legacy ]]; then script="$legacy_builder"; else script="$builder"; fi
+    printf 'untouched tasks sentinel\n' | atomic "$case_dir/$side/tasks.md"
+    printf 'untouched decisions sentinel\n' | atomic "$case_dir/$side/selection.md"
+    : > "$case_dir/$side/jq.log"
+    rc=0
+    JQ_COUNT_LOG="$case_dir/$side/jq.log" PATH="$tmp/bin:$PATH" \
+      bash "$script" build --selection "$parity_selection" --inventory "$parity_inventory" \
+        --mandatory "$parity_mandatory" --out "$case_dir/$side/tasks.md" \
+        --decisions "$case_dir/$side/selection.md" \
+        > "$case_dir/$side/stdout" 2> "$case_dir/$side/stderr" || rc=$?
+    if [[ $side == legacy ]]; then legacy_rc=$rc; else new_rc=$rc; fi
+  done
+  [[ $legacy_rc == "$expected" && $new_rc == "$expected" ]] || die "$case_name build rc: legacy=$legacy_rc new=$new_rc expected=$expected"
+  cmp -s "$case_dir/legacy/stderr" "$case_dir/new/stderr" || die "$case_name build stderr differs"
+  cmp -s "$case_dir/legacy/tasks.md" "$case_dir/new/tasks.md" || die "$case_name tasks differ"
+  cmp -s "$case_dir/legacy/selection.md" "$case_dir/new/selection.md" || die "$case_name decisions differ"
+  if [[ $expected == 3 ]]; then
+    contains "$case_dir/new/tasks.md" 'untouched tasks sentinel' "$case_name atomic tasks"
+    contains "$case_dir/new/selection.md" 'untouched decisions sentinel' "$case_name atomic decisions"
+  fi
+  for side in legacy new; do
+    if [[ $side == legacy ]]; then script="$legacy_builder"; else script="$builder"; fi
+    rc=0
+    JQ_COUNT_LOG="$case_dir/$side/jq.log" PATH="$tmp/bin:$PATH" \
+      bash "$script" check --tasks "$case_dir/$side/tasks.md" \
+        --out-dir "$case_dir/$side/check" --criteria-count 2 \
+        --decisions "$case_dir/$side/selection.md" \
+        > "$case_dir/$side/check.stdout" 2> "$case_dir/$side/check.stderr" || rc=$?
+    if [[ $side == legacy ]]; then legacy_rc=$rc; else new_rc=$rc; fi
+  done
+  [[ $legacy_rc == "$new_rc" ]] || die "$case_name check rc: legacy=$legacy_rc new=$new_rc"
+  cmp -s "$case_dir/legacy/check/selection-check.md" "$case_dir/new/check/selection-check.md" \
+    || { [[ ! -e "$case_dir/legacy/check/selection-check.md" && ! -e "$case_dir/new/check/selection-check.md" ]] \
+      || die "$case_name check output differs"; }
+  cmp -s "$case_dir/legacy/check.stderr" "$case_dir/new/check.stderr" || die "$case_name check stderr differs"
+  count="$(wc -l < "$case_dir/new/jq.log")"
+  parity_new_jq_count="$count"
+  parity_legacy_jq_count="$(wc -l < "$case_dir/legacy/jq.log")"
+}
+
+cat <<'JSON' | atomic "$parity_inventory"
+{"tests":[{"id":"one","adapter":"shell-internal","command":{"explicit":"true"}}]}
+JSON
+write_selection selective one not_selected not_impacted
+parity zero
+[[ $parity_new_jq_count == 1 ]] || die 'zero selected entries should start one jq'
+write_selection selective one selected selected_for_test
+parity one
+[[ $parity_new_jq_count == 1 ]] || die 'one selected entry should start one jq'
+
+many_ids=()
+for (( i=1; i<=40; i++ )); do many_ids+=("test-$i"); done
+{
+  printf '{"tests":['
+  for (( i=1; i<=40; i++ )); do
+    (( i == 1 )) || printf ','
+    case $((i % 4)) in
+      0) printf '{"id":"test-%s","adapter":"shell-internal","command":{"explicit":"true"}}' "$i" ;;
+      1) printf '{"id":"test-%s","adapter":"shell-internal","command":{"capability":"verify.focused","args":"focused.sh"}}' "$i" ;;
+      2) printf '{"id":"test-%s","adapter":"shell-internal","command":{"capability":"verify.other","args":"other.sh"}}' "$i" ;;
+      3) printf '{"id":"test-%s","adapter":"agent","command":{"capability":"verify.focused","args":"agent.sh"}}' "$i" ;;
+    esac
+  done
+  printf ']}\n'
+} | atomic "$parity_inventory"
+many_decisions=()
+for id in "${many_ids[@]}"; do many_decisions+=("$id" selected full_fallback); done
+write_selection all "${many_decisions[@]}"
+parity many
+[[ $parity_new_jq_count == 1 && $parity_legacy_jq_count -gt 40 ]] \
+  || die "many jq counts: new=$parity_new_jq_count legacy=$parity_legacy_jq_count"
+ok 'parity cases 0, 1 and many selected entries'
+ok 'build output is byte-identical to the legacy oracle'
+
+parity_inventory="$plugin_root/tests/inventory/test-inventory.json"
+full_decisions=()
+while IFS= read -r -d '' id; do full_decisions+=("$id" selected full_fallback); done \
+  < <(jq -j '.tests[].id + "\u0000"' "$parity_inventory")
+write_selection all "${full_decisions[@]}"
+parity full_inventory
+[[ $parity_new_jq_count == 1 ]] || die "full inventory jq count: $parity_new_jq_count"
+ok 'build starts exactly one jq process independent of N'
+
+parity_inventory="$tmp/parity-invalid.json"
+printf '{"tests":[{"id":"one","command":{"explicit":"true"}}]}\n' | atomic "$parity_inventory"
+write_selection selective one selected selected_for_test
+cp "$parity_inventory" "$tmp/parity-valid.json"
+printf '{broken\n' | atomic "$parity_inventory"; parity invalid_json 3
+printf '{"tests":{}}\n' | atomic "$parity_inventory"; parity tests_not_array 3
+for entry in 'false' 'null' '{"id":"one"}' \
+  '{"id":"one","command":false}' \
+  '{"id":"one","command":{"explicit":"true | false"}}' \
+  '{"id":"one","command":{"explicit":"true\rfalse"}}' \
+  '{"id":"one","command":{"explicit":"true\nfalse"}}' \
+  '{"id":"one","command":{"explicit":""}}' \
+  '{"id":"one","command":{"explicit":false}}' \
+  '{"id":"one","command":{"args":false}}'; do
+  printf '{"tests":[%s]}\n' "$entry" | atomic "$parity_inventory"
+  parity "malformed-$(( ${malformed_index:-0} + 1 ))" 3
+  malformed_index=$(( ${malformed_index:-0} + 1 ))
+done
+printf '{"tests":[{"id":"one","adapter":false,"command":{"args":"true"}}]}\n' | atomic "$parity_inventory"
+parity adapter_non_string
+printf '{"tests":[{"id":"one","command":{"explicit":"","args":"true"}}]}\n' | atomic "$parity_inventory"
+parity empty_explicit_with_args
+printf '{"tests":[{"id":"one","command":{"explicit":"true"}},{"id":"one","command":{"explicit":"false"}}]}\n' | atomic "$parity_inventory"
+parity duplicate_selected 3
+write_selection selective one not_selected not_impacted
+parity duplicate_not_selected
+write_selection selective missing selected selected_for_test
+cp "$tmp/parity-valid.json" "$parity_inventory"
+parity missing_selected 3
+write_selection selective one selected selected_for_test
+table "$parity_mandatory" \
+  "$(row AC-1 AC-1 command true - no)" "$(row AC-2 AC-2 command true - no)" \
+  "$(row ALWAYS-integrity integrity command true - no)" "$(row SEL-one collision test true - no)"
+printf '{"tests":[{"id":"one","command":{"explicit":"true | false"}}]}\n' | atomic "$parity_inventory"
+parity collision_precedence 3
+contains "$tmp/parity-collision_precedence/new/stderr" 'malformed tasks' collision_precedence
+table "$parity_mandatory" \
+  "$(row AC-1 AC-1 command true - no)" "$(row AC-2 AC-2 command true - no)" \
+  "$(row ALWAYS-integrity integrity command true - no)"
+sed 's/^DECISION one selected selected_for_test ./DECISION one selected selected_for_test z/' \
+  "$parity_selection" | atomic "$tmp/parity-tampered.raw"
+cat "$tmp/parity-tampered.raw" | atomic "$parity_selection"
+parity tampered_hash 3
+ok 'malformed, missing and duplicate inventory input fails closed like legacy'
+
+parity_inventory="$inventory"
+printf 'changed shared\n' | atomic "$repo/shared.txt"
+jq '.sharedPaths = [{"path":"shared.txt","reason":"parity shared fallback"}]' "$inventory" | atomic "$tmp/shared-inventory.json"
+parity_inventory="$tmp/shared-inventory.json"
+invoke 0 bash "$selector" -C "$repo" select --inventory "$parity_inventory" --out "$parity_selection"
+contains "$parity_selection" 'SELECTION=all' shared_fallback
+contains "$parity_selection" 'DIAG shared_change shared.txt' shared_fallback
+parity shared_fallback
+rm -f -- "$repo/shared.txt"
+mkdir -p "$repo/docs"
+printf 'changed unknown\n' | atomic "$repo/docs/unmapped.txt"
+parity_inventory="$inventory"
+invoke 0 bash "$selector" -C "$repo" select --inventory "$parity_inventory" --out "$parity_selection"
+contains "$parity_selection" 'SELECTION=all' unknown_fallback
+contains "$parity_selection" 'DIAG unmapped_path docs/unmapped.txt' unknown_fallback
+parity unknown_fallback
+ok 'shared and unknown impact fallback selects every test'
 printf 'test-selective-tasks: all tests passed\n'
