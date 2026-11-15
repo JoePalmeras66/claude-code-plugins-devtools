@@ -109,18 +109,24 @@
         "plugins/issue-workflow/scripts/change-impact.sh",
         "plugins/issue-workflow/scripts/test-inventory.sh",
         "plugins/issue-workflow/scripts/full-gate-policy.sh",
+        "plugins/issue-workflow/scripts/core-gate.sh",
         "plugins/issue-workflow/scripts/evidence-impact.sh",
         "plugins/issue-workflow/scripts/selective-shadow.sh",
         "plugins/issue-workflow/scripts/dependency-manifests.txt",
         "plugins/issue-workflow/test-inventory-contract.md",
+        "plugins/issue-workflow/core-gate-contract.md",
         "plugins/issue-workflow/runner-events-contract.md"
       ],
       "configPaths": [
-        "plugins/issue-workflow/examples/test-inventory"
+        "plugins/issue-workflow/examples/test-inventory",
+        "plugins/issue-workflow/examples/core-gate"
       ],
       "testPaths": [
         "plugins/issue-workflow/tests/fixtures/test-inventory",
         "plugins/issue-workflow/tests/fixtures/selective-tasks",
+        "plugins/issue-workflow/tests/fixtures/core-gate",
+        "plugins/issue-workflow/tests/test-core-gate.sh",
+        "plugins/issue-workflow/tests/test-core-gate-e2e.sh",
         "plugins/issue-workflow/tests/lib",
         "plugins/issue-workflow/tests/inventory",
         "plugins/issue-workflow/tests/test-test-inventory.sh",
@@ -668,6 +674,28 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-compliance-matrix.sh"
+      }
+    },
+    {
+      "id": "iw-core-gate",
+      "domain": "selection",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-core-gate.sh"
+      }
+    },
+    {
+      "id": "iw-core-gate-e2e",
+      "domain": "selection",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-core-gate-e2e.sh"
       }
     },
     {
@@ -1271,6 +1299,10 @@
     {
       "path": "plugins/issue-workflow/scripts/config.sh",
       "reason": "sourced by about 20 scripts and every gate; runner risk path"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/core-gate.sh",
+      "reason": "core-gate runner; a fault can pass the core gate and skip the full gate for every test (runner risk path)"
     },
     {
       "path": "plugins/issue-workflow/scripts/dependency-manifests.txt",

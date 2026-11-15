@@ -2,7 +2,9 @@
 
 In `AUTO`, open `role-fix` with `--worktree <auto>`, set its prompt `REPO: <auto>` and compute the diff in `<auto>`. `APPROVE` retains the main-tree fixer below.
 
-In `AUTO`, route fixer exit 7 `BLOCKED` or exit 3 `MISSING`/`MALFORMED` through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/verify-recovery.sh" next <number> --event fix_blocked`; action `fix` first starts a fresh `role-fix` context and on `useFallback:true` starts the fresh fixer on the role's fallback runtime (the `herdr-agent.sh start` fallback flag). After those retries, action `replan` follows the path below; action `fail` cleans up contexts and records `stop <number> <stopReason>`. Fixer exit 0 feeds `--event fix_ready` to `verify-recovery.sh` and action `verify` runs step 5 in a fresh verifier context. `verify-recovery.sh` enforces `CLAUDE_ISSUE_MAX_FIX_ATTEMPTS`; exhausted attempts route to `replan` while the bounded replan budget remains, then fail with `fix_limit_reached`. Each fresh fixer retry and replan records `workflow-summary.sh recover <number> AUTO_RECOVERABLE`; AUTO never prompts on a fix limit.
+In `AUTO`, feed fixer exit 7 `BLOCKED` or exit 3 `MISSING`/`MALFORMED` to `bash "${CLAUDE_PLUGIN_ROOT}/scripts/verify-recovery.sh" next <number> --event fix_blocked`. Action `fix` opens a fresh `role-fix` context; with `useFallback:true`, start it on the fallback runtime (`herdr-agent.sh start` fallback flag). Action `replan` takes the path below; `fail` cleans up contexts and records `stop <number> <stopReason>`. For fixer exit 0, send `--event fix_ready`; action `verify` runs step 5 in a fresh verifier context. `verify-recovery.sh` enforces `CLAUDE_ISSUE_MAX_FIX_ATTEMPTS`: exhausted attempts `replan` within the bounded budget, then fail with `fix_limit_reached`. Each fresh fixer retry and replan records `workflow-summary.sh recover <number> AUTO_RECOVERABLE`; AUTO never prompts at the fix limit.
+
+`FAIL` with `DIAGNOSTIC_FULL_GATE:` enters this loop. In `AUTO`, send `verify-recovery.sh next <number> --event fail` regardless of diagnostics. Fix `GATING_FAILURE:` first, then the first `failures.md` entry.
 
 The fixer stops and the limit stop above apply to `APPROVE`.
 

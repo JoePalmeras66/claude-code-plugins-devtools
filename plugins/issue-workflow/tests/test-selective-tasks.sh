@@ -99,6 +99,28 @@ contains "$out_dir/selection-check.md" 'NOT_SELECTED: 1' first
 [[ ! -e "$out_dir/tasks/SEL-a-test.md" ]] || die 'not_selected evidence created'
 ok 'first run selects only b and preserves mandatory rows'
 
+# CORE rows participate in task evidence, but never supply criterion coverage.
+{ cat "$tasks"; row CORE-unit-a CORE command true - no; } | atomic "$tmp/with-core.md"
+cat "$tmp/with-core.md" | atomic "$tasks"
+run_tasks 0
+check_tasks 0 PASS
+contains "$out_dir/aggregate.md" "| CORE-unit-a | PASS | $out_dir/tasks/CORE-unit-a.md |" core_pass
+absent "$decisions" 'CORE-unit-a' core_selection
+ok 'CORE row with evidence passes and stays out of selection.md'
+
+rm -f -- "$out_dir/tasks/CORE-unit-a.md"
+check_tasks 7 BLOCKED
+contains "$out_dir/aggregate.md" "| CORE-unit-a | BLOCKED | $out_dir/tasks/CORE-unit-a.md |" core_missing
+ok 'missing CORE evidence blocks selection'
+
+run_tasks 0
+grep -Fv '| AC-1 |' "$tasks" | atomic "$tmp/core-without-ac1.md"
+cat "$tmp/core-without-ac1.md" | atomic "$tasks"
+check_tasks 7 BLOCKED
+contains "$out_dir/selection-check.md" '| criterion | AC-1 | BLOCKED missing_criterion AC-1 |' core_coverage
+ok 'CORE criterion does not count as AC-1 coverage'
+build 0
+
 printf 'changed a\n' | atomic "$repo/src/a/code"
 invoke 0 bash "$selector" -C "$repo" select --inventory "$inventory" --out "$selection"
 contains "$selection" 'SELECTED: 2' fix_loop
@@ -234,7 +256,20 @@ build 3
 ok 'SEL id in mandatory table is malformed'
 table "$mandatory" \
   "$(row AC-1 AC-1 command true - no)" "$(row AC-2 AC-2 command true - no)" \
+  "$(row ALWAYS-integrity integrity command true - no)" "$(row CORE-unit-a CORE command true - no)"
+build 3
+[[ $output == *'malformed tasks'* ]] || die 'CORE mandatory rejection text'
+ok 'CORE id in mandatory table is malformed'
+table "$mandatory" \
+  "$(row AC-1 AC-1 command true - no)" "$(row AC-2 AC-2 command true - no)" \
   "$(row ALWAYS-integrity integrity command true - no)"
+core_hash="$(printf '%s %s' "$(sed -n 's/^FINGERPRINT: //p' "$selection")" CORE-b-test | git hash-object --stdin)"
+sed -E "s/^(DECISION )b-test( selected [^ ]+ )[^ ]+$/\1CORE-b-test\2$core_hash/" "$selection" | atomic "$tmp/core-selection.raw"
+cat "$tmp/core-selection.raw" | atomic "$selection"
+build 3
+[[ $output == *'malformed selection'* ]] || die 'CORE selection rejection text'
+ok 'CORE id in selection is malformed'
+invoke 0 bash "$selector" -C "$repo" select --inventory "$inventory" --out "$selection"
 jq '.tests |= map(if .id == "b-test" then .command.explicit = "true | false" else . end)' "$inventory" | atomic "$tmp/invalid.json"
 cat "$tmp/invalid.json" | atomic "$inventory"
 build 3

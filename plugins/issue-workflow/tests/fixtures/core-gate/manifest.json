@@ -1,0 +1,49 @@
+{
+  "format": "issue-workflow.core-gate",
+  "schemaVersion": 1,
+  "profiles": [
+    {
+      "id": "core",
+      "collect": "bash plugins/issue-workflow/tests/fixtures/core-gate/runner.sh --list",
+      "nodes": [
+        {
+          "id": "unit-a",
+          "command": "bash plugins/issue-workflow/tests/fixtures/core-gate/runner.sh unit-a",
+          "timeoutSeconds": 5,
+          "serialOnly": false,
+          "mutates": false,
+          "requires": []
+        },
+        {
+          "id": "unit-b",
+          "command": "bash plugins/issue-workflow/tests/fixtures/core-gate/runner.sh unit-b",
+          "timeoutSeconds": 5,
+          "serialOnly": false,
+          "mutates": false,
+          "requires": []
+        },
+        {
+          "id": "serial-db",
+          "command": "bash plugins/issue-workflow/tests/fixtures/core-gate/runner.sh serial-db",
+          "timeoutSeconds": 5,
+          "serialOnly": true,
+          "mutates": true,
+          "requires": []
+        },
+        {
+          "id": "dependent",
+          "command": "bash plugins/issue-workflow/tests/fixtures/core-gate/runner.sh dependent",
+          "timeoutSeconds": 5,
+          "serialOnly": false,
+          "mutates": false,
+          "requires": ["unit-a", "serial-db"]
+        }
+      ]
+    }
+  ],
+  "runner": {
+    "skipPattern": "^SKIPPED [^[:space:]]+$",
+    "assertionExitCodes": [1],
+    "dependencyExitCodes": [75]
+  }
+}

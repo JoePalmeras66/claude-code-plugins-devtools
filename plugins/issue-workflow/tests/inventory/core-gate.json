@@ -1,0 +1,65 @@
+{
+  "format": "issue-workflow.core-gate",
+  "schemaVersion": 1,
+  "profiles": [
+    {
+      "id": "core",
+      "collect": "printf 'full-gate-policy\\nverify-tasks\\nselective-tasks\\ncore-gate\\ncore-gate-e2e\\nworkflow-summary\\n'",
+      "nodes": [
+        {
+          "id": "full-gate-policy",
+          "command": "bash plugins/issue-workflow/tests/test-full-gate-policy.sh",
+          "timeoutSeconds": 1800,
+          "serialOnly": false,
+          "mutates": false,
+          "requires": []
+        },
+        {
+          "id": "verify-tasks",
+          "command": "bash plugins/issue-workflow/tests/test-verify-tasks.sh",
+          "timeoutSeconds": 1800,
+          "serialOnly": false,
+          "mutates": false,
+          "requires": []
+        },
+        {
+          "id": "selective-tasks",
+          "command": "bash plugins/issue-workflow/tests/test-selective-tasks.sh",
+          "timeoutSeconds": 1800,
+          "serialOnly": false,
+          "mutates": false,
+          "requires": []
+        },
+        {
+          "id": "core-gate",
+          "command": "bash plugins/issue-workflow/tests/test-core-gate.sh",
+          "timeoutSeconds": 1800,
+          "serialOnly": false,
+          "mutates": false,
+          "requires": []
+        },
+        {
+          "id": "core-gate-e2e",
+          "command": "bash plugins/issue-workflow/tests/test-core-gate-e2e.sh",
+          "timeoutSeconds": 1800,
+          "serialOnly": false,
+          "mutates": false,
+          "requires": []
+        },
+        {
+          "id": "workflow-summary",
+          "command": "bash plugins/issue-workflow/tests/test-workflow-summary.sh",
+          "timeoutSeconds": 1800,
+          "serialOnly": false,
+          "mutates": false,
+          "requires": []
+        }
+      ]
+    }
+  ],
+  "runner": {
+    "skipPattern": "^SKIP: ",
+    "assertionExitCodes": [1],
+    "dependencyExitCodes": []
+  }
+}

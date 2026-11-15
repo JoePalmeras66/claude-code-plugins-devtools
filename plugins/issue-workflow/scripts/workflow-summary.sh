@@ -55,9 +55,10 @@
 # and total, and complete finishes total.
 # Metrics: absent until the first metric call, then appended after timings
 # (or closeResult) as {"schema":1,"waitRounds":0,"devServerStarts":0,
-# "fullGateRuns":0,"fullGateFailures":0,"roleFullGateRuns":0,
+# "fullGateRuns":0,"fullGateFailures":0,"diagnosticFullGateRuns":0,"roleFullGateRuns":0,
 # "focusedTestRuns":0,"criteriaPassed":0,"criteriaTotal":0}. add increments
-# the first six counters; set overwrites the last two.
+# the first seven counters; set overwrites the last two. Diagnostic runs never
+# increment fullGateRuns or fullGateFailures.
 #
 # Settable keys (set): planApproval manual|auto-approved;
 #   route SINGLE_FAST_PATH|WORK_PACKAGE_PLANNER;
@@ -75,9 +76,11 @@
 #   commitCreated true|false; pr positive int;
 #   prUrl https://github.com/<owner>/<repo>/pull/<n>; gateResult PASS|FAIL;
 #   fullGate CI_PENDING|PASS|FAIL|NOT_REQUIRED; fullGateHead 40-hex SHA;
-#   fullGateSource ci|local|selective; branchTarget legacy|integration|release
-#   (#286; stored after closeResult only when set). fullGate=NOT_REQUIRED and
-#   fullGateSource=selective are accepted only with branchTarget integration
+#   coreGate PASS|FAIL|BLOCKED; diagnosticFullGate PASS|FAIL|TIMEOUT;
+#   fullGateSource ci|local|selective|core; branchTarget legacy|integration|release
+#   (#286; stored after closeResult only when set). fullGate=NOT_REQUIRED with
+#   fullGateSource=core is rejected for release (core_not_for_release).
+#   Other fullGate=NOT_REQUIRED or fullGateSource=selective require integration
 #   (in the same set or stored), else invalid_value with
 #   "rule":"selective_requires_integration". Under the branch policy a
 #   verify-time PASS with FULL_GATE: PASS is recorded as
@@ -95,7 +98,7 @@
 # else invalid_value with "rule":"fullGate_requires_fullGateHead".
 # HEAD drift: a set carrying commit different from the stored fullGateHead and
 # no fullGate resets fullGate PASS to CI_PENDING, fullGateHead to null, and
-# fullGateSource to null, so
+# fullGateSource and coreGate to null, so
 # an old CI result is never reused for another head.
 #
 # Exit codes:
@@ -103,7 +106,7 @@
 #   3   {"error":"invalid_value"} (nothing written); set rejects with
 #       {"error":"invalid_value","rule":"<rule>"} (rule one of
 #       pair_requires_equals unknown_key fullGate_requires_fullGateHead
-#       selective_requires_integration; an unknown key is never echoed) or
+#       selective_requires_integration core_not_for_release; an unknown key is never echoed) or
 #       {"error":"invalid_value","key":"<key>"} (a settable key with an
 #       invalid value); or {"error":"no_summary"}
 #       or {"error":"invalid_summary"} (the existing file is not schema 1/2)
@@ -125,7 +128,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: workflow-summary.sh start|ensure <issue> <APPROVE|AUTO> | set <issue> <key>=<value>... | stop <issue> <reason> | recover <issue> <class> | unfulfillable <issue> AC-<k> reason=<code> evidence=<ref> detectedBy=<role> attempts=<n> | classify <issue> <code> | complete|show <issue> | timing <issue> <start|finish|skip> <phase> [<attempt>] [at=<YYYY-MM-DDTHH:MM:SSZ>] | metric <issue> add <waitRounds|devServerStarts|fullGateRuns|fullGateFailures|roleFullGateRuns|focusedTestRuns> [<n>] | metric <issue> set <criteriaPassed|criteriaTotal> <n>" >&2
+  echo "usage: workflow-summary.sh start|ensure <issue> <APPROVE|AUTO> | set <issue> <key>=<value>... | stop <issue> <reason> | recover <issue> <class> | unfulfillable <issue> AC-<k> reason=<code> evidence=<ref> detectedBy=<role> attempts=<n> | classify <issue> <code> | complete|show <issue> | timing <issue> <start|finish|skip> <phase> [<attempt>] [at=<YYYY-MM-DDTHH:MM:SSZ>] | metric <issue> add <waitRounds|devServerStarts|fullGateRuns|fullGateFailures|diagnosticFullGateRuns|roleFullGateRuns|focusedTestRuns> [<n>] | metric <issue> set <criteriaPassed|criteriaTotal> <n>" >&2
   exit 64
 }
 
@@ -210,7 +213,7 @@ def migrate($tax):
 
 # The schema in its fixed key order; missing keys become null. timings is
 # appended after closeResult only when present, followed by metrics if present.
-order='. as $s | {schema:2,issue,mode,status,stopReason,failureClass,finalOutcome,recoveryCount,acceptanceUnfulfillable,planApproval,route,worktree,replans,mergeRepairs,routeReasons,inventory,verification,evidenceReused,evidenceReverified,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,fullGateSource,mergeStrategy,mergedAt,closeResult} + (if $s.branchTarget then {branchTarget: $s.branchTarget} else {} end) + (if $s.timings then {timings: ($s.timings | tord)} else {} end) + (if $s.metrics then {metrics: ($s.metrics | {schema:1,waitRounds,devServerStarts,fullGateRuns,fullGateFailures,roleFullGateRuns,focusedTestRuns,criteriaPassed,criteriaTotal})} else {} end)'
+order='. as $s | {schema:2,issue,mode,status,stopReason,failureClass,finalOutcome,recoveryCount,acceptanceUnfulfillable,planApproval,route,worktree,replans,mergeRepairs,routeReasons,inventory,verification,evidenceReused,evidenceReverified,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,fullGateSource,coreGate,diagnosticFullGate,mergeStrategy,mergedAt,closeResult} + (if $s.branchTarget then {branchTarget: $s.branchTarget} else {} end) + (if $s.timings then {timings: ($s.timings | tord)} else {} end) + (if $s.metrics then {metrics: ($s.metrics | {schema:1,waitRounds,devServerStarts,fullGateRuns,fullGateFailures,diagnosticFullGateRuns,roleFullGateRuns,focusedTestRuns,criteriaPassed,criteriaTotal})} else {} end)'
 
 error() { printf '{"error":"%s"}\n' "$2"; exit "$1"; }
 # reject_set rule|key <id>: a set rejection naming the violated rule or the
@@ -218,7 +221,7 @@ error() { printf '{"error":"%s"}\n' "$2"; exit "$1"; }
 reject_set() { printf '{"error":"invalid_value","%s":"%s"}\n' "$1" "$2"; exit 3; }
 
 # The keys set accepts (the cases of value_json); padded for word matching.
-settable_keys=" planApproval route worktree replans mergeRepairs routeReasons inventory verification evidenceReused evidenceReverified commit commitCreated pr prUrl gateResult fullGate fullGateHead fullGateSource branchTarget mergeStrategy mergedAt closeResult "
+settable_keys=" planApproval route worktree replans mergeRepairs routeReasons inventory verification evidenceReused evidenceReverified commit commitCreated pr prUrl gateResult fullGate fullGateHead fullGateSource coreGate diagnosticFullGate branchTarget mergeStrategy mergedAt closeResult "
 
 # value_json <key> <value>: the JSON literal of a valid value, else return 3.
 value_json() {
@@ -252,7 +255,9 @@ value_json() {
     gateResult) [[ "$value" =~ ^(PASS|FAIL)$ ]] ;;
     fullGate) [[ "$value" =~ ^(CI_PENDING|PASS|FAIL|NOT_REQUIRED)$ ]] ;;
     fullGateHead) [[ "$value" =~ ^[0-9a-f]{40}$ ]] ;;
-    fullGateSource) [[ "$value" =~ ^(ci|local|selective)$ ]] ;;
+    fullGateSource) [[ "$value" =~ ^(ci|local|selective|core)$ ]] ;;
+    coreGate) [[ "$value" =~ ^(PASS|FAIL|BLOCKED)$ ]] ;;
+    diagnosticFullGate) [[ "$value" =~ ^(PASS|FAIL|TIMEOUT)$ ]] ;;
     branchTarget) [[ "$value" =~ ^(legacy|integration|release)$ ]] ;;
     mergeStrategy) [[ "$value" =~ ^(merge|squash|rebase)$ ]] ;;
     mergedAt) [[ "$value" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ;;
@@ -340,15 +345,20 @@ case "$command_name" in
     # fullGate=PASS is bound to the head it passed on, in the same call.
     jq -e 'if .fullGate == "PASS" then has("fullGateHead") else true end' <<<"$patch" >/dev/null || reject_set rule fullGate_requires_fullGateHead
     require_summary
+    # Core-only evidence cannot replace the release CI gate.
+    jq -e --argjson patch "$patch" '(. + $patch) as $n
+      | if ($patch | has("fullGate") or has("fullGateSource") or has("branchTarget"))
+          and $n.fullGate == "NOT_REQUIRED" and $n.fullGateSource == "core"
+        then $n.branchTarget != "release" else true end' "$summary" >/dev/null || reject_set rule core_not_for_release
     # Selective evidence without a full gate exists only for the integration target.
     jq -e --argjson patch "$patch" '(. + $patch) as $n
       | if ($patch | has("fullGate") or has("fullGateSource") or has("branchTarget"))
-          and ($n.fullGate == "NOT_REQUIRED" or $n.fullGateSource == "selective")
+          and (($n.fullGate == "NOT_REQUIRED" and $n.fullGateSource != "core") or $n.fullGateSource == "selective")
         then $n.branchTarget == "integration" else true end' "$summary" >/dev/null || reject_set rule selective_requires_integration
     # HEAD drift: a new commit without a fresh fullGate invalidates the old one.
     write '. as $old | . + $patch
       | if ($patch | has("commit")) and ($patch | has("fullGate") | not) and $patch.commit != $old.fullGateHead
-        then (if .fullGate == "PASS" then .fullGate = "CI_PENDING" else . end) | .fullGateHead = null | .fullGateSource = null
+        then (if .fullGate == "PASS" then .fullGate = "CI_PENDING" else . end) | .fullGateHead = null | .fullGateSource = null | .coreGate = null
         else . end' --argjson patch "$patch"
     [[ "$plan_approval" != auto-approved ]] || feed_ledger checkpoint plan_accepted
     ;;
@@ -357,7 +367,7 @@ case "$command_name" in
     case "$action" in
       add)
         [[ $# -eq 4 || $# -eq 5 ]] || usage
-        [[ "$counter" =~ ^(waitRounds|devServerStarts|fullGateRuns|fullGateFailures|roleFullGateRuns|focusedTestRuns)$ ]] || usage
+        [[ "$counter" =~ ^(waitRounds|devServerStarts|fullGateRuns|fullGateFailures|diagnosticFullGateRuns|roleFullGateRuns|focusedTestRuns)$ ]] || usage
         ;;
       set)
         [[ $# -eq 5 ]] || usage
@@ -367,7 +377,7 @@ case "$command_name" in
     esac
     [[ "$n" =~ ^[0-9]+$ ]] || usage
     require_summary
-    blank_metrics='{schema:1,waitRounds:0,devServerStarts:0,fullGateRuns:0,fullGateFailures:0,roleFullGateRuns:0,focusedTestRuns:0,criteriaPassed:0,criteriaTotal:0}'
+    blank_metrics='{schema:1,waitRounds:0,devServerStarts:0,fullGateRuns:0,fullGateFailures:0,diagnosticFullGateRuns:0,roleFullGateRuns:0,focusedTestRuns:0,criteriaPassed:0,criteriaTotal:0}'
     if [[ "$action" == add ]]; then
       write '.metrics = ((.metrics // '$blank_metrics') | .[$counter] += ($n | tonumber))' --arg counter "$counter" --arg n "$n"
     else

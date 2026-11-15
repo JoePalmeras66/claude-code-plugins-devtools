@@ -22,7 +22,14 @@ Browser probe, once per run before verifier attempt 1: `--chrome` and a tool all
 
 Read the verdict with `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-result.sh" role <number> role-verify --report <repo>/.claude/worktrees/workflow/issue-<number>/verification-<attempt>.md --status-key VERIFICATION --accept 'PASS|FAIL'` in `local` mode and with `--status-key VERIFICATION --accept 'READY_FOR_CI|FAIL'` in `ci` mode. The verdict is the `VERIFICATION:` line of that report file and nothing else: not the pane text, not the agent state, not a returned sentence. A verdict of the other mode (`READY_FOR_CI` in `local` mode, `PASS` in `ci` mode) is not accepted: it is exit 3 `MALFORMED`, handled below as "verifier produced no verdict".
 
-After an exit 0 or exit 7 verdict with `fields`, record its metrics from that verdict: when `fields.FULL_GATE` is `PASS` or `FAIL`, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" metric <number> add fullGateRuns`; for `FAIL`, also run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" metric <number> add fullGateFailures`. When `fields.REVERIFIED` is an integer, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" metric <number> add focusedTestRuns <fields.REVERIFIED>`. Parse `fields.CRITERIA` as `<pass>/<fail>/<blocked>` with integer counts, then run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" metric <number> set criteriaPassed <pass>` and `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" metric <number> set criteriaTotal <pass+fail+blocked>`. These metric calls are bookkeeping only under the phase-timing rule above: a non-zero exit never changes a gate, verdict, mode, retry or next step. Never increment `roleFullGateRuns`: `deny-full-gate.sh` blocks implementer and fixer full gates.
+After an exit 0 or exit 7 verdict with `fields`, run these metrics:
+
+- `fields.FULL_GATE=PASS|FAIL`: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" metric <number> add fullGateRuns`; on `FAIL`, also `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" metric <number> add fullGateFailures`.
+- `fields.DIAGNOSTIC_FULL_GATE=PASS|FAIL|TIMEOUT`: `add diagnosticFullGateRuns`, never `fullGateRuns` or `fullGateFailures`.
+- Integer `fields.REVERIFIED`: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" metric <number> add focusedTestRuns <fields.REVERIFIED>`.
+- Integer `fields.CRITERIA=<pass>/<fail>/<blocked>`: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" metric <number> set criteriaPassed <pass>` and `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" metric <number> set criteriaTotal <pass+fail+blocked>`.
+
+These metric calls are bookkeeping only under the phase-timing rule above: a non-zero exit never changes a gate, verdict, mode, retry or next step. Never increment `roleFullGateRuns`; `deny-full-gate.sh` blocks implementer and fixer full gates.
 
 - Exit 0 with `status` `PASS` (`local` mode): go to Completion.
 - Exit 0 with `status` `READY_FOR_CI` (`ci` mode): every criterion and every focused, browser and test-integrity check passed, and the full gate is owed by the required PR-CI check (`FULL_GATE: CI_PENDING`); it is no `PASS`. Go to Completion.
@@ -30,7 +37,13 @@ After an exit 0 or exit 7 verdict with `fields`, record its metrics from that ve
 - Exit 7 (`VERIFICATION: BLOCKED`): stop and report `fields.BLOCKER` and the report path without claiming completion.
 - Exit 3 (`MISSING` or `MALFORMED`), or an agent that exited or vanished (`prompt`/`wait` exit 10, `evidence.agentStatus` `gone`): **a runtime failure, never a verdict.** Stop with exactly "verifier produced no verdict — Herdr/provider failure, not FAIL" and name the report path, the result path `.claude/worktrees/workflow/issue-<number>/herdr/role-verify.result.json` and the pane path `.claude/worktrees/workflow/issue-<number>/logs/role-verify/herdr-agent.txt`. Never read a missing or malformed report as `FAIL`, never enter the fix loop because of it, and never re-run the verifier to turn the failure into a verdict — the user fixes the runtime.
 
-Record each verdict in the run summary right after reading it: exit 0 runs `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <number> verification=PASS`, `verification=FAIL` or, for `READY_FOR_CI`, `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <number> verification=READY_FOR_CI fullGate=CI_PENDING` (each attempt overwrites the previous value); exit 7 runs `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <number> verification=BLOCKED`, then `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" stop <number> verification_blocked`. Exit 3 is no verdict: it records no `verification` value, only the stop reason `verifier_no_verdict`.
+Record each verdict immediately with `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <number>`:
+
+- If set, `coreGate=<fields.CORE_GATE>` and `diagnosticFullGate=<fields.DIAGNOSTIC_FULL_GATE>`.
+- On `PASS` with `fields.FULL_GATE=NOT_REQUIRED` and `fields.CORE_GATE=PASS`, set `fullGate=NOT_REQUIRED fullGateSource=core`.
+- Exit 0: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" set <number> verification=PASS`, `=FAIL` or `set <number> verification=READY_FOR_CI fullGate=CI_PENDING`; overwrites.
+- Exit 7: `verification=BLOCKED`, then `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" stop <number> verification_blocked`.
+- Exit 3: no `verification` value; stop: `verifier_no_verdict`.
 
 The blocked, no-verdict and dev-server stops above apply to `APPROVE`.
 

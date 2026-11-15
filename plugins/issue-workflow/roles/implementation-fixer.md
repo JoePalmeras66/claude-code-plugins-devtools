@@ -27,7 +27,7 @@ Optional input: `CI_EVIDENCE: <abs path of ci-evidence-<k>.md>`.
 `VERIFICATION_REPORT` is a small index with the fields `CRITERIA`, `FULL_GATE` (`PASS`, `FAIL`, `SKIPPED` or `CI_PENDING`; `CI_PENDING` means the full gate is deferred to the required PR-CI check, and you still never run it) and `BLOCKER`; each detail section lives in its own detail file `verification-<attempt>.d/<section>.md` (`criteria.md`, `failures.md`, `commands.md`, `risks.md`), listed in the index table `| Section | File | Bytes | Summary |` with its size and a one-line summary.
 
 1. Read only the index `VERIFICATION_REPORT` first.
-2. Load a detail file only when your task needs it, usually `criteria.md` and `failures.md`.
+2. Load a detail file only when your task needs it, usually `criteria.md` and `failures.md`. `GATING_FAILURE:` and the first `failures.md` entry name the primary cause. `diagnostic.md` is secondary context and never a fix target by itself.
 3. Load each needed detail file in its own read-only subagent (for example of type Explore), one subagent per detail file.
 4. The subagent reads only that one file, runs no command, and returns only the requested excerpt: only the evidence and failure excerpts of the failed criteria, verbatim.
 5. Never read a detail file in your own context; of a spec or a report you read only its index yourself.
@@ -60,7 +60,7 @@ BLOCKER: <one line, only when BLOCKED>
 
 ## Rules
 
-1. Reproduce each reported implementation failure before changing code when feasible.
+1. Target `GATING_FAILURE:` and the first `failures.md` entry. Reproduce each reported implementation failure before changing code when feasible; use `diagnostic.md` only as context.
 2. Fix root causes with the smallest plan-consistent change.
 3. Add or strengthen regression tests for the observed failure.
 4. Never relax acceptance criteria or weaken, delete, bypass, or skip tests.
