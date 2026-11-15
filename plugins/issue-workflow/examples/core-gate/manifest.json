@@ -1,0 +1,41 @@
+{
+  "format": "issue-workflow.core-gate",
+  "schemaVersion": 1,
+  "profiles": [
+    {
+      "id": "example",
+      "collect": "printf 'smoke\\ncontract\\ncleanup\\n'",
+      "nodes": [
+        {
+          "id": "smoke",
+          "command": "true",
+          "timeoutSeconds": 30,
+          "serialOnly": false,
+          "mutates": false,
+          "requires": []
+        },
+        {
+          "id": "contract",
+          "command": "true",
+          "timeoutSeconds": 30,
+          "serialOnly": false,
+          "mutates": false,
+          "requires": ["smoke"]
+        },
+        {
+          "id": "cleanup",
+          "command": "true",
+          "timeoutSeconds": 30,
+          "serialOnly": true,
+          "mutates": true,
+          "requires": ["contract"]
+        }
+      ]
+    }
+  ],
+  "runner": {
+    "skipPattern": "^SKIP:",
+    "assertionExitCodes": [1],
+    "dependencyExitCodes": [2]
+  }
+}

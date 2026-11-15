@@ -316,3 +316,163 @@ for result in skipped cancelled; do
 done
 NEEDS_JSON='{"a":{"result":"success"},"b":{"result":"success"}}' bash "$ci_required" >/dev/null || fail ci_required_success
 ok ci_required
+
+# Core decision reads immutable policy/core evidence and writes its own record.
+core_script="$plugin_root/scripts/core-gate.sh"
+manifest="$tmp/core-manifest.json"
+cat > "$manifest" <<'JSON'
+{"format":"issue-workflow.core-gate","schemaVersion":1,"profiles":[{"id":"smoke","nodes":[{"id":"check","command":"true","timeoutSeconds":10,"serialOnly":false,"mutates":false,"requires":[]}]}],"runner":{"skipPattern":"SKIP","assertionExitCodes":[1],"dependencyExitCodes":[2]}}
+JSON
+validation="$(bash "$core_script" validate --manifest "$manifest")" || fail core_manifest
+grep -Fqx 'CORE_GATE_CONFIG: VALID' <<< "$validation" || fail core_manifest_valid
+manifest_fp="$(sed -n 's/^MANIFEST_FINGERPRINT: //p' <<< "$validation")"
+core_record="$tmp/core-gate.md"; policy_record="$tmp/full-gate.md"; core_out="$tmp/core-decision.md"
+core_fingerprint_before="$(fingerprint)"
+export CLAUDE_ISSUE_CORE_GATE_MODE=active CLAUDE_ISSUE_CORE_GATE_MANIFEST="$manifest"
+core_fixture() {
+  local result="${1:-PASS}" reason="${2:-none}" head_value tree_value config_value
+  head_value="$(sed -n 's/^HEAD: //p' "$policy_record")"
+  tree_value="$(sed -n 's/^TREE: //p' "$policy_record")"
+  config_value="$(sed -n 's/^CONFIG_FINGERPRINT: //p' "$policy_record")"
+  printf 'CORE_GATE_RESULT: 1\nHEAD: %s\nTREE: %s\nCONFIG_FINGERPRINT: %s\nMANIFEST_FINGERPRINT: %s\nCORE_GATE: %s\nCORE_REASON: %s\nGATING_FAILURE: -\n' \
+    "$head_value" "$tree_value" "$config_value" "$manifest_fp" "$result" "$reason" > "$core_record"
+}
+base_fixture() {
+  local mode="$1" target="$2" change="$3"
+  fixture "$change"
+  bash "$policy" -C "$repo" decide --mode "$mode" --target "$target" --selection "$selection" --out "$policy_record" >/dev/null || fail "base $mode $target"
+  core_fixture
+}
+core_check() {
+  local name="$1" expected="$2" cause="$3"; shift 3
+  cp -- "$policy_record" "$tmp/policy-before.md"
+  output="$(bash "$policy" -C "$repo" core-decide --policy "$policy_record" --core "$core_record" --phase1 PASS --out "$core_out" "$@")" || fail "$name exit"
+  line "FULL_GATE_DECISION: $expected"; line "REASON: $cause"
+  line 'FULL_GATE_CORE: 1'
+  [[ "$output" == "$(cat "$core_out")" ]] || fail "$name output"
+  cmp -s -- "$policy_record" "$tmp/policy-before.md" || fail "$name changed policy"
+  [[ "$(grep -c '^FULL_GATE_CORE: ' "$core_out")" == 1 ]] || fail "$name duplicate header"
+  ok "$name"
+}
+safe_change=$'CHANGE M src/a\nDOMAIN alpha changed'
+domain_change=$'CHANGE M src/a\nDOMAIN alpha changed\nDOMAIN beta consumer'
+base_fixture local legacy "$safe_change"
+core_check core_pass_local core_gate_only core_pass
+base_fixture local legacy "$domain_change"
+core_check core_pass_domain core_gate_only core_pass
+export CLAUDE_ISSUE_SELECTIVE_MODE=active
+base_fixture ci integration "$safe_change"
+core_check core_pass_integration core_gate_only core_pass
+base_fixture local legacy "$safe_change"
+output="$(bash "$policy" -C "$repo" core-decide --policy "$policy_record" --core "$core_record" --phase1 FAIL --out "$core_out")" || fail phase1_fail_exit
+line 'FULL_GATE_DECISION: policy'; line 'REASON: core_not_eligible'
+ok phase1_fail
+core_fixture FAIL assertion_failure
+core_check core_fail_local diagnostic_full_gate core_assertion_failure
+core_fixture BLOCKED dependency_missing
+core_check core_blocked escalate_full_gate core_blocked:dependency_missing
+base_fixture ci legacy "$safe_change"
+core_fixture FAIL assertion_failure
+core_check core_fail_ci policy core_base_deferred_to_ci
+base_fixture local release "$safe_change"
+core_check core_release policy core_base_release_ci_required
+base_fixture ci legacy $'CHANGE M .github/workflows/ci.yml\nDOMAIN alpha changed'
+core_check core_required_ci_unreliable policy core_not_eligible
+core_fixture FAIL assertion_failure
+core_check core_fail_ci_mode policy core_fail_ci_mode
+base_fixture ci integration $'CHANGE M src/unmapped'
+core_check core_integration_unknown policy core_not_eligible
+export CLAUDE_ISSUE_SELECTIVE_MODE=off
+base_fixture local integration "$safe_change"
+core_check core_selection_inactive policy core_not_eligible
+export CLAUDE_ISSUE_SELECTIVE_MODE=active
+base_fixture local legacy $'CHANGE M src/a\nCHANGE M src/b\nDOMAIN alpha changed\nDOMAIN beta changed'
+core_check core_cross_domain policy core_not_eligible
+base_fixture local legacy $'CHANGE M plugins/x/scripts/hooks/a.sh\nDOMAIN alpha changed'
+core_check core_security_trigger policy core_not_eligible
+base_fixture local legacy "$safe_change"
+for setting in off unknown; do
+  output="$(CLAUDE_ISSUE_CORE_GATE_MODE="$setting" bash "$policy" -C "$repo" core-decide --policy "$policy_record" --core "$core_record" --phase1 PASS --out "$core_out")" || fail "core_mode_$setting"
+  line 'FULL_GATE_DECISION: policy'; line 'REASON: core_inactive'
+done
+output="$(env -u CLAUDE_ISSUE_CORE_GATE_MODE bash "$policy" -C "$repo" core-decide --policy "$policy_record" --core "$core_record" --phase1 PASS --out "$core_out")" || fail core_unset
+line 'REASON: core_inactive'
+output="$(CLAUDE_ISSUE_CORE_GATE_MANIFEST= bash "$policy" -C "$repo" core-decide --policy "$policy_record" --core "$core_record" --phase1 PASS --out "$core_out")" || fail core_manifest_unset
+line 'REASON: core_invalid'
+output="$(CLAUDE_ISSUE_CORE_GATE_MANIFEST="$tmp/no-manifest" bash "$policy" -C "$repo" core-decide --policy "$policy_record" --core "$core_record" --phase1 PASS --out "$core_out")" || fail core_manifest_invalid
+line 'REASON: core_invalid'
+printf '{}\n' > "$tmp/bad-core-manifest.json"
+bad_fp="$(git -C "$repo" hash-object "$tmp/bad-core-manifest.json")"
+output="$(CLAUDE_ISSUE_CORE_GATE_MANIFEST="$tmp/bad-core-manifest.json" bash "$policy" -C "$repo" core-decide --policy "$policy_record" --core "$core_record" --phase1 PASS --out "$core_out")" || fail core_manifest_schema
+line 'REASON: core_invalid'; line "MANIFEST_FINGERPRINT: $bad_fp"
+output="$(CLAUDE_ISSUE_CORE_GATE_MODE=shadow bash "$policy" -C "$repo" core-decide --policy "$policy_record" --core "$core_record" --phase1 PASS --out "$core_out")" || fail core_shadow
+line 'REASON: core_shadow'
+ok core_modes
+core_check core_clean core_gate_only core_pass
+cp -- "$policy_record" "$tmp/policy-lf.md"
+cp -- "$core_record" "$tmp/core-lf.md"
+sed 's/$/\r/' "$tmp/policy-lf.md" > "$policy_record"
+sed 's/$/\r/' "$tmp/core-lf.md" > "$core_record"
+core_check core_crlf core_gate_only core_pass
+cp -- "$tmp/policy-lf.md" "$policy_record"
+cp -- "$tmp/core-lf.md" "$core_record"
+for field in HEAD TREE CONFIG_FINGERPRINT MANIFEST_FINGERPRINT; do
+  cp -- "$core_record" "$tmp/core-clean.md"
+  if [[ "$field" == MANIFEST_FINGERPRINT ]]; then
+    sed "s/^$field: .*/$field: $(printf 'a%.0s' {1..40})/" "$tmp/core-clean.md" > "$core_record"
+  else
+    sed "s/^$field: .*/$field: $(printf 'a%.0s' {1..40})/" "$tmp/core-clean.md" > "$core_record"
+  fi
+  core_check "core_drift_$field" escalate_full_gate core_drift
+  cp -- "$tmp/core-clean.md" "$core_record"
+done
+for field in HEAD TREE CONFIG_FINGERPRINT; do
+  cp -- "$policy_record" "$tmp/policy-clean.md"
+  sed "s/^$field: .*/$field: $(printf 'a%.0s' {1..40})/" "$tmp/policy-clean.md" > "$policy_record"
+  core_check "policy_drift_$field" escalate_full_gate core_drift
+  cp -- "$tmp/policy-clean.md" "$policy_record"
+done
+cp -- "$core_record" "$tmp/core-clean.md"
+sed '/^CORE_GATE: /d' "$tmp/core-clean.md" > "$core_record"
+core_check malformed_core escalate_full_gate core_malformed:core_CORE_GATE
+cp -- "$tmp/core-clean.md" "$core_record"
+cp -- "$policy_record" "$tmp/policy-clean.md"
+sed '/^FULL_GATE_POLICY: /d' "$tmp/policy-clean.md" > "$policy_record"
+core_check malformed_policy escalate_full_gate core_malformed:policy_FULL_GATE_POLICY
+cp -- "$tmp/policy-clean.md" "$policy_record"
+printf 'CORE_GATE: PASS\n' >> "$core_record"
+core_check duplicate_core escalate_full_gate core_malformed:core_CORE_GATE
+cp -- "$tmp/core-clean.md" "$core_record"
+sed 's/^CORE_GATE: PASS$/CORE_GATE: UNKNOWN/' "$tmp/core-clean.md" > "$core_record"
+core_check unknown_core escalate_full_gate core_malformed:core_CORE_GATE
+cp -- "$tmp/core-clean.md" "$core_record"
+cp -- "$policy_record" "$tmp/policy-clean.md"
+sed 's/^FULL_GATE_DECISION: local_required$/FULL_GATE_DECISION: UNKNOWN/' "$tmp/policy-clean.md" > "$policy_record"
+core_check unknown_policy escalate_full_gate core_malformed:policy_FULL_GATE_DECISION
+cp -- "$tmp/policy-clean.md" "$policy_record"
+base_fixture local release "$safe_change"
+sed '/^CORE_GATE: /d' "$tmp/core-clean.md" > "$core_record"
+core_check malformed_release_core policy core_base_release_ci_required
+base_fixture local legacy "$safe_change"
+core_fixture
+cp -- "$policy_record" "$tmp/policy-before.md"
+output="$(bash "$policy" -C "$repo" core-decide --policy "$policy_record" --core "$core_record" --phase1 UNKNOWN --out "$core_out")" || fail malformed_phase1
+line 'FULL_GATE_DECISION: escalate_full_gate'; line 'REASON: core_malformed:phase1'
+cmp -s -- "$policy_record" "$tmp/policy-before.md" || fail malformed_phase1_policy_changed
+ok malformed_records
+for args in '--policy x --core y --phase1 PASS' '--policy x --core y --phase1 PASS --out z --out w' '--policy x --core y --phase1 PASS --out z --unknown q'; do
+  read -r -a words <<< "$args"
+  bash "$policy" -C "$repo" core-decide "${words[@]}" >/dev/null 2>&1 && rc=0 || rc=$?
+  [[ "$rc" == 64 ]] || fail "core_usage $args: $rc"
+done
+cp -- "$policy_record" "$tmp/policy-before.md"
+bash "$policy" -C "$repo" core-decide --policy "$policy_record" --core "$core_record" --phase1 PASS --out "$policy_record" >/dev/null 2>&1 && rc=0 || rc=$?
+[[ "$rc" == 64 ]] || fail "core_policy_output_usage: $rc"
+cmp -s -- "$policy_record" "$tmp/policy-before.md" || fail core_policy_output_changed
+ok core_usage
+unset CLAUDE_ISSUE_CORE_GATE_MODE CLAUDE_ISSUE_CORE_GATE_MANIFEST CLAUDE_ISSUE_SELECTIVE_MODE
+base="$(fingerprint)"
+[[ "$base" == "$core_fingerprint_before" ]] || fail core_fingerprint_absent
+[[ "$(CLAUDE_ISSUE_CORE_GATE_MODE=active fingerprint)" != "$base" ]] || fail core_fingerprint_mode
+[[ "$(CLAUDE_ISSUE_CORE_GATE_MANIFEST="$manifest" fingerprint)" != "$base" ]] || fail core_fingerprint_manifest
+ok core_fingerprint

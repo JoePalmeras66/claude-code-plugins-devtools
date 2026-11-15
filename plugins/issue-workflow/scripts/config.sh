@@ -76,6 +76,10 @@
 #                                            shadow = report-only default; active = selected
 #                                            SEL- tasks replace blanket regression tests (#209).
 #                                            Switch back to shadow/off to roll back.
+#   CLAUDE_ISSUE_CORE_GATE_MODE              opt-in core gate mode: off (default) | shadow | active;
+#                                            any other value reads as off; joins config_fingerprint only when set
+#   CLAUDE_ISSUE_CORE_GATE_MANIFEST          repository-relative core gate manifest JSON
+#                                            (used by scripts/core-gate.sh); joins config_fingerprint only when set
 #   CLAUDE_ISSUE_IMPACT_SHARED_PATHS         space-separated repository paths/prefixes added to
 #                                            CLAUDE.md .claude/settings.json .github
 #   CLAUDE_ISSUE_IMPACT_UI_PATHS             space-separated shared UI paths/prefixes, default empty
@@ -346,11 +350,24 @@ test_inventory_path() {
   printf '%s\n' "${CLAUDE_ISSUE_TEST_INVENTORY:-}"
 }
 
+core_gate_manifest() {
+  load_settings_env CLAUDE_ISSUE_CORE_GATE_MANIFEST || true
+  printf '%s\n' "${CLAUDE_ISSUE_CORE_GATE_MANIFEST:-}"
+}
+
 selective_mode() {
   load_settings_env CLAUDE_ISSUE_SELECTIVE_MODE || true
   case "${CLAUDE_ISSUE_SELECTIVE_MODE:-}" in
     off|shadow|active) printf '%s\n' "$CLAUDE_ISSUE_SELECTIVE_MODE" ;;
     *) printf 'shadow\n' ;;
+  esac
+}
+
+core_gate_mode() {
+  load_settings_env CLAUDE_ISSUE_CORE_GATE_MODE || true
+  case "${CLAUDE_ISSUE_CORE_GATE_MODE:-}" in
+    off|shadow|active) printf '%s\n' "$CLAUDE_ISSUE_CORE_GATE_MODE" ;;
+    *) printf 'off\n' ;;
   esac
 }
 
@@ -376,10 +393,13 @@ config_fingerprint() (
   [[ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" == true ]] || return 1
   top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 1
   cd -- "$top" || return 1
-  load_settings_env "${keys[@]}" CLAUDE_ISSUE_INTEGRATION_BRANCH     CLAUDE_ISSUE_RELEASE_BRANCH CLAUDE_ISSUE_RELEASE_CI_CHECK || return 1
+  load_settings_env "${keys[@]}" CLAUDE_ISSUE_INTEGRATION_BRANCH CLAUDE_ISSUE_RELEASE_BRANCH CLAUDE_ISSUE_RELEASE_CI_CHECK CLAUDE_ISSUE_CORE_GATE_MODE CLAUDE_ISSUE_CORE_GATE_MANIFEST || return 1
   # Branch-policy keys join the fingerprint only when set, so legacy
   # fingerprints stay byte-for-byte unchanged.
   for key in CLAUDE_ISSUE_INTEGRATION_BRANCH CLAUDE_ISSUE_RELEASE_BRANCH CLAUDE_ISSUE_RELEASE_CI_CHECK; do
+    [[ -z "${!key:-}" ]] || keys+=("$key")
+  done
+  for key in CLAUDE_ISSUE_CORE_GATE_MODE CLAUDE_ISSUE_CORE_GATE_MANIFEST; do
     [[ -z "${!key:-}" ]] || keys+=("$key")
   done
   inventory="${CLAUDE_ISSUE_TEST_INVENTORY:-}"
@@ -392,6 +412,7 @@ config_fingerprint() (
   done
   local -a paths=(CLAUDE.md .claude/settings.json)
   [[ -z "$inventory" ]] || paths+=("$inventory")
+  [[ -z "${CLAUDE_ISSUE_CORE_GATE_MANIFEST:-}" ]] || paths+=("$CLAUDE_ISSUE_CORE_GATE_MANIFEST")
   git ls-files -co --exclude-standard -z > "$scratch/list" || return 1
   LC_ALL=C sort -z "$scratch/list" > "$scratch/sorted" || return 1
   while IFS= read -r -d '' path; do
@@ -436,6 +457,7 @@ risk_paths() {
     'runner=*/scripts/verify-tasks.sh' 'runner=*/scripts/selective-tasks.sh' \
     'runner=*/scripts/change-impact.sh' 'runner=*/scripts/test-inventory.sh' \
     'runner=*/scripts/full-gate-policy.sh' 'runner=*/scripts/evidence-impact.sh' \
+    'runner=*/scripts/core-gate.sh' \
     'runner=*/scripts/config.sh' 'runner=*/tests/lib/*' \
     'security=*/hooks/*' 'security=*/permissions.sh' 'security=*/permissions.md' \
     'security=*/safeguards.md' 'security=.claude/settings.json' \

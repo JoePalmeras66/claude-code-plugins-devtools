@@ -178,6 +178,10 @@ REASON: no_required_ci|required_ci_on_head|required_ci_unreliable:<code>
 
 In ci mode, `deferred_to_ci` leaves `FULL_GATE: CI_PENDING`. If the decision is `local_required` and phase 1 passes, the verifier runs the local full gate exactly once; a pass adds `LOCAL_FULL_GATE: PASS` while `FULL_GATE: CI_PENDING` and `VERIFICATION: READY_FOR_CI` remain. A failed local gate is `FULL_GATE: FAIL` and `VERIFICATION: FAIL`. Both `commands.md` and the report index carry `FULL_GATE_DECISION: <decision> | risk: <RISK> | reason: <REASON>` even when phase 1 fails and the gate is skipped. The required PR-CI check on the exact head remains required in every ci-mode case: there is no bypass.
 
+## Core integration gate
+
+The opt-in [core integration gate contract](core-gate-contract.md) defines the repository-relative manifest, core evidence, phase-1 decision matrix, and verdict mapping. `full-gate-policy.sh core-decide` writes `core-decision.md` after phase 1 without rewriting `full-gate.md`. The complete gate remains `CLAUDE_ISSUE_VERIFY_CMD` or `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD`; release PRs still require their exact-head CI check.
+
 ## Shadow mode and rollout
 
 `selective_mode()` in `scripts/config.sh` reads `CLAUDE_ISSUE_SELECTIVE_MODE`. `off` runs no selection and keeps the pre-#208 behaviour. `shadow` is the default: selection is computed and compared, but the full gate still decides verification. Only the explicit value `active` activates task selection. Unset or any other value is treated as `shadow`. In shadow mode, the verifier writes selection decisions to `selection.md` and the unexecuted selected task table to `shadow-tasks.md`; it keeps the planned focused tests in `tasks.md`.

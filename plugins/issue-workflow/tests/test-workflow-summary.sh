@@ -64,7 +64,7 @@ same_bytes() {
 
 field() { jq -c ".$2" "$(file_of "$1")" | tr -d '\r'; }
 
-keys='["schema","issue","mode","status","stopReason","failureClass","finalOutcome","recoveryCount","acceptanceUnfulfillable","planApproval","route","worktree","replans","mergeRepairs","routeReasons","inventory","verification","evidenceReused","evidenceReverified","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","fullGateSource","mergeStrategy","mergedAt","closeResult"]'
+keys='["schema","issue","mode","status","stopReason","failureClass","finalOutcome","recoveryCount","acceptanceUnfulfillable","planApproval","route","worktree","replans","mergeRepairs","routeReasons","inventory","verification","evidenceReused","evidenceReverified","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","fullGateSource","coreGate","diagnosticFullGate","mergeStrategy","mergedAt","closeResult"]'
 
 assert_keys() {
   local got
@@ -106,7 +106,7 @@ expect 3 start 5 approve
 # start writes exactly the schema keys in order, all null but the header.
 expect 0 start 5 APPROVE
 assert_keys 5
-[[ "$(jq -c . "$(file_of 5)" | tr -d '\r')" == '{"schema":2,"issue":5,"mode":"APPROVE","status":"running","stopReason":null,"failureClass":null,"finalOutcome":null,"recoveryCount":0,"acceptanceUnfulfillable":null,"planApproval":null,"route":null,"worktree":null,"replans":null,"mergeRepairs":null,"routeReasons":null,"inventory":null,"verification":null,"evidenceReused":null,"evidenceReverified":null,"commit":null,"commitCreated":null,"pr":null,"prUrl":null,"gateResult":null,"fullGate":null,"fullGateHead":null,"fullGateSource":null,"mergeStrategy":null,"mergedAt":null,"closeResult":null}' ]] \
+[[ "$(jq -c . "$(file_of 5)" | tr -d '\r')" == '{"schema":2,"issue":5,"mode":"APPROVE","status":"running","stopReason":null,"failureClass":null,"finalOutcome":null,"recoveryCount":0,"acceptanceUnfulfillable":null,"planApproval":null,"route":null,"worktree":null,"replans":null,"mergeRepairs":null,"routeReasons":null,"inventory":null,"verification":null,"evidenceReused":null,"evidenceReverified":null,"commit":null,"commitCreated":null,"pr":null,"prUrl":null,"gateResult":null,"fullGate":null,"fullGateHead":null,"fullGateSource":null,"coreGate":null,"diagnosticFullGate":null,"mergeStrategy":null,"mergedAt":null,"closeResult":null}' ]] \
   || fail "fresh summary wrong: $(cat "$(file_of 5)")"
 [[ "$out" == "$(jq -c . "$(file_of 5)" | tr -d '\r')" ]] || fail "start must print the summary as one compact line"
 [[ "$(tail -c 1 "$(file_of 5)" | od -An -c | tr -d ' ')" == '\n' ]] || fail "summary must end with a newline"
@@ -161,6 +161,14 @@ for v in local ci; do
   expect 0 set 5 fullGateSource=$v
   [[ "$(field 5 fullGateSource)" == "\"$v\"" ]] || fail "fullGateSource $v must be stored as a string"
 done
+for v in PASS FAIL BLOCKED; do
+  expect 0 set 5 coreGate=$v
+  [[ "$(field 5 coreGate)" == "\"$v\"" ]] || fail "coreGate $v must be stored as a string"
+done
+for v in PASS FAIL TIMEOUT; do
+  expect 0 set 5 diagnosticFullGate=$v
+  [[ "$(field 5 diagnosticFullGate)" == "\"$v\"" ]] || fail "diagnosticFullGate $v must be stored as a string"
+done
 for v in merge squash rebase; do expect 0 set 5 mergeStrategy=$v; done
 for v in CLOSED SKIPPED BLOCKED MISSING MALFORMED; do expect 0 set 5 closeResult=$v; done
 expect 0 set 5 commit=$sha_a pr=12 prUrl=$url_a mergedAt=2026-10-06T12:34:56Z
@@ -181,7 +189,7 @@ expect 0 stop 5 ci_unavailable
 # Invalid values, null, unknown or protected keys and free text: exit 3, file byte-identical.
 # set_rejection_field <pair>: the field a rejected single-pair set must carry
 # next to "error":"invalid_value" (a rule id, or the settable key; never free text).
-settable=" planApproval route worktree replans mergeRepairs routeReasons inventory verification evidenceReused evidenceReverified commit commitCreated pr prUrl gateResult fullGate fullGateHead fullGateSource branchTarget mergeStrategy mergedAt closeResult "
+settable=" planApproval route worktree replans mergeRepairs routeReasons inventory verification evidenceReused evidenceReverified commit commitCreated pr prUrl gateResult fullGate fullGateHead fullGateSource coreGate diagnosticFullGate branchTarget mergeStrategy mergedAt closeResult "
 set_rejection_field() {
   local pair="$1" key
   [[ "$pair" == *=* ]] || { printf '{"rule":"pair_requires_equals"}'; return; }
@@ -197,7 +205,7 @@ for bad in \
   commitCreated=yes commitCreated=1 pr=0 pr=-1 pr=1.5 pr=x prUrl=https://example.com/a/b/pull/1 \
   prUrl=http://github.com/a/b/pull/1 gateResult=SKIP mergeStrategy=fast mergedAt=2026-10-06 \
   mergedAt=2026-10-06T12:34:56+02:00 closeResult=OPEN status=completed stopReason=gate_failed \
-  schema=2 issue=6 mode=AUTO foo=bar noequals   verification=ready_for_ci fullGate=pass fullGate=SKIPPED fullGate=null fullGate=PASS   fullGateHead=abc fullGateHead=${sha_a^^} fullGateHead=null "fullGateHead=$sha_a token=x" fullGateSource=LOCAL fullGateSource=remote \
+  schema=2 issue=6 mode=AUTO foo=bar noequals   verification=ready_for_ci fullGate=pass fullGate=SKIPPED fullGate=null fullGate=PASS   fullGateHead=abc fullGateHead=${sha_a^^} fullGateHead=null "fullGateHead=$sha_a token=x" fullGateSource=LOCAL fullGateSource=remote coreGate=SKIPPED coreGate=pass coreGate=null diagnosticFullGate=SKIPPED diagnosticFullGate=BLOCKED diagnosticFullGate=null \
   "verification=PASS please" "planApproval=manual token=abc" "closeResult=ghp_abcdefghijklmnop" \
   "commit=$sha_a"$'\n'"diff --git a/x b/x" "verification=PASS"$'\n' "prUrl=$url_a?token=x" \
   route=single route=packages route=single_fast_path route= route=null "route=SINGLE_FAST_PATH please" \
@@ -417,7 +425,7 @@ ls -A "$repo/.claude/worktrees/workflow/issue-8" | grep -q '^\.workflow-summary'
 # tj <issue> <jq filter>: one compact value of the summary.
 tj() { jq -c "$2" "$(file_of "$1")" | tr -d '\r'; }
 
-timed_keys='["schema","issue","mode","status","stopReason","failureClass","finalOutcome","recoveryCount","acceptanceUnfulfillable","planApproval","route","worktree","replans","mergeRepairs","routeReasons","inventory","verification","evidenceReused","evidenceReverified","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","fullGateSource","mergeStrategy","mergedAt","closeResult","timings"]'
+timed_keys='["schema","issue","mode","status","stopReason","failureClass","finalOutcome","recoveryCount","acceptanceUnfulfillable","planApproval","route","worktree","replans","mergeRepairs","routeReasons","inventory","verification","evidenceReused","evidenceReverified","commit","commitCreated","pr","prUrl","gateResult","fullGate","fullGateHead","fullGateSource","coreGate","diagnosticFullGate","mergeStrategy","mergedAt","closeResult","timings"]'
 timing_keys='["schema","abortedPhase","preflight","selection","planning","packagePlanning","implementation","integration","acceptanceVerification","fix","ciWait","merge","close","total"]'
 phase_keys='["state","startedAt","finishedAt","durationMs"]'
 multi_keys='["state","startedAt","finishedAt","durationMs","attempts"]'
@@ -806,15 +814,16 @@ commit_a="$(local_head)"
 pr_head="$commit_a"
 atomic_ci 0 wait-ci 66 12 "$commit_a"
 expect 0 set 73 commit=$commit_a commitCreated=true pr=12 prUrl=$url_a fullGate=PASS fullGateHead=$commit_a fullGateSource=ci
+expect 0 set 73 coreGate=PASS
 expect 0 set 73 commit=$commit_a commitCreated=false
-[[ "$(jq -c '[.fullGate,.fullGateHead,.fullGateSource]' "$(file_of 73)" | tr -d '\r')" == "[\"PASS\",\"$commit_a\",\"ci\"]" ]] || fail "(j) the same head must keep the full gate"
+[[ "$(jq -c '[.fullGate,.fullGateHead,.fullGateSource,.coreGate]' "$(file_of 73)" | tr -d '\r')" == "[\"PASS\",\"$commit_a\",\"ci\",\"PASS\"]" ]] || fail "(j) the same head must keep the full and core gates"
 new_head j2
 atomic_ci 0 prepare 66
 commit_b="$(local_head)"
 [[ "$commit_b" != "$commit_a" ]] || fail "(j) prepare must create a new head"
 expect 0 set 73 commit=$commit_b commitCreated=true
-[[ "$(jq -c '[.commit,.fullGate,.fullGateHead,.fullGateSource]' "$(file_of 73)" | tr -d '\r')" == "[\"$commit_b\",\"CI_PENDING\",null,null]" ]] \
-  || fail "(j) a new head must reset the full gate: $(cat "$(file_of 73)")"
+[[ "$(jq -c '[.commit,.fullGate,.fullGateHead,.fullGateSource,.coreGate]' "$(file_of 73)" | tr -d '\r')" == "[\"$commit_b\",\"CI_PENDING\",null,null,null]" ]] \
+  || fail "(j) a new head must reset the full and core gates: $(cat "$(file_of 73)")"
 : >"$tmp/gh-calls"
 atomic_ci 7 wait-ci 66 12 "$commit_b"
 [[ "$(jq -c '[.result,.expectedHead,.head]' <<<"$out" | tr -d '\r')" == "[\"head_mismatch\",\"$commit_b\",\"$commit_a\"]" ]] \
@@ -1011,8 +1020,8 @@ assert_durations 45
 
 # --------------------------------------------------------- metric contract
 
-metric_keys='["schema","waitRounds","devServerStarts","fullGateRuns","fullGateFailures","roleFullGateRuns","focusedTestRuns","criteriaPassed","criteriaTotal"]'
-blank_metrics='{"schema":1,"waitRounds":0,"devServerStarts":0,"fullGateRuns":0,"fullGateFailures":0,"roleFullGateRuns":0,"focusedTestRuns":0,"criteriaPassed":0,"criteriaTotal":0}'
+metric_keys='["schema","waitRounds","devServerStarts","fullGateRuns","fullGateFailures","diagnosticFullGateRuns","roleFullGateRuns","focusedTestRuns","criteriaPassed","criteriaTotal"]'
+blank_metrics='{"schema":1,"waitRounds":0,"devServerStarts":0,"fullGateRuns":0,"fullGateFailures":0,"diagnosticFullGateRuns":0,"roleFullGateRuns":0,"focusedTestRuns":0,"criteriaPassed":0,"criteriaTotal":0}'
 
 expect 3 metric 63 add waitRounds
 [[ "$out" == '{"error":"no_summary"}' && ! -e "$(file_of 63)" ]] || fail "metric without summary must match set"
@@ -1038,6 +1047,10 @@ for counter in devServerStarts fullGateRuns fullGateFailures roleFullGateRuns fo
   expect 0 metric 60 add "$counter" 2
   [[ "$(tj 60 ".metrics.$counter")" == 2 ]] || fail "$counter add failed"
 done
+expect 0 metric 60 add diagnosticFullGateRuns
+expect 0 metric 60 add diagnosticFullGateRuns 2
+[[ "$(tj 60 '[.metrics.diagnosticFullGateRuns,.metrics.fullGateRuns,.metrics.fullGateFailures]')" == '[3,2,2]' ]] \
+  || fail "diagnostic runs must not increment gating full-gate counters"
 expect 0 metric 60 set criteriaPassed 3
 expect 0 metric 60 set criteriaPassed 1
 expect 0 metric 60 set criteriaTotal 5
@@ -1103,6 +1116,23 @@ expect_set_rejection 120 '.key == "fullGateHead"' fullGate=PASS fullGateHead=abc
 expect 0 start 121 AUTO
 expect_set_rejection 121 '.rule == "selective_requires_integration"' fullGate=NOT_REQUIRED
 expect_set_rejection 121 '.rule == "selective_requires_integration"' fullGateSource=selective branchTarget=release
+expect_set_rejection 121 '.rule == "selective_requires_integration"' fullGate=NOT_REQUIRED fullGateSource=selective branchTarget=legacy
+
+# Core-only NOT_REQUIRED accepts absent, legacy, and integration targets, but not release.
+for target in absent legacy integration; do
+  case "$target" in
+    absent) n=125; expect 0 start "$n" AUTO; expect 0 set "$n" fullGate=NOT_REQUIRED fullGateSource=core ;;
+    legacy) n=126; expect 0 start "$n" AUTO; expect 0 set "$n" fullGate=NOT_REQUIRED fullGateSource=core branchTarget=legacy ;;
+    integration) n=127; expect 0 start "$n" AUTO; expect 0 set "$n" fullGate=NOT_REQUIRED fullGateSource=core branchTarget=integration ;;
+  esac
+  jq -e --arg target "$target" '.fullGate == "NOT_REQUIRED" and .fullGateSource == "core" and (if $target == "absent" then has("branchTarget") | not else .branchTarget == $target end)' "$(file_of "$n")" >/dev/null \
+    || fail "core-only NOT_REQUIRED must be stored for $target"
+done
+expect 0 start 128 AUTO
+expect_set_rejection 128 '.rule == "core_not_for_release"' fullGate=NOT_REQUIRED fullGateSource=core branchTarget=release
+expect_set_rejection 127 '.rule == "core_not_for_release"' branchTarget=release
+expect 0 set 128 fullGate=PASS fullGateHead=$sha_a fullGateSource=core branchTarget=release
+[[ "$(field 128 fullGateSource)" == '"core"' ]] || fail "core source with a gating full gate must be accepted for release"
 
 # AC-5: an invalid value names the key; unknown keys and pairs without = name a rule.
 expect_set_rejection 121 '.key == "verification" and (keys | length) == 2' verification=MAYBE

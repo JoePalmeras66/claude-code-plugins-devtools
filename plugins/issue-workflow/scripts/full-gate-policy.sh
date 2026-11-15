@@ -4,6 +4,8 @@
 #        full-gate-policy.sh [-C repo] decide --mode ci|local
 #          (--selection selection-raw.md | --no-selection reason-token)
 #          [--target legacy|integration|release] [--out file]
+#        full-gate-policy.sh [-C repo] core-decide --policy full-gate.md
+#          --core core-gate.md --phase1 PASS|FAIL|BLOCKED --out core-decision.md
 # target: BRANCH_TARGET legacy|integration|release|wrong_base (config.sh
 # branch_target) and its FULL_GATE_REQUIREMENT; wrong_base = blocked, exit 7;
 # base_conflict (config.sh effective_base_branch) = blocked, exit 2.
@@ -18,7 +20,7 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 . "$script_dir/config.sh"
 export LC_ALL=C
 
-usage() { echo 'usage: full-gate-policy.sh [-C repo] fingerprint | target --base branch [--head-ref ref] | decide --mode ci|local (--selection file | --no-selection reason-token) [--target legacy|integration|release] [--out file]' >&2; exit 64; }
+usage() { echo 'usage: full-gate-policy.sh [-C repo] fingerprint | target --base branch [--head-ref ref] | decide --mode ci|local (--selection file | --no-selection reason-token) [--target legacy|integration|release] [--out file] | core-decide --policy file --core file --phase1 PASS|FAIL|BLOCKED --out file' >&2; exit 64; }
 repo=''
 if [[ "${1:-}" == -C ]]; then
   [[ $# -ge 3 && -n "$2" ]] || usage
@@ -26,6 +28,175 @@ if [[ "${1:-}" == -C ]]; then
 fi
 [[ -z "$repo" ]] || cd -- "$repo" 2>/dev/null || usage
 [[ "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" == true ]] || usage
+
+# Tree that `git add -A` would commit, computed on a copy of the index.
+worktree_tree() {
+  local result
+  result="$(
+    set +e
+    top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 1
+    top="${top%$'\r'}"
+    git_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || exit 1
+    git_dir="${git_dir%$'\r'}"
+    index_path="$(git rev-parse --git-path index 2>/dev/null)" || exit 1
+    index_path="${index_path%$'\r'}"
+    [[ "$index_path" == /* || "$index_path" =~ ^[A-Za-z]: ]] || index_path="$PWD/$index_path"
+    cd -- "$top" 2>/dev/null || exit 1
+    tmp="$(mktemp "$git_dir/.full-gate-tree.XXXXXXXX" 2>/dev/null)" || exit 1
+    tmp="${tmp%$'\r'}"
+    trap 'rm -f -- "$tmp" "$tmp.lock"' EXIT
+    if [[ -f "$index_path" ]]; then
+      cp -- "$index_path" "$tmp" 2>/dev/null || exit 1
+    else
+      rm -f -- "$tmp"
+      GIT_INDEX_FILE="$tmp" git read-tree HEAD >/dev/null 2>&1 || exit 1
+    fi
+    GIT_INDEX_FILE="$tmp" git add -A >/dev/null 2>&1 || exit 1
+    sha="$(GIT_INDEX_FILE="$tmp" git write-tree 2>/dev/null)" || exit 1
+    printf '%s\n' "${sha%$'\r'}"
+  )" || result=''
+  [[ "$result" =~ ^[0-9a-f]{40}$ ]] || result=unavailable
+  printf '%s\n' "$result"
+}
+current_snapshot() {
+  head="$(git rev-parse --verify HEAD 2>/dev/null)" || head=unavailable
+  head="${head%$'\r'}"
+  [[ "$head" =~ ^[0-9a-f]{40}$ ]] || head=unavailable
+  tree="$(worktree_tree)"
+  hash="$(config_fingerprint)" || hash=unavailable
+  hash="${hash%$'\r'}"
+  [[ "$hash" =~ ^[0-9a-f]{40}$ ]] || hash=unavailable
+}
+
+# Read only fields that belong to the record format. Required fields must
+# occur exactly once and have nonempty values; extra evidence lines are fine.
+read_gate_record() {
+  local file=$1 kind=$2 line key value field
+  [[ -r "$file" && -f "$file" ]] || { malformed="${kind}_unreadable"; return 1; }
+  if [[ "$kind" == policy ]]; then
+    fields=(FULL_GATE_POLICY HEAD TREE CONFIG_FINGERPRINT FULL_GATE_MODE RISK FULL_GATE_DECISION REASON)
+  else
+    fields=(CORE_GATE_RESULT HEAD TREE CONFIG_FINGERPRINT MANIFEST_FINGERPRINT CORE_GATE CORE_REASON GATING_FAILURE)
+  fi
+  for field in "${fields[@]}"; do seen["$kind:$field"]=0; done
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ "$line" == *': '* ]] || continue
+    key="${line%%: *}"; value="${line#*: }"
+    case " $kind ${fields[*]} " in
+      *" $key "*)
+        [[ "${seen[$kind:$key]:-0}" == 0 && -n "$value" ]] || { malformed="${kind}_${key}"; return 1; }
+        seen["$kind:$key"]=1; values["$kind:$key"]="$value" ;;
+      *) ;;
+    esac
+    if [[ "$kind" == policy && "$key" == TRIGGER ]]; then
+      case "$value" in
+        ci_config_change\ *|runner_change\ *|security_change\ *|shared_change\ *|unknown_impact\ *|stale_selection\ *|selection_all\ *|unmapped_change\ *) risk_trigger=true ;;
+      esac
+    fi
+    if [[ "$kind" == policy && "$key" == BRANCH_TARGET ]]; then
+      [[ "$branch_seen" == false && -n "$value" ]] || { malformed=policy_BRANCH_TARGET; return 1; }
+      branch_seen=true; branch_target_value="$value"
+    fi
+  done < "$file"
+  for field in "${fields[@]}"; do
+    [[ "${seen[$kind:$field]}" == 1 ]] || { malformed="${kind}_${field}"; return 1; }
+  done
+  [[ "${values[$kind:${fields[0]}]}" == 1 ]] || { malformed="${kind}_header"; return 1; }
+  return 0
+}
+
+core_decide() {
+  local policy_file='' core_file='' phase1='' out='' key value
+  local policy_set=false core_set=false phase_set=false out_set=false
+  local mode manifest validation='' validation_rc=0 fresh=unavailable base=unavailable risk=unavailable core_result=unavailable
+  local decision=policy reason=core_inactive malformed='' branch_seen=false branch_target_value='' risk_trigger=false
+  local field target_dir tmp record policy_dir
+  local -a fields=()
+  local -A seen=() values=()
+  while (( $# )); do
+    (( $# >= 2 )) && [[ -n "$2" && "$2" != --* ]] || usage
+    key="$1"; value="$2"
+    case "$key" in
+      --policy) [[ "$policy_set" == false ]] || usage; policy_file="$value"; policy_set=true ;;
+      --core) [[ "$core_set" == false ]] || usage; core_file="$value"; core_set=true ;;
+      --phase1) [[ "$phase_set" == false ]] || usage; phase1="$value"; phase_set=true ;;
+      --out) [[ "$out_set" == false ]] || usage; out="$value"; out_set=true ;;
+      *) usage ;;
+    esac
+    shift 2
+  done
+  [[ "$policy_set" == true && "$core_set" == true && "$phase_set" == true && "$out_set" == true ]] || usage
+  target_dir="$(cd -- "$(dirname -- "$out")" 2>/dev/null && pwd -P)" || exit 1
+  policy_dir="$(cd -- "$(dirname -- "$policy_file")" 2>/dev/null && pwd -P)" || policy_dir=''
+  [[ -z "$policy_dir" || "$target_dir/$(basename -- "$out")" != "$policy_dir/$(basename -- "$policy_file")" ]] || usage
+  [[ ! "$out" -ef "$policy_file" ]] || usage
+  current_snapshot
+  read_gate_record "$policy_file" policy || :
+  base="${values[policy:FULL_GATE_DECISION]:-unavailable}"
+  risk="${values[policy:RISK]:-unavailable}"
+  if [[ -z "$malformed" ]]; then read_gate_record "$core_file" core || :; fi
+  core_result="${values[core:CORE_GATE]:-unavailable}"
+  mode="$(core_gate_mode)"
+  if [[ "$mode" == off ]]; then
+    :
+  else
+    manifest="$(core_gate_manifest)"
+    if [[ -n "$manifest" ]]; then
+      validation="$(bash "$script_dir/core-gate.sh" validate --manifest "$manifest" 2>/dev/null)" || validation_rc=$?
+      while IFS= read -r line; do
+        line="${line%$'\r'}"
+        [[ "$line" == MANIFEST_FINGERPRINT:\ * ]] && fresh="${line#MANIFEST_FINGERPRINT: }"
+      done <<< "$validation"
+      [[ "$fresh" =~ ^[0-9a-f]{40}$ ]] || fresh=unavailable
+    fi
+    if [[ -z "$manifest" || "$validation_rc" != 0 || "$validation" != *'CORE_GATE_CONFIG: VALID'* || "$fresh" == unavailable ]]; then
+      reason=core_invalid
+    else
+      if [[ "$mode" == shadow ]]; then
+        reason=core_shadow
+      else
+        case "$base" in release_ci_required|deferred_to_ci) protected=true ;; *) protected=false ;; esac
+        [[ "$branch_target_value" != release ]] || protected=true
+        case "$base" in local_required|selective_only|release_ci_required|deferred_to_ci) ;; *) [[ -n "$malformed" ]] || malformed=policy_FULL_GATE_DECISION ;; esac
+        case "$core_result" in PASS|FAIL|BLOCKED) ;; *) [[ -n "$malformed" ]] || malformed=core_CORE_GATE ;; esac
+        case "${values[policy:FULL_GATE_MODE]:-}" in local|ci) ;; *) [[ -n "$malformed" ]] || malformed=policy_FULL_GATE_MODE ;; esac
+        if [[ "$phase1" != PASS && "$phase1" != FAIL && "$phase1" != BLOCKED ]]; then malformed=phase1; fi
+        if [[ -n "$malformed" ]]; then
+          if [[ "$protected" == true ]]; then decision=policy; reason="core_base_$base"
+          else decision=escalate_full_gate; reason="core_malformed:$malformed"; fi
+        elif [[ "$protected" == true || "$branch_target_value" == release ]]; then
+          decision=policy; reason="core_base_$base"
+        elif [[ "$head" == unavailable || "$tree" == unavailable || "$hash" == unavailable ||
+                "${values[policy:HEAD]}" != "$head" || "${values[core:HEAD]}" != "$head" ||
+                "${values[policy:TREE]}" != "$tree" || "${values[core:TREE]}" != "$tree" ||
+                "${values[policy:CONFIG_FINGERPRINT]}" != "$hash" || "${values[core:CONFIG_FINGERPRINT]}" != "$hash" ||
+                "${values[core:MANIFEST_FINGERPRINT]}" != "$fresh" ]]; then
+          decision=escalate_full_gate; reason=core_drift
+        elif [[ "$core_result" == FAIL ]]; then
+          if [[ "${values[policy:FULL_GATE_MODE]}" == local ]]; then
+            decision=diagnostic_full_gate; reason=core_assertion_failure
+          else reason=core_fail_ci_mode; fi
+        elif [[ "$core_result" == BLOCKED ]]; then
+          decision=escalate_full_gate; reason="core_blocked:${values[core:CORE_REASON]}"
+        elif [[ "$phase1" == PASS && ( "$risk" == isolated || "$risk" == domain ) && "$risk_trigger" == false &&
+                ( "$base" == selective_only || ( "$base" == local_required && "${values[policy:REASON]}" == no_required_ci ) ) ]]; then
+          decision=core_gate_only; reason=core_pass
+        else
+          reason=core_not_eligible
+        fi
+      fi
+    fi
+  fi
+  record="$(printf 'FULL_GATE_CORE: 1\nHEAD: %s\nTREE: %s\nCONFIG_FINGERPRINT: %s\nMANIFEST_FINGERPRINT: %s\nBASE_DECISION: %s\nRISK: %s\nCORE_GATE: %s\nFULL_GATE_DECISION: %s\nREASON: %s\n' "$head" "$tree" "$hash" "$fresh" "$base" "$risk" "$core_result" "$decision" "$reason")"
+  target_dir="$(dirname -- "$out")"
+  tmp="$(mktemp "$target_dir/.full-gate-core.XXXXXXXX")" || exit 1
+  trap 'rm -f -- "$tmp"' EXIT
+  printf '%s\n' "$record" > "$tmp"
+  mv -f -- "$tmp" "$out"
+  trap - EXIT
+  printf '%s\n' "$record"
+}
 
 command="${1:-}"
 [[ -n "$command" ]] || usage
@@ -66,6 +237,7 @@ case "$command" in
     printf 'BRANCH_TARGET: %s\nBASE: %s\nFULL_GATE_REQUIREMENT: %s\n' "$branch" "$base" "$requirement"
     [[ "$requirement" != blocked ]] || exit 7
     exit 0 ;;
+  core-decide) core_decide "$@"; exit 0 ;;
   decide) ;;
   *) usage ;;
 esac
@@ -91,42 +263,8 @@ done
 [[ "$source_set" == true ]] || usage
 case "$branch_target_arg" in legacy|integration|release) ;; *) usage ;; esac
 
-head="$(git rev-parse --verify HEAD 2>/dev/null)" || usage
-head="${head%$'\r'}"
-hash="$(config_fingerprint)" || hash=unavailable
-[[ "$hash" =~ ^[0-9a-f]{40}$ ]] || hash=unavailable
-
-# Tree that `git add -A` (atomic-pr.sh prepare) would commit, computed on a
-# copy of the index; prints a 40-hex sha or `unavailable`, never fails.
-worktree_tree() {
-  local result
-  result="$(
-    set +e
-    top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 1
-    top="${top%$'\r'}"
-    git_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || exit 1
-    git_dir="${git_dir%$'\r'}"
-    index_path="$(git rev-parse --git-path index 2>/dev/null)" || exit 1
-    index_path="${index_path%$'\r'}"
-    [[ "$index_path" == /* || "$index_path" =~ ^[A-Za-z]: ]] || index_path="$PWD/$index_path"
-    cd -- "$top" 2>/dev/null || exit 1
-    tmp="$(mktemp "$git_dir/.full-gate-tree.XXXXXXXX" 2>/dev/null)" || exit 1
-    tmp="${tmp%$'\r'}"
-    trap 'rm -f -- "$tmp" "$tmp.lock"' EXIT
-    if [[ -f "$index_path" ]]; then
-      cp -- "$index_path" "$tmp" 2>/dev/null || exit 1
-    else
-      rm -f -- "$tmp"
-      GIT_INDEX_FILE="$tmp" git read-tree HEAD >/dev/null 2>&1 || exit 1
-    fi
-    GIT_INDEX_FILE="$tmp" git add -A >/dev/null 2>&1 || exit 1
-    sha="$(GIT_INDEX_FILE="$tmp" git write-tree 2>/dev/null)" || exit 1
-    printf '%s\n' "${sha%$'\r'}"
-  )" || result=''
-  [[ "$result" =~ ^[0-9a-f]{40}$ ]] || result=unavailable
-  printf '%s\n' "$result"
-}
-tree="$(worktree_tree)"
+current_snapshot
+[[ "$head" != unavailable ]] || usage
 
 declare -a triggers=() changed_domains=() consumer_domains=() paths=() patterns=()
 add_trigger() { triggers+=("$1 $2"); }
