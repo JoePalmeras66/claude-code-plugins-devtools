@@ -114,6 +114,10 @@ output="$(bash "$policy" -C "$tree_repo" decide --mode local --no-selection unav
 (( $(grep -c '^TREE: ' <<< "$output") == 1 )) || fail "decision_tree count in $output"
 tree_line="$(grep '^TREE: ' <<< "$output")"; recorded_tree="${tree_line#TREE: }"
 [[ "$recorded_tree" =~ ^[0-9a-f]{40}$ ]] || fail "decision_tree value $tree_line"
+decision_before_tree="$output"
+tree_output="$(bash "$policy" -C "$tree_repo" tree)" || fail tree_subcommand_exit
+[[ "$tree_output" == "$tree_line" ]] || fail "tree subcommand differs from decide: $tree_output"
+[[ "$(bash "$policy" -C "$tree_repo" decide --mode local --no-selection unavailable --out "$tmp/tree-decision.md")" == "$decision_before_tree" ]] || fail decide_changed_after_tree
 [[ "$(sed -n '3p' <<< "$output")" == "$tree_line" && "$(sed -n '2p' <<< "$output")" == HEAD:\ * ]] || fail "decision_tree position in $output"
 [[ "$(git -C "$tree_repo" diff --cached)" == "$cached_before" ]] || fail decision_tree_cached_changed
 [[ "$(git -C "$tree_repo" hash-object .git/index)" == "$index_before" ]] || fail decision_tree_index_changed
@@ -126,6 +130,15 @@ grep -Fqx untracked.txt <<< "$tree_files" || fail decision_tree_untracked_missin
 [[ "$(git -C "$tree_repo" cat-file -p "$recorded_tree:tracked.txt")" == three ]] || fail decision_tree_unstaged_missing
 [[ "$(git -C "$tree_repo" cat-file -p "$recorded_tree:other.txt")" == changed ]] || fail decision_tree_other_missing
 [[ -z "$(find "$tree_repo/.git" -maxdepth 1 -name '.full-gate-tree.*')" ]] || fail decision_tree_tmp_left
+printf 'later\n' > "$tree_repo/later-untracked.txt"
+later_tree="$(bash "$policy" -C "$tree_repo" tree)" || fail tree_after_untracked_exit
+[[ "$later_tree" =~ ^TREE:\ [0-9a-f]{40}$ && "$later_tree" != "$tree_line" ]] || fail tree_after_untracked
+output="$(bash "$policy" -C "$tree_repo" decide --mode local --no-selection unavailable)" || fail decide_after_untracked_exit
+[[ "$(grep '^TREE: ' <<< "$output")" == "$later_tree" ]] || fail tree_after_untracked_decide
+mkdir -p "$tmp/not-a-repo"
+outside_rc=0
+outside_tree="$(bash "$policy" -C "$tmp/not-a-repo" tree)" || outside_rc=$?
+[[ $outside_rc == 3 && $outside_tree == 'TREE: unavailable' ]] || fail "tree outside repo: $outside_rc $outside_tree"
 ok decision_tree
 for args in 'decide --mode other --no-selection unavailable' 'decide --mode ci' 'decide --mode ci --no-selection x --no-selection y'; do
   read -r -a words <<< "$args"

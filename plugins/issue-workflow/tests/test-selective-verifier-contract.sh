@@ -23,7 +23,9 @@ for verifier in "$plugin_root/roles/acceptance-verifier.md" "$plugin_root/agents
     'full-gate-policy.sh decide' 'full-gate.md' 'FULL_GATE_DECISION:' \
     'LOCAL_FULL_GATE: PASS' 'required_ci_unreliable' 'config_changed' \
     'CLAUDE_ISSUE_SELECTIVE_MODE' 'selective-shadow.sh compare' \
-    'shadow.md' 'shadow-tasks.md'; do
+    'shadow.md' 'shadow-tasks.md' 'gate-dedup.sh prove' \
+    'gate-dedup.sh reconcile' 'dedup-evidence.md' 'PENDING_FULL_GATE' \
+    'CLAUDE_ISSUE_GATE_DEDUP' 'never deferred' 'BLOCKED not_executed'; do
     has "$verifier" "$needle"
   done
 done
@@ -33,7 +35,10 @@ has "$plugin_root/scripts/config.sh" 'CLAUDE_ISSUE_RISK_PATHS'
 has "$plugin_root/README.md" 'CLAUDE_ISSUE_RISK_PATHS'
 has "$plugin_root/scripts/config.sh" 'selective_mode'
 has "$plugin_root/README.md" 'CLAUDE_ISSUE_SELECTIVE_MODE'
+has "$plugin_root/scripts/config.sh" 'CLAUDE_ISSUE_GATE_DEDUP'
+has "$plugin_root/README.md" 'CLAUDE_ISSUE_GATE_DEDUP'
 has "$plugin_root/test-inventory-contract.md" '## Full-gate policy'
+has "$plugin_root/test-inventory-contract.md" '## Full-gate deduplication'
 has "$plugin_root/test-inventory-contract.md" '## Shadow mode and rollout'
 
 if bash "$plugin_root/scripts/roles.sh" check-sync >/dev/null; then

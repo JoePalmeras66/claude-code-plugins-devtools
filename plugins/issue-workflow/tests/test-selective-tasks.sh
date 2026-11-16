@@ -99,6 +99,55 @@ contains "$out_dir/selection-check.md" 'NOT_SELECTED: 1' first
 [[ ! -e "$out_dir/tasks/SEL-a-test.md" ]] || die 'not_selected evidence created'
 ok 'first run selects only b and preserves mandatory rows'
 
+cp "$tasks" "$tmp/executed-tasks.md"
+grep -Fv '| SEL-b-test |' "$tasks" | atomic "$tmp/deferred-tasks.md"
+cat "$tmp/deferred-tasks.md" | atomic "$tasks"
+deferred_head="$(git rev-parse HEAD)"
+deferred_tree="$(git rev-parse HEAD^{tree})"
+cat <<EOF | atomic "$tmp/dedup.md"
+GATE_DEDUP: on
+REASON: shared_gate
+HEAD: $deferred_head
+TREE: $deferred_tree
+CONFIG_FINGERPRINT: $fp
+GATE_COMMAND: bash verify.sh
+FILES: 1
+SET_HASH: $fp
+| Task | File | Group |
+|---|---|---|
+| SEL-b-test | tests/b.sh | shared |
+EOF
+check_tasks 5 PENDING_FULL_GATE --deferred "$tmp/dedup.md"
+contains "$out_dir/selection-check.md" '| deferred | SEL-b-test | PENDING full_gate |' pending_deferred
+contains "$out_dir/selection-check.md" '| not_selected | SEL-a-test | not_selected |' pending_not_selected
+
+cat <<EOF | atomic "$tmp/dedup-evidence.md"
+DEDUP_RESULT: PASS
+HEAD: $deferred_head
+TREE: $deferred_tree
+CONFIG_FINGERPRINT: $fp
+SET_HASH: $fp
+| Task | File | Result | Evidence |
+|---|---|---|---|
+| SEL-b-test | tests/b.sh | PASS | PASS tests/b.sh exit=0 |
+EOF
+check_tasks 0 PASS --deferred "$tmp/dedup-evidence.md"
+contains "$out_dir/selection-check.md" '| deferred | SEL-b-test | PASS |' reconciled_pass
+sed 's/| PASS | PASS tests\/b.sh exit=0 |/| FAIL | FAIL tests\/b.sh exit=1 |/' "$tmp/dedup-evidence.md" | atomic "$tmp/dedup-fail.md"
+check_tasks 1 FAIL --deferred "$tmp/dedup-fail.md"
+contains "$out_dir/selection-check.md" '| deferred | SEL-b-test | FAIL |' reconciled_fail
+sed '/| SEL-b-test | tests\/b.sh | PASS |/d' "$tmp/dedup-evidence.md" | atomic "$tmp/dedup-missing.md"
+check_tasks 7 BLOCKED --deferred "$tmp/dedup-missing.md"
+contains "$out_dir/selection-check.md" '| selected | SEL-b-test | BLOCKED missing_selected |' missing_evidence_row
+sed "s/^HEAD: $deferred_head/HEAD: $fp/" "$tmp/dedup-evidence.md" | atomic "$tmp/dedup-drift.md"
+check_tasks 7 BLOCKED --deferred "$tmp/dedup-drift.md"
+contains "$out_dir/selection-check.md" '| deferred | SEL-b-test | BLOCKED head_drift |' deferred_head_drift
+cat "$tmp/executed-tasks.md" | atomic "$tasks"
+check_tasks 7 BLOCKED --deferred "$tmp/dedup.md"
+contains "$out_dir/selection-check.md" '| deferred | SEL-b-test | BLOCKED duplicate_execution |' duplicate_execution
+invoke 3 bash "$builder" check --tasks "$tasks" --out-dir "$out_dir" --criteria-count 2 --decisions "$decisions" --deferred "$tmp/absent-dedup.md"
+ok 'deferred proof and evidence reconciliation'
+
 printf 'changed a\n' | atomic "$repo/src/a/code"
 invoke 0 bash "$selector" -C "$repo" select --inventory "$inventory" --out "$selection"
 contains "$selection" 'SELECTED: 2' fix_loop
@@ -265,6 +314,14 @@ ok 'usage errors return 64'
 cp -R "$plugin_root/scripts" "$tmp/legacy-scripts"
 cp "$plugin_root/tests/fixtures/selective-tasks/legacy-selective-tasks.sh" "$tmp/legacy-scripts/selective-tasks.sh"
 legacy_builder="$tmp/legacy-scripts/selective-tasks.sh"
+mkdir -p "$tmp/head-scripts"
+cp "$plugin_root/scripts/config.sh" "$plugin_root/scripts/verify-tasks.sh" "$tmp/head-scripts/"
+git show 9e596e1:plugins/issue-workflow/scripts/selective-tasks.sh > "$tmp/head-scripts/selective-tasks.sh" || die 'HEAD oracle unavailable'
+check_tasks 1 FAIL
+cp "$out_dir/selection-check.md" "$tmp/current-check.md"
+invoke 1 bash "$tmp/head-scripts/selective-tasks.sh" check --tasks "$tasks" --out-dir "$out_dir" --criteria-count 2 --decisions "$decisions"
+cmp -s "$tmp/current-check.md" "$out_dir/selection-check.md" || die 'without deferred differs from HEAD version'
+ok 'without deferred check is byte-identical to HEAD version'
 real_jq="$(command -v jq)"
 mkdir -p "$tmp/bin"
 cat <<SH | atomic "$tmp/bin/jq"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build selected verification tasks and check their evidence and criterion coverage.
 # Usage: selective-tasks.sh build --selection FILE --inventory JSON --mandatory FILE --out FILE --decisions FILE
-#        selective-tasks.sh check --tasks FILE --out-dir DIR --criteria-count N [--decisions FILE] [--reused AC-1,AC-2]
+#        selective-tasks.sh check --tasks FILE --out-dir DIR --criteria-count N [--decisions FILE] [--reused AC-1,AC-2] [--deferred FILE]
 # Build starts exactly one jq process per run, including when no tests are selected.
 set -euo pipefail
 export LC_ALL=C
@@ -9,7 +9,7 @@ export LC_ALL=C
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$script_dir/config.sh"
 
-usage() { printf '%s\n' 'usage: selective-tasks.sh build --selection FILE --inventory JSON --mandatory FILE --out FILE --decisions FILE | check --tasks FILE --out-dir DIR --criteria-count N [--decisions FILE] [--reused AC-1,AC-2]' >&2; exit 64; }
+usage() { printf '%s\n' 'usage: selective-tasks.sh build --selection FILE --inventory JSON --mandatory FILE --out FILE --decisions FILE | check --tasks FILE --out-dir DIR --criteria-count N [--decisions FILE] [--reused AC-1,AC-2] [--deferred FILE]' >&2; exit 64; }
 malformed() { printf 'malformed %s\n' "$1" >&2; exit 3; }
 trim() { local v="$1"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; printf '%s' "$v"; }
 atomic_temp() { local dir; dir="$(dirname "$1")"; mktemp "$dir/.selective-tasks.XXXXXX"; }
@@ -19,12 +19,12 @@ valid_hash() { [[ $1 =~ ^[0-9a-fA-F]{40}$ ]]; }
 [[ $# -gt 0 ]] || usage
 action="$1"; shift
 case "$action" in build|check) ;; *) usage ;; esac
-selection='' inventory='' mandatory='' out='' decisions='' tasks='' out_dir='' criteria_count='' reused=''
+selection='' inventory='' mandatory='' out='' decisions='' tasks='' out_dir='' criteria_count='' reused='' deferred=''
 declare -A supplied=()
 while (( $# )); do
   opt="$1"
   case "$action:$opt" in
-    build:--selection|build:--inventory|build:--mandatory|build:--out|build:--decisions|check:--tasks|check:--out-dir|check:--criteria-count|check:--decisions|check:--reused) ;;
+    build:--selection|build:--inventory|build:--mandatory|build:--out|build:--decisions|check:--tasks|check:--out-dir|check:--criteria-count|check:--decisions|check:--reused|check:--deferred) ;;
     *) usage ;;
   esac
   (( $# >= 2 )) && [[ -n $2 && -z ${supplied[$opt]+x} ]] || usage
@@ -32,7 +32,7 @@ while (( $# )); do
   case "$opt" in
     --selection) selection="$2";; --inventory) inventory="$2";; --mandatory) mandatory="$2";;
     --out) out="$2";; --decisions) decisions="$2";; --tasks) tasks="$2";;
-    --out-dir) out_dir="$2";; --criteria-count) criteria_count="$2";; --reused) reused="$2";;
+    --out-dir) out_dir="$2";; --criteria-count) criteria_count="$2";; --reused) reused="$2";; --deferred) deferred="$2";;
   esac
   shift 2
 done
@@ -88,6 +88,62 @@ parse_task_ids() {
     [[ $line =~ ^\|[[:space:]]*([A-Za-z0-9][A-Za-z0-9_.-]*)[[:space:]]*\| ]] || malformed tasks
     id="${BASH_REMATCH[1]}"; task_ids[$id]=1
   done < "$file"
+}
+
+parse_deferred() {
+  local line task file value result evidence bars key
+  local -a cells=()
+  local -A fields=()
+  [[ -r $deferred && -f $deferred ]] || malformed deferred
+  deferred_kind=pending
+  if grep -q '^DEDUP_RESULT:' "$deferred"; then deferred_kind=evidence; fi
+  deferred_table=false
+  declare -gA deferred_results=()
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line == '| Task | File | Group |' && $deferred_kind == pending ]] ||
+       [[ $line == '| Task | File | Result | Evidence |' && $deferred_kind == evidence ]]; then
+      deferred_table=true
+      continue
+    fi
+    if [[ $line == '|'* && $deferred_table == true ]]; then
+      bars="${line//[^|]/}"
+      if [[ $deferred_kind == pending ]]; then [[ ${#bars} == 4 ]] || malformed deferred
+      else [[ ${#bars} == 5 ]] || malformed deferred; fi
+      IFS='|' read -r -a cells <<< "$line"
+      task="$(trim "${cells[1]:-}")"
+      [[ $task == '---' ]] && continue
+      file="$(trim "${cells[2]:-}")"
+      [[ $task == SEL-* && -n $file && -z ${deferred_results[$task]+x} ]] || malformed deferred
+      valid_id "${task#SEL-}" || malformed deferred
+      if [[ $deferred_kind == evidence ]]; then
+        result="$(trim "${cells[3]:-}")"
+        evidence="$(trim "${cells[4]:-}")"
+        [[ -n $evidence ]] || result='BLOCKED missing_evidence'
+        deferred_results[$task]="$result"
+      else
+        deferred_results[$task]=PENDING
+      fi
+      continue
+    fi
+    if [[ $line =~ ^(DEDUP_RESULT|GATE_DEDUP|REASON|HEAD|TREE|CONFIG_FINGERPRINT|GATE_COMMAND|FILES|SET_HASH):[[:space:]]*(.*)$ ]]; then
+      key="${BASH_REMATCH[1]}"; value="${BASH_REMATCH[2]}"
+      [[ -z ${fields[$key]+x} ]] || malformed deferred
+      fields[$key]="$value"
+    fi
+  done < "$deferred"
+  [[ $deferred_table == true ]] || malformed deferred
+  for key in HEAD TREE CONFIG_FINGERPRINT SET_HASH; do
+    [[ -n ${fields[$key]:-} ]] || malformed deferred
+    valid_hash "${fields[$key]}" || malformed deferred
+  done
+  deferred_head="${fields[HEAD]}"
+  if [[ $deferred_kind == pending ]]; then
+    [[ ${fields[GATE_DEDUP]:-} == on && -n ${fields[REASON]:-} && -n ${fields[GATE_COMMAND]:-} &&
+       ${fields[FILES]:-} =~ ^[0-9]+$ ]] || malformed deferred
+  else
+    [[ ${fields[DEDUP_RESULT]:-} == PASS || ${fields[DEDUP_RESULT]:-} == FAIL ||
+       ${fields[DEDUP_RESULT]:-} == BLOCKED ]] || malformed deferred
+  fi
 }
 
 parse_decisions() {
@@ -229,8 +285,13 @@ if [[ -n $reused ]]; then
 fi
 parse_task_ids "$tasks"
 [[ -z $decisions ]] || parse_decisions "$decisions"
+if [[ -n $deferred ]]; then
+  parse_deferred
+  current_head="$(git rev-parse --verify HEAD 2>/dev/null || true)"
+  current_head="${current_head%$'\r'}"
+fi
 declare -a check_rows=()
-blocked=false not_selected_count=0
+blocked=false failed=false pending=false not_selected_count=0
 for (( c=1; c<=10#$criteria_count; c++ )); do
   criterion="AC-$c"; covered=false
   for id in "${!task_ids[@]}"; do
@@ -248,9 +309,23 @@ else check_rows+=("| always | - | BLOCKED missing_always |"); blocked=true; fi
 for i in "${!test_ids[@]}"; do
   id="SEL-${test_ids[$i]}"
   if [[ ${test_decisions[$i]} == selected ]]; then
-    if [[ -n ${task_ids[$id]+x} ]]; then result=PASS
+    row_kind=selected
+    if [[ -n $deferred && -n ${deferred_results[$id]+x} ]]; then
+      row_kind=deferred
+      if [[ -n ${task_ids[$id]+x} ]]; then result='BLOCKED duplicate_execution'; blocked=true
+      elif [[ $deferred_kind == pending ]]; then result='PENDING full_gate'; pending=true
+      elif [[ $deferred_head != "$current_head" || -z $current_head ]]; then result='BLOCKED head_drift'; blocked=true
+      else
+        case "${deferred_results[$id]}" in
+          PASS) result=PASS ;;
+          FAIL) result=FAIL; failed=true ;;
+          BLOCKED*) result="${deferred_results[$id]}"; blocked=true ;;
+          *) result='BLOCKED missing_evidence'; blocked=true ;;
+        esac
+      fi
+    elif [[ -n ${task_ids[$id]+x} ]]; then result=PASS
     else result='BLOCKED missing_selected'; blocked=true; fi
-    check_rows+=("| selected | $id | $result |")
+    check_rows+=("| $row_kind | $id | $result |")
   else
     not_selected_count=$((not_selected_count+1))
     if [[ -n ${task_ids[$id]+x} || -e $out_dir/tasks/$id.md ]]; then result='BLOCKED not_selected_evidence'; blocked=true
@@ -264,7 +339,8 @@ case "$aggregate_rc" in 0) aggregate_result=PASS;; 1) aggregate_result=FAIL;; 7)
 check_rows+=("| tasks | aggregate | $aggregate_result |")
 verdict=PASS
 [[ $blocked == false && $aggregate_result != BLOCKED ]] || verdict=BLOCKED
-[[ $aggregate_result != FAIL ]] || verdict=FAIL
+[[ $aggregate_result != FAIL && $failed == false ]] || verdict=FAIL
+if [[ $verdict == PASS && $pending == true ]]; then verdict=PENDING_FULL_GATE; fi
 tmp_check="$(atomic_temp "$out_dir/selection-check.md")" || exit 3
 trap 'rm -f "$tmp_check"' EXIT
 {
@@ -275,4 +351,4 @@ trap 'rm -f "$tmp_check"' EXIT
 mv -f "$tmp_check" "$out_dir/selection-check.md"
 trap - EXIT
 printf 'SELECTION_VERDICT: %s\n' "$verdict"
-case "$verdict" in PASS) exit 0;; FAIL) exit 1;; BLOCKED) exit 7;; esac
+case "$verdict" in PASS) exit 0;; FAIL) exit 1;; BLOCKED) exit 7;; PENDING_FULL_GATE) exit 5;; esac
