@@ -61,7 +61,7 @@ parse_selection() {
       5)
         if [[ $line =~ ^DECISION\ ([^[:space:]]+)\ (selected|not_selected)\ ([^[:space:]]+)\ ([0-9a-fA-F]{40})$ ]]; then
           id="${BASH_REMATCH[1]}"; decision="${BASH_REMATCH[2]}"; reason="${BASH_REMATCH[3]}"; hash="${BASH_REMATCH[4]}"
-          valid_id "$id" && [[ -z ${seen[$id]+x} && $reason != *'|'* ]] || malformed selection
+          valid_id "$id" && [[ $id != CORE-* && -z ${seen[$id]+x} && $reason != *'|'* ]] || malformed selection
           expected="$(printf '%s %s' "$fp" "$id" | git hash-object --stdin 2>/dev/null)" || malformed selection
           [[ $hash == "$expected" ]] || malformed selection
           decisions_started=true
@@ -185,7 +185,7 @@ if [[ $action == build ]]; then
   bash "$script_dir/verify-tasks.sh" classify --tasks "$mandatory" >/dev/null 2>&1 || malformed tasks
   declare -A task_ids=()
   parse_task_ids "$mandatory"
-  for id in "${!task_ids[@]}"; do [[ $id != SEL-* ]] || malformed tasks; done
+  for id in "${!task_ids[@]}"; do [[ $id != SEL-* && $id != CORE-* ]] || malformed tasks; done
   parse_selection "$selection"
   declare -a selected_ids=() selected_indices=() selected_rows=() batch_fields=() batch_statuses=() batch_kinds=() batch_commands=()
   for i in "${!test_ids[@]}"; do

@@ -39,7 +39,12 @@ Branch policy (#286; active when CLAUDE_ISSUE_INTEGRATION_BRANCH is set):
   FULL_GATE: NOT_REQUIRED only for BRANCH_TARGET: integration with a
   .d/full-gate.md of FULL_GATE_DECISION: selective_only on the local HEAD,
   or on a commit whose tree equals the recorded TREE: and whose first
-  parent is the recorded HEAD:; READY_FOR_CI is not_verified. wait-ci exits 3 not_required without a gh
+  parent is the recorded HEAD:. PASS with FULL_GATE: NOT_REQUIRED also accepts
+  a bound .d/core-decision.md with core_gate_only, CORE_GATE: PASS, the current
+  config fingerprint, a TREE: equal to the index-plus-worktree snapshot when
+  its HEAD: is the local HEAD, and a non-release target (target may be absent without
+  branch policy). Diagnostic full-gate or failed/blocked core-gate lines in
+  either record fail closed. READY_FOR_CI is not_verified. wait-ci exits 3 not_required without a gh
   call. local-gate, gate and merge refuse every non-integration base
   (wrong_base, exit 7); gate ignores CI checks for the integration target.
   release-gate is read-only, needs no issue and gates the integration ->
@@ -236,10 +241,72 @@ policy_active=false
 if branch_policy_active; then policy_active=true; fi
 
 # verified <issue>: gh-free classification of the highest-numbered verification
-# report (numeric sort of verification-<n>.md). PASS needs a FULL_GATE: PASS
-# line; READY_FOR_CI needs FULL_GATE: CI_PENDING and a configured CI check.
+# report (numeric sort of verification-<n>.md). PASS needs FULL_GATE: PASS
+# or bound NOT_REQUIRED evidence; READY_FOR_CI needs CI_PENDING and a CI check.
 # Anything else, a missing report or an inconsistent FULL_GATE fails closed.
 if [[ "$cmd" == verified ]]; then
+  evidence_bound_to_head() {
+    local decision_file="$1" ev_head ev_trees ev_tree local_head local_tree local_parent
+    local_head="$(git rev-parse HEAD 2>/dev/null || true)"
+    local_head="${local_head//$'\r'/}"
+    [[ -n "$local_head" ]] || return 1
+    ev_head="$(tr -d '\r' <"$decision_file" | sed -nE 's/^HEAD:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' | sort -u || true)"
+    [[ -n "$ev_head" ]] || return 1
+    [[ "$ev_head" == "$local_head" ]] && return 0
+    [[ "$ev_head" =~ ^[0-9a-f]{40}$ ]] || return 1
+    # Tree binding (#322): the evidence also holds for the commit prepare
+    # makes on top of it: same tree as the recorded TREE:, first parent ==
+    # the recorded HEAD:. Exactly one raw TREE: line, a 40-hex value.
+    ev_trees="$(tr -d '\r' <"$decision_file" | grep -E '^TREE:' || true)"
+    ev_tree=""
+    if [[ -n "$ev_trees" && "$ev_trees" != *$'\n'* ]]; then
+      ev_tree="$(sed -nE 's/^TREE:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' <<<"$ev_trees")"
+    fi
+    [[ -n "$ev_tree" ]] || return 1
+    local_tree="$(git rev-parse HEAD^{tree} 2>/dev/null || true)"
+    local_tree="${local_tree//$'\r'/}"
+    local_parent="$(git rev-parse --verify --quiet HEAD^1 2>/dev/null || true)"
+    local_parent="${local_parent//$'\r'/}"
+    [[ "$local_tree" == "$ev_tree" && "$local_parent" == "$ev_head" ]]
+  }
+  # Core-only evidence on the unchanged HEAD: its TREE: must equal the
+  # current index-plus-worktree snapshot (same computation as
+  # full-gate-policy.sh decide, on a copy of the index), else uncommitted
+  # changes after the core PASS would be accepted. Fails closed on error.
+  core_tree_matches_worktree() {
+    local decision_file="$1" ev_head ev_tree local_head snapshot
+    local_head="$(git rev-parse HEAD 2>/dev/null || true)"
+    local_head="${local_head//$'\r'/}"
+    ev_head="$(tr -d '\r' <"$decision_file" | sed -nE 's/^HEAD:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' | sort -u || true)"
+    # Only the HEAD-equal path; the prepare-commit path is bound by tree+parent.
+    [[ -n "$local_head" && "$ev_head" == "$local_head" ]] || return 0
+    ev_tree="$(tr -d '\r' <"$decision_file" | sed -nE 's/^TREE:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' || true)"
+    [[ -n "$ev_tree" ]] || return 0
+    snapshot="$(
+      set +e
+      top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 1
+      top="${top%$'\r'}"
+      git_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || exit 1
+      git_dir="${git_dir%$'\r'}"
+      index_path="$(git rev-parse --git-path index 2>/dev/null)" || exit 1
+      index_path="${index_path%$'\r'}"
+      [[ "$index_path" == /* || "$index_path" =~ ^[A-Za-z]: ]] || index_path="$PWD/$index_path"
+      cd -- "$top" 2>/dev/null || exit 1
+      tmp="$(mktemp "$git_dir/.full-gate-tree.XXXXXXXX" 2>/dev/null)" || exit 1
+      tmp="${tmp%$'\r'}"
+      trap 'rm -f -- "$tmp" "$tmp.lock"' EXIT
+      if [[ -f "$index_path" ]]; then
+        cp -- "$index_path" "$tmp" 2>/dev/null || exit 1
+      else
+        rm -f -- "$tmp"
+        GIT_INDEX_FILE="$tmp" git read-tree HEAD >/dev/null 2>&1 || exit 1
+      fi
+      GIT_INDEX_FILE="$tmp" git add -A >/dev/null 2>&1 || exit 1
+      sha="$(GIT_INDEX_FILE="$tmp" git write-tree 2>/dev/null)" || exit 1
+      printf '%s\n' "${sha%$'\r'}"
+    )" || snapshot=''
+    [[ "$snapshot" =~ ^[0-9a-f]{40}$ && "$snapshot" == "$ev_tree" ]]
+  }
   [[ -z "$pr" ]] || usage
   resolve_main_root
   dir="$main_root/.claude/worktrees/workflow/issue-$issue"
@@ -269,32 +336,50 @@ if [[ "$cmd" == verified ]]; then
   elif [[ "$verification" == READY_FOR_CI && "$full_gate" == CI_PENDING ]]; then
     if [[ "$policy_active" == true ]]; then result=not_verified
     elif [[ -n "$ci_check" ]]; then result=verified; else result=full_gate_missing; fi
-  elif [[ "$verification" == PASS && "$full_gate" == NOT_REQUIRED && "$policy_active" == true ]]; then
-    # Integration target only: selective evidence bound to the local HEAD.
-    report_target="$(tr -d '\r' <"$report" | sed -nE 's/^BRANCH_TARGET:[[:space:]]*([a-z_]+)[[:space:]]*$/\1/p' | sort -u || true)"
-    decision_file="${report%.md}.d/full-gate.md"
-    local_head="$(git rev-parse HEAD 2>/dev/null || true)"
-    local_head="${local_head//$'\r'/}"
-    if [[ "$report_target" == integration && -r "$decision_file" && -n "$local_head" ]] \
-      && tr -d '\r' <"$decision_file" | grep -qx 'FULL_GATE_DECISION: selective_only'; then
-      ev_head="$(tr -d '\r' <"$decision_file" | sed -nE 's/^HEAD:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' | sort -u || true)"
-      if [[ -n "$ev_head" && "$ev_head" == "$local_head" ]]; then
-        result=verified
-      elif [[ "$ev_head" =~ ^[0-9a-f]{40}$ ]]; then
-        # Tree binding (#322): the evidence also holds for the commit prepare
-        # makes on top of it: same tree as the recorded TREE:, first parent ==
-        # the recorded HEAD:. Exactly one raw TREE: line, a 40-hex value.
-        ev_trees="$(tr -d '\r' <"$decision_file" | grep -E '^TREE:' || true)"
-        ev_tree=""
-        if [[ -n "$ev_trees" && "$ev_trees" != *$'\n'* ]]; then
-          ev_tree="$(sed -nE 's/^TREE:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' <<<"$ev_trees")"
+  elif [[ "$verification" == PASS && "$full_gate" == NOT_REQUIRED ]]; then
+    core_file="${report%.md}.d/core-decision.md"
+    report_blockers="$(tr -d '\r' <"$report" | grep -E '^DIAGNOSTIC_FULL_GATE:|^CORE_GATE:[[:space:]]*(FAIL|BLOCKED)([[:space:]]|$)' || true)"
+    core_blockers=""
+    if [[ -r "$core_file" ]]; then
+      core_blockers="$(tr -d '\r' <"$core_file" | grep -E '^DIAGNOSTIC_FULL_GATE:|^CORE_GATE:[[:space:]]*(FAIL|BLOCKED)([[:space:]]|$)' || true)"
+    fi
+    if [[ -z "$report_blockers" && -z "$core_blockers" ]]; then
+      # Integration target only: selective evidence bound to the local HEAD.
+      if [[ "$policy_active" == true ]]; then
+        report_target="$(tr -d '\r' <"$report" | sed -nE 's/^BRANCH_TARGET:[[:space:]]*([a-z_]+)[[:space:]]*$/\1/p' | sort -u || true)"
+        decision_file="${report%.md}.d/full-gate.md"
+        if [[ "$report_target" == integration && -r "$decision_file" ]] \
+          && tr -d '\r' <"$decision_file" | grep -qx 'FULL_GATE_DECISION: selective_only' \
+          && evidence_bound_to_head "$decision_file"; then
+          result=verified
         fi
-        if [[ -n "$ev_tree" ]]; then
-          local_tree="$(git rev-parse HEAD^{tree} 2>/dev/null || true)"
-          local_tree="${local_tree//$'\r'/}"
-          local_parent="$(git rev-parse --verify --quiet HEAD^1 2>/dev/null || true)"
-          local_parent="${local_parent//$'\r'/}"
-          if [[ "$local_tree" == "$ev_tree" && "$local_parent" == "$ev_head" ]]; then
+      fi
+      if [[ "$result" != verified && -r "$core_file" ]]; then
+        report_verifications="$(tr -d '\r' <"$report" | grep '^VERIFICATION:' || true)"
+        report_gates="$(tr -d '\r' <"$report" | grep '^FULL_GATE:' || true)"
+        report_targets="$(tr -d '\r' <"$report" | grep '^BRANCH_TARGET:' || true)"
+        core_decisions="$(tr -d '\r' <"$core_file" | grep '^FULL_GATE_DECISION:' || true)"
+        core_gates="$(tr -d '\r' <"$core_file" | grep '^CORE_GATE:' || true)"
+        core_fingerprints="$(tr -d '\r' <"$core_file" | grep '^CONFIG_FINGERPRINT:' || true)"
+        core_heads="$(tr -d '\r' <"$core_file" | grep '^HEAD:' || true)"
+        core_trees="$(tr -d '\r' <"$core_file" | grep '^TREE:' || true)"
+        current_fingerprint="$(config_fingerprint 2>/dev/null || true)"
+        current_fingerprint="${current_fingerprint//$'\r'/}"
+        if [[ "$report_verifications" == 'VERIFICATION: '"PASS" \
+          && "$report_gates" =~ ^FULL_GATE:[[:space:]]*NOT_REQUIRED[[:space:]]*$ \
+          && "$core_decisions" == 'FULL_GATE_DECISION: core_gate_only' \
+          && "$core_gates" =~ ^CORE_GATE:[[:space:]]*PASS[[:space:]]*$ \
+          && -n "$current_fingerprint" \
+          && "$core_fingerprints" == "CONFIG_FINGERPRINT: $current_fingerprint" \
+          && -n "$core_heads" && "$core_heads" != *$'\n'* \
+          && "$core_trees" != *$'\n'* \
+          && ( -z "$core_trees" || "$core_trees" =~ ^TREE:[[:space:]]*[0-9a-f]{40}[[:space:]]*$ ) \
+          && "$report_targets" != *$'\n'* \
+          && ( "$policy_active" == false || -n "$report_targets" ) ]]; then
+          report_target="$(sed -nE 's/^BRANCH_TARGET:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' <<<"$report_targets")"
+          if [[ ( -z "$report_targets" || ( -n "$report_target" && "$report_target" != release ) ) ]] \
+            && evidence_bound_to_head "$core_file" \
+            && core_tree_matches_worktree "$core_file"; then
             result=verified
           fi
         fi
