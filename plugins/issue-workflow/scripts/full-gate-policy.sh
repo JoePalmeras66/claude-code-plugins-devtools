@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Usage: full-gate-policy.sh [-C repo] fingerprint
+#        full-gate-policy.sh [-C repo] tree
 #        full-gate-policy.sh [-C repo] target --base <branch> [--head-ref <ref>]
 #        full-gate-policy.sh [-C repo] decide --mode ci|local
 #          (--selection selection-raw.md | --no-selection reason-token)
@@ -20,16 +21,16 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 . "$script_dir/config.sh"
 export LC_ALL=C
 
-usage() { echo 'usage: full-gate-policy.sh [-C repo] fingerprint | target --base branch [--head-ref ref] | decide --mode ci|local (--selection file | --no-selection reason-token) [--target legacy|integration|release] [--out file] | core-decide --policy file --core file --phase1 PASS|FAIL|BLOCKED --out file' >&2; exit 64; }
+usage() { echo 'usage: full-gate-policy.sh [-C repo] fingerprint | tree | target --base branch [--head-ref ref] | decide --mode ci|local (--selection file | --no-selection reason-token) [--target legacy|integration|release] [--out file] | core-decide --policy file --core file --phase1 PASS|FAIL|BLOCKED --out file' >&2; exit 64; }
 repo=''
 if [[ "${1:-}" == -C ]]; then
   [[ $# -ge 3 && -n "$2" ]] || usage
   repo="$2"; shift 2
 fi
 [[ -z "$repo" ]] || cd -- "$repo" 2>/dev/null || usage
-[[ "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" == true ]] || usage
 
-# Tree that `git add -A` would commit, computed on a copy of the index.
+# Tree that `git add -A` (atomic-pr.sh prepare) would commit, computed on a
+# copy of the index; prints a 40-hex sha or `unavailable`, never fails.
 worktree_tree() {
   local result
   result="$(
@@ -58,6 +59,7 @@ worktree_tree() {
   [[ "$result" =~ ^[0-9a-f]{40}$ ]] || result=unavailable
   printf '%s\n' "$result"
 }
+
 current_snapshot() {
   head="$(git rev-parse --verify HEAD 2>/dev/null)" || head=unavailable
   head="${head%$'\r'}"
@@ -201,7 +203,14 @@ core_decide() {
 command="${1:-}"
 [[ -n "$command" ]] || usage
 shift
+[[ "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" == true || "$command" == tree ]] || usage
 case "$command" in
+  tree)
+    (( $# == 0 )) || usage
+    tree="$(worktree_tree)"
+    printf 'TREE: %s\n' "$tree"
+    [[ "$tree" != unavailable ]] || exit 3
+    exit 0 ;;
   fingerprint)
     (( $# == 0 )) || usage
     hash="$(config_fingerprint)" || exit 3

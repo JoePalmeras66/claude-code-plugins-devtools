@@ -131,6 +131,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-selective-tasks.sh
       - name: Full-gate policy tests (full-gate-policy.sh risk matrix, decision per mode, config fingerprint, merge-gate regression; jq required)
         run: bash plugins/issue-workflow/tests/test-full-gate-policy.sh
+      - name: Full-gate dedup tests (gate-dedup.sh prove/apply/reconcile; temp dirs, jq required)
+        run: bash plugins/issue-workflow/tests/test-gate-dedup.sh
       - name: Selective verifier contract tests (role, adapter, configuration and documentation)
         run: bash plugins/issue-workflow/tests/test-selective-verifier-contract.sh
       - name: Selective shadow comparison tests

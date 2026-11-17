@@ -66,6 +66,10 @@
 #                                            case-insensitive glob, * crosses /; unset or empty =
 #                                            built-in defaults, a set value replaces them entirely
 #   CLAUDE_ISSUE_EVIDENCE_REUSE              on|off, default on; any other value disables reuse
+#   CLAUDE_ISSUE_GATE_DEDUP                  on|off, default off; only exactly `on` enables gate
+#                                            deduplication of an already-proven full gate
+#                                            (gate-dedup.sh prove); any other value fails closed
+#                                            with reason `disabled`; rollback = unset or off
 #   CLAUDE_ISSUE_VERIFY_TASK_PARALLEL        on|off, default on; any other value disables parallel
 #                                            verification tasks (fail closed to serial)
 #   CLAUDE_ISSUE_VERIFY_TASK_JOBS            positive integer upper bound of concurrent verification
@@ -320,6 +324,12 @@ evidence_reuse_enabled() {
   [[ "${CLAUDE_ISSUE_EVIDENCE_REUSE-on}" == on ]]
 }
 
+# Only an explicit "on" enables gate deduplication; unset, off or any other value disables it.
+gate_dedup_enabled() {
+  load_settings_env CLAUDE_ISSUE_GATE_DEDUP || true
+  [[ "${CLAUDE_ISSUE_GATE_DEDUP:-off}" == on ]]
+}
+
 # Only "on" or an unset or empty value permits parallel verification tasks.
 verify_task_parallel_enabled() {
   load_settings_env CLAUDE_ISSUE_VERIFY_TASK_PARALLEL || true
@@ -393,10 +403,11 @@ config_fingerprint() (
   [[ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" == true ]] || return 1
   top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 1
   cd -- "$top" || return 1
-  load_settings_env "${keys[@]}" CLAUDE_ISSUE_INTEGRATION_BRANCH CLAUDE_ISSUE_RELEASE_BRANCH CLAUDE_ISSUE_RELEASE_CI_CHECK CLAUDE_ISSUE_CORE_GATE_MODE CLAUDE_ISSUE_CORE_GATE_MANIFEST || return 1
-  # Branch-policy keys join the fingerprint only when set, so legacy
+  load_settings_env "${keys[@]}" CLAUDE_ISSUE_INTEGRATION_BRANCH CLAUDE_ISSUE_RELEASE_BRANCH CLAUDE_ISSUE_RELEASE_CI_CHECK CLAUDE_ISSUE_GATE_DEDUP CLAUDE_ISSUE_CORE_GATE_MODE CLAUDE_ISSUE_CORE_GATE_MANIFEST || return 1
+  # Branch-policy keys, the gate-dedup key and the core-gate keys join the
+  # fingerprint only when set, so legacy
   # fingerprints stay byte-for-byte unchanged.
-  for key in CLAUDE_ISSUE_INTEGRATION_BRANCH CLAUDE_ISSUE_RELEASE_BRANCH CLAUDE_ISSUE_RELEASE_CI_CHECK; do
+  for key in CLAUDE_ISSUE_INTEGRATION_BRANCH CLAUDE_ISSUE_RELEASE_BRANCH CLAUDE_ISSUE_RELEASE_CI_CHECK CLAUDE_ISSUE_GATE_DEDUP; do
     [[ -z "${!key:-}" ]] || keys+=("$key")
   done
   for key in CLAUDE_ISSUE_CORE_GATE_MODE CLAUDE_ISSUE_CORE_GATE_MANIFEST; do
