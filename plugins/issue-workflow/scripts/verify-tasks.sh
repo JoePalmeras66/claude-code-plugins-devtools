@@ -13,6 +13,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Exit codes of wait: 0 aggregate present (prints its TASKS_VERDICT:/TASKS: lines,
 # whatever the verdict), 75 timeout (one compact JSON line on stdout), 64 usage.
 # It polls with a foreground external `sleep 1` and starts no other process.
+# Tasks may write a lowercase underscore reason to VERIFY_TASK_BLOCKED_FILE before a nonzero exit to report BLOCKED.
 usage() { echo 'usage: verify-tasks.sh classify --tasks FILE | run --tasks FILE --out-dir DIR [--jobs N] | aggregate --tasks FILE --out-dir DIR | wait --out-dir DIR [--timeout SECONDS]' >&2; exit 64; }
 bad_table() { printf 'verify-tasks: malformed tasks: %s\n' "$1" >&2; exit 3; }
 trim() { local v="$1"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; printf '%s' "$v"; }
@@ -233,7 +234,7 @@ mkdir -p "$out_dir/tasks" "$out_dir/logs" || exit 3
 tmp_base="${TMPDIR:-${TEMP:-/tmp}}"
 if [[ $tmp_base == *\\* || $tmp_base == [A-Za-z]:* ]] && command -v cygpath >/dev/null 2>&1; then tmp_base="$(cygpath -u "$tmp_base")"; fi
 work="$(mktemp -d "$tmp_base/verify-tasks.XXXXXX")" || exit 3
-mkdir -p "$work/started" || exit 3
+mkdir -p "$work/started" "$work/blocked" || exit 3
 cleanup() { local pids; pids="$(jobs -pr)"; [[ -z $pids ]] || kill $pids 2>/dev/null || true; rm -rf "$work"; }
 # Timing events (issue 332): ids, groups and codes only, never a task command.
 runner_events_init "$out_dir/events" verify-tasks
@@ -260,19 +261,27 @@ trap 'on_signal INT 130' INT
 trap 'on_signal TERM 143' TERM
 
 run_one() {
-  local i="$1" start rc ms result event_start
+  local i="$1" start rc ms result event_start reason='' blocked_file code
   mkdir -p "$work/tmp/${ids[$i]}"
+  blocked_file="$work/blocked/${ids[$i]}"
   runner_event_start "${ids[$i]}" "${ids[$i]}" "${groups[$i]}"
   event_start="$_RE_NOW"
   printf '%s\n' "$event_start" > "$work/started/$i"
   start="$(now_ms)"
-  TMPDIR="$work/tmp/${ids[$i]}" bash -c "${commands[$i]}" >"$out_dir/logs/${ids[$i]}.log" 2>&1 </dev/null
+  TMPDIR="$work/tmp/${ids[$i]}" VERIFY_TASK_BLOCKED_FILE="$blocked_file" bash -c "${commands[$i]}" >"$out_dir/logs/${ids[$i]}.log" 2>&1 </dev/null
   rc=$?
   ms=$(( $(now_ms) - start ))
   result=PASS; (( rc == 0 )) || result=FAIL
+  code="$rc"
+  if (( rc != 0 )) && [[ -f $blocked_file ]]; then
+    reason="$(< "$blocked_file")"
+    while [[ $reason == *$'\r' ]]; do reason="${reason%$'\r'}"; done
+    if [[ $reason =~ ^[a-z_]+$ ]]; then result=BLOCKED; code=-; fi
+  fi
   runner_event_end "${ids[$i]}" "${ids[$i]}" "${groups[$i]}" "$rc" "$result" "$event_start"
   rm -f "$work/started/$i"
-  write_evidence "$i" "$result" "$rc" "$ms"
+  if [[ $result == BLOCKED ]]; then write_evidence "$i" "$result" "$code" "$ms" "$reason"
+  else write_evidence "$i" "$result" "$code" "$ms"; fi
 }
 
 # A task that never starts gets END without START: BLOCKED has exit null and no duration.
