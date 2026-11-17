@@ -12,7 +12,9 @@
     {"id":"source_roots","kind":"paths","configKeys":["CLAUDE_ISSUE_SOURCE_ROOTS"],"required":true,"fallback":null,"description":"Source directories; CLAUDE_ISSUE_SOURCE_EXT is an optional filter."},
     {"id":"test_roots","kind":"paths","configKeys":["CLAUDE_ISSUE_TEST_ROOTS"],"required":false,"fallback":{"capability":"source_roots"},"description":"Test directories; defaults to source directories."},
     {"id":"dependency_graph","kind":"command","configKeys":["CLAUDE_ISSUE_DEPENDENCY_GRAPH_CMD"],"required":false,"fallback":{"generic":"all-impacted"},"description":"Dependency graph command; without it every component is affected."},
-    {"id":"changed_components","kind":"command","configKeys":["CLAUDE_ISSUE_CHANGED_COMPONENTS_CMD"],"required":false,"fallback":{"generic":"path-depth"},"description":"Changed component command; defaults to path depth from CLAUDE_ISSUE_SINGLE_MODE_COMPONENT_DEPTH (2 when unset)."}
+    {"id":"changed_components","kind":"command","configKeys":["CLAUDE_ISSUE_CHANGED_COMPONENTS_CMD"],"required":false,"fallback":{"generic":"path-depth"},"description":"Changed component command; defaults to path depth from CLAUDE_ISSUE_SINGLE_MODE_COMPONENT_DEPTH (2 when unset)."},
+    {"id":"verify.focused.adapter","kind":"adapter-id","configKeys":["CLAUDE_ISSUE_FOCUSED_TEST_ADAPTER"],"required":false,"fallback":null,"description":"Focused-test adapter that turns a test identifier into a runner invocation."},
+    {"id":"verify.focused.runner","kind":"argv","configKeys":["CLAUDE_ISSUE_FOCUSED_TEST_RUNNER"],"required":false,"fallback":null,"description":"Runner argv prefix used by the focused-test adapter."}
   ],
   "migrations": [
     {"issue":117,"domainId":"ISSUE-061","capabilities":["verify.parallel"],"currentKeys":["CLAUDE_ISSUE_VERIFY_PARALLEL_CMD"],"note":"The parallel verification command is represented by an optional capability."},
