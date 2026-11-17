@@ -25,6 +25,8 @@ Each fixture lives in `plugins/issue-workflow/tests/fixtures/stacks/<id>/` and h
 
 The intentional failing test is skipped by default. With `ISSUE_WORKFLOW_FIXTURE_FAIL=1`, it fails in both the real project and the stubbed run.
 
+The Python fixture's `tests/test_focus.py` supports direct runs by focused node id; set `ISSUE_WORKFLOW_FIXTURE_MARKER` to a file path to append each selected test's pytest node id (for example, `tests/test_focus.py::TestOps::test_marker`) on one line.
+
 ## Stub contract
 
 `STACK_STUB_FIXTURE` points to the copied `fixture.json`. `STACK_STUB_LOG` is a file to which the stub appends `argv0 args` for each call. The recognized modes are `full`, `focused`, `parallel`, and `failing`, where supported by the fixture. With `ISSUE_WORKFLOW_FIXTURE_FAIL=1`, the stub prints the matching fail line and exits 1; unknown argv exits 127. The custom fixture runs `verify.sh` directly and has no replaced executable.

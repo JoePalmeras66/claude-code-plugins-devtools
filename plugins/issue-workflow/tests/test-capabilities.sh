@@ -32,13 +32,13 @@ run_resolve() {
   )" || rc=$?
 }
 expect_resolution() {
-  local label="$1" fixture="$2" id="$3" source="$4" value="$5" want_rc="${6:-0}" dir="${7:-$tmp/norepo}"
-  run_resolve "$fixture" "$id" "$dir"
+  local label="$1" fixture="$2" id="$3" source="$4" value="$5" want_rc="${6:-0}" dir="${7:-$tmp/norepo}" override="${8:-}"
+  run_resolve "$fixture" "$id" "$dir" "$override"
   expect "$label" "rc=$want_rc out=$(printf 'CAPABILITY=%s\nSOURCE=%s\nVALUE=%s' "$id" "$source" "$value")" "rc=$rc out=$out"
 }
 
 # a. Validate the schema, identifiers, documented keys and fallback references.
-ids='verify.full verify.focused verify.parallel build lint format dev_server.start dev_server.ready source_roots test_roots dependency_graph changed_components'
+ids='verify.full verify.focused verify.parallel build lint format dev_server.start dev_server.ready source_roots test_roots dependency_graph changed_components verify.focused.adapter verify.focused.runner'
 ids_ok=1
 jq -e '.schemaVersion == 1 and (.capabilities | type == "array") and ([.capabilities[].id] | length == (unique | length))' "$contract" >/dev/null 2>&1 || ids_ok=0
 for id in $ids; do jq -e --arg id "$id" 'any(.capabilities[]; .id == $id)' "$contract" >/dev/null 2>&1 || ids_ok=0; done
@@ -57,12 +57,16 @@ done < <(jq -r '.capabilities[].fallback.capability // empty' "$contract" | tr -
 # b. List order and describe fields follow the JSON contract.
 expect 'list order follows contract' "$(jq -r '.capabilities[].id' "$contract" | tr -d '\r')" "$(cd "$tmp/norepo" && bash "$resolver" list)"
 expect 'describe exposes contract fields' $'KIND=command-template\nKEYS=CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX\nREQUIRED=true\nFALLBACK=capability:verify.full' "$(cd "$tmp/norepo" && bash "$resolver" describe verify.focused)"
+expect 'describe exposes focused adapter fields' $'KIND=adapter-id\nKEYS=CLAUDE_ISSUE_FOCUSED_TEST_ADAPTER\nREQUIRED=false\nFALLBACK=null' "$(cd "$tmp/norepo" && bash "$resolver" describe verify.focused.adapter)"
+expect 'describe exposes focused runner fields' $'KIND=argv\nKEYS=CLAUDE_ISSUE_FOCUSED_TEST_RUNNER\nREQUIRED=false\nFALLBACK=null' "$(cd "$tmp/norepo" && bash "$resolver" describe verify.focused.runner)"
 mapped="$(cd "$tmp/norepo" && printf 'UNKNOWN_KEY=ignored\nCLAUDE_ISSUE_SOURCE_ROOTS=modules\nCLAUDE_ISSUE_VERIFY_CMD=make verify-all\n' | bash "$resolver" map)"
 expect 'map ignores unknown keys and keeps contract order' $'verify.full=make verify-all\nsource_roots=modules' "$mapped"
 
-# c. Every full fixture value is resolved directly from its config key.
+# c. Every configured full fixture value is resolved directly from its config key.
 full_ok=1
 while IFS=$'\t' read -r id key; do
+  # full.env omits these ids; section d checks their explicit resolution.
+  case "$id" in verify.focused.adapter|verify.focused.runner) continue ;; esac
   value="$(sed -n "s/^$key=//p" "$fixtures/full.env" | tr -d '\r')"
   run_resolve full "$id"
   [[ $rc -eq 0 && "$out" == "$(printf 'CAPABILITY=%s\nSOURCE=config:%s\nVALUE=%s' "$id" "$key" "$value")" ]] || full_ok=0
@@ -75,9 +79,11 @@ expect_resolution 'focused command remains configured' minimal verify.focused co
 expect_resolution 'test roots fall back to source roots' minimal test_roots fallback:source_roots 'modules checks'
 expect_resolution 'component depth is generic' minimal changed_components generic:path-depth 2
 expect_resolution 'dependency graph is generic' minimal dependency_graph generic:all-impacted ''
-for id in build lint format dev_server.start dev_server.ready; do
+for id in build lint format dev_server.start dev_server.ready verify.focused.adapter verify.focused.runner; do
   expect_resolution "$id is unconfigured" minimal "$id" unconfigured '' 3
 done
+expect_resolution 'focused adapter resolves from config' minimal verify.focused.adapter config:CLAUDE_ISSUE_FOCUSED_TEST_ADAPTER python-pytest 0 "$tmp/norepo" 'CLAUDE_ISSUE_FOCUSED_TEST_ADAPTER=python-pytest'
+expect_resolution 'focused runner resolves from config' minimal verify.focused.runner config:CLAUDE_ISSUE_FOCUSED_TEST_RUNNER 'python -m pytest' 0 "$tmp/norepo" 'CLAUDE_ISSUE_FOCUSED_TEST_RUNNER=python -m pytest'
 
 # e. Missing required values and invalid requests fail with usage status.
 run_resolve minimal verify.full "$tmp/norepo" 'CLAUDE_ISSUE_VERIFY_CMD='
