@@ -38,7 +38,7 @@ One JSON object per line:
 | `clock` | `epochrealtime` (bash `EPOCHREALTIME`), `date` (`date +%s`, second resolution) or `fake` |
 | `t_ms` | epoch milliseconds of the event |
 
-`END` adds `start_ms`, `duration_ms`, `exit` and `status`; `RUN_END` adds `exit` and `status`. Statuses are `PASS`, `FAIL`, `BLOCKED`, `TERM`, `INT` and `TIMEOUT`; the report adds `NOT_STARTED` and `MISSING_END`. Only `PASS` is a pass: `FAIL`, `BLOCKED`, `TERM`, `INT`, `TIMEOUT`, `NOT_STARTED` and `MISSING_END` are never PASS. A duration that did not run is `null`, never 0: `BLOCKED`, `NOT_STARTED` and `MISSING_END` always have `duration_ms`/`active_ms` `null`, and a non-PASS status never reports `0`.
+`END` adds `start_ms`, `duration_ms`, `exit` and `status`; `RUN_END` adds `exit` and `status`. Statuses are `PASS`, `FAIL`, `BLOCKED`, `TERM`, `INT` and `TIMEOUT`; the report adds `NOT_STARTED` and `MISSING_END`. Only `PASS` is a pass: `FAIL`, `BLOCKED`, `TERM`, `INT`, `TIMEOUT`, `NOT_STARTED` and `MISSING_END` are never PASS. A duration that did not run is `null`, never 0: `NOT_STARTED`, `MISSING_END`, and a `BLOCKED` task that never started have `duration_ms`/`active_ms` `null`; a non-PASS status never reports `0`. A task that starts and self-reports `BLOCKED` through `VERIFY_TASK_BLOCKED_FILE` instead has a real `START` and measured `duration_ms`/`active_ms`. Its task evidence records `Exit: -` and measured `Ms`; its runner `END` records the actual process exit code.
 
 ## Privacy
 

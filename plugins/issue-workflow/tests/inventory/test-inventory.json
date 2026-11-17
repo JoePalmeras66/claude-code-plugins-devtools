@@ -106,6 +106,8 @@
         "plugins/issue-workflow/scripts/verify-tasks.sh",
         "plugins/issue-workflow/scripts/runner-events.sh",
         "plugins/issue-workflow/scripts/selective-tasks.sh",
+        "plugins/issue-workflow/scripts/focused-test.sh",
+        "plugins/issue-workflow/scripts/focused-adapters.sh",
         "plugins/issue-workflow/scripts/change-impact.sh",
         "plugins/issue-workflow/scripts/test-inventory.sh",
         "plugins/issue-workflow/scripts/full-gate-policy.sh",
@@ -133,6 +135,7 @@
         "plugins/issue-workflow/tests/test-test-inventory.sh",
         "plugins/issue-workflow/tests/test-change-impact.sh",
         "plugins/issue-workflow/tests/test-selective-tasks.sh",
+        "plugins/issue-workflow/tests/test-focused-test.sh",
         "plugins/issue-workflow/tests/test-selective-shadow.sh",
         "plugins/issue-workflow/tests/test-evidence-impact.sh",
         "plugins/issue-workflow/tests/test-full-gate-policy.sh",
@@ -1281,6 +1284,17 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-workflow-summary.sh"
+      }
+    },
+    {
+      "id": "iw-focused-test",
+      "domain": "selection",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-focused-test.sh"
       }
     }
   ],

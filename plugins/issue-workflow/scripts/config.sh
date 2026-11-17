@@ -26,6 +26,9 @@
 #   CLAUDE_ISSUE_TEST_ROOTS          optional, resolved by scripts/capabilities.sh, unset = fallback of capabilities.json
 #   CLAUDE_ISSUE_DEPENDENCY_GRAPH_CMD optional, resolved by scripts/capabilities.sh, unset = fallback of capabilities.json
 #   CLAUDE_ISSUE_CHANGED_COMPONENTS_CMD optional, resolved by scripts/capabilities.sh, unset = fallback of capabilities.json
+#   CLAUDE_ISSUE_FOCUSED_TEST_ADAPTER optional focused-test adapter id, resolved via capabilities.json
+#   CLAUDE_ISSUE_FOCUSED_TEST_RUNNER  optional runner argv prefix, resolved via capabilities.json
+#   CLAUDE_ISSUE_FOCUSED_TEST_TIMEOUT optional focused-test timeout, resolved via capabilities.json
 #   CLAUDE_ISSUE_VERIFY_PARALLEL_CMD parallel variant of the complete gate; blocked for
 #                                    implementer/fixer like CLAUDE_ISSUE_VERIFY_CMD
 #                                    (scripts/hooks/deny-full-gate.sh); empty = not configured.
@@ -392,6 +395,8 @@ config_fingerprint() (
     CLAUDE_ISSUE_IMPACT_SHARED_PATHS CLAUDE_ISSUE_IMPACT_UI_PATHS
     CLAUDE_ISSUE_RISK_PATHS CLAUDE_ISSUE_EVIDENCE_REUSE
     CLAUDE_ISSUE_VERIFY_TASK_PARALLEL CLAUDE_ISSUE_VERIFY_TASK_JOBS
+    CLAUDE_ISSUE_FOCUSED_TEST_ADAPTER CLAUDE_ISSUE_FOCUSED_TEST_RUNNER
+    CLAUDE_ISSUE_FOCUSED_TEST_TIMEOUT
   )
   manifest_file="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/dependency-manifests.txt" || return 1
   [[ -f "$manifest_file" && -r "$manifest_file" ]] || return 1
