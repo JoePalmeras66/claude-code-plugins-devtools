@@ -3,11 +3,14 @@
 # Usage: selective-tasks.sh build --selection FILE --inventory JSON --mandatory FILE --out FILE --decisions FILE
 #        selective-tasks.sh check --tasks FILE --out-dir DIR --criteria-count N [--decisions FILE] [--reused AC-1,AC-2] [--deferred FILE]
 # Build starts exactly one jq process per run, including when no tests are selected.
+# Configured, validated verify.focused entries become focused test tasks;
+# all other capability entries remain subagent tasks.
 set -euo pipefail
 export LC_ALL=C
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$script_dir/config.sh"
+. "$script_dir/focused-adapters.sh"
 
 usage() { printf '%s\n' 'usage: selective-tasks.sh build --selection FILE --inventory JSON --mandatory FILE --out FILE --decisions FILE | check --tasks FILE --out-dir DIR --criteria-count N [--decisions FILE] [--reused AC-1,AC-2] [--deferred FILE]' >&2; exit 64; }
 malformed() { printf 'malformed %s\n' "$1" >&2; exit 3; }
@@ -37,6 +40,7 @@ while (( $# )); do
   shift 2
 done
 if [[ $action == build ]]; then
+  load_settings_env CLAUDE_ISSUE_FOCUSED_TEST_ADAPTER CLAUDE_ISSUE_FOCUSED_TEST_RUNNER
   [[ -n $selection && -n $inventory && -n $mandatory && -n $out && -n $decisions ]] || usage
 else
   [[ -n $tasks && -n $out_dir && -n $criteria_count ]] || usage
@@ -216,6 +220,9 @@ if [[ $action == build ]]; then
             | if ([$entry.adapter // empty | strings | sub("[\r\n]+$"; "")] == ["shell-internal"]
                   and [$entry.command.capability // empty | strings | sub("[\r\n]+$"; "")] == ["verify.focused"])
               then [$id, "ok", "test", "bash " + $text]
+              elif ([$entry.adapter // empty | strings | sub("[\r\n]+$"; "")] != ["shell-internal"]
+                    and [$entry.command.capability // empty | strings | sub("[\r\n]+$"; "")] == ["verify.focused"])
+              then [$id, "ok", "focused", ($entry.adapter | if type == "string" then . else "" end) + " " + $text]
               else [$id, "ok", "subagent", "capability:" + $id + " " + $text] end
           end
       ) catch [$id, "bad", "", ""])
@@ -246,6 +253,21 @@ if [[ $action == build ]]; then
     [[ -z ${task_ids[SEL-$id]+x} ]] || malformed tasks
     [[ ${batch_statuses[$i]} == ok ]] || malformed inventory
     command="${batch_commands[$i]}"; kind="${batch_kinds[$i]}"
+    if [[ $kind == focused ]]; then
+      adapter="${command%% *}"
+      target="${command#* }"
+      kind=subagent
+      command="capability:$id $target"
+      if focused_adapter_known "$adapter" &&
+         [[ $adapter == "${CLAUDE_ISSUE_FOCUSED_TEST_ADAPTER:-}" ]] &&
+         focused_runner_argv "${CLAUDE_ISSUE_FOCUSED_TEST_RUNNER:-}" &&
+         focused_target_valid "$adapter" "$target" &&
+         [[ $script_dir/focused-test.sh != *'|'* && $script_dir/focused-test.sh != *$'\r'* && $script_dir/focused-test.sh != *$'\n'* ]]; then
+        printf -v focused_script '%q' "$script_dir/focused-test.sh"
+        kind=test
+        command="bash $focused_script run $adapter $target"
+      fi
+    fi
     [[ -n $command && $command != *'|'* && $command != *$'\r'* && $command != *$'\n'* ]] || malformed inventory
     selected_rows+=("| SEL-$id | selected:${reasons[${selected_indices[$i]}]} | $kind | $command | - | no |")
   done
