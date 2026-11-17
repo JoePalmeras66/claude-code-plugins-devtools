@@ -358,5 +358,39 @@ check 'T10 events off exit 0' test "$rc" = 0
 check 'T10 events off no events dir' test ! -e "$tmp/t10-off/events" -a ! -e "$tmp/t10-off/timing.json"
 check 'T10 events off line' test "$(tail -1 "$tmp/t10-off.out")" = 'verify-tasks: events=- timing=- total_wall_ms=null'
 
+# T11: task-provided blocked reasons only downgrade nonzero command exits.
+table "$tmp/t11-blocked.md" \
+  "$(row self test 'printf "not_runnable\r\n" > "$VERIFY_TASK_BLOCKED_FILE"; exit 78' - no)" \
+  "$(row child command 'exit 0' self no)" \
+  "$(row agent subagent - - no)"
+rc="$(invoke "$tmp/t11-blocked.out" run --tasks "$tmp/t11-blocked.md" --out-dir "$tmp/t11-blocked" --jobs 2)"
+check 'T11 blocked run exit 7' test "$rc" = 7
+check 'T11 blocked evidence result' test "$(md_field "$tmp/t11-blocked/tasks/self.md" 8)" = BLOCKED
+check 'T11 blocked evidence exit dash' test "$(md_field "$tmp/t11-blocked/tasks/self.md" 6)" = -
+check 'T11 blocked evidence ms numeric' bash -c '[[ $1 =~ ^[0-9]+$ ]]' _ "$(md_field "$tmp/t11-blocked/tasks/self.md" 7)"
+check 'T11 blocked reason' grep -qx 'Reason: not_runnable' "$tmp/t11-blocked/tasks/self.md"
+check 'T11 blocked aggregate verdict' grep -qx 'TASKS_VERDICT: BLOCKED' "$tmp/t11-blocked/aggregate.md"
+rc="$(invoke "$tmp/t11-aggregate.out" aggregate --tasks "$tmp/t11-blocked.md" --out-dir "$tmp/t11-blocked")"
+check 'T11 aggregate exit 7' test "$rc" = 7
+check 'T11 blocked child result' test "$(md_field "$tmp/t11-blocked/tasks/child.md" 8)" = BLOCKED
+check 'T11 blocked child reason' grep -qx 'Reason: dependency self' "$tmp/t11-blocked/tasks/child.md"
+check 'T11 subagent reason' grep -qx 'Reason: external verifier required' "$tmp/t11-blocked/tasks/agent.md"
+t11_event_dirs=("$tmp/t11-blocked/events"/verify-tasks-*)
+check 'T11 self END BLOCKED with real exit' test "$(jq -r 'select(.event == "END") | "\(.exit) \(.status)"' "${t11_event_dirs[0]}/self.jsonl" | tr -d '\r')" = '78 BLOCKED'
+
+table "$tmp/t11-pass.md" "$(row pass test 'printf not_runnable > "$VERIFY_TASK_BLOCKED_FILE"; exit 0' - no)"
+rc="$(invoke "$tmp/t11-pass.out" run --tasks "$tmp/t11-pass.md" --out-dir "$tmp/t11-pass" --jobs 2)"
+check 'T11 zero exit stays PASS' test "$rc" = 0 -a "$(md_field "$tmp/t11-pass/tasks/pass.md" 8)" = PASS
+
+table "$tmp/t11-fail.md" \
+  "$(row invalid test 'printf "Not Runnable!" > "$VERIFY_TASK_BLOCKED_FILE"; exit 78' - no)" \
+  "$(row missing test 'exit 78' - no)" \
+  "$(row empty test ': > "$VERIFY_TASK_BLOCKED_FILE"; exit 78' - no)"
+rc="$(invoke "$tmp/t11-fail.out" run --tasks "$tmp/t11-fail.md" --out-dir "$tmp/t11-fail" --jobs 2)"
+check 'T11 invalid reasons fail run' test "$rc" = 1
+for id in invalid missing empty; do
+  check "T11 $id reason stays FAIL" test "$(md_field "$tmp/t11-fail/tasks/$id.md" 8)" = FAIL -a "$(md_field "$tmp/t11-fail/tasks/$id.md" 6)" = 78
+done
+
 if (( failures )); then printf 'test-verify-tasks: %s failure(s)\n' "$failures" >&2; exit 1; fi
 printf 'test-verify-tasks: all passed\n'
