@@ -129,6 +129,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-change-impact.sh
       - name: Selective verification task tests (selector, task evidence and reuse in a temp git repo; jq required)
         run: bash plugins/issue-workflow/tests/test-selective-tasks.sh
+      - name: Focused test runner tests (focused-test.sh adapters, validation and pytest fixture; real pytest section self-skips without pytest; jq required)
+        run: bash plugins/issue-workflow/tests/test-focused-test.sh
       - name: Full-gate policy tests (full-gate-policy.sh risk matrix, decision per mode, config fingerprint, merge-gate regression; jq required)
         run: bash plugins/issue-workflow/tests/test-full-gate-policy.sh
       - name: Full-gate dedup tests (gate-dedup.sh prove/apply/reconcile; temp dirs, jq required)
