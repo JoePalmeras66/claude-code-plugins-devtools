@@ -20,6 +20,14 @@ The order below is the contract order used by `list` and `map`. A missing or emp
 | `test_roots` | paths | `CLAUDE_ISSUE_TEST_ROOTS` (new, optional) | no | `source_roots` |
 | `dependency_graph` | command | `CLAUDE_ISSUE_DEPENDENCY_GRAPH_CMD` (new, optional) | no | `generic:all-impacted` (every component counts as affected) |
 | `changed_components` | command | `CLAUDE_ISSUE_CHANGED_COMPONENTS_CMD` (new, optional) | no | `generic:path-depth` (`CLAUDE_ISSUE_SINGLE_MODE_COMPONENT_DEPTH`, default 2) |
+| `verify.focused.adapter` | adapter-id | `CLAUDE_ISSUE_FOCUSED_TEST_ADAPTER` | no | none: `unconfigured` |
+| `verify.focused.runner` | argv | `CLAUDE_ISSUE_FOCUSED_TEST_RUNNER` | no | none: `unconfigured` |
+
+## Direct focused runner
+
+`scripts/focused-adapters.sh` holds the direct runner's adapter data; it currently recognizes only `python`. The adapter id and runner argv prefix are configuration values, never core defaults. For example, a project may configure `CLAUDE_ISSUE_FOCUSED_TEST_ADAPTER=python` and `CLAUDE_ISSUE_FOCUSED_TEST_RUNNER=python -m pytest`; these are example values, not values supplied by the workflow. `CLAUDE_ISSUE_FOCUSED_TEST_TIMEOUT` optionally sets a positive integer timeout in seconds. The direct runner does not use `CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX`.
+
+For a selected non-`shell-internal` `verify.focused` inventory entry, `selective-tasks.sh build` makes a direct `test` task only when the adapter is known, matches the configured adapter, the configured runner argv is safe, and the target is valid. Unknown or unconfigured cases retain a `subagent` task with `capability:<test-id> <args>`. See [test-inventory-contract.md](./test-inventory-contract.md) for target and execution details.
 
 ## Resolver CLI
 
@@ -57,7 +65,7 @@ These details belong in project configuration or a setup adapter. They are examp
 
 ## Test inventory
 
-The shared test inventory format v1 is defined in [test-inventory-contract.md](./test-inventory-contract.md). Its `command.capability` references existing ids in `capabilities.json`, commonly `verify.focused`; an explicit command remains opaque. An inventory `SELECTION=all` mirrors the existing `dependency_graph` fallback `generic:all-impacted`. The inventory adds no runner, and consumer migration is follow-up work in #206 and #172.
+The shared test inventory format v1 is defined in [test-inventory-contract.md](./test-inventory-contract.md). Its `command.capability` references existing ids in `capabilities.json`, commonly `verify.focused`; an explicit command remains opaque. An inventory `SELECTION=all` mirrors the existing `dependency_graph` fallback `generic:all-impacted`. The inventory script does not execute tests; the selective task builder can use the configured direct focused runner as described above.
 
 ## Setup adapter and examples
 

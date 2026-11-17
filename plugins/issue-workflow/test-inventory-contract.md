@@ -70,7 +70,7 @@ The following codes are the closed set emitted by the script. All inventory vali
 | `unmapped_path` | No owner matches a changed path; select all. |
 | `invalid_change` | Change input is unreadable or a line has invalid syntax/path; select all. An unreadable change file exits 3. |
 
-This contract defines selection data and adds no runner; other consumers still migrate under #172.
+The inventory script defines selection data and does not execute tests. Selected entries may become direct runner tasks through `selective-tasks.sh build` as described below; other consumers still migrate under #172.
 
 ## Change-impact selector
 
@@ -129,6 +129,14 @@ selective-tasks.sh check --tasks <tasks.md> --out-dir <dir> --criteria-count <n>
 `build` exits 0 on success, 3 for an input or inventory problem, and 64 for a usage error. `check` exits 0/1/7 for its verdict, 3 for an input or inventory problem, and 64 for a usage error.
 
 `build` reads the inventory with one `jq` process per run, resolves only the selected ids, and fails closed with exit 3 (`malformed inventory`) on a missing, duplicate, non-object or invalid selected entry, an unreadable inventory, or a truncated/mismatched batch result; outputs are unchanged from before.
+
+### Direct focused tasks
+
+For a selected `verify.focused` entry, `shell-internal` keeps its `test` task with `bash <args>`. For another adapter, `build` uses `scripts/focused-adapters.sh` to check the adapter, target, and configured runner. Only `python` is currently known. When `CLAUDE_ISSUE_FOCUSED_TEST_ADAPTER=python`, `CLAUDE_ISSUE_FOCUSED_TEST_RUNNER` supplies a safe argv prefix, and the target is valid, the row is a `test` task running `bash <quoted focused-test.sh path> run python <args>`. The runner value is configuration, not a core default. Unknown adapters, missing or mismatched configuration, unsafe runner argv, and invalid targets conservatively keep a `subagent` row with `capability:<test-id> <args>`; other capability entries also stay subagent tasks.
+
+For `python`, `<args>` is one pytest node id matching `^[A-Za-z0-9_][A-Za-z0-9_./-]*\.py(::[A-Za-z_][A-Za-z0-9_]*){1,2}(\[[A-Za-z0-9_.,+=-]*\])?$`: a repository-relative `.py` path, one or two `::` identifiers, and an optional bracketed parameter id. The path cannot be absolute, drive-prefixed, tilde-prefixed, contain a doubled slash, backslash, or `..` segment. At execution, `focused-test.sh run <adapter> <target>` also requires the target to be a regular, non-symlink file inside the repository. It checks the configured runner command and its `--version` probe before passing the node id as one argument.
+
+The direct runner exits 78 and reports `BLOCKED <reason>` for `unknown_adapter`, `adapter_mismatch`, `missing_runner_config`, `unsafe_runner`, `invalid_target`, `target_missing`, `missing_interpreter`, `missing_runner`, `invalid_timeout`, `not_runnable`, or `timeout`. `invalid_timeout` means a configured `CLAUDE_ISSUE_FOCUSED_TEST_TIMEOUT` is not a positive integer; `timeout` means the optional timeout command returned 124. Python runner exits 2 through 5 become `not_runnable`; other exits propagate. When `VERIFY_TASK_BLOCKED_FILE` is set, the runner writes the reason there for `verify-tasks.sh` to record as BLOCKED.
 
 `selection.md` contains these lines and table header:
 
