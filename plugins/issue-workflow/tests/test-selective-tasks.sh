@@ -539,4 +539,45 @@ contains "$parity_selection" 'SELECTION=all' unknown_fallback
 contains "$parity_selection" 'DIAG unmapped_path docs/unmapped.txt' unknown_fallback
 parity unknown_fallback
 ok 'shared and unknown impact fallback selects every test'
+
+# A focused capability needs an exact configured adapter, safe runner and node id.
+focused_command_path="$(cd "$plugin_root/scripts" && pwd)/focused-test.sh"
+printf -v focused_command_path '%q' "$focused_command_path"
+focused_case() {
+  local label="$1" adapter="$2" target="$3" capability="${4:-verify.focused}" expected="$5"
+  printf '{"tests":[{"id":"one","adapter":"%s","command":{"capability":"%s","args":"%s"}}]}\n' \
+    "$adapter" "$capability" "$target" | atomic "$parity_inventory"
+  write_selection selective one selected focused_case
+  : > "$tmp/focused-jq.log"
+  JQ_COUNT_LOG="$tmp/focused-jq.log" PATH="$tmp/bin:$PATH" \
+    bash "$builder" build --selection "$parity_selection" --inventory "$parity_inventory" \
+      --mandatory "$parity_mandatory" --out "$tasks" --decisions "$decisions" || die "$label build"
+  [[ $(wc -l < "$tmp/focused-jq.log") == 1 ]] || die "$label jq count"
+  contains "$tasks" "$expected" "$label row"
+}
+parity_inventory="$tmp/focused-inventory.json"
+export CLAUDE_ISSUE_FOCUSED_TEST_ADAPTER=python CLAUDE_ISSUE_FOCUSED_TEST_RUNNER='python3 -m pytest'
+focused_case valid python 'tests/test_ops.py::test_add' verify.focused \
+  "| SEL-one | selected:focused_case | test | bash $focused_command_path run python tests/test_ops.py::test_add | - | no |"
+unset CLAUDE_ISSUE_FOCUSED_TEST_ADAPTER
+focused_case missing_config python 'tests/test_ops.py::test_add' verify.focused \
+  '| SEL-one | selected:focused_case | subagent | capability:one tests/test_ops.py::test_add | - | no |'
+export CLAUDE_ISSUE_FOCUSED_TEST_ADAPTER=python
+for entry in 'ruby tests/test_ops.py::test_add' 'java tests/test_ops.py::test_add' \
+  'python tests/test_ops.py' 'python ../test_ops.py::test_add' \
+  'python tests/../test_ops.py::test_add' 'python tests/test_ops.py::bad;id' \
+  'python tests/test_ops.py::bad&&id'; do
+  adapter="${entry%% *}"; target="${entry#* }"
+  focused_case "fallback-$adapter" "$adapter" "$target" verify.focused \
+    "| SEL-one | selected:focused_case | subagent | capability:one $target | - | no |"
+done
+CLAUDE_ISSUE_FOCUSED_TEST_RUNNER='python3; touch injected' focused_case unsafe_runner python \
+  'tests/test_ops.py::test_add' verify.focused \
+  '| SEL-one | selected:focused_case | subagent | capability:one tests/test_ops.py::test_add | - | no |'
+focused_case other_capability python 'tests/test_ops.py::test_add' verify.other \
+  '| SEL-one | selected:focused_case | subagent | capability:one tests/test_ops.py::test_add | - | no |'
+focused_case shell_internal shell-internal 'tests/test_ops.py::test_add' verify.focused \
+  '| SEL-one | selected:focused_case | test | bash tests/test_ops.py::test_add | - | no |'
+unset CLAUDE_ISSUE_FOCUSED_TEST_ADAPTER CLAUDE_ISSUE_FOCUSED_TEST_RUNNER
+ok 'focused build validates candidates and keeps one jq call'
 printf 'test-selective-tasks: all tests passed\n'
