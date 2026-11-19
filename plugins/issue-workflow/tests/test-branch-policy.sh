@@ -108,8 +108,114 @@ CLAUDE_ISSUE_CI_CHECK=required run 7 verified 286; field '.result == "not_verifi
 integration_report "$sha"
 CLAUDE_ISSUE_INTEGRATION_BRANCH= run 7 verified 286; field '.result == "not_verified" and .branchTarget == null'
 printf 'FULL_GATE: PASS\nVERIFICATION: PASS\n' >"$report_dir/verification-1.md"
-run 0 verified 286
+run 7 verified 286; field '.fullGateBinding == "run_missing"'
 ok verified_integration_evidence
+
+# Full gate PASS uses records produced against a real repository. The ignored
+# workflow directory keeps the snapshot stable while evidence is written.
+bound_repo="$tmp/bound-repo"
+mkdir -p "$bound_repo"
+mkdir -p "$tmp/bound-bin"
+cp "$mock_dir/bin/gh" "$tmp/bound-bin/gh"
+bgit() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$real_git" -C "$bound_repo" \
+  -c core.autocrlf=false -c user.name=t -c user.email=t@example.invalid "$@" | tr -d '\r'; }
+bpolicy() { PATH="$(dirname "$real_git"):$PATH" GIT_CONFIG_GLOBAL=/dev/null \
+  bash "$plugin_root/scripts/full-gate-policy.sh" -C "$bound_repo" "$@"; }
+bgit init -q -b issue/286-x
+printf '.claude/worktrees/\n' >"$bound_repo/.gitignore"
+printf 'base\n' >"$bound_repo/a.txt"
+bgit add -A; bgit commit -q -m base
+bound_dir="$bound_repo/.claude/worktrees/workflow/issue-286"
+mkdir -p "$bound_dir/verification-1.d"
+local_pass_report() { # <mutator>: run real decide/run-bound, then mutate evidence
+  printf 'BRANCH_TARGET: integration\nFULL_GATE: PASS\nVERIFICATION: PASS\n' >"$bound_dir/verification-1.md"
+  bpolicy decide --mode local --target integration --no-selection x --out "$bound_dir/verification-1.d/full-gate.md" >/dev/null
+  bpolicy run-bound --out "$bound_dir/verification-1.d/full-gate-run.md" -- true >/dev/null
+  [[ "$1" == : ]] || "$1"
+}
+bound_run() { # <expected-rc> <command...>
+  local expected="$1"; shift
+  rc=0; out="$(cd "$bound_repo" && env PATH="$tmp/bound-bin:${PATH#"$mock_dir/bin:"}" bash "$script" "$@" 2>"$mock_dir/stderr")" || rc=$?
+  [[ "$rc" == "$expected" ]] || fail "bound $* exit $rc, expected $expected: $out $(cat "$mock_dir/stderr") record=$(cat "$bound_dir/verification-1.d/full-gate-run.md") snapshot=$(bpolicy tree)"
+}
+binding() { field '.result == "not_verified" and .fullGateBinding == "'"$1"'"'; }
+local_pass_report :
+bound_run 0 verified 286; field '.result == null and .fullGate == "PASS"'
+printf 'new\n' >"$bound_repo/new.txt"
+local_pass_report :
+bgit add -A; bgit commit -q -m prepare
+bound_run 0 verified 286
+printf 'late\n' >"$bound_repo/late.txt"
+bound_run 7 verified 286; binding tree_mismatch
+rm -f "$bound_repo/late.txt"
+local_pass_report :
+printf 'unstaged\n' >>"$bound_repo/a.txt"
+bound_run 7 verified 286; binding tree_mismatch
+bgit checkout -q -- a.txt
+local_pass_report :
+printf 'staged\n' >>"$bound_repo/a.txt"; bgit add a.txt
+bound_run 7 verified 286; binding tree_mismatch
+bgit checkout -q HEAD -- a.txt
+local_pass_report :
+printf 'untracked\n' >"$bound_repo/untracked.txt"
+bound_run 7 verified 286; binding tree_mismatch
+rm -f "$bound_repo/untracked.txt"
+local_pass_report :
+printf 'HEAD: unavailable\n' >>"$bound_dir/verification-1.d/full-gate-run.md"
+bound_run 7 verified 286; binding run_malformed
+local_pass_report :
+sed -i 's/^TREE: .*/TREE: unavailable/' "$bound_dir/verification-1.d/full-gate-run.md"
+bound_run 7 verified 286; binding run_unavailable
+local_pass_report :
+sed -i 's/^TREE: .*/TREE: bad/' "$bound_dir/verification-1.d/full-gate-run.md"
+bound_run 7 verified 286; binding run_malformed
+local_pass_report :
+sed -i 's/^FULL_GATE_RUN_RESULT: PASS/FULL_GATE_RUN_RESULT: DRIFT/' "$bound_dir/verification-1.d/full-gate-run.md"
+bound_run 7 verified 286; binding run_not_pass
+local_pass_report :
+sed -i 's/^TREE_AFTER: .*/TREE_AFTER: 1111111111111111111111111111111111111111/' "$bound_dir/verification-1.d/full-gate-run.md"
+bound_run 7 verified 286; binding run_drift
+local_pass_report :
+sed -i 's/^FULL_GATE_RUN_RESULT: PASS/FULL_GATE_RUN_RESULT: FAIL/' "$bound_dir/verification-1.d/full-gate-run.md"
+bound_run 7 verified 286; binding run_not_pass
+local_pass_report :
+rm -f "$bound_dir/verification-1.d/full-gate-run.md"
+bound_run 7 verified 286; binding run_missing
+local_pass_report :
+CLAUDE_ISSUE_CI_CHECK=changed bound_run 7 verified 286; binding config_drift
+local_pass_report :
+sed -i 's/^FULL_GATE_DECISION: local_required/FULL_GATE_DECISION: selective_only/' "$bound_dir/verification-1.d/full-gate.md"
+bound_run 7 verified 286; binding decision_mismatch
+local_pass_report :
+printf 'extra\n' >"$bound_repo/extra.txt"; bgit add -A; bgit commit -q -m extra
+bound_run 7 verified 286; binding tree_mismatch
+local_pass_report :
+bgit commit -q --allow-empty -m first
+bgit commit -q --allow-empty -m second
+bound_run 7 verified 286; binding parent_mismatch
+bgit checkout -q issue/286-x
+local_pass_report :
+foreign="$(bgit commit-tree "$(bgit rev-parse HEAD^{tree})" -p "$(bgit rev-parse HEAD^1)" -m foreign)"
+bgit checkout -q --detach "$foreign"
+bound_run 7 verified 286; binding parent_mismatch
+bgit checkout -q issue/286-x
+local_pass_report :
+pr_fixture develop issue/286-x "$(bgit rev-parse HEAD)" '.statusCheckRollup = []'
+bound_run 0 gate 286 10; field '.ready == true and .fullGateSource == "local"'
+printf 'new head\n' >"$bound_repo/next.txt"; bgit add -A; bgit commit -q -m next
+pr_fixture develop issue/286-x "$(bgit rev-parse HEAD)" '.statusCheckRollup = []'
+bound_run 7 gate 286 10; field '.cause == "integration_evidence_missing" and .fullGateBinding == "tree_mismatch"'
+local_pass_report :
+bound_run 0 gate 286 10; field '.ready == true and .fullGateSource == "local"'
+printf 'stray\n' >"$bound_repo/stray.txt"
+CLAUDE_ISSUE_VERIFY_CMD=true bound_run 7 local-gate 286 10 "$(bgit rev-parse HEAD)"; field '.result == "dirty_worktree"'
+rm -f "$bound_repo/stray.txt"
+CLAUDE_ISSUE_VERIFY_CMD='touch generated.txt' bound_run 7 local-gate 286 10 "$(bgit rev-parse HEAD)"; field '.result == "tree_changed"'
+[[ ! -f "$bound_dir/full-gate-$(bgit rev-parse HEAD).json" ]] || fail 'tree_changed wrote evidence'
+rm -f "$bound_repo/generated.txt"
+CLAUDE_ISSUE_VERIFY_CMD=true bound_run 0 local-gate 286 10 "$(bgit rev-parse HEAD)"
+field '.result == "PASS" and .tree == .treeAfter and .configFingerprint == .configFingerprintAfter'
+ok verified_full_gate_bound
 
 # wait-ci: integration target needs no CI, no gh call at all.
 CLAUDE_ISSUE_CI_CHECK=required run 3 wait-ci 286 10 "$sha"

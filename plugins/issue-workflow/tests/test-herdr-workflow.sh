@@ -2042,6 +2042,7 @@ I=23
 issue_dir="$root/.claude/worktrees/workflow/issue-$I"
 auto_sh="$scripts/auto-worktree.sh"
 atomic_sh="$scripts/atomic-pr.sh"
+full_gate_sh="$scripts/full-gate-policy.sh"
 [[ -x "$auto_sh" && -x "$atomic_sh" ]] || { echo "o: auto-worktree.sh and atomic-pr.sh must exist and be executable" >&2; exit 1; }
 printf 'user edit\n' >"$repo/a.txt"
 printf 'user staged\n' >"$repo/b.txt"
@@ -2116,6 +2117,9 @@ ctx_close single; expect_rc 0 "o: close single"
 # The verifier's PASS lives in the main repository's workflow directory; `atomic-pr.sh verified`
 # runs from <auto> and finds it there.
 printf '# verification\nFULL_GATE: PASS\nVERIFICATION: PASS\n' >"$issue_dir/verification-1.md"
+mkdir -p "$issue_dir/verification-1.d"
+bash "$full_gate_sh" -C "$auto" decide --mode local --no-selection fixture --out "$issue_dir/verification-1.d/full-gate.md" > /dev/null
+bash "$full_gate_sh" -C "$auto" run-bound --out "$issue_dir/verification-1.d/full-gate-run.md" -- true > /dev/null
 set +e
 (cd "$auto" && env -u CLAUDE_ISSUE_CI_CHECK bash "$atomic_sh" verified "$I") >"$tmp/out" 2>"$tmp/err"
 rc=$?

@@ -1884,7 +1884,7 @@ grep -Fq 'codex:codex-rescue (background subagent)' README.md || { echo "README.
 grep -Fq 'codex:codex-rescue (background) -> Codex' workflow-architecture.md || { echo "workflow-architecture.md must document the rescue bridge ([S32], ISSUE-026)" >&2; exit 1; }
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the rescue bridge rules ([S32], ISSUE-026)" >&2; exit 1; }
 # The released version.
-grep -Fq '"version": "0.17.20"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.17.20" >&2; exit 1; }
+grep -Fq '"version": "0.17.21"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.17.21" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }
@@ -2549,8 +2549,17 @@ grep -Fq -- "--match-head-commit $gate_sha" "$gate_mock_dir/merged-4" \
 # wait-ci is bounded by its virtual clock; one case marked `# REAL TIMING:` keeps the real sleep.
 ci_mock_dir="$(fixture_tmpdir claude-ci-test)"
 trap 'rm -rf "$skills_corpus_dir" "$rq_dir" "$ol_dir" "$mock_dir" "$close_mock_dir" "$gate_mock_dir" "$ci_mock_dir" || true' EXIT
-ci_sha=2222222222222222222222222222222222222222
-ci_other_sha=3333333333333333333333333333333333333333
+printf '*\n!.gitignore\n.claude/worktrees/\n' >"$ci_mock_dir/.gitignore"
+git -c init.defaultBranch=issue/79-ci -C "$ci_mock_dir" init -q
+git -C "$ci_mock_dir" config user.email test@example.com
+git -C "$ci_mock_dir" config user.name test
+git -C "$ci_mock_dir" config core.autocrlf false
+git -C "$ci_mock_dir" config commit.gpgsign false
+git -C "$ci_mock_dir" add .gitignore
+git -C "$ci_mock_dir" commit -q -m 'CI fixture base'
+ci_other_sha="$(git -C "$ci_mock_dir" rev-parse HEAD)"
+git -C "$ci_mock_dir" commit -q --allow-empty -m 'CI fixture head'
+ci_sha="$(git -C "$ci_mock_dir" rev-parse HEAD)"
 ci_ok='{"name":"required","status":"COMPLETED","conclusion":"SUCCESS"}'
 ci_pending='{"name":"required","status":"IN_PROGRESS","conclusion":""}'
 ci_green_other='{"name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}'
@@ -2606,19 +2615,6 @@ esac
 EOF
 chmod +x "$ci_mock_dir/gh"
 
-cat > "$ci_mock_dir/git" <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
-case "\$*" in
-  "rev-parse --show-toplevel") echo "$ci_mock_dir" ;;
-  "rev-parse HEAD") echo "$ci_sha" ;;
-  "branch --show-current") echo issue/79-ci ;;
-  *)
-    echo "unexpected git invocation: \$*" >&2
-    exit 99 ;;
-esac
-EOF
-chmod +x "$ci_mock_dir/git"
 [[ ! -e "$ci_mock_dir/.claude/settings.json" ]] || { echo "the CI mock root must not carry .claude/settings.json" >&2; exit 1; }
 
 # ci_env <VAR=value...> <command...>: runs with all CI keys unset unless set explicitly.
@@ -2629,9 +2625,9 @@ ci_real_clock=0
 ci_env() {
   local ci_clock="$plugin_root/tests/fakes/clock:"
   [[ "$ci_real_clock" == 1 ]] && ci_clock=""
-  env -u CLAUDE_ISSUE_CI_CHECK -u CLAUDE_ISSUE_CI_WORKFLOW -u CLAUDE_ISSUE_CI_TIMEOUT_SECONDS -u CLAUDE_ISSUE_CI_POLL_SECONDS -u CLAUDE_ISSUE_CI_CLOCK \
+  (cd "$ci_mock_dir" && env -u CLAUDE_ISSUE_CI_CHECK -u CLAUDE_ISSUE_CI_WORKFLOW -u CLAUDE_ISSUE_CI_TIMEOUT_SECONDS -u CLAUDE_ISSUE_CI_POLL_SECONDS -u CLAUDE_ISSUE_CI_CLOCK \
     PATH="$ci_clock$ci_mock_dir:$PATH" FAKE_SLEEP_LOG="$ci_sleep_log" \
-    CLAUDE_ISSUE_REPO=owner/repo CLAUDE_ISSUE_BASE_BRANCH=master "$@"
+    CLAUDE_ISSUE_REPO=owner/repo CLAUDE_ISSUE_BASE_BRANCH=master "$@")
 }
 # ci_case <pr>: a fresh sleep log for the next case; ci_sleeps / ci_sleep_args read it back.
 ci_case() { ci_sleep_log="$ci_mock_dir/sleeps-$1"; rm -f "$ci_sleep_log"; }
@@ -2858,8 +2854,13 @@ mkdir -p "$fg_dir"
 ci_evidence="$fg_dir/full-gate-$ci_sha.json"
 ci_other_evidence="$fg_dir/full-gate-$ci_other_sha.json"
 ci_evidence_write() {
-  printf '{"issue":79,"pr":%s,"commit":"%s","command":"true","exitCode":%s,"result":"%s","startedAt":"2026-01-01T00:00:00Z","finishedAt":"2026-01-01T00:00:01Z","log":"logs/local-gate.log"}\n' \
-    "$1" "$2" "$3" "$4" >"$5"
+  local tree fingerprint
+  tree="$(git -C "$ci_mock_dir" rev-parse "$2^{tree}")"
+  fingerprint="$(ci_env CLAUDE_ISSUE_CI_CHECK=required CLAUDE_ISSUE_CI_WORKFLOW=ci.yml \
+    bash "$scripts/full-gate-policy.sh" -C "$ci_mock_dir" fingerprint)"
+  fingerprint="${fingerprint#CONFIG_FINGERPRINT: }"
+  printf '{"issue":79,"pr":%s,"commit":"%s","tree":"%s","treeAfter":"%s","configFingerprint":"%s","configFingerprintAfter":"%s","command":"true","exitCode":%s,"result":"%s","startedAt":"2026-01-01T00:00:00Z","finishedAt":"2026-01-01T00:00:01Z","log":"logs/local-gate.log"}\n' \
+    "$1" "$2" "$tree" "$tree" "$fingerprint" "$fingerprint" "$3" "$4" >"$5"
 }
 ci_fallback_gate() { ci_env CLAUDE_ISSUE_CI_CHECK=required CLAUDE_ISSUE_CI_WORKFLOW=ci.yml bash "$scripts/atomic-pr.sh" "$@"; }
 printf '%s\n' disabled_manually >"$ci_mock_dir/wf-state"
@@ -2873,6 +2874,26 @@ ci_gate_fixture 41 "$ci_sha" "[$ci_failed_501,$ci_failed_502]"
 ci_out="$(ci_fallback_gate gate 79 41 2>/dev/null)" && ci_rc=0 || ci_rc=$?
 [[ "$ci_rc" -eq 0 && "$ci_out" == *'"ready":true'* && "$ci_out" == *'"fullGateSource":"local"'* ]] \
   || { echo "gate with only refused failed jobs and local evidence must pass, got $ci_rc '$ci_out' (issue #189)" >&2; exit 1; }
+ci_gate_fixture 46 "$ci_sha" '[]'
+jq 'del(.tree, .treeAfter)' "$ci_evidence" >"$ci_evidence.tmp"
+mv "$ci_evidence.tmp" "$ci_evidence"
+ci_out="$(ci_fallback_gate gate 79 46 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 && "$ci_out" == *'"cause":"ci_pending"'* && "$ci_out" == *'"fullGateSource":"ci"'* ]] \
+  || { echo "gate with missing tree fields must fall back to ci_pending, got $ci_rc '$ci_out' (issue #367)" >&2; exit 1; }
+ci_evidence_write 47 "$ci_sha" 0 PASS "$ci_evidence"
+ci_gate_fixture 47 "$ci_sha" '[]'
+jq '.tree = "0000000000000000000000000000000000000000"' "$ci_evidence" >"$ci_evidence.tmp"
+mv "$ci_evidence.tmp" "$ci_evidence"
+ci_out="$(ci_fallback_gate gate 79 47 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 && "$ci_out" == *'"cause":"ci_pending"'* && "$ci_out" == *'"fullGateSource":"ci"'* ]] \
+  || { echo "gate with mismatched tree must fall back to ci_pending, got $ci_rc '$ci_out' (issue #367)" >&2; exit 1; }
+ci_evidence_write 48 "$ci_sha" 0 PASS "$ci_evidence"
+ci_gate_fixture 48 "$ci_sha" '[]'
+jq '.configFingerprintAfter = "0000000000000000000000000000000000000000"' "$ci_evidence" >"$ci_evidence.tmp"
+mv "$ci_evidence.tmp" "$ci_evidence"
+ci_out="$(ci_fallback_gate gate 79 48 2>/dev/null)" && ci_rc=0 || ci_rc=$?
+[[ "$ci_rc" -eq 7 && "$ci_out" == *'"cause":"ci_pending"'* && "$ci_out" == *'"fullGateSource":"ci"'* ]] \
+  || { echo "gate with config fingerprint drift must fall back to ci_pending, got $ci_rc '$ci_out' (issue #367)" >&2; exit 1; }
 ci_evidence_write 42 "$ci_other_sha" 0 PASS "$ci_other_evidence"
 rm -f "$ci_evidence"
 ci_gate_fixture 42 "$ci_sha" '[]'
@@ -2900,11 +2921,20 @@ ci_evidence_write 45 "$ci_sha" 0 PASS "$ci_evidence"
 ci_out="$(ci_fallback_gate gate 79 45 2>/dev/null)" && ci_rc=0 || ci_rc=$?
 [[ "$ci_rc" -eq 7 ]] || { echo "gate with a genuine failed check must exit 7, got $ci_rc (issue #189)" >&2; exit 1; }
 # Issue #80: atomic-pr.sh verified classifies the highest-numbered verification report without any
-# gh call: PASS + FULL_GATE: PASS, or READY_FOR_CI + FULL_GATE: CI_PENDING with a configured check,
+# gh call: PASS + bound FULL_GATE: PASS, or READY_FOR_CI + FULL_GATE: CI_PENDING with a configured check,
 # exit 0; READY_FOR_CI without the check exit 7 full_gate_missing; anything else exit 7 not_verified.
 fg_dir="$ci_mock_dir/.claude/worktrees/workflow/issue-79"
-# fg_report <n> <full-gate> <verdict>: verification-<n>.md with FULL_GATE and VERIFICATION last.
-fg_report() { mkdir -p "$fg_dir"; printf '# verification report\nCRITERIA: 1/0/0\nFULL_GATE: %s\nVERIFICATION: %s\n' "$2" "$3" >"$fg_dir/verification-$1.md"; }
+# fg_report <n> <full-gate> <verdict>: a fresh verification-<n>.md with FULL_GATE and VERIFICATION last.
+fg_report() { mkdir -p "$fg_dir"; rm -rf "$fg_dir/verification-$1.d"; printf '# verification report\nCRITERIA: 1/0/0\nFULL_GATE: %s\nVERIFICATION: %s\n' "$2" "$3" >"$fg_dir/verification-$1.md"; }
+fg_bound() {
+  local evidence_dir="$fg_dir/verification-$1.d"
+  shift
+  mkdir -p "$evidence_dir"
+  ci_env "$@" bash "$scripts/full-gate-policy.sh" -C "$ci_mock_dir" decide --mode local \
+    --no-selection fixture --target legacy --out "$evidence_dir/full-gate.md" >/dev/null
+  ci_env "$@" bash "$scripts/full-gate-policy.sh" -C "$ci_mock_dir" run-bound \
+    --out "$evidence_dir/full-gate-run.md" -- true >/dev/null
+}
 # fg_verified <expected-rc> <expected-json-fragment> <label> [VAR=value...]
 fg_verified() {
   local want_rc="$1" want="$2" label="$3" got rc; shift 3
@@ -2916,7 +2946,10 @@ fg_verified() {
 rm -rf "$fg_dir"
 fg_verified 7 '"result":"not_verified"' 'without a report'
 fg_report 1 PASS PASS
+fg_verified 7 '"fullGateBinding":"run_missing"' 'unbound local PASS'
+fg_bound 1
 fg_verified 0 '"verification":"PASS"' 'local PASS'
+fg_bound 1 CLAUDE_ISSUE_CI_CHECK=required
 fg_verified 0 '"fullGate":"PASS"' 'local PASS with the key' CLAUDE_ISSUE_CI_CHECK=required
 fg_report 1 SKIPPED PASS
 fg_verified 7 '"result":"not_verified"' 'PASS without FULL_GATE: PASS'
@@ -2930,6 +2963,7 @@ fg_verified 7 '"result":"not_verified"' 'BLOCKED' CLAUDE_ISSUE_CI_CHECK=required
 # The highest attempt wins by number (10 > 2), never by name order.
 fg_report 2 SKIPPED FAIL
 fg_report 10 PASS PASS
+fg_bound 10
 fg_verified 0 '"verification":"PASS"' 'highest attempt PASS'
 fg_report 10 SKIPPED FAIL
 fg_report 2 PASS PASS

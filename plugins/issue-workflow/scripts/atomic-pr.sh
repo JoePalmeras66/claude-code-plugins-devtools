@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
   cat >&2 <<'EOF'
 usage:
-  atomic-pr.sh verified <issue-number>
+  atomic-pr.sh verified <issue-number>  # FULL_GATE: PASS requires bound run evidence
   atomic-pr.sh prepare <issue-number>
   atomic-pr.sh sync-base <issue-number> <pr-number>
   atomic-pr.sh wait-ci <issue-number> <pr-number> <expected-head-sha> [--backoff <positive-seconds>]
@@ -241,10 +241,54 @@ policy_active=false
 if branch_policy_active; then policy_active=true; fi
 
 # verified <issue>: gh-free classification of the highest-numbered verification
-# report (numeric sort of verification-<n>.md). PASS needs FULL_GATE: PASS
+# report (numeric sort of verification-<n>.md). PASS needs bound FULL_GATE: PASS
 # or bound NOT_REQUIRED evidence; READY_FOR_CI needs CI_PENDING and a CI check.
 # Anything else, a missing report or an inconsistent FULL_GATE fails closed.
 if [[ "$cmd" == verified ]]; then
+  full_gate_pass_bound() {
+    local report="$1" run_file="${1%.md}.d/full-gate-run.md" decision_file="${1%.md}.d/full-gate.md"
+    local key value run_head run_tree run_fp after_head after_tree after_fp current_fp local_head snapshot parent commit_tree
+    local -A record=()
+    full_gate_binding=''
+    if [[ ! -r "$run_file" || ! -f "$run_file" ]]; then full_gate_binding=run_missing; return 1; fi
+    for key in FULL_GATE_RUN HEAD TREE CONFIG_FINGERPRINT HEAD_AFTER TREE_AFTER CONFIG_FINGERPRINT_AFTER EXIT_CODE FULL_GATE_RUN_RESULT REASON; do
+      if [[ "$(grep -c "^$key:" "$run_file" || true)" != 1 ]]; then full_gate_binding=run_malformed; return 1; fi
+      value="$(sed -n "s/^$key: //p" "$run_file" | tr -d '\r')"
+      if [[ -z "$value" || "$value" == *$'\n'* ]]; then full_gate_binding=run_malformed; return 1; fi
+      record[$key]="$value"
+    done
+    if [[ "${record[FULL_GATE_RUN]}" != 1 ]]; then full_gate_binding=run_malformed; return 1; fi
+    for key in HEAD TREE CONFIG_FINGERPRINT HEAD_AFTER TREE_AFTER CONFIG_FINGERPRINT_AFTER; do
+      if [[ "${record[$key]}" == unavailable ]]; then full_gate_binding=run_unavailable; return 1; fi
+      if [[ ! "${record[$key]}" =~ ^[0-9a-f]{40}$ ]]; then full_gate_binding=run_malformed; return 1; fi
+    done
+    run_head="${record[HEAD]}"; run_tree="${record[TREE]}"; run_fp="${record[CONFIG_FINGERPRINT]}"
+    after_head="${record[HEAD_AFTER]}"; after_tree="${record[TREE_AFTER]}"; after_fp="${record[CONFIG_FINGERPRINT_AFTER]}"
+    if [[ "$run_head" != "$after_head" || "$run_tree" != "$after_tree" || "$run_fp" != "$after_fp" ]]; then full_gate_binding=run_drift; return 1; fi
+    if [[ "${record[FULL_GATE_RUN_RESULT]}" != PASS || "${record[EXIT_CODE]}" != 0 ]]; then full_gate_binding=run_not_pass; return 1; fi
+    if [[ ! -r "$decision_file" || "$(grep -c '^HEAD:' "$decision_file" || true)" != 1 \
+      || "$(grep -c '^FULL_GATE_DECISION:' "$decision_file" || true)" != 1 ]] \
+      || ! grep -Fxq "HEAD: $run_head" "$decision_file" \
+      || ! grep -Fxq 'FULL_GATE_DECISION: local_required' "$decision_file"; then
+      full_gate_binding=decision_mismatch; return 1
+    fi
+    current_fp="$(config_fingerprint 2>/dev/null || true)"; current_fp="${current_fp//$'\r'/}"
+    if [[ "$current_fp" != "$run_fp" ]]; then full_gate_binding=config_drift; return 1; fi
+    local_head="$(git rev-parse HEAD 2>/dev/null || true)"; local_head="${local_head//$'\r'/}"
+    snapshot="$(bash "$script_dir/full-gate-policy.sh" tree 2>/dev/null || true)"; snapshot="${snapshot//$'\r'/}"
+    snapshot="${snapshot#TREE: }"
+    if [[ "$local_head" == "$run_head" ]]; then
+      if [[ "$snapshot" != "$run_tree" ]]; then full_gate_binding=tree_mismatch; return 1; fi
+      return 0
+    fi
+    parent="$(git rev-parse --verify --quiet HEAD^1 2>/dev/null || true)"; parent="${parent//$'\r'/}"
+    if [[ "$parent" != "$run_head" ]]; then
+      if [[ -n "$parent" ]]; then full_gate_binding=parent_mismatch; else full_gate_binding=head_mismatch; fi
+      return 1
+    fi
+    commit_tree="$(git rev-parse HEAD^{tree} 2>/dev/null || true)"; commit_tree="${commit_tree//$'\r'/}"
+    if [[ "$commit_tree" != "$run_tree" || "$snapshot" != "$commit_tree" ]]; then full_gate_binding=tree_mismatch; return 1; fi
+  }
   evidence_bound_to_head() {
     local decision_file="$1" ev_head ev_trees ev_tree local_head local_tree local_parent
     local_head="$(git rev-parse HEAD 2>/dev/null || true)"
@@ -331,8 +375,10 @@ if [[ "$cmd" == verified ]]; then
     [[ -n "$gates" && "$gates" != *$'\n'* ]] && full_gate="$gates"
   fi
   result=not_verified
+  full_gate_binding=''
   if [[ "$verification" == PASS && "$full_gate" == PASS ]]; then
-    result=verified
+    if full_gate_pass_bound "$report"; then result=verified
+    else echo "atomic-pr.sh: full gate evidence not bound: $full_gate_binding" >&2; fi
   elif [[ "$verification" == READY_FOR_CI && "$full_gate" == CI_PENDING ]]; then
     if [[ "$policy_active" == true ]]; then result=not_verified
     elif [[ -n "$ci_check" ]]; then result=verified; else result=full_gate_missing; fi
@@ -387,13 +433,14 @@ if [[ "$cmd" == verified ]]; then
     fi
   fi
   jq -cn --arg result "$result" --arg verification "$verification" --arg fullGate "$full_gate" \
-    --arg ciCheck "$ci_check" --arg report "$report" --argjson policy "$policy_active" '
+    --arg ciCheck "$ci_check" --arg report "$report" --arg binding "$full_gate_binding" --argjson policy "$policy_active" '
     {verification:(if $verification == "" then null else $verification end),
      fullGate:(if $fullGate == "" then null else $fullGate end),
      ciCheck:(if $ciCheck == "" then null else $ciCheck end),
      report:(if $report == "" then null else $report end)}
     + (if $policy then {branchTarget:"integration"} else {} end)
-    + (if $result == "verified" then {} else {result:$result} end)'
+    + (if $result == "verified" then {} else {result:$result} end)
+    + (if $binding == "" then {} else {fullGateBinding:$binding} end)'
   [[ "$result" == verified ]] && exit 0
   exit 7
 fi
@@ -608,16 +655,21 @@ EOF
         '{pr:$pr,commit:$commit,head:$head,result:"local_head_mismatch"}'
       exit 7
     fi
-    if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+    commit_tree="$(git rev-parse "$commit^{tree}" 2>/dev/null || true)"; commit_tree="${commit_tree//$'\r'/}"
+    before_tree="$(bash "$script_dir/full-gate-policy.sh" tree 2>/dev/null || true)"; before_tree="${before_tree//$'\r'/}"
+    before_tree="${before_tree#TREE: }"
+    if [[ ! "$commit_tree" =~ ^[0-9a-f]{40}$ || "$before_tree" != "$commit_tree" ]]; then
       jq -cn --argjson pr "$pr" --arg commit "$commit" \
         '{pr:$pr,commit:$commit,result:"dirty_worktree"}'
       exit 7
     fi
+    before_fp="$(config_fingerprint 2>/dev/null || true)"; before_fp="${before_fp//$'\r'/}"
     resolve_main_root
     evidence_dir="$main_root/.claude/worktrees/workflow/issue-$issue"
     log="$evidence_dir/logs/local-gate-$commit.log"
     evidence="$evidence_dir/full-gate-$commit.json"
     mkdir -p "$evidence_dir/logs"
+    rm -f "$evidence"
     gate_now_ms() {
       local t
       if [[ -n "${EPOCHREALTIME:-}" ]]; then
@@ -643,6 +695,17 @@ EOF
         '{pr:$pr,commit:$commit,head:$head,result:"head_changed"}'
       exit 7
     fi
+    after_tree="$(bash "$script_dir/full-gate-policy.sh" tree 2>/dev/null || true)"; after_tree="${after_tree//$'\r'/}"
+    after_tree="${after_tree#TREE: }"
+    if [[ "$after_tree" != "$before_tree" || ! "$after_tree" =~ ^[0-9a-f]{40}$ ]]; then
+      jq -cn --argjson pr "$pr" --arg commit "$commit" '{pr:$pr,commit:$commit,result:"tree_changed"}'
+      exit 7
+    fi
+    after_fp="$(config_fingerprint 2>/dev/null || true)"; after_fp="${after_fp//$'\r'/}"
+    if [[ "$after_fp" != "$before_fp" || ! "$after_fp" =~ ^[0-9a-f]{40}$ ]]; then
+      jq -cn --argjson pr "$pr" --arg commit "$commit" '{pr:$pr,commit:$commit,result:"config_changed"}'
+      exit 7
+    fi
     gate_result=FAIL
     [[ "$verify_exit" -eq 0 ]] && gate_result=PASS
     evidence_tmp="$(mktemp "$evidence_dir/.full-gate-$commit.XXXXXXXX")"
@@ -652,10 +715,13 @@ EOF
       --arg result "$gate_result" --arg startedAt "$started_at" --arg finishedAt "$finished_at" \
       --arg log "$log" --argjson startedAtMs "$started_ms" --argjson finishedAtMs "$finished_ms" \
       --arg runId "$run_id" --arg eventsDir "$events_dir" \
+      --arg tree "$before_tree" --arg treeAfter "$after_tree" \
+      --arg configFingerprint "$before_fp" --arg configFingerprintAfter "$after_fp" \
       '{issue:$issue,pr:$pr,commit:$commit,command:$command,exitCode:$exitCode,
         result:$result,startedAt:$startedAt,finishedAt:$finishedAt,log:$log,
         startedAtMs:$startedAtMs,finishedAtMs:$finishedAtMs,wallMs:($finishedAtMs - $startedAtMs),
-        runId:$runId,eventsDir:$eventsDir}' >"$evidence_tmp"
+        runId:$runId,eventsDir:$eventsDir,tree:$tree,treeAfter:$treeAfter,
+        configFingerprint:$configFingerprint,configFingerprintAfter:$configFingerprintAfter}' >"$evidence_tmp"
     mv -f "$evidence_tmp" "$evidence"
     trap - EXIT
     jq -c . "$evidence"
@@ -698,9 +764,11 @@ EOF
       [[ "$(jq -r '.fullGate // ""' <<<"${verified_out:-null}" 2>/dev/null || true)" == NOT_REQUIRED ]] && source_kind=selective
       evidence="$(jq -r '.report // ""' <<<"${verified_out:-null}" 2>/dev/null || true)"
       if [[ "$cause" != pass ]]; then
-        jq -c --arg cause "$cause" --arg target "$target" --arg expected "$local_head" "$ci_jq_defs"'
+        binding="$(jq -r '.fullGateBinding // ""' <<<"${verified_out:-null}" 2>/dev/null || true)"
+        jq -c --arg cause "$cause" --arg target "$target" --arg expected "$local_head" --arg binding "$binding" "$ci_jq_defs"'
           {pr:.number,url,state,isDraft,mergeable,mergeStateStatus,head:(.headRefOid // null),headRef:.headRefName,
-           base:.baseRefName,expectedHead:$expected,branchTarget:$target,blockingReviews:blocking_reviews,cause:$cause}' <<<"$info"
+           base:.baseRefName,expectedHead:$expected,branchTarget:$target,blockingReviews:blocking_reviews,cause:$cause}
+          + (if $cause == "integration_evidence_missing" and $binding != "" then {fullGateBinding:$binding} else {} end)' <<<"$info"
         [[ "$cause" == transient ]] && exit 6
         exit 7
       fi
@@ -719,9 +787,15 @@ EOF
       evidence_file="$main_root/.claude/worktrees/workflow/issue-$issue/full-gate-$evidence_head.json"
       local_head="$(git rev-parse HEAD)" || fail 2 "cannot resolve local HEAD"
       local_head="${local_head//$'\r'/}"
+      local_tree="$(git rev-parse HEAD^{tree} 2>/dev/null || true)"; local_tree="${local_tree//$'\r'/}"
+      snapshot="$(bash "$script_dir/full-gate-policy.sh" tree 2>/dev/null || true)"; snapshot="${snapshot//$'\r'/}"
+      snapshot="${snapshot#TREE: }"
+      current_fp="$(config_fingerprint 2>/dev/null || true)"; current_fp="${current_fp//$'\r'/}"
       if [[ "$evidence_head" =~ ^[0-9a-fA-F]{40}$ && "$evidence_head" == "$local_head" && -r "$evidence_file" ]] \
-        && jq -e --arg commit "$evidence_head" --argjson issue "$issue" --argjson pr "$pr" \
-          '.commit == $commit and .issue == $issue and .pr == $pr and .exitCode == 0 and .result == "PASS"' \
+        && [[ "$local_tree" =~ ^[0-9a-f]{40}$ && "$snapshot" == "$local_tree" && "$current_fp" =~ ^[0-9a-f]{40}$ ]] \
+        && jq -e --arg commit "$evidence_head" --arg tree "$local_tree" --arg fp "$current_fp" --argjson issue "$issue" --argjson pr "$pr" \
+          '.commit == $commit and .issue == $issue and .pr == $pr and .exitCode == 0 and .result == "PASS"
+           and .tree == $tree and .treeAfter == $tree and .configFingerprint == $fp and .configFingerprintAfter == $fp' \
           "$evidence_file" >/dev/null 2>&1; then
         local_mode=true
         evidence="$evidence_file"
