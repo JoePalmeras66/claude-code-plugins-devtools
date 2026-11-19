@@ -154,7 +154,7 @@ expect_rc 0 'legacy package rebuild'
 [[ "$(tree)" == "$expected_tree" ]] || fail 'legacy package rebuild changed the tree'
 run_wp cleanup "$issue" --force
 expect_rc 0 'cleanup'
-if git -C "$repo" config --list | grep -qi 'issueworkflowbase'; then
+if git -C "$repo" config --list | grep -i 'issueworkflowbase' >/dev/null; then
   fail 'cleanup left a package base in git config'
 fi
 

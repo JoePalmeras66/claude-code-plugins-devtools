@@ -96,7 +96,7 @@ stats() {
 
 # report_row <gate>: the table row of the gate as `<runs> <median> <min> <max> <failed>`.
 report_row() {
-  tr -d '\r' <"$report" | grep -E "^\| $1 \|" | head -1 \
+  tr -d '\r' <"$report" | grep -E "^\| $1 \|" | sed -n 1p \
     | awk -F'|' '{ out = ""; for (i = 3; i <= 7; i++) { gsub(/[[:space:]]/, "", $i); out = out (i > 3 ? " " : "") $i } print out }'
 }
 
@@ -109,7 +109,7 @@ for gate in serial parallel; do
     fail "$gate row: report '${got:-<missing>}', recomputed '$want'"
   fi
   n="${want%% *}"
-  if tr -d '\r' <"$report" | grep -qx -- "- $gate gate: $n runs"; then
+  if tr -d '\r' <"$report" | grep -x -- "- $gate gate: $n runs" >/dev/null; then
     pass "$gate run count line: $n runs"
   else
     fail "$gate run count line '- $gate gate: $n runs' missing"
@@ -127,7 +127,7 @@ hundredths="$(jq -rs '
   | ($s * 100 / $p + 0.5 | floor)
 ' "${runs[@]}")"
 speedup="$(printf '%d.%02d' $((hundredths / 100)) $((hundredths % 100)))"
-if tr -d '\r' <"$report" | grep -qx -- "Speedup: $speedup"; then
+if tr -d '\r' <"$report" | grep -x -- "Speedup: $speedup" >/dev/null; then
   pass "speedup: $speedup"
 else
   fail "speedup: report '$(tr -d '\r' <"$report" | grep -m1 '^Speedup:' || echo '<missing>')', recomputed 'Speedup: $speedup'"
@@ -135,10 +135,10 @@ fi
 
 # section <heading>: the lines of a `## <heading>` section up to the next `## `.
 section() {
-  tr -d '\r' <"$report" | awk -v h="## $1" '$0 == h { on = 1; next } on && /^## / { exit } on { print }'
+  tr -d '\r' <"$report" | awk -v h="## $1" 'done { next } $0 == h { on = 1; next } on && /^## / { done = 1; next } on { print }'
 }
 
-raw_report="$(section 'Raw data' | awk '/^```/ { if (on) exit; on = 1; next } on { print }')"
+raw_report="$(section 'Raw data' | awk 'done { next } /^```/ { if (on) { done = 1; next } on = 1; next } on { print }')"
 raw_files="$(for f in "${runs[@]}"; do tr -d '\r' <"$f"; done)"
 if [[ -n $raw_report && $raw_report == "$raw_files" ]]; then
   pass "raw data block equals run-1..3.json"

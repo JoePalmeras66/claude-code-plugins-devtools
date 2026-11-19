@@ -71,10 +71,10 @@ command -v jq >/dev/null 2>&1 || die "jq is required"
 
 # section <heading>: the lines of a `## <heading>` section up to the next `## `.
 section() {
-  tr -d '\r' <"$report" | awk -v h="## $1" '$0 == h { on = 1; next } on && /^## / { exit } on { print }'
+  tr -d '\r' <"$report" | awk -v h="## $1" 'done { next } $0 == h { on = 1; next } on && /^## / { done = 1; next } on { print }'
 }
 
-raw="$(section 'Raw data' | awk '/^```/ { if (on) exit; on = 1; next } on { print }')"
+raw="$(section 'Raw data' | awk 'done { next } /^```/ { if (on) { done = 1; next } on = 1; next } on { print }')"
 [[ -n $raw ]] || die "no fenced block under '## Raw data' in $report"
 n_lines="$(grep -c . <<<"$raw")"
 (( n_lines >= 3 )) || die "fewer than 3 raw lines in $report"
@@ -88,7 +88,7 @@ done <<<"$raw"
 failures=0
 pass() { printf 'ok: %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*"; failures=$((failures + 1)); }
-has_line() { tr -d '\r' <"$report" | grep -qxF -- "$1"; }
+has_line() { tr -d '\r' <"$report" | grep -xF -- "$1" >/dev/null; }
 
 # stats <variant>: prints `<runs> <median> <p95> <min> <max> <failed>`.
 stats() {
@@ -105,7 +105,7 @@ stats() {
 
 # report_row <variant>: the table row as `<runs> <median> <p95> <min> <max> <failed>`.
 report_row() {
-  tr -d '\r' <"$report" | grep -E "^\| $1 \|" | head -1 \
+  tr -d '\r' <"$report" | grep -E "^\| $1 \|" | sed -n 1p \
     | awk -F'|' '{ out = ""; for (i = 3; i <= 8; i++) { gsub(/[[:space:]]/, "", $i); out = out (i > 3 ? " " : "") $i } print out }'
 }
 
@@ -181,7 +181,7 @@ else
   fail "rollback section lacks 'FULL_GATE_DECISION: policy' and 'REASON: core_inactive'"
 fi
 
-if tr -d '\r' <"$report" | grep -q '#422'; then pass "activation waits for #422"; else fail "no #422 reference"; fi
+if tr -d '\r' <"$report" | grep '#422' >/dev/null; then pass "activation waits for #422"; else fail "no #422 reference"; fi
 
 if [[ -n $data ]]; then
   raw_files=""

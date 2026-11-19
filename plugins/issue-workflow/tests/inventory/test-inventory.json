@@ -103,6 +103,7 @@
         "plugins/issue-workflow/scripts/run-quiet.sh",
         "plugins/issue-workflow/scripts/progress-note.sh",
         "plugins/issue-workflow/scripts/parallel-gate.sh",
+        "plugins/issue-workflow/scripts/wsl-gate.sh",
         "plugins/issue-workflow/scripts/verify-tasks.sh",
         "plugins/issue-workflow/scripts/runner-events.sh",
         "plugins/issue-workflow/scripts/selective-tasks.sh",
@@ -142,6 +143,7 @@
         "plugins/issue-workflow/tests/test-gate-dedup.sh",
         "plugins/issue-workflow/tests/test-verify-tasks.sh",
         "plugins/issue-workflow/tests/test-parallel-gate.sh",
+        "plugins/issue-workflow/tests/test-wsl-gate.sh",
         "plugins/issue-workflow/tests/test-runner-events.sh",
         "plugins/issue-workflow/tests/serial-only.txt",
         "plugins/issue-workflow/tests/test-gate-config.sh",
@@ -965,6 +967,17 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-parallel-gate.sh"
+      }
+    },
+    {
+      "id": "iw-wsl-gate",
+      "domain": "selection",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-wsl-gate.sh"
       }
     },
     {

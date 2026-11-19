@@ -105,7 +105,7 @@ select_run() {
       || die "change-impact.sh failed for $id"
     bash "$scripts/selective-tasks.sh" build --selection "$raw" --inventory "$inventory" --mandatory "$tmp/mandatory.md" \
       --out "$tmp/tasks-$id.md" --decisions "$sel" >/dev/null || die "selective-tasks.sh build failed for $id"
-    kind="$(sed -n 's/^SELECTION: *//p; s/^SELECTION=//p' "$raw" | head -1 | tr -d '\r')"
+    kind="$(sed -n 's/^SELECTION: *//p; s/^SELECTION=//p' "$raw" | sed -n 1p | tr -d '\r')"
     mapfile -t selected < <(sed -n 's/^| \([^ |]*\) | selected | .*/\1/p' "$sel" | tr -d '\r' | sort)
     n=${#selected[@]}
     is_sel=()

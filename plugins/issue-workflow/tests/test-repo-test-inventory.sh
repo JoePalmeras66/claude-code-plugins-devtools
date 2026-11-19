@@ -97,7 +97,7 @@ done > "$tmp/owned.chg"
 out="$(bash "$resolver" resolve "$inventory" --changes "$tmp/owned.chg" 2>&1 || true)"
 if [[ -s $tmp/owned.chg ]] && ! grep -Eq '^DIAG (unmapped_path|ambiguous_owner)' <<< "$out" && has "$out" 'SELECTION=selective'; then
   pass "ownership: $(wc -l < "$tmp/owned.chg" | tr -d ' ') tracked files owned without unmapped_path/ambiguous_owner"
-else fail "ownership: $(grep '^DIAG' <<< "$out" | head -5 | tr '\n' ' ')"; fi
+else fail "ownership: $(grep '^DIAG' <<< "$out" | sed -n 1,5p | tr '\n' ' ')"; fi
 if jq -e '(.sharedPaths | all(.reason | type == "string" and length > 0))
           and (.overrides | all(.reason | type == "string" and length > 0))
           and (.domains | all(.interfaces | length > 0))' "$inventory" >/dev/null; then

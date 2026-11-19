@@ -76,7 +76,7 @@ grep -Fq '.claude/settings.json' "$creator" || { echo "github-issue-creator must
 grep -Fq 'AskUserQuestion' "$creator" || { echo "github-issue-creator must ask before creating" >&2; exit 1; }
 grep -Fq 'CLAUDE_ISSUE_ID_PREFIX' $scripts/config.sh || { echo "config.sh must document CLAUDE_ISSUE_ID_PREFIX" >&2; exit 1; }
 grep -Fq 'CLAUDE_ISSUE_ID_PREFIX' README.md || { echo "README.md must document CLAUDE_ISSUE_ID_PREFIX" >&2; exit 1; }
-if bash -c "source '$scripts/config.sh' && printf '%s\n' \"\${ISSUE_WORKFLOW_CONFIG_KEYS[@]}\"" | grep -q 'CLAUDE_ISSUE_ID_PREFIX'; then
+if bash -c "source '$scripts/config.sh' && printf '%s\n' \"\${ISSUE_WORKFLOW_CONFIG_KEYS[@]}\"" | grep 'CLAUDE_ISSUE_ID_PREFIX' >/dev/null; then
   echo "CLAUDE_ISSUE_ID_PREFIX must stay optional (not part of ISSUE_WORKFLOW_CONFIG_KEYS)" >&2
   exit 1
 fi
@@ -250,7 +250,7 @@ done
 # with `mergedAt` between the merge and role-close (close only after a confirmed merge).
 # s33_first_offset <text> <marker>: byte offset of the first occurrence, empty when absent.
 s33_first_offset() {
-  LC_ALL=C grep -boF -- "$2" <<<"$1" | head -n 1 | cut -d: -f1 || true
+  LC_ALL=C grep -boF -- "$2" <<<"$1" | sed -n 1p | cut -d: -f1 || true
 }
 # s33_in_order <text> <marker...>: 0 when every marker occurs and their first occurrences are ordered.
 s33_in_order() {
@@ -357,7 +357,7 @@ for ci_key in CLAUDE_ISSUE_CI_CHECK CLAUDE_ISSUE_CI_TIMEOUT_SECONDS CLAUDE_ISSUE
   for doc in "$scripts/config.sh" README.md "$skills/setup/SKILL.md"; do
     grep -Fq -- "$ci_key" "$doc" || { echo "$doc must name $ci_key (S33, ISSUE-036)" >&2; exit 1; }
   done
-  if bash -c "source '$scripts/config.sh' && printf '%s\n' \"\${ISSUE_WORKFLOW_CONFIG_KEYS[@]}\"" | grep -Fxq -- "$ci_key"; then
+  if bash -c "source '$scripts/config.sh' && printf '%s\n' \"\${ISSUE_WORKFLOW_CONFIG_KEYS[@]}\"" | grep -Fx -- "$ci_key" >/dev/null; then
     echo "$ci_key must stay optional (not part of ISSUE_WORKFLOW_CONFIG_KEYS) (S33, ISSUE-036)" >&2; exit 1
   fi
 done
@@ -472,7 +472,7 @@ for s34_doc in safeguards.md README.md workflow-architecture.md; do
   grep -Fq '`timings`' "$s34_doc" || { echo "$s34_doc must name the timings block ([S34], ISSUE-083)" >&2; exit 1; }
   grep -Fq 'abortedPhase' "$s34_doc" || { echo "$s34_doc must name abortedPhase ([S34], ISSUE-083)" >&2; exit 1; }
 done
-grep -E '^\| S34 \|' safeguards.md | grep -Fq 'not_run' || { echo "S34 must distinguish skipped from not_run ([S34], ISSUE-083)" >&2; exit 1; }
+grep -E '^\| S34 \|' safeguards.md | grep -F 'not_run' >/dev/null || { echo "S34 must distinguish skipped from not_run ([S34], ISSUE-083)" >&2; exit 1; }
 
 # [S12] Bounded loops: an interrupted planner or implementer is continued at most
 # CLAUDE_ISSUE_MAX_CONTINUATIONS times (default 2) by a fresh agent, the fix loop runs at most
@@ -689,7 +689,7 @@ result_test=tests/test-herdr-result.sh
 grep -Fq 'never decides' "$result_test" || { echo "$result_test must pin that the agent state never decides" >&2; exit 1; }
 result_sh=$scripts/herdr-result.sh
 [[ -x "$result_sh" ]] || { echo "missing or non-executable $result_sh" >&2; exit 1; }
-if grep -v '^[[:space:]]*#' "$result_sh" | grep -Eq 'send-keys|agent prompt|agent start'; then
+if grep -v '^[[:space:]]*#' "$result_sh" | grep -E 'send-keys|agent prompt|agent start' >/dev/null; then
   echo "herdr-result.sh must never act on the agent" >&2; exit 1
 fi
 
@@ -730,7 +730,7 @@ grep -Fq 'Never pass `--dangerously-skip-permissions`' "$skill" || { echo "workf
 # role's gates instead, and the refusal that stops an unconfirmed one.
 grep -Fq 'gatesEnforcedBy' "$skill" && grep -Fq 'gates_unenforceable' "$skill" || { echo "workflow must state what confirms the implementer's gates and how an unconfirmed one is refused (ISSUE-018)" >&2; exit 1; }
 grep -Fq 'never run `work-packages.sh cleanup` yourself' "$skill" || { echo "workflow must leave work-packages.sh cleanup to the user" >&2; exit 1; }
-if grep -E 'dangerously-skip-permissions|bypassPermissions' "$skill" | grep -vq 'Never pass'; then
+if grep -E 'dangerously-skip-permissions|bypassPermissions' "$skill" | grep -v 'Never pass' >/dev/null; then
   echo "workflow must never enable a permission bypass" >&2; exit 1
 fi
 workflow_test=tests/test-herdr-workflow.sh
@@ -925,7 +925,7 @@ s33_in_order "$fg_approve" 'atomic-pr.sh" wait-ci' 'atomic-pr.sh" gate' 'PR_READ
   || { echo "$atomic_skill APPROVE must show PR_READY_TO_MERGE only after wait-ci and the gate (issue #80)" >&2; exit 1; }
 [[ "$fg_approve" == *'never shows `PR_READY_TO_MERGE`'* ]] || { echo "$atomic_skill APPROVE must withhold PR_READY_TO_MERGE after a failed wait (issue #80)" >&2; exit 1; }
 # Negative: an APPROVE copy that merges, or that shows PR_READY_TO_MERGE before wait-ci, is rejected.
-fg_neg="$(awk '{ print } /^## 2\. APPROVE mode/ { print "Show `PR_READY_TO_MERGE: <url>` now." }' "$atomic_skill" | awk '/^## 2\. APPROVE mode/ { f = 1; print; next } f && /^## / { exit } f')"
+fg_neg="$(awk '{ print } /^## 2\. APPROVE mode/ { print "Show `PR_READY_TO_MERGE: <url>` now." }' "$atomic_skill" | awk 'done { next } /^## 2\. APPROVE mode/ { f = 1; print; next } f && /^## / { done = 1; next } f')"
 if s33_in_order "$fg_neg" 'atomic-pr.sh" wait-ci' 'atomic-pr.sh" gate' 'PR_READY_TO_MERGE' 2>/dev/null; then
   echo "an APPROVE section showing PR_READY_TO_MERGE before wait-ci must be rejected (issue #80)" >&2; exit 1
 fi
@@ -935,7 +935,7 @@ grep -Fq 'Phase 2' "$agents/acceptance-verifier.md" || { echo "$agents/acceptanc
 # the skill maps `dev-server.sh start` exit 4 `not_required` and presents BROWSER_REQUIRED.
 planner_contract="$roles_dir/issue-planner.md"
 # (a) the definition sentence is identical in both contracts.
-ui_definition="$(grep -o 'A criterion needs a rendered UI when it is about [^.]*\.' "$verifier_contract" | head -n 1)"
+ui_definition="$(grep -o 'A criterion needs a rendered UI when it is about [^.]*\.' "$verifier_contract" | sed -n 1p)"
 [[ -n "$ui_definition" ]] || { echo "$verifier_contract must define when a criterion needs a rendered UI (issue #84)" >&2; exit 1; }
 grep -Fq -- "$ui_definition" "$planner_contract" || { echo "$planner_contract must quote the verifier definition verbatim: $ui_definition (issue #84)" >&2; exit 1; }
 # (b) the planner return block carries BROWSER_REQUIRED before PLAN_STATUS and stays at most ten lines.
@@ -946,7 +946,7 @@ browser_line="$(grep -n '^BROWSER_REQUIRED:' <<<"$planner_block" | cut -d: -f1)"
 decisions_line="$(grep -n '^DECISIONS:' <<<"$planner_block" | cut -d: -f1)"
 status_line="$(grep -n '^PLAN_STATUS:' <<<"$planner_block" | cut -d: -f1)"
 (( decisions_line < browser_line && browser_line < status_line )) || { echo "$planner_contract return block must order DECISIONS < BROWSER_REQUIRED < PLAN_STATUS (issue #84)" >&2; exit 1; }
-decision_lines="$(grep -o 'at most [a-z]* lines' <<<"$planner_block" | head -n 1)"
+decision_lines="$(grep -o 'at most [a-z]* lines' <<<"$planner_block" | sed -n 1p)"
 case "$decision_lines" in
   'at most one lines'|'at most two lines') ;;
   *) echo "$planner_contract return block must keep the decision lines short enough for ten lines in total, got '$decision_lines' (issue #84)" >&2; exit 1 ;;
@@ -982,8 +982,8 @@ for phrase in '`--chrome` and a tool allowlist alone are no proof' 'browser-capa
 done
 if grep -Eiq 'danger[o]usly|bypassPermissions' <<<"$probe_par"; then echo "develop-issue browser probe must not use a permission bypass (issue #176)" >&2; exit 1; fi
 probe_line="$(grep -n '^Browser probe, once per run before verifier attempt 1' "$skill" | cut -d: -f1)"
-devserver_line="$(grep -n 'Before the start of every attempt run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/dev-server.sh" start <number>`' "$skill" | cut -d: -f1 | head -n 1)"
-verdict_line="$(grep -n 'herdr-result.sh" role <number> role-verify ' "$skill" | cut -d: -f1 | head -n 1)"
+devserver_line="$(grep -n 'Before the start of every attempt run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/dev-server.sh" start <number>`' "$skill" | cut -d: -f1 | sed -n 1p)"
+verdict_line="$(grep -n 'herdr-result.sh" role <number> role-verify ' "$skill" | cut -d: -f1 | sed -n 1p)"
 [[ -n "$devserver_line" && -n "$verdict_line" ]] && (( devserver_line < probe_line && probe_line < verdict_line )) \
   || { echo "develop-issue step 5 must place the browser probe after the dev server start and before the verifier verdict (issue #176)" >&2; exit 1; }
 # The probe mode lives only in the verifier contract and its adapter, and both carry it identically.
@@ -993,7 +993,7 @@ probe_files="$(grep -l 'BROWSER_PROBE' "$roles_dir"/*.md "$agents"/*.md | sort |
 chrome_files="$(grep -il 'chrome' "$roles_dir"/*.md "$agents"/*.md | sort | tr '\n' ' ')"
 [[ "$chrome_files" == "$agents/acceptance-verifier.md $roles_dir/acceptance-verifier.md " ]] \
   || { echo "only the acceptance-verifier contract and adapter may mention chrome, got: $chrome_files (issue #176)" >&2; exit 1; }
-probe_section() { tr -d '\r' <"$1" | awk '/^## Browser probe$/ { inside = 1; print; next } inside && /^## / { exit } inside { print }'; }
+probe_section() { tr -d '\r' <"$1" | awk 'done { next } /^## Browser probe$/ { inside = 1; print; next } inside && /^## / { done = 1; next } inside { print }'; }
 probe_contract="$(probe_section "$verifier_contract")"
 [[ -n "$probe_contract" && "$probe_contract" == "$(probe_section "$agents/acceptance-verifier.md")" ]] \
   || { echo "the '## Browser probe' section of the verifier adapter must equal the contract (issue #176)" >&2; exit 1; }
@@ -1258,7 +1258,7 @@ grep -Fq 'Read only the index `PLAN`' <<<"$planner_contract" && grep -Fq 'never 
 # develop-issue step 2 refreshes it with repo-inventory.sh ensure and never stops on a failure.
 grep -Eq '^\| S36 \|' safeguards.md || { echo "safeguards.md must carry the S36 row ([S36], ISSUE-065)" >&2; exit 1; }
 for needle in 'scripts/repo-inventory.sh' 'tests/test-repo-inventory.sh' 'ISSUE-065'; do
-  grep -E '^\| S36 \|' safeguards.md | grep -Fq -- "$needle" || { echo "the S36 row must name '$needle' ([S36], ISSUE-065)" >&2; exit 1; }
+  grep -E '^\| S36 \|' safeguards.md | grep -F -- "$needle" >/dev/null || { echo "the S36 row must name '$needle' ([S36], ISSUE-065)" >&2; exit 1; }
 done
 for needle in \
   'optionally `INVENTORY`' \
@@ -1629,7 +1629,7 @@ sp=$scripts/stack-proposals.sh
 for stack in $(bash "$sp" list); do
   out="$(bash "$sp" "$stack")"
   for key in CLAUDE_ISSUE_VERIFY_CMD CLAUDE_ISSUE_BUILD_PATTERN CLAUDE_ISSUE_SIGNAL_PATTERN CLAUDE_ISSUE_SOURCE_EXT CLAUDE_ISSUE_SOURCE_ROOTS CLAUDE_ISSUE_IGNORE_DIRS CLAUDE_ISSUE_FOCUSED_TEST_SYNTAX; do
-    printf '%s\n' "$out" | grep -q "^$key=." || { echo "stack-proposals $stack must print $key" >&2; exit 1; }
+    printf '%s\n' "$out" | grep "^$key=." >/dev/null || { echo "stack-proposals $stack must print $key" >&2; exit 1; }
   done
 done
 if bash "$sp" no-such-stack >/dev/null 2>&1; then
@@ -1884,7 +1884,7 @@ grep -Fq 'codex:codex-rescue (background subagent)' README.md || { echo "README.
 grep -Fq 'codex:codex-rescue (background) -> Codex' workflow-architecture.md || { echo "workflow-architecture.md must document the rescue bridge ([S32], ISSUE-026)" >&2; exit 1; }
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the rescue bridge rules ([S32], ISSUE-026)" >&2; exit 1; }
 # The released version.
-grep -Fq '"version": "0.17.18"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.17.18" >&2; exit 1; }
+grep -Fq '"version": "0.17.19"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.17.19" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }
@@ -2096,7 +2096,7 @@ fg_rc=$?
 set -e
 [[ "$fg_rc" -eq 2 && "$fg_out" == "blocked:"* ]] || { echo "deny-full-gate.sh must block the gate for a delegated subagent with one blocked: line (got $fg_rc: $fg_out) (ISSUE-062)" >&2; exit 1; }
 # The checker stays jq-free and names no provider or model (S28).
-if grep -v '^[[:space:]]*#' "$fg_hook" | grep -qw jq; then
+if grep -v '^[[:space:]]*#' "$fg_hook" | grep -w jq >/dev/null; then
   echo "deny-full-gate.sh must not use jq (ISSUE-062)" >&2; exit 1
 fi
 if grep -Eiq '(^|[^a-z])(haiku|sonnet|opus|gpt-[0-9]|gemini|codex|claude-[0-9])([^a-z]|$)' "$fg_hook"; then
@@ -2119,7 +2119,7 @@ grep -Fq 'scripts/hooks/deny-full-gate.sh' "$codex_hooks" \
 # One authority: among the three test-running roles exactly one lacks no-full-gate, the verifier.
 fg_free=()
 for fg_role in issue-implementer implementation-fixer acceptance-verifier; do
-  bash "$roles_sh" gates "$fg_role" | tr -d '\r' | grep -Fxq 'no-full-gate' || fg_free+=("$fg_role")
+  bash "$roles_sh" gates "$fg_role" | tr -d '\r' | grep -Fx 'no-full-gate' >/dev/null || fg_free+=("$fg_role")
 done
 [[ "${fg_free[*]}" == "acceptance-verifier" ]] \
   || { echo "exactly one role may run the complete gate, acceptance-verifier; without no-full-gate: '${fg_free[*]}' (ISSUE-062)" >&2; exit 1; }
@@ -2648,7 +2648,7 @@ ci_keyed() { ci_env CLAUDE_ISSUE_CI_CHECK=required bash "$scripts/atomic-pr.sh" 
 ci_polls() { cat "$ci_mock_dir/count-$1" 2>/dev/null || echo 0; }
 # ci_only_pr_view: wait-ci is read-only, so every logged gh call is a `pr view`.
 ci_only_pr_view() {
-  ! grep -v '^pr view ' "$ci_mock_dir/gh-calls" 2>/dev/null | grep -q . \
+  ! grep -v '^pr view ' "$ci_mock_dir/gh-calls" 2>/dev/null | grep . >/dev/null \
     && [[ ! -e "$ci_mock_dir/repo-view" ]] && ! compgen -G "$ci_mock_dir/merged-*" >/dev/null
 }
 
@@ -3527,7 +3527,7 @@ forced_again="$(run_wp cleanup 9 --force)"
 [[ "$(run_wp status 9)" == '{"issue":9,"entries":[]}' ]]
 
 git -C "$wp_repo" show-ref --verify --quiet refs/heads/feature/keep || { echo "cleanup must keep unrelated branches" >&2; exit 1; }
-[[ -d "$wp_dir/other-wt" ]] && git -C "$wp_repo" worktree list | grep -Fq "other-wt" || { echo "cleanup must keep unrelated worktrees" >&2; exit 1; }
+[[ -d "$wp_dir/other-wt" ]] && git -C "$wp_repo" worktree list | grep -F "other-wt" >/dev/null || { echo "cleanup must keep unrelated worktrees" >&2; exit 1; }
 git -C "$wp_repo" show-ref --verify --quiet refs/heads/issue/10-wp-a && [[ -d "$wp_other" ]] || { echo "cleanup must keep another issue's package" >&2; exit 1; }
 [[ -f "$wp_repo/x.txt" ]] || { echo "cleanup must keep untracked files" >&2; exit 1; }
 [[ "$(git -C "$wp_repo" symbolic-ref --short HEAD)" == "issue/9-topic" ]] || { echo "cleanup must not switch branches" >&2; exit 1; }
@@ -3938,7 +3938,7 @@ perm_docs_ok() { # <plugin-readme> <profiles-readme>
   for needle in 'mode = auto' '```ini' '```json' '"allow"' 'issue-workflow/*/scripts/' '.claude/worktrees/workflow/**'; do
     grep -Fq -- "$needle" <<<"$prompts" || { echo "ISSUE-072: prompts section of $1 lacks '$needle'" >&2; return 1; }
   done
-  if grep -E 'Bash\(|Read\(' <<<"$prompts" | grep -Eq '[0-9]+\.[0-9]+\.[0-9]+'; then
+  if grep -E 'Bash\(|Read\(' <<<"$prompts" | grep -E '[0-9]+\.[0-9]+\.[0-9]+' >/dev/null; then
     echo "ISSUE-072: an allow rule in $1 names a plugin version" >&2; return 1
   fi
   for needle in 'CLAUDE_ISSUE_CI_CHECK' '`ci`' 'platform-specific'; do
@@ -3947,7 +3947,7 @@ perm_docs_ok() { # <plugin-readme> <profiles-readme>
   for needle in 'mode = auto' '--permission-mode auto'; do
     grep -Fq -- "$needle" <<<"$profiles" || { echo "ISSUE-072: 'Permission prompts' section of $2 lacks '$needle'" >&2; return 1; }
   done
-  if printf '%s\n%s\n%s\n' "$prompts" "$gate" "$profiles" | grep -Eiq 'dangerously|bypassPermissions|skip-permissions|bypass-hook-trust'; then
+  if printf '%s\n%s\n%s\n' "$prompts" "$gate" "$profiles" | grep -Ei 'dangerously|bypassPermissions|skip-permissions|bypass-hook-trust' >/dev/null; then
     echo "ISSUE-072: a permission-prompt section names a permission bypass" >&2; return 1
   fi
 }

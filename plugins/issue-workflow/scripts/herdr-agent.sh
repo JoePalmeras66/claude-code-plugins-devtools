@@ -1587,8 +1587,8 @@ read_pane_after_answer() {
 # ([y/n], (y/N), Do you want, Press Enter, Esc to, a `❯ 1.` menu, Allow/Deny).
 # Such a screen is never treated as settled; the orchestrator must ask the user.
 looks_interactive() {
-  printf '%s\n' "$1" | grep -Eq '\[y/n\]|\(y/N\)|\(Y/n\)|Do you want|Press Enter|Esc to|^[[:space:]]*❯[[:space:]]*[0-9]+\.' \
-    || { printf '%s\n' "$1" | grep -q 'Allow' && printf '%s\n' "$1" | grep -q 'Deny'; }
+  printf '%s\n' "$1" | grep -E '\[y/n\]|\(y/N\)|\(Y/n\)|Do you want|Press Enter|Esc to|^[[:space:]]*❯[[:space:]]*[0-9]+\.' >/dev/null \
+    || { printf '%s\n' "$1" | grep 'Allow' >/dev/null && printf '%s\n' "$1" | grep 'Deny' >/dev/null; }
 }
 
 cmd_observe() {
@@ -1620,7 +1620,7 @@ cmd_observe() {
   marker="$record_last_marker"
   if [[ -n "$marker" ]]; then
     seq="$record_last_seq"
-    if printf '%s\n' "$text" | grep -Fq -- "$marker"; then delivered=true; else delivered=false; fi
+    if printf '%s\n' "$text" | grep -F -- "$marker" >/dev/null; then delivered=true; else delivered=false; fi
     last_outcome="$record_last_outcome"
     new_outcome="$last_outcome"
     case "$last_outcome" in
@@ -1772,14 +1772,14 @@ cmd_answer() {
     if [[ "$status_before" != blocked ]] && ! looks_interactive "$tail"; then
       fail 5 "not_interactive: $recorded_name is $status_before and shows no dialog; nothing was sent"
     fi
-    if ! printf '%s\n' "$tail" | grep -Eq -- "$safe"; then
+    if ! printf '%s\n' "$tail" | grep -E -- "$safe" >/dev/null; then
       fail 7 "unknown_state: the pane tail of $recorded_name does not match the safe continue policy; nothing was sent"
     fi
-    if printf '%s\n' "$tail" | grep -Eqi 'Is this a project you created or one you trust\?|Yes, I trust this folder|Do you want to proceed\?|Do you want to make this edit|Always allow|Allow command\?|(^|[[:space:]])Allow([[:space:]]|$)'; then
+    if printf '%s\n' "$tail" | grep -Ei 'Is this a project you created or one you trust\?|Yes, I trust this folder|Do you want to proceed\?|Do you want to make this edit|Always allow|Allow command\?|(^|[[:space:]])Allow([[:space:]]|$)' >/dev/null; then
       fail 7 "protected_state: $recorded_name shows a trust or permission prompt; nothing was sent"
     fi
   else
-  if ! printf '%s\n' "$text" | grep -Fq -- "$expect"; then
+  if ! printf '%s\n' "$text" | grep -F -- "$expect" >/dev/null; then
     # The dialog is gone and the agent works again with no other dialog on
     # screen: the user already answered it in the pane. Nothing is sent and
     # nothing is a failure; any other mismatch stays expectation_mismatch.

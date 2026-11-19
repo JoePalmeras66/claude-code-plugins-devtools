@@ -469,7 +469,7 @@ risk_paths() {
   fi
   printf '%s\n' \
     'ci=.github/*' 'ci=.gitlab-ci.yml' 'ci=.circleci/*' 'ci=Jenkinsfile' 'ci=azure-pipelines.yml' \
-    'runner=*/scripts/run-quiet.sh' 'runner=*/scripts/parallel-gate.sh' \
+    'runner=*/scripts/run-quiet.sh' 'runner=*/scripts/parallel-gate.sh' 'runner=*/scripts/wsl-gate.sh'\
     'runner=*/scripts/verify-tasks.sh' 'runner=*/scripts/selective-tasks.sh' \
     'runner=*/scripts/change-impact.sh' 'runner=*/scripts/test-inventory.sh' \
     'runner=*/scripts/full-gate-policy.sh' 'runner=*/scripts/evidence-impact.sh' \

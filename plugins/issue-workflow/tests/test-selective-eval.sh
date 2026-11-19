@@ -37,8 +37,8 @@ cmp -s "$tmp/report.md" "$tmp/repeat.md" || fail 'Markdown report changed betwee
 sed -n '/^<!-- selective-eval:start -->$/,/^<!-- selective-eval:end -->$/p' "$doc" | sed '1d;$d' > "$tmp/committed.md"
 cmp -s "$tmp/report.md" "$tmp/committed.md" || fail 'committed Markdown tables differ'
 [[ $(grep -c -e median -e p95 -e Full-gate -e Coverage "$doc") -ge 4 ]] || fail 'Markdown metric line count'
-grep 'median' "$doc" | grep -qv 'p95' || fail 'median lacks its own line'
-grep 'p95' "$doc" | grep -qv 'median' || fail 'p95 lacks its own line'
+grep 'median' "$doc" | grep -v 'p95' >/dev/null || fail 'median lacks its own line'
+grep 'p95' "$doc" | grep -v 'median' >/dev/null || fail 'p95 lacks its own line'
 [[ "$(grep -Fc 'Rollout: not approved' "$doc")" == 1 ]] || fail 'rollout marker count'
 
 jq '.cases |= map(select(.id == "python-negative") | .actual["python-core-unit"] = "FAIL")' "$matrix" > "$tmp/broken.json"

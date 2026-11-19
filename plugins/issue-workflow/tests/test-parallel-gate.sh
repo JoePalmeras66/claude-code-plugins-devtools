@@ -204,7 +204,7 @@ count_ev() { if [[ -f $1 ]]; then grep -c "\"event\":\"$2\"" "$1" || true; else 
 ev2="$(run_dir "$tmp/logs2/events")"
 if [[ -n $ev2 && -f $ev2/run.jsonl ]]; then
   pass "E1 default events dir <log-dir>/events"
-  run_id="$(grep -o '"run_id":"[^"]*"' "$ev2/run.jsonl" | head -1)"
+  run_id="$(grep -o '"run_id":"[^"]*"' "$ev2/run.jsonl" | sed -n 1p)"
   for n in broken pass_a pass_b pass_c; do
     k="$ev2/$n.sh.jsonl"
     [[ $(count_ev "$k" QUEUED) == 1 && $(count_ev "$k" START) == 1 && $(count_ev "$k" END) == 1 ]] \
@@ -217,7 +217,7 @@ if [[ -n $ev2 && -f $ev2/run.jsonl ]]; then
   grep -q '"event":"RUN_END".*"exit":1,"status":"FAIL"' "$ev2/run.jsonl" && pass "E1 RUN_END exit 1" || fail "E1 RUN_END: $(cat "$ev2/run.jsonl")"
   grep -qE "^parallel-gate: events=$ev2 timing=$ev2/timing.json total_wall_ms=[0-9]+$" "$tmp/t2.out" \
     && pass "E1 timing line" || fail "E1 timing line: $(cat "$tmp/t2.out")"
-  [[ "$(tail -n 1 "$tmp/t2.out")" == "parallel-gate: events="* && "$(tail -n 2 "$tmp/t2.out" | head -1)" == 'parallel-gate: files=4 parallel=4 serial=0 failed=1 jobs=2' ]] \
+  [[ "$(tail -n 1 "$tmp/t2.out")" == "parallel-gate: events="* && "$(tail -n 2 "$tmp/t2.out" | sed -n 1p)" == 'parallel-gate: files=4 parallel=4 serial=0 failed=1 jobs=2' ]] \
     && pass "E1 timing line right after the summary" || fail "E1 tail: $(tail -n 2 "$tmp/t2.out")"
   [[ -s $ev2/timing.json ]] && grep -q '"total_wall_ms":[0-9]' "$ev2/timing.json" && pass "E1 timing.json" || fail "E1 timing.json missing"
 else

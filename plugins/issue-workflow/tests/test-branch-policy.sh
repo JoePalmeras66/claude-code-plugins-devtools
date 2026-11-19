@@ -302,7 +302,7 @@ ci_not_required_docs() {
   ! grep -Fq -- 'feed no CI event' "$completion" || return 1
   grep -Fq -- '`ci_not_required --head H`' "$plugin_root/auto-contract.md" || return 1
   grep -Fq -- 'ci_not_required' "$plugin_root/skills/develop-issue/references/branch-policy.md" || return 1
-  grep -E '^usage\(\)' "$plugin_root/scripts/ci-recovery.sh" | grep -Fq -- 'ci_not_required' || return 1
+  grep -E '^usage\(\)' "$plugin_root/scripts/ci-recovery.sh" | grep -F -- 'ci_not_required' >/dev/null || return 1
 }
 ci_not_required_docs "$plugin_root/auto-completion.md" || fail "ci_not_required docs are inconsistent"
 mutated="$tmp/auto-completion-old-phrase.md"

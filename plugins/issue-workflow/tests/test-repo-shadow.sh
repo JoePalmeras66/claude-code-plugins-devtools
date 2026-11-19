@@ -50,7 +50,7 @@ if [[ -r $sel ]]; then
     [[ $got == all ]] && pass "fallback $class -> SELECTION=all" || fail "fallback $class: $(jq -c --arg c "$class" '.scenarios[] | select(.class == $c)' "$sel")"
   done
   # not_selected rows in every selection.md: evidence not_selected, never PASS
-  if ! grep -hE '^\| [^ |]+ \| not_selected \|' "$tmp"/full/*/selection.md | grep -q 'PASS' \
+  if ! grep -hE '^\| [^ |]+ \| not_selected \|' "$tmp"/full/*/selection.md | grep 'PASS' >/dev/null \
      && grep -qhE '^\| [^ |]+ \| not_selected \| .* \| not_selected \|$' "$tmp"/full/*/selection.md; then
     pass 'selection.md: not_selected rows carry evidence not_selected, never PASS'
   else fail 'selection.md: a not_selected row carries PASS or no not_selected evidence'; fi
@@ -68,7 +68,7 @@ run bash "$tool" select --matrix "$tmp/one.json" --inventory "$tmp/mutated-inven
   && pass "dropped consumes edge $consumer->$changed fails ($one)" || fail "dropped edge rc=$rc: $out"
 # an extra mustSelect id the selection cannot satisfy
 jqr --arg i "$one" '.scenarios[] | select(.id == $i) | .expect.mustSelect[]' "$matrix" > "$tmp/must"
-extra="$(jqr '.tests[].id' "$inventory" | grep -vxFf "$tmp/must" | head -1)"
+extra="$(jqr '.tests[].id' "$inventory" | grep -vxFf "$tmp/must" | sed -n 1p)"
 jq --arg i "$one" --arg x "$extra" '.scenarios[0].expect.mustSelect += [$x] | .scenarios[0].expect.mustSelect |= sort' "$tmp/one.json" > "$tmp/extra.json"
 run bash "$tool" select --matrix "$tmp/extra.json" --out-dir "$tmp/extra"
 [[ $rc == 1 ]] && grep -q "SCENARIO $one .* FAIL missing=$extra" <<< "$out" && pass "extra mustSelect id $extra fails" || fail "extra mustSelect rc=$rc: $out"
@@ -84,7 +84,7 @@ gate_log() { # <file> <fail id|-> <missing id|->
     { printf "PASS %s exit=0 %dms\n", $2, NR * 10 }
     END { print "parallel-gate: files=" NR " parallel=" NR " serial=0 failed=" (f == "-" ? 0 : 1) " jobs=4" }' > "$1"
 }
-not_selected="$(sed -n 's/^| \([^ |]*\) | not_selected | .*/\1/p' "$tmp/cmp/$one/selection.md" | tr -d '\r' | head -1)"
+not_selected="$(sed -n 's/^| \([^ |]*\) | not_selected | .*/\1/p' "$tmp/cmp/$one/selection.md" | tr -d '\r' | sed -n 1p)"
 gate_log "$tmp/gate-pass.log" - -
 run bash "$tool" compare --out-dir "$tmp/cmp" --gate-log "$tmp/gate-pass.log"
 [[ $rc == 0 ]] && grep -qx 'SHADOW_AGGREGATE: PASS' <<< "$out" && grep -qx 'FALSE_NEGATIVES: 0' <<< "$out" \

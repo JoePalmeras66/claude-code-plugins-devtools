@@ -4,6 +4,8 @@
 
 This is pilot output only: kind `iw.linux-pilot`, `evidenceAuthority` `none`, `reusable` `false`. This pilot grants **NO cross-OS evidence authorization**: a Linux result never replaces Windows gate evidence. Switching the verification gate to another platform needs a separate gate approval. Windows gate commands and `.claude/settings.json` are unchanged. The pilot is opt-in only via `CLAUDE_ISSUE_LINUX_PILOT=on`.
 
+#394 (ISSUE-211) is that separate gate approval, and the productive gate now runs via `plugins/issue-workflow/scripts/wsl-gate.sh`. Pilot results still have no evidence authority.
+
 ## Host and fingerprint
 
 Measured 2026-11-08 on Windows Server 2022 (MINGW64/MSYS, Git Bash 5.3.9, git 2.54.0.windows.1) with an Intel Xeon E3-1270 v5 and 8 CPUs. The Linux variant ran in the WSL2 Ubuntu distro (kernel 6.18.33.2-microsoft-standard-WSL2, bash 5.3.9, git 2.53.0, jq-1.8.1, `nproc` 8). At run start, Windows recorded 42 processes and 551 Windows tasks; WSL recorded 61 processes and 428 Windows tasks.

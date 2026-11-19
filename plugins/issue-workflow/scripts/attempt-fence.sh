@@ -67,12 +67,37 @@ fence_lock_stale() {
   return 0
 }
 
+# mkdir that is exclusive even where mkdir(1) is not: uutils mkdir 0.8.0
+# (Ubuntu 25.10) lets two concurrent callers both succeed. A noclobber claim
+# file (O_EXCL, done by bash itself) admits one mkdir at a time; a claim left
+# by a killed caller is reaped once it is <limit> seconds old. Reaping renames
+# the claim first and judges the renamed file, so a waiter that read an old
+# mtime never deletes a fresh claim taken in the meantime; it puts it back.
+fence_mkdir_excl() {
+  local dir="$1" limit="$2" claim="$1.claim" reaped mtime rc=1
+  if ( set -C; printf '%s\n' "$$" >"$claim" ) 2>/dev/null; then
+    mkdir "$dir" 2>/dev/null && rc=0
+    rm -f "$claim"
+  elif mtime="$(fence_mtime "$claim")" && (( $(date -u +%s) - mtime >= limit )); then
+    reaped="$claim.reap.$$"
+    if mv -f "$claim" "$reaped" 2>/dev/null; then
+      if mtime="$(fence_mtime "$reaped")" && (( $(date -u +%s) - mtime >= limit )); then
+        rm -f "$reaped"
+      else
+        ( set -C; cat "$reaped" >"$claim" ) 2>/dev/null
+        rm -f "$reaped"
+      fi
+    fi
+  fi
+  return "$rc"
+}
+
 # The break mutex makes the staleness decision and the removal one step: a
 # second waiter must not remove the fresh lock of the waiter that broke first.
 fence_lock_break() {
   local limit="$1" mutex="$FENCE_LOCK.break" mtime
   fence_lock_stale "$limit" || return 0
-  if mkdir "$mutex" 2>/dev/null; then
+  if fence_mkdir_excl "$mutex" "$limit"; then
     if fence_lock_stale "$limit"; then
       rm -f "${FENCE_LOCK:?}/owner"
       rmdir "$FENCE_LOCK" 2>/dev/null || true
@@ -89,7 +114,7 @@ fence_lock_acquire() {
   deadline=$((SECONDS + limit + 2))
   mkdir -p "$FENCE_RECOVERY"
   while :; do
-    if mkdir "$FENCE_LOCK" 2>/dev/null; then
+    if fence_mkdir_excl "$FENCE_LOCK" "$limit"; then
       FENCE_LOCK_HELD=1
       printf '%s\n' "$$" >"$FENCE_LOCK/owner"
       return 0

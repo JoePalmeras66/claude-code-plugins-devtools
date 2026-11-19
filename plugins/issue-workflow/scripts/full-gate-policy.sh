@@ -367,7 +367,7 @@ if [[ "$branch_target_arg" == release ]]; then
   decision=release_ci_required reason=release_full_gate_on_pr_head
 elif [[ "$branch_target_arg" == integration ]]; then
   if [[ "$risk" == full ]]; then
-    first_trigger="$(printf '%s\n' "${triggers[@]}" | sort -u | head -n 1)"
+    first_trigger="$(printf '%s\n' "${triggers[@]}" | sort -u | sed -n 1p)"
     decision=local_required reason="integration_unknown_impact:${first_trigger%% *}"
   elif [[ "$(selective_mode)" != active ]]; then
     decision=local_required reason=integration_selection_inactive
