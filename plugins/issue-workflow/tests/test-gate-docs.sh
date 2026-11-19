@@ -33,6 +33,9 @@ step4() {
 
 for verifier in "$plugin_root/roles/acceptance-verifier.md" "$plugin_root/agents/acceptance-verifier.md"; do
   name="${verifier#"$plugin_root/"}"
+  has "$verifier" "$name: run-bound wrapper" 'run-bound'
+  has "$verifier" "$name: full-gate run record" 'full-gate-run.md'
+  has "$verifier" "$name: PASS requires run record" 'FULL_GATE_RUN_RESULT: PASS'
   body="$(step4 "$verifier")"
   [[ -n "$body" ]] && pass "$name: phase 2 step 4 found" || fail "$name: phase 2 step 4 found"
   for needle in \

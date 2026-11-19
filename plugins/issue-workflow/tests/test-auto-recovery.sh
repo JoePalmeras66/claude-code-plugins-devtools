@@ -7,6 +7,7 @@ plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 auto_sh="$plugin_root/scripts/auto-worktree.sh"
 packages_sh="$plugin_root/scripts/work-packages.sh"
 atomic_sh="$plugin_root/scripts/atomic-pr.sh"
+full_gate_sh="$plugin_root/scripts/full-gate-policy.sh"
 tmp="$(fixture_tmpdir claude-auto-recovery-test)"
 trap 'rm -rf "$tmp" || true' EXIT
 
@@ -120,6 +121,9 @@ expect_main_unchanged 'finalize'
 
 # Step 10: verified reads the main repository; prepare commits and pushes AUTO only.
 printf 'FULL_GATE: PASS\nVERIFICATION: PASS\n' >"$workflow/verification-1.md"
+mkdir -p "$workflow/verification-1.d"
+bash "$full_gate_sh" -C "$auto" decide --mode local --no-selection fixture --out "$workflow/verification-1.d/full-gate.md" > /dev/null
+bash "$full_gate_sh" -C "$auto" run-bound --out "$workflow/verification-1.d/full-gate-run.md" -- true > /dev/null
 run_from "$auto" bash "$atomic_sh" verified "$issue"
 expect_rc 0 'AUTO verified'
 expect_text "$out" '"verification":"PASS"' 'AUTO verified'
@@ -352,6 +356,7 @@ printf 'gate\n' >"$repo/gate.txt"
 git -C "$repo" add gate.txt
 git -C "$repo" commit -qm gate
 gate_commit="$(git -C "$repo" rev-parse HEAD)"
+gate_tree="$(git -C "$repo" rev-parse 'HEAD^{tree}')"
 gate_evidence="$repo/.claude/worktrees/workflow/issue-$issue/full-gate-$gate_commit.json"
 gate_bin="$tmp/gate-bin"
 mkdir -p "$gate_bin"
@@ -383,6 +388,11 @@ jq -e --arg sha "$gate_commit" --arg events "$repo/.claude/worktrees/workflow/is
    and .wallMs >= 0 and .wallMs == (.finishedAtMs - .startedAtMs)
    and (.runId | test("^local-gate-" + $sha + "-[0-9]+$")) and .eventsDir == $events' \
   "$gate_evidence" >/dev/null || fail 'local gate PASS timing/correlation fields differ'
+jq -e --arg tree "$gate_tree" \
+  '.tree == $tree and .treeAfter == .tree
+   and (.configFingerprint | type == "string" and length > 0)
+   and .configFingerprintAfter == .configFingerprint' \
+  "$gate_evidence" >/dev/null || fail 'local gate PASS tree/fingerprint fields differ'
 
 rm -f "$gate_marker"
 gate_command='printf "%s\n%s\n" "$CLAUDE_ISSUE_RUNNER_PARENT_RUN_ID" "$CLAUDE_ISSUE_RUNNER_EVENTS_DIR" >"$VERIFY_MARKER"'
@@ -424,5 +434,22 @@ run_gate
 expect_rc 0 'local gate verifies exact commit'
 [[ "$(cat "$gate_marker")" == "$gate_commit" ]] || fail 'local gate verified a different commit'
 [[ -f "$gate_evidence" ]] || fail 'exact-commit verification evidence missing'
+
+rm "$gate_evidence"
+printf 'untracked\n' >"$repo/gate-untracked.txt"
+gate_command='touch "$VERIFY_MARKER"'
+rm -f "$gate_marker"
+run_gate
+expect_rc 7 'local gate untracked worktree refusal'
+expect_text "$out" 'dirty_worktree' 'local gate untracked worktree refusal'
+[[ ! -e "$gate_evidence" && ! -e "$gate_marker" ]] || fail 'untracked worktree refusal ran verification or wrote evidence'
+rm "$repo/gate-untracked.txt"
+
+gate_command='printf "changed\n" >> gate.txt'
+run_gate
+expect_rc 7 'local gate tree drift refusal'
+expect_text "$out" 'tree_changed' 'local gate tree drift refusal'
+[[ ! -e "$gate_evidence" ]] || fail 'tree drift refusal wrote evidence'
+printf 'gate\n' >"$repo/gate.txt"
 
 echo 'auto recovery checks passed'

@@ -140,6 +140,84 @@ outside_rc=0
 outside_tree="$(bash "$policy" -C "$tmp/not-a-repo" tree)" || outside_rc=$?
 [[ $outside_rc == 3 && $outside_tree == 'TREE: unavailable' ]] || fail "tree outside repo: $outside_rc $outside_tree"
 ok decision_tree
+run_repo="$tmp/run-repo"; mkdir -p "$run_repo" "$tmp/run-out"
+git -C "$run_repo" init -q -b issue/run-bound-fixture
+git -C "$run_repo" config core.autocrlf false
+git -C "$run_repo" config core.excludesfile /dev/null
+git -C "$run_repo" config user.name Test
+git -C "$run_repo" config user.email test@example.com
+printf '.claude/worktrees/\n.claude/settings.json\n' > "$run_repo/.gitignore"
+printf 'initial\n' > "$run_repo/tracked.txt"
+git -C "$run_repo" add .gitignore tracked.txt
+git -C "$run_repo" commit -q -m initial
+run_head="$(git -C "$run_repo" rev-parse HEAD)"
+cat > "$tmp/mutate.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  exit5) exit 5 ;;
+  noisy) printf 'command output\n' ;;
+  untracked) printf 'new\n' > "$2/untracked.txt" ;;
+  tracked) printf 'changed\n' > "$2/tracked.txt" ;;
+  staged) printf 'changed\n' > "$2/tracked.txt"; git -C "$2" add tracked.txt ;;
+  commit) printf 'changed\n' > "$2/tracked.txt"; git -C "$2" add tracked.txt; git -C "$2" commit -q -m changed ;;
+  config) mkdir -p "$2/.claude"; printf '{"env":{"CLAUDE_ISSUE_VERIFY_CMD":"changed"}}\n' > "$2/.claude/settings.json" ;;
+esac
+SH
+run_out="$tmp/run-out/record.md"
+run_bound_check() {
+  local name="$1" expected_rc="$2" expected_result="$3" expected_reason="$4"; shift 4
+  local -a keys=(FULL_GATE_RUN HEAD TREE CONFIG_FINGERPRINT HEAD_AFTER TREE_AFTER CONFIG_FINGERPRINT_AFTER EXIT_CODE FULL_GATE_RUN_RESULT REASON)
+  local -a lines=()
+  local i
+  output="$(bash "$policy" -C "$run_repo" run-bound --out "$run_out" -- "$@")" && rc=0 || rc=$?
+  [[ "$rc" -eq "$expected_rc" ]] || fail "$name exit $rc, expected $expected_rc"
+  [[ "$output" == "$(cat "$run_out")" ]] || fail "$name stdout differs from out"
+  mapfile -t lines < "$run_out"
+  [[ "${#lines[@]}" -eq "${#keys[@]}" ]] || fail "$name field count"
+  for i in "${!keys[@]}"; do
+    [[ "${lines[$i]}" == "${keys[$i]}: "* ]] || fail "$name field order $i: ${lines[$i]}"
+  done
+  line 'FULL_GATE_RUN: 1'; line "FULL_GATE_RUN_RESULT: $expected_result"; line "REASON: $expected_reason"
+  [[ -z "$(find "$tmp/run-out" -maxdepth 1 -name '.full-gate-run.*')" ]] || fail "$name temp left behind"
+  ok "run_bound_$name"
+}
+run_bound_check pass 0 PASS gate_passed true
+line 'EXIT_CODE: 0'
+run_bound_check noisy 0 PASS gate_passed bash "$tmp/mutate.sh" noisy "$run_repo"
+for field in HEAD TREE CONFIG_FINGERPRINT; do
+  before="$(sed -n "s/^$field: //p" "$run_out")"
+  after="$(sed -n "s/^${field}_AFTER: //p" "$run_out")"
+  [[ "$before" =~ ^[0-9a-f]{40}$ && "$after" == "$before" ]] || fail "run_bound_pass $field"
+done
+run_bound_check fail 1 FAIL gate_failed false
+line 'EXIT_CODE: 1'
+run_bound_check exit5 5 FAIL gate_failed bash "$tmp/mutate.sh" exit5 "$run_repo"
+line 'EXIT_CODE: 5'
+for change in untracked tracked staged commit config; do
+  case "$change" in commit) reason=head_changed ;; config) reason=config_changed ;; *) reason=tree_changed ;; esac
+  run_bound_check "$change" 7 DRIFT "$reason" bash "$tmp/mutate.sh" "$change" "$run_repo"
+  line 'EXIT_CODE: 0'
+  git -C "$run_repo" reset --hard -q "$run_head"
+  rm -f -- "$run_repo/untracked.txt" "$run_repo/.claude/settings.json"
+done
+outside_marker="$tmp/outside-marker"
+cat > "$tmp/mark.sh" <<'SH'
+#!/usr/bin/env bash
+printf 'ran\n' > "$1"
+SH
+output="$(bash "$policy" -C "$tmp/not-a-repo" run-bound --out "$run_out" -- bash "$tmp/mark.sh" "$outside_marker")" && rc=0 || rc=$?
+[[ "$rc" -eq 3 && ! -e "$outside_marker" ]] || fail "run_bound_blocked $rc"
+[[ "$output" == "$(cat "$run_out")" ]] || fail run_bound_blocked_out
+line 'FULL_GATE_RUN_RESULT: BLOCKED'; line 'REASON: snapshot_unavailable'; line 'EXIT_CODE: -'
+for field in HEAD TREE CONFIG_FINGERPRINT HEAD_AFTER TREE_AFTER CONFIG_FINGERPRINT_AFTER; do line "$field: unavailable"; done
+ok run_bound_blocked
+for args in 'run-bound --out x' 'run-bound -- true' 'run-bound --out x --out y -- true' 'run-bound --out x --' 'run-bound --out -- true' 'run-bound --out x --unknown -- true'; do
+  read -r -a words <<< "$args"
+  bash "$policy" -C "$run_repo" "${words[@]}" >/dev/null 2>&1 && rc=0 || rc=$?
+  [[ "$rc" -eq 64 ]] || fail "run_bound_usage $args: $rc"
+done
+ok run_bound_usage
 for args in 'decide --mode other --no-selection unavailable' 'decide --mode ci' 'decide --mode ci --no-selection x --no-selection y'; do
   read -r -a words <<< "$args"
   bash "$policy" -C "$repo" "${words[@]}" >/dev/null 2>&1 && rc=0 || rc=$?

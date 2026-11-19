@@ -7,6 +7,7 @@
 #          [--target legacy|integration|release] [--out file]
 #        full-gate-policy.sh [-C repo] core-decide --policy full-gate.md
 #          --core core-gate.md --phase1 PASS|FAIL|BLOCKED --out core-decision.md
+#        full-gate-policy.sh [-C repo] run-bound --out file -- command [args...]
 # target: BRANCH_TARGET legacy|integration|release|wrong_base (config.sh
 # branch_target) and its FULL_GATE_REQUIREMENT; wrong_base = blocked, exit 7;
 # base_conflict (config.sh effective_base_branch) = blocked, exit 2.
@@ -21,7 +22,7 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 . "$script_dir/config.sh"
 export LC_ALL=C
 
-usage() { echo 'usage: full-gate-policy.sh [-C repo] fingerprint | tree | target --base branch [--head-ref ref] | decide --mode ci|local (--selection file | --no-selection reason-token) [--target legacy|integration|release] [--out file] | core-decide --policy file --core file --phase1 PASS|FAIL|BLOCKED --out file' >&2; exit 64; }
+usage() { echo 'usage: full-gate-policy.sh [-C repo] fingerprint | tree | target --base branch [--head-ref ref] | decide --mode ci|local (--selection file | --no-selection reason-token) [--target legacy|integration|release] [--out file] | core-decide --policy file --core file --phase1 PASS|FAIL|BLOCKED --out file | run-bound --out file -- command [args...]' >&2; exit 64; }
 repo=''
 if [[ "${1:-}" == -C ]]; then
   [[ $# -ge 3 && -n "$2" ]] || usage
@@ -200,11 +201,62 @@ core_decide() {
   printf '%s\n' "$record"
 }
 
+run_bound() {
+  local out='' out_set=false before_head before_tree before_hash
+  local after_head=unavailable after_tree=unavailable after_hash=unavailable
+  local command_rc='-' result reason status target_dir tmp record
+  while (( $# )); do
+    case "$1" in
+      --out)
+        [[ "$out_set" == false && $# -ge 2 && -n "$2" && "$2" != --* ]] || usage
+        out="$2"; out_set=true; shift 2 ;;
+      --) shift; break ;;
+      *) usage ;;
+    esac
+  done
+  [[ "$out_set" == true && $# -gt 0 ]] || usage
+
+  current_snapshot
+  before_head="$head"; before_tree="$tree"; before_hash="$hash"
+  if [[ "$before_head" == unavailable || "$before_tree" == unavailable || "$before_hash" == unavailable ]]; then
+    result=BLOCKED; reason=snapshot_unavailable; status=3
+  else
+    if "$@" >&2; then command_rc=0; else command_rc=$?; fi
+    current_snapshot
+    after_head="$head"; after_tree="$tree"; after_hash="$hash"
+    if [[ "$after_head" == unavailable || "$after_tree" == unavailable || "$after_hash" == unavailable ]]; then
+      result=BLOCKED; reason=snapshot_unavailable; status=3
+    elif [[ "$before_head" != "$after_head" ]]; then
+      result=DRIFT; reason=head_changed; status=7
+    elif [[ "$before_tree" != "$after_tree" ]]; then
+      result=DRIFT; reason=tree_changed; status=7
+    elif [[ "$before_hash" != "$after_hash" ]]; then
+      result=DRIFT; reason=config_changed; status=7
+    elif (( command_rc == 0 )); then
+      result=PASS; reason=gate_passed; status=0
+    else
+      result=FAIL; reason=gate_failed; status="$command_rc"
+    fi
+  fi
+
+  record="$(printf 'FULL_GATE_RUN: 1\nHEAD: %s\nTREE: %s\nCONFIG_FINGERPRINT: %s\nHEAD_AFTER: %s\nTREE_AFTER: %s\nCONFIG_FINGERPRINT_AFTER: %s\nEXIT_CODE: %s\nFULL_GATE_RUN_RESULT: %s\nREASON: %s\n' \
+    "$before_head" "$before_tree" "$before_hash" "$after_head" "$after_tree" "$after_hash" "$command_rc" "$result" "$reason")"
+  target_dir="$(dirname -- "$out")"
+  tmp="$(mktemp "$target_dir/.full-gate-run.XXXXXXXX")" || exit 1
+  trap 'rm -f -- "$tmp"' EXIT
+  printf '%s\n' "$record" > "$tmp"
+  mv -f -- "$tmp" "$out"
+  trap - EXIT
+  printf '%s\n' "$record"
+  return "$status"
+}
+
 command="${1:-}"
 [[ -n "$command" ]] || usage
 shift
-[[ "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" == true || "$command" == tree ]] || usage
+[[ "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" == true || "$command" == tree || "$command" == run-bound ]] || usage
 case "$command" in
+  run-bound) run_bound "$@"; exit 0 ;;
   tree)
     (( $# == 0 )) || usage
     tree="$(worktree_tree)"
