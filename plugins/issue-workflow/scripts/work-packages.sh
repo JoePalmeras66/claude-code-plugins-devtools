@@ -15,6 +15,12 @@
 # 5 package not ready (dirty worktree, no commits, unresolved integration
 # state), 6 merge conflict, 7 target working tree has changes that block the
 # squash or touch owned paths, or a package branch changes paths outside its owns.
+# finalize is idempotent after a partial abort: when the target index tree is
+# exactly the integration squash tree and no overlapping unstaged or untracked
+# path exists, it takes over that index without re-squashing, removes worktrees
+# and branches, prints JSON, and checkpoints merge_complete. There is no rollback.
+# Other staged changes still exit 7 unchanged. The integration worktree may
+# already be gone, but its branch must exist (otherwise run rebuild).
 # merge requires the parallel package manifest (exit 2 missing, 3 unknown package).
 # On merge or rebuild exit 7, outOfScopePaths is keyed by package id after
 # checking against its recorded create base: nothing is merged, the integration
@@ -834,14 +840,30 @@ cmd_rebuild() {
     "$issue" "$integration_branch" "$integration_path" "$merged_packages" "$(git rev-parse "$integration_branch")" "$(git rev-parse "$base_ref^{commit}")"
 }
 
+squash_result_tree() {
+  local target="$1" merge_base="$2"
+  if [[ "$merge_base" == "$(git -C "$target" rev-parse HEAD)" ]]; then
+    git rev-parse "$integration_branch^{tree}"
+  else
+    git -C "$target" merge-tree --write-tree HEAD "$integration_branch"
+  fi
+}
+
+staged_is_own_squash() {
+  local target="$1" merge_base="$2" changed="$3" squash_tree index_tree dirty overlap
+  squash_tree="$(squash_result_tree "$target" "$merge_base")" || return 1
+  index_tree="$(git -C "$target" write-tree)" || return 1
+  [[ "$index_tree" == "$squash_tree" ]] || return 1
+  dirty="$( { git -C "$target" diff --name-only; git -C "$target" ls-files --others --exclude-standard; } | sort -u)" || return 1
+  overlap="$(comm -12 <(printf '%s\n' "$changed" | sed '/^$/d') <(printf '%s\n' "$dirty" | sed '/^$/d'))" || return 1
+  [[ -z "$overlap" ]]
+}
+
 cmd_finalize() {
   fence_guard "$issue" finalize || exit $?
-  local issue_branch="${1:-}" target current merge_base changed dirty overlap staged head
+  local issue_branch="${1:-}" target current merge_base changed dirty overlap staged head resume=false
   [[ -n "$issue_branch" && $# -eq 1 ]] || usage
   branch_exists "$integration_branch" || fail 2 "integration branch $integration_branch not found; run merge first"
-  integration_path="$(worktree_of_branch "$integration_branch")"
-  [[ -n "$integration_path" ]] || fail 2 "integration branch $integration_branch has no worktree"
-  worktree_is_clean "$integration_path" || fail 5 "integration worktree $integration_path is not clean"
   target="$(worktree_of_branch "$issue_branch")"
   if [[ -z "$target" ]]; then
     current="$(git symbolic-ref --quiet --short HEAD || true)"
@@ -854,30 +876,44 @@ cmd_finalize() {
   current="$(git -C "$target" symbolic-ref --quiet --short HEAD || true)"
   [[ "$current" == "$issue_branch" ]] || fail 2 "main working tree is on '$current', expected issue branch $issue_branch"
 
-  # A real merge refuses any staged change; unstaged changes only block when they overlap.
+  merge_base="$(git -C "$target" merge-base HEAD "$integration_branch")"
+  changed="$(git -C "$target" diff --name-only "$merge_base" "$integration_branch" | sort -u)"
+  # An exact staged squash can be taken over after cleanup was interrupted.
   if [[ -n "$(git -C "$target" diff --cached --name-only)" ]]; then
+    if staged_is_own_squash "$target" "$merge_base" "$changed"; then
+      resume=true
+    fi
+  fi
+  integration_path="$(worktree_of_branch "$integration_branch")"
+  if [[ -z "$integration_path" ]]; then
+    [[ "$resume" == true ]] || fail 2 "integration branch $integration_branch has no worktree"
+  else
+    worktree_is_clean "$integration_path" || fail 5 "integration worktree $integration_path is not clean"
+  fi
+  # A real merge refuses any other staged change.
+  if [[ -n "$(git -C "$target" diff --cached --name-only)" && "$resume" != true ]]; then
     if [[ "$target" == "$root" ]]; then
       fail 7 "main working tree has staged changes; unstage or commit them before finalize"
     fi
     fail 7 "AUTO worktree has staged changes; unstage or commit them before finalize"
   fi
-  merge_base="$(git -C "$target" merge-base HEAD "$integration_branch")"
-  changed="$(git -C "$target" diff --name-only "$merge_base" "$integration_branch" | sort -u)"
-  dirty="$(git -C "$target" status --porcelain --untracked-files=all | sed -e 's/^...//' -e 's/.* -> //' | sort -u)"
-  overlap="$(comm -12 <(printf '%s\n' "$changed") <(printf '%s\n' "$dirty") | sed '/^$/d')"
-  if [[ -n "$overlap" ]]; then
-    printf '{"issue":%s,"blocked":true,"overlap":%s}\n' "$issue" "$(json_array ${overlap})"
-    if [[ "$target" == "$root" ]]; then
-      fail 7 "main working tree has uncommitted changes in files the integration also changes; resolve manually"
+  if [[ "$resume" != true ]]; then
+    dirty="$(git -C "$target" status --porcelain --untracked-files=all | sed -e 's/^...//' -e 's/.* -> //' | sort -u)"
+    overlap="$(comm -12 <(printf '%s\n' "$changed") <(printf '%s\n' "$dirty") | sed '/^$/d')"
+    if [[ -n "$overlap" ]]; then
+      printf '{"issue":%s,"blocked":true,"overlap":%s}\n' "$issue" "$(json_array ${overlap})"
+      if [[ "$target" == "$root" ]]; then
+        fail 7 "main working tree has uncommitted changes in files the integration also changes; resolve manually"
+      fi
+      fail 7 "AUTO worktree has uncommitted changes in files the integration also changes; resolve manually"
     fi
-    fail 7 "AUTO worktree has uncommitted changes in files the integration also changes; resolve manually"
-  fi
 
-  if ! git -C "$target" merge --squash "$integration_branch" >/dev/null 2>&1; then
-    if [[ "$target" == "$root" ]]; then
-      fail 6 "squash of $integration_branch into $issue_branch failed; inspect 'git status' in the main working tree"
+    if ! git -C "$target" merge --squash "$integration_branch" >/dev/null 2>&1; then
+      if [[ "$target" == "$root" ]]; then
+        fail 6 "squash of $integration_branch into $issue_branch failed; inspect 'git status' in the main working tree"
+      fi
+      fail 6 "squash of $integration_branch into $issue_branch failed; inspect 'git status' in $target"
     fi
-    fail 6 "squash of $integration_branch into $issue_branch failed; inspect 'git status' in $target"
   fi
   staged="$(git -C "$target" diff --cached --name-only | tr '\n' ' ')"
   # delete_branches removes the integration branch, so its tip is read here.

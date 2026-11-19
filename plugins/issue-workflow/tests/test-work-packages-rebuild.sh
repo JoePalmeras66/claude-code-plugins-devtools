@@ -158,4 +158,134 @@ if git -C "$repo" config --list | grep -i 'issueworkflowbase' >/dev/null; then
   fail 'cleanup left a package base in git config'
 fi
 
+setup_finalize_fixture() {
+  new_repo "finalize-$issue"
+  manifest
+  auto="$repo/.claude/worktrees/issue-$issue/auto"
+  mkdir -p "$(dirname "$auto")"
+  git -C "$repo" worktree add -q "$auto" "$issue_branch"
+  run_wp create "$issue" "$issue_branch" alpha beta
+  expect_rc 0 "issue $issue create"
+  package_commit alpha alpha.txt
+  package_commit beta beta.txt
+  run_wp merge "$issue" "$issue_branch" "$(branch alpha)" "$(branch beta)"
+  expect_rc 0 "issue $issue merge"
+  expected_tree="$(tree)"
+}
+expect_staged_squash() {
+  [[ "$(git -C "$auto" write-tree)" == "$expected_tree" ]] || fail "issue $issue staged tree differs (rc $rc: $err)"
+  [[ "$(git -C "$auto" diff --cached --name-only)" == $'alpha.txt\nbeta.txt' ]] \
+    || fail "issue $issue staged names differ"
+}
+expect_branches_gone() {
+  local ref
+  for ref in "$(branch alpha)" "$(branch beta)" "issue/$issue-integration"; do
+    if git -C "$repo" show-ref --verify --quiet "refs/heads/$ref"; then
+      fail "issue $issue kept $ref"
+    fi
+  done
+}
+aborted_finalize() {
+  touch "$WP_FAIL_MARKER"
+  run_wp finalize "$issue" "$issue_branch"
+  [[ "$rc" -ne 0 ]] || fail "issue $issue finalize should abort"
+  expect_staged_squash
+  rm "$WP_FAIL_MARKER"
+}
+snapshot_auto() {
+  local dest="$1" path
+  mkdir -p "$dest"
+  git -C "$auto" diff --cached >"$dest/cached"
+  git -C "$auto" diff >"$dest/unstaged"
+  git -C "$auto" status --porcelain >"$dest/status"
+  (cd "$auto" && for path in alpha.txt beta.txt foreign.txt; do
+    [[ ! -f "$path" ]] || sha256sum "$path"
+  done) >"$dest/hashes"
+}
+
+WP_REAL_GIT="$(command -v git)"
+WP_FAIL_MARKER="$tmp/block-beta"
+export WP_REAL_GIT WP_FAIL_MARKER
+mkdir -p "$tmp/git-stub"
+cat >"$tmp/git-stub/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == worktree && "$2" == remove && "$*" == *wp-beta* && -e "$WP_FAIL_MARKER" ]]; then
+  exit 255
+fi
+exec "$WP_REAL_GIT" "$@"
+EOF
+chmod +x "$tmp/git-stub/git"
+PATH="$tmp/git-stub:$PATH"
+export PATH
+
+# AC-1/T-3: direct finalize resumes the exact staged squash after cleanup aborts.
+issue=256
+setup_finalize_fixture
+(cd "$repo" && bash "$plugin_root/scripts/execution-ledger.sh" begin "$issue" --mode AUTO \
+  --input-head "$(git -C "$repo" rev-parse "$issue_branch")" --branch "$issue_branch") >/dev/null
+aborted_finalize
+run_wp finalize "$issue" "$issue_branch"
+expect_rc 0 'direct finalize resume'
+for field in '"issueBranch":"issue/256-demo"' '"squashedFrom":' '"staged":["alpha.txt","beta.txt"]' \
+  '"removedWorktrees":' '"deletedBranches":'; do
+  expect_text "$out" "$field" 'direct finalize JSON'
+done
+expect_staged_squash
+expect_branches_gone
+tail -n 1 "$workflow/recovery/ledger.jsonl" | jq -e '.checkpoint == "merge_complete" and .key == "final"' >/dev/null \
+  || fail 'direct finalize did not checkpoint merge_complete/final'
+
+# AC-2/T-1: rebuild may recreate integration without clearing the staged squash.
+issue=257
+setup_finalize_fixture
+aborted_finalize
+run_wp rebuild "$issue" "$issue_branch" "$(branch alpha)" "$(branch beta)"
+expect_rc 0 'rebuild after abort'
+run_wp finalize "$issue" "$issue_branch"
+expect_rc 0 'finalize after rebuild'
+expect_staged_squash
+expect_branches_gone
+
+# AC-3/T-2: foreign staged content remains untouched and exits 7.
+for issue in 258 259; do
+  setup_finalize_fixture
+  aborted_finalize
+  run_wp rebuild "$issue" "$issue_branch" "$(branch alpha)" "$(branch beta)"
+  expect_rc 0 "issue $issue rebuild"
+  if [[ "$issue" -eq 258 ]]; then
+    printf 'foreign\n' >"$auto/foreign.txt"
+    git -C "$auto" add foreign.txt
+  else
+    printf 'changed alpha\n' >"$auto/alpha.txt"
+    git -C "$auto" add alpha.txt
+  fi
+  snapshot_auto "$tmp/before-$issue"
+  run_wp finalize "$issue" "$issue_branch"
+  expect_rc 7 "issue $issue foreign staged change"
+  expect_text "$err" 'AUTO worktree has staged changes; unstage or commit them before finalize' \
+    "issue $issue staged error"
+  snapshot_auto "$tmp/after-$issue"
+  for part in cached unstaged status hashes; do
+    cmp "$tmp/before-$issue/$part" "$tmp/after-$issue/$part" \
+      || fail "issue $issue changed $part on rejected finalize"
+  done
+done
+
+# AC-4: the main working tree keeps its existing staged-change diagnostic.
+issue=260
+new_repo finalize-main
+manifest
+git -C "$repo" switch -q "$issue_branch"
+run_wp create "$issue" "$issue_branch" alpha beta
+expect_rc 0 'main create'
+package_commit alpha alpha.txt
+package_commit beta beta.txt
+run_wp merge "$issue" "$issue_branch" "$(branch alpha)" "$(branch beta)"
+expect_rc 0 'main merge'
+printf 'foreign\n' >"$repo/foreign.txt"
+git -C "$repo" add foreign.txt
+run_wp finalize "$issue" "$issue_branch"
+expect_rc 7 'main staged change'
+expect_text "$err" 'main working tree has staged changes; unstage or commit them before finalize' 'main staged error'
+
 echo 'work packages rebuild checks passed'
