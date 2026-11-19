@@ -76,7 +76,7 @@ if [[ "$selector" != "next" && "$number" != "$selector" ]]; then
   blocked "select-issue.sh returned no valid issue number"
 fi
 
-title="$( (jq -r '.title // ""' "$tmp" 2>/dev/null | tr -d '\r' | head -n 1) || true)"
+title="$( (jq -r '.title // ""' "$tmp" 2>/dev/null | tr -d '\r' | sed -n 1p) || true)"
 
 issue_dir="$wf/issue-$number"
 mkdir -p "$issue_dir"

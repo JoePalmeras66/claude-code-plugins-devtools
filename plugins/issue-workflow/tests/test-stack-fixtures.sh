@@ -12,7 +12,8 @@ scripts="$plugin_root/scripts"
 stub="$plugin_root/tests/lib/stack-runner-stub.sh"
 tmp="$(fixture_tmpdir stack-fixtures)"
 trap 'rm -rf "$tmp"' EXIT
-start_ms="$(date +%s%3N)"
+now_ms() { if [[ -n ${EPOCHREALTIME:-} ]]; then local t=${EPOCHREALTIME/[.,]/}; printf '%s\n' "$((10#$t / 1000))"; else printf '%s\n' "$(( $(date +%s) * 1000 ))"; fi; }
+start_ms="$(now_ms)"
 fail() { printf 'FAIL stack-fixtures: %s\n' "$*" >&2; exit 1; }
 ok() { printf 'ok %s %s\n' "$1" "$2"; }
 clean() { tr -d '\r'; }
@@ -222,7 +223,7 @@ for id in $expected_ids; do
 done
 [[ -z $failed ]] || fail "fixtures failed:$failed"
 assert_eq "$(core_hashes)" "$before_hashes" 'core files changed'
-elapsed=$(( $(date +%s%3N) - start_ms ))
+elapsed=$(( $(now_ms) - start_ms ))
 budget=${STACK_FIXTURES_BUDGET_MS:-120000}
 [[ $budget =~ ^[0-9]+$ ]] || fail 'invalid STACK_FIXTURES_BUDGET_MS'
 (( elapsed <= budget )) || fail "budget exceeded: ${elapsed}ms > ${budget}ms"

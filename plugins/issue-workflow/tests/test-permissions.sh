@@ -47,8 +47,8 @@ sens="$(bash "$perm" list sensitive)"
 [[ "$(wc -l <<<"$all")" -eq $(( $(wc -l <<<"$base") + $(wc -l <<<"$sens") )) ]] || fail "all = base + sensitive"
 [[ "$(bash "$perm" list all)" == "$all" ]] || fail "catalogue order must be deterministic"
 for id in local-git push-pr merge close issue-create ci-fallback; do
-  cut -f1 <<<"$sens" | grep -Fxq "$id" || fail "sensitive id $id missing"
-  cut -f1 <<<"$base" | grep -Fxq "$id" && fail "sensitive id $id must not be in the base tier"
+  cut -f1 <<<"$sens" | grep -Fx "$id" >/dev/null || fail "sensitive id $id missing"
+  cut -f1 <<<"$base" | grep -Fx "$id" >/dev/null && fail "sensitive id $id must not be in the base tier"
 done
 while IFS=$'\t' read -r id tier rule; do
   case "$rule" in
@@ -338,7 +338,7 @@ for f in "$setup" "$readme" "$inv"; do
 done
 grep -Fq 'never add, change or remove it' "$setup" || fail "setup must keep CLAUDE_CODE_USE_POWERSHELL_TOOL unchanged"
 grep -Fq '## PowerShell tool' "$inv" || fail "permissions.md lacks the PowerShell tool section"
-bash "$plugin_root/scripts/permissions.sh" list all | grep -q 'PowerShell(' && fail "the catalogue must not contain PowerShell rules"
+bash "$plugin_root/scripts/permissions.sh" list all | grep 'PowerShell(' >/dev/null && fail "the catalogue must not contain PowerShell rules"
 for needle in 'kind = claude' 'gates = hooks' 'permissions.allow' 'restart'; do
   grep -Fq -- "$needle" "$profiles" || fail "profiles README lacks '$needle'"
 done

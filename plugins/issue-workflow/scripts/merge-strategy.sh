@@ -12,7 +12,7 @@ merge_strategy_method() {
     fi
   elif jq -e '.mergeCommitAllowed == true' <<<"$methods" >/dev/null \
     && gh api "repos/$repo/commits?sha=$base&per_page=20" --jq '.[].commit.message' \
-      | grep -q '^Merge pull request #[0-9]'; then
+      | grep '^Merge pull request #[0-9]' >/dev/null; then
     # Follow an observed repository convention instead of inventing a preference.
     printf '%s\n' merge
   else

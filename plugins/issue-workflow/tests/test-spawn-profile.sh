@@ -141,7 +141,7 @@ k_out=$(IW_SPAWN_PROFILE_LOG="$k_log" BASH_ENV="$hook" bash -c '
   if ! grep -q x /dev/null; then echo cond-ok; fi
   rc=0; jq -n "\"x\" | halt_error(7)" 2>/dev/null || rc=$?
   echo "rc=$rc"
-  printf "a\nb\n" | sort -r | head -n 1
+  printf "a\nb\n" | sort -r | sed -n 1p
   grep -q x /dev/null
   echo not-reached' 2>/dev/null) || rc=$?
 [[ $rc == 1 ]] && pass 'set -e stops at failing wrapped call' || fail "set -e rc $rc"

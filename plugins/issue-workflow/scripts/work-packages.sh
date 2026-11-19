@@ -937,7 +937,7 @@ cmd_commit() {
 
   [[ -f "$manifest" ]] || fail 2 "package manifest $manifest not found"
   lookup="$(package_lookup "$manifest" "$id")" || exit 3
-  goal="$(printf '%s\n' "$lookup" | head -n 1)"
+  goal="$(printf '%s\n' "$lookup" | sed -n 1p)"
   mapfile -t owns < <(printf '%s\n' "$lookup" | tail -n +2 | sed '/^$/d')
 
   branch="issue/$issue-wp-$id"

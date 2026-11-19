@@ -153,6 +153,53 @@ jq -e '.contexts["wp-x"].generation==4 and .contexts["wp-y"].generation==4' "$(w
 [[ ! -e "$(wf 5)/recovery/.fence.lock" ]] || exit 1
 ok 'parallel siblings'
 
+# non-exclusive mkdir (uutils mkdir 0.8.0 on Ubuntu 25.10): a mkdir(1) that
+# checks, waits and then creates must still admit one lock holder at a time.
+mkdir -p "$tmp/racy-bin"
+cat >"$tmp/racy-bin/mkdir" <<EOF
+#!/usr/bin/env bash
+last="\${!#}"
+[[ "\$1" == -p ]] && exec $(command -v mkdir) "\$@"
+[[ -e "\$last" ]] && exit 1
+sleep 0.2
+exec $(command -v mkdir) -p "\$last"
+EOF
+chmod +x "$tmp/racy-bin/mkdir"
+pids=()
+for n in 1 2 3; do
+  for sibling in wp-r wp-s; do
+    (cd "$repo" && PATH="$tmp/racy-bin:$PATH" bash "$fence" mint 47 "$sibling" --role issue-implementer) >/dev/null 2>&1 & pids+=("$!")
+  done
+done
+for pid in "${pids[@]}"; do wait "$pid"; done
+jq -e '.contexts["wp-r"].generation==3 and .contexts["wp-s"].generation==3' "$(wf 47)/recovery/generations.json" >/dev/null
+[[ ! -e "$(wf 47)/recovery/.fence.lock" && ! -e "$(wf 47)/recovery/.fence.lock.claim" ]] || exit 1
+ok 'non-exclusive mkdir'
+
+# stale claim: a claim left by a killed caller is reaped once it is old enough.
+mkdir -p "$(wf 48)/recovery"
+printf '999999\n' >"$(wf 48)/recovery/.fence.lock.claim"
+touch -d '2000-01-01T00:00:00Z' "$(wf 48)/recovery/.fence.lock.claim"
+run "$fence" mint 48 wp-z --role issue-implementer; assert "$rc" 0
+[[ ! -e "$(wf 48)/recovery/.fence.lock.claim" && ! -e "$(wf 48)/recovery/.fence.lock" ]] || exit 1
+[[ -z "$(compgen -G "$(wf 48)/recovery/.fence.lock.claim.reap.*" || true)" ]] || exit 1
+ok 'stale claim reaped'
+
+# reap race: when the claim turns out fresh after the rename (another caller
+# re-claimed after the old mtime was read), it is put back, not deleted.
+(
+  # shellcheck source=/dev/null
+  source "$fence"
+  dir="$tmp/reap-race/lock"; mkdir -p "$tmp/reap-race"
+  printf 'fresh\n' >"$dir.claim"
+  # fence_mtime runs in a command substitution, so the call count lives in a file.
+  fence_mtime() { echo x >>"$tmp/reap-race/calls"; if (( $(wc -l <"$tmp/reap-race/calls") == 1 )); then echo 0; else date -u +%s; fi; }
+  if fence_mkdir_excl "$dir" 30; then exit 1; fi
+  [[ "$(cat "$dir.claim")" == fresh && ! -e "$dir" ]] || exit 1
+  [[ -z "$(compgen -G "$dir.claim.reap.*" || true)" ]] || exit 1
+)
+ok 'fresh claim put back'
+
 # old evidence readable: read-only commands log nothing and grant nothing
 rejects_before="$(reject_count 3)"
 cp "$(wf 3)/recovery/generations.json" "$tmp/generations-before"

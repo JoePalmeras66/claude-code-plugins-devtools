@@ -1,8 +1,8 @@
 {
   "env": {
     "CLAUDE_ISSUE_VERIFY_CMD": "for t in plugins/issue-workflow/tests/test-*.sh; do bash \"$t\" || exit 1; done",
-    "CLAUDE_ISSUE_VERIFY_PARALLEL_CMD": "bash plugins/issue-workflow/scripts/parallel-gate.sh plugins/issue-workflow/tests/test-*.sh",
-    "CLAUDE_ISSUE_BUILD_PATTERN": "bash +([^ ]*/)?tests/test-[^ ]*\\.sh|for t in plugins/issue-workflow/tests/|scripts/parallel-gate\\.sh",
+    "CLAUDE_ISSUE_VERIFY_PARALLEL_CMD": "bash plugins/issue-workflow/scripts/wsl-gate.sh",
+    "CLAUDE_ISSUE_BUILD_PATTERN": "bash +([^ ]*/)?tests/test-[^ ]*\\.sh|for t in plugins/issue-workflow/tests/|scripts/parallel-gate\\.sh|scripts/wsl-gate\\.sh",
     "CLAUDE_ISSUE_SIGNAL_PATTERN": " must |FAIL|[Ee]rror|smoke: |line [0-9]+:|command not found|No such file|unbound variable",
     "CLAUDE_ISSUE_SOURCE_EXT": "sh md json toml ini yml",
     "CLAUDE_ISSUE_SOURCE_ROOTS": "plugins herdr-plugins .github",

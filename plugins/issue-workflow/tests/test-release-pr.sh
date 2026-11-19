@@ -292,9 +292,9 @@ ok "release-pr.sh and branch-sync.sh contain no git push"
 # script path variable followed by release-pr.sh); a plain documentation
 # mention such as "the user runs `release-pr.sh start`" is allowed.
 invocation='((^|[[:space:];&|(`])(bash|sh|exec|source|\.)[[:space:]]+["'"'"']?[^[:space:]]*release-pr\.sh)|(\$\{?(CLAUDE_PLUGIN_ROOT|script_dir|plugin_root)\}?/(scripts/)?release-pr\.sh)'
-printf '%s\n' 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/release-pr.sh" start' | grep -qE "$invocation" || fail "invocation pattern misses a bash call"
-printf '%s\n' '  "$script_dir/release-pr.sh" start' | grep -qE "$invocation" || fail "invocation pattern misses a script_dir call"
-printf '%s\n' 'Only the user runs `release-pr.sh start`; AUTO never does.' | grep -qE "$invocation" && fail "invocation pattern flags a documentation mention"
+printf '%s\n' 'bash "${CLAUDE_PLUGIN_ROOT}/scripts/release-pr.sh" start' | grep -E "$invocation" >/dev/null || fail "invocation pattern misses a bash call"
+printf '%s\n' '  "$script_dir/release-pr.sh" start' | grep -E "$invocation" >/dev/null || fail "invocation pattern misses a script_dir call"
+printf '%s\n' 'Only the user runs `release-pr.sh start`; AUTO never does.' | grep -E "$invocation" >/dev/null && fail "invocation pattern flags a documentation mention"
 targets=(
   "$plugin_root/skills/develop-issue"
   "$plugin_root/skills/atomic-commits-and-open-pr"

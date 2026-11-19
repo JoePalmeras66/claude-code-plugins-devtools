@@ -418,7 +418,7 @@ expect 0 ensure 8 AUTO
 # start resets a run.
 expect 0 start 8 AUTO
 [[ "$(digest "$(file_of 8)")" == "$h1" ]] || fail "start must write a fresh summary"
-ls -A "$repo/.claude/worktrees/workflow/issue-8" | grep -q '^\.workflow-summary' && fail "no temp file may remain"
+ls -A "$repo/.claude/worktrees/workflow/issue-8" | grep '^\.workflow-summary' >/dev/null && fail "no temp file may remain"
 
 # --------------------------------------------------------- timing contract
 
@@ -571,7 +571,7 @@ h="$(digest "$(file_of 30)")"
 expect 0 complete 30
 [[ "$(digest "$(file_of 30)")" == "$h" ]] || fail "repeated complete must be byte-identical"
 assert_timings 30
-ls -A "$repo/.claude/worktrees/workflow/issue-30" | grep -q '^\.workflow-summary' && fail "no temp file may remain"
+ls -A "$repo/.claude/worktrees/workflow/issue-30" | grep '^\.workflow-summary' >/dev/null && fail "no temp file may remain"
 
 # --------------------------------------------------------------- scenarios
 

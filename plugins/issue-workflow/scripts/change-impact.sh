@@ -184,6 +184,13 @@ fi
 if [[ -r "$inventory" ]]; then
   jq -r 'if (.tests | type) == "array" then .tests[] | select((.id|type)=="string" and (.domain|type)=="string") | [.id,.domain] | @tsv else empty end' "$inventory" 2>/dev/null | tr -d '\r' | sort -u > "$tmp/tests" || : > "$tmp/tests"
 else : > "$tmp/tests"; fi
+declare -A domain_kinds=()
+while IFS= read -r resolver_line; do
+  read -r tag resolver_domain kind _ <<< "$resolver_line"
+  if [[ "$tag" == DOMAIN && -n "$resolver_domain" && -z "${domain_kinds[$resolver_domain]+x}" ]]; then
+    domain_kinds["$resolver_domain"]="$kind"
+  fi
+done <<< "$resolver_output"
 {
   printf 'SELECTION=%s\nBASE: %s\nHEAD: %s\nWORKTREE: %s\nFINGERPRINT: %s\n' "$selection" "$base" "$head" "$worktree" "$fingerprint"
   cat "$tmp/diags.sorted"
@@ -197,7 +204,7 @@ else : > "$tmp/tests"; fi
       reason="escalated:$first_diag"; decision=selected
       if [[ "$first_diag" == shared_change ]]; then reason="shared_change:$domain"; fi
     else
-      domain_kind="$(printf '%s\n' "$resolver_output" | awk -v d="$domain" '$1 == "DOMAIN" && $2 == d {print $3; exit}')"
+      domain_kind="${domain_kinds[$domain]-}"
       case "$domain_kind" in
         changed) reason="domain_changed:$domain"; decision=selected ;;
         consumer) reason="consumer_of_changed:$domain"; decision=selected ;;

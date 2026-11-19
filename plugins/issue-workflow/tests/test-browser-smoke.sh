@@ -57,7 +57,7 @@ for candidate in python3 python; do
 done
 [[ -n "$python" ]] || skip "no Python with http.server for the static fixture server"
 [[ -r "$fixture_dir/index.html" ]] || skip "fixture page $fixture_dir/index.html is missing"
-marker="$(grep -oE 'iw-browser-marker-[0-9A-Za-z-]+' "$fixture_dir/index.html" | head -n 1 || true)"
+marker="$(grep -oE 'iw-browser-marker-[0-9A-Za-z-]+' "$fixture_dir/index.html" | sed -n 1p || true)"
 [[ -n "$marker" ]] || skip "fixture page carries no iw-browser-marker-* marker"
 
 tmp="$(fixture_tmpdir claude-browser-smoke)"

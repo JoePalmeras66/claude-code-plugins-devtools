@@ -349,7 +349,7 @@ if [[ "$cmd" == verified ]]; then
         report_target="$(tr -d '\r' <"$report" | sed -nE 's/^BRANCH_TARGET:[[:space:]]*([a-z_]+)[[:space:]]*$/\1/p' | sort -u || true)"
         decision_file="${report%.md}.d/full-gate.md"
         if [[ "$report_target" == integration && -r "$decision_file" ]] \
-          && tr -d '\r' <"$decision_file" | grep -qx 'FULL_GATE_DECISION: selective_only' \
+          && tr -d '\r' <"$decision_file" | grep -x 'FULL_GATE_DECISION: selective_only' >/dev/null \
           && evidence_bound_to_head "$decision_file"; then
           result=verified
         fi

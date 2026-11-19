@@ -94,7 +94,7 @@ done
 
 # (d) phase coverage: the headings of the unsplit skills stay in the core.
 core_has() { # core_has <skill> <exact line>
-  if tr -d '\r' <"$skills/$1/SKILL.md" | grep -Fxq -- "$2"; then pass "$1 core keeps: $2"
+  if tr -d '\r' <"$skills/$1/SKILL.md" | grep -Fx -- "$2" >/dev/null; then pass "$1 core keeps: $2"
   else fail "$1 core lost: $2"; fi
 }
 for heading in '## 0. Configuration gate' '## R. Role lifecycle' '## 1. Select' '## 2. Plan gate' \
@@ -131,7 +131,7 @@ for pin in \
   'remain the only PASS authority' \
   'Never call the work complete.' \
   'a failed or blocked gate is never auto-approved'; do
-  if tr -d '\r' <"$develop/SKILL.md" | grep -Fq -- "$pin"; then pass "develop-issue core pins: $pin"
+  if tr -d '\r' <"$develop/SKILL.md" | grep -F -- "$pin" >/dev/null; then pass "develop-issue core pins: $pin"
   else fail "develop-issue core lost: $pin"; fi
 done
 
@@ -181,10 +181,10 @@ else
 fi
 
 # The collection command must follow the lifecycle wait and precede its outcomes.
-fence_line="$(grep -n -F 'before accepting a collected implementer report' <<<"$corpus" | head -n 1 | cut -d: -f1 || true)"
-wait_line="$(grep -n -F 'through one Bash call per context after the lifecycle wait settled:' <<<"$corpus" | head -n 1 | cut -d: -f1 || true)"
-collect_line="$(grep -n -F '`bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-result.sh" collect' <<<"$corpus" | awk -F: '$2 ~ /^`bash / { print $1; exit }' || true)"
-exit_line="$(grep -n -F '1. Exit 0 (`READY_FOR_MERGE`' <<<"$corpus" | awk -F: '$2 ~ /^1[.] Exit 0 / { print $1; exit }' || true)"
+fence_line="$(grep -n -F 'before accepting a collected implementer report' <<<"$corpus" | sed -n 1p | cut -d: -f1 || true)"
+wait_line="$(grep -n -F 'through one Bash call per context after the lifecycle wait settled:' <<<"$corpus" | sed -n 1p | cut -d: -f1 || true)"
+collect_line="$(grep -n -F '`bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-result.sh" collect' <<<"$corpus" | awk -F: '!done && $2 ~ /^`bash / { print $1; done = 1 }' || true)"
+exit_line="$(grep -n -F '1. Exit 0 (`READY_FOR_MERGE`' <<<"$corpus" | awk -F: '!done && $2 ~ /^1[.] Exit 0 / { print $1; done = 1 }' || true)"
 if [[ -n $fence_line && -n $wait_line && -n $collect_line && -n $exit_line ]] \
   && (( fence_line < wait_line && wait_line < collect_line && collect_line < exit_line )); then
   pass 'develop-issue corpus keeps step 4d collect order'

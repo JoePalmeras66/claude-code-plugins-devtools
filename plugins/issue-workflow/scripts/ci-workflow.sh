@@ -63,7 +63,7 @@ if [[ "$action" == scope ]]; then
       pr_present=true
       pr_block="$(sed -n '/^[[:space:]]*pull_request[[:space:]]*:/,$p' <<<"$on_block" | sed '1d' \
         | sed '/^  [A-Za-z_]/,$d')"
-      branch_line="$(grep -E '^[[:space:]]+branches[[:space:]]*:' <<<"$pr_block" | head -n 1 || true)"
+      branch_line="$(grep -E '^[[:space:]]+branches[[:space:]]*:' <<<"$pr_block" | sed -n 1p || true)"
       if [[ -n "$branch_line" ]]; then
         value="${branch_line#*:}"
         if [[ "$value" == *'['* ]]; then
@@ -81,7 +81,7 @@ if [[ "$action" == scope ]]; then
             | sed -n '/^[[:space:]]*-/!q;p')
         fi
       fi
-      types_line="$(grep -E '^[[:space:]]+types[[:space:]]*:' <<<"$pr_block" | head -n 1 || true)"
+      types_line="$(grep -E '^[[:space:]]+types[[:space:]]*:' <<<"$pr_block" | sed -n 1p || true)"
       if [[ -n "$types_line" ]]; then
         value="${types_line#*:}"
         if [[ "$value" == *'['* ]]; then

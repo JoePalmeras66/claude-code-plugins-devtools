@@ -65,6 +65,25 @@ assert_line first "DECISION lib-extra-test selected domain_changed:lib-extra $(p
 for id in lib-test api-test ui-test vendor-test; do grep -Eq "^DECISION $id not_selected not_impacted [0-9a-f]{40}$" <<< "$output" || fail "first run independent $id"; done
 pass 'positive first run'
 
+new_repo large_resolver_output
+jq '.tests += [range(48) | {id: ("bulk-" + tostring + ("0" * 1600)), domain: "lib-extra", class: "unit", cost: "low", adapter: "shell-internal", command: {capability: "verify.focused", args: "--domain lib-extra"}}]' "$inventory" > "$tmp/large.inventory.json"
+inventory="$tmp/large.inventory.json"
+printf 'edited\n' > "$repo/src/lib-extra/a"
+large_out="$tmp/large.selection.out"
+run 0 --out "$large_out"
+assert_line large_resolver_output 'SELECTION=selective'
+assert_line large_resolver_output 'SELECTED: 49'
+assert_line large_resolver_output 'NOT_SELECTED: 4'
+large_fingerprint="$(sed -n 's/^FINGERPRINT: //p' <<< "$output")"
+large_suffix="$(printf '%01600d' 0)"
+for id in "bulk-0$large_suffix" "bulk-47$large_suffix" lib-extra-test; do
+  assert_line large_resolver_output "DECISION $id selected domain_changed:lib-extra $(printf '%s %s' "$large_fingerprint" "$id" | git hash-object --stdin)"
+done
+assert_line large_resolver_output "DECISION api-test not_selected not_impacted $(printf '%s %s' "$large_fingerprint" api-test | git hash-object --stdin)"
+[[ -f "$large_out" ]] || fail 'large resolver output file missing'
+cmp -s "$large_out" <(printf '%s\n' "$output") || fail 'large resolver output bytes differ'
+pass 'large resolver output keeps selective decisions and writes --out'
+
 new_repo transitive
 commit_file src/lib/x changed
 run 0 --base "$parent"

@@ -173,7 +173,7 @@ for k in $(seq 1 11); do
     fail "release-e2e: acceptance row AC-$k missing"
   fi
 done
-ac5_row="$(grep -E '^\| AC-5 \|' "$release_e2e" 2>/dev/null | head -1 || true)"
+ac5_row="$(grep -E '^\| AC-5 \|' "$release_e2e" 2>/dev/null | sed -n 1p || true)"
 for id in S-07 S-09 S-11 S-13; do
   if grep -Fq -- "$id" <<<"$ac5_row"; then
     pass "release-e2e: AC-5 names $id"
@@ -186,7 +186,7 @@ done
 repo_root="$(cd "$plugin_root/../.." && pwd)"
 for n in $(seq -w 1 15); do
   id="S-$n"
-  row="$(grep -E "^\| $id \|" "$release_e2e" 2>/dev/null | head -1 || true)"
+  row="$(grep -E "^\| $id \|" "$release_e2e" 2>/dev/null | sed -n 1p || true)"
   if [[ -z "$row" ]]; then
     fail "release-e2e: scenario row $id missing"
     continue

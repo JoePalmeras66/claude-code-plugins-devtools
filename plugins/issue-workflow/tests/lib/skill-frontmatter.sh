@@ -115,7 +115,7 @@ skill_frontmatter_lint() {
   done
 
   # invocation_policy
-  if (( ${#body[@]} > 0 )) && printf '%s\n' "${body[@]}" | grep -Eq -- "$skill_frontmatter_mutation_pattern"; then
+  if (( ${#body[@]} > 0 )) && printf '%s\n' "${body[@]}" | grep -E -- "$skill_frontmatter_mutation_pattern" >/dev/null; then
     if [[ ${values[disable-model-invocation]-} != true || ${values[user-invocable]-} == false ]]; then
       report invocation_policy
     fi

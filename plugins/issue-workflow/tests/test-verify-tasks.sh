@@ -68,7 +68,7 @@ check 'T1 classify' test "$rc" = 0
 check 'T1 parallel lines' test "$(cat "$tmp/t1.class")" = $'parallel a\nparallel b'
 rc="$(invoke "$tmp/t1.out" run --tasks "$tmp/t1.md" --out-dir "$tmp/t1" --jobs 2)"
 check 'T1 run PASS' test "$rc" = 0
-first_end="$(grep -n '^end ' "$VT_STATE/order" | head -1 | cut -d: -f1)"
+first_end="$(grep -n '^end ' "$VT_STATE/order" | sed -n 1p | cut -d: -f1)"
 last_start="$(grep -n '^start ' "$VT_STATE/order" | tail -1 | cut -d: -f1)"
 check 'T1 workers overlap' test "$last_start" -lt "$first_end"
 check 'T1 aggregate PASS' grep -qx 'TASKS_VERDICT: PASS' "$tmp/t1/aggregate.md"
@@ -257,7 +257,7 @@ check 'T8 zero tasks BLOCKED' grep -qx 'TASKS_VERDICT: BLOCKED' "$tmp/t8-empty/a
 wait_pids=()
 trap 'for p in "${wait_pids[@]:-}"; do [[ -z $p ]] || kill "$p" 2>/dev/null || true; done; rm -rf "$tmp"' EXIT
 children_of() { ps -ef 2>/dev/null | awk -v p="$1" 'NR > 1 && $3 == p { print }'; }
-no_spinning_child() { ! children_of "$1" | grep -Eq '/dev/zero|(^|[ /])(yes|cat)( |$)'; }
+no_spinning_child() { ! children_of "$1" | grep -E '/dev/zero|(^|[ /])(yes|cat)( |$)' >/dev/null; }
 no_child() { [[ -z $(children_of "$1") ]]; }
 write_aggregate() { local dir="$1"; printf '| Id | Result | Evidence |\n|---|---|---|\nTASKS_VERDICT: PASS\nTASKS: 1/0/0\n' > "$dir/.aggregate.tmp"; mv -f "$dir/.aggregate.tmp" "$dir/aggregate.md"; }
 mkdir -p "$tmp/t9-late" "$tmp/t9-ready" "$tmp/t9-empty" "$tmp/t9-spin"
@@ -348,7 +348,7 @@ check 'T10 wall >= longest span' test "$wall" -ge "$longest"
 check 'T10 overlapping spans not summed' test "$wall" -le "$span_sum"
 check 'T10 summary line kept' grep -qx 'verify-tasks: tasks=5 parallel=3 serial=2 failed=1 blocked=1 jobs=4' "$tmp/t10.out"
 check 'T10 timing line last' test "$(tail -1 "$tmp/t10.out")" = "verify-tasks: events=$run_dir timing=$tmp/t10/timing.json total_wall_ms=$wall"
-check 'T10 timing line after summary' grep -q '^verify-tasks: tasks=' <<< "$(tail -2 "$tmp/t10.out" | head -1)"
+check 'T10 timing line after summary' grep -q '^verify-tasks: tasks=' <<< "$(tail -2 "$tmp/t10.out" | sed -n 1p)"
 check 'T10 aggregate unchanged' test "$(cat "$tmp/t10/aggregate.md")" = "$(printf '| Id | Result | Evidence |\n|---|---|---|\n| a | PASS | %s |\n| b | PASS | %s |\n| c | PASS | %s |\n| bad | FAIL | %s |\n| child | BLOCKED | %s |\nTASKS_VERDICT: FAIL\nTASKS: 3/1/1' "$tmp/t10/tasks/a.md" "$tmp/t10/tasks/b.md" "$tmp/t10/tasks/c.md" "$tmp/t10/tasks/bad.md" "$tmp/t10/tasks/child.md")"
 rc="$(invoke "$tmp/t10-wait.out" wait --out-dir "$tmp/t10" --timeout 5)"
 check 'T10 wait unchanged' test "$rc:$(cat "$tmp/t10-wait.out")" = $'0:TASKS_VERDICT: FAIL\nTASKS: 3/1/1'

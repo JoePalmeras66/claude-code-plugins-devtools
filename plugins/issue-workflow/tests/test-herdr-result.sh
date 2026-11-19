@@ -905,7 +905,7 @@ run_collect role 9 role-fence --report "$g1_report" --status-key FENCE_STATUS --
 [[ $rc -eq 5 ]] || { echo "a stale generation must exit 5, got $rc: $out $err" >&2; exit 1; }
 out_check '.status == "STALE_ATTEMPT" and .reportStatus == null and (has("fields") | not) and .evidence.fence.reason == "STALE_ATTEMPT" and .evidence.fence.generation == 1 and .evidence.fence.current == 3' "a stale report must give no status"
 [[ "$(rejects role-fence)" == $((rejects_before + 1)) ]] || { echo "a stale generation must leave exactly one reject record" >&2; exit 1; }
-fence rejects 9 | tail -n 1 | grep -Fq '"herdr-result"' || { echo "the reject must name the operation" >&2; exit 1; }
+fence rejects 9 | tail -n 1 | grep -F '"herdr-result"' >/dev/null || { echo "the reject must name the operation" >&2; exit 1; }
 printf 'REPORT: %s\n' "$g1_report" >"$prompt_fence"
 role_fence "$canon"
 [[ $rc -eq 5 ]] || { echo "a stale prompt path must exit 5, got $rc: $out" >&2; exit 1; }

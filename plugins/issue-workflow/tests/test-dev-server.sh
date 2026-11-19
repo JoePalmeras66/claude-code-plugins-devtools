@@ -69,7 +69,7 @@ run start 7
 [[ "$out" == '{"state":"running","url":"'"$url"'",'* ]] || { echo "start must report running with the URL: $out" >&2; exit 1; }
 summary="$repo/.claude/worktrees/workflow/issue-7/workflow-summary.json"
 [[ ! -e "$summary" ]] || { echo "a successful start without a summary must not create one" >&2; exit 1; }
-curl -s --max-time 5 "$url" | grep -Fq 'id="msg"' || { echo "the started server must serve the page" >&2; exit 1; }
+curl -s --max-time 5 "$url" | grep -F 'id="msg"' >/dev/null || { echo "the started server must serve the page" >&2; exit 1; }
 pid="$(cat "$repo/.claude/worktrees/workflow/issue-7/dev-server.pid")"
 [[ -n "$pid" ]] || { echo "start must record the pid" >&2; exit 1; }
 run status 7

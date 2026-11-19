@@ -107,6 +107,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-gate-config.sh
       - name: Parallel full gate tests (parallel-gate.sh, serial-only marker; temp dir)
         run: bash plugins/issue-workflow/tests/test-parallel-gate.sh
+      - name: WSL gate tests (wsl-gate.sh against a stub launcher; temp dir)
+        run: bash plugins/issue-workflow/tests/test-wsl-gate.sh
       - name: Stack proposal tests (stack-proposals.sh parallel proposals; temp dir)
         run: bash plugins/issue-workflow/tests/test-stack-proposals.sh
       - name: Stack detection tests (stack-proposals.sh detect; temp dirs)

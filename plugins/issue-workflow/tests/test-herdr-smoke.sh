@@ -115,7 +115,7 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 [[ -n "$found" ]] || fail "the marker never appeared in the pane output"
-printf '%s' "$found" | grep -Fq 'issue/9-wp-a' || fail "the pane's shell must run inside the package worktree (expected issue/9-wp-a in: $found)"
+printf '%s' "$found" | grep -F 'issue/9-wp-a' >/dev/null || fail "the pane's shell must run inside the package worktree (expected issue/9-wp-a in: $found)"
 echo "smoke: pane $pane runs on issue/9-wp-a"
 
 # Optional agent lifecycle with a real `claude` (opt-in: it needs credentials and may show a

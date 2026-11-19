@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Usage: wsl-gate.sh [--jobs N | --jobs=N]
+# Exit: parallel-gate.sh status (WSL or native fallback); 64 bad usage;
+#       1 staging failure.
+# Environment: CLAUDE_ISSUE_WSL_DISTRO (default Ubuntu),
+#              CLAUDE_ISSUE_WSL_GATE_LAUNCHER (default wsl.exe).
+# Every WSL call uses --exec (no shell re-splitting) and disables MSYS path
+# conversion for that call only, so the native fallback keeps the default
+# conversion. Each run stages into its own mktemp directory in the distro, so
+# concurrent runs on the same tree never share or remove each other's staging.
+set -uo pipefail
+
+usage() { printf 'usage: wsl-gate.sh [--jobs N | --jobs=N]\n' >&2; exit 64; }
+options=()
+while (($#)); do
+  case $1 in
+    --jobs) (($# >= 2)) || usage; options+=("$1" "$2"); shift 2 ;;
+    --jobs=*) options+=("$1"); shift ;;
+    *) usage ;;
+  esac
+done
+
+root=$(git rev-parse --show-toplevel) || exit 1
+cd -- "$root" || exit 1
+wsl=${CLAUDE_ISSUE_WSL_GATE_LAUNCHER:-wsl.exe}
+distro=${CLAUDE_ISSUE_WSL_DISTRO:-Ubuntu}
+now_ms() { if [[ -n ${EPOCHREALTIME:-} ]]; then local t=${EPOCHREALTIME/[.,]/}; printf '%s\n' "$((10#$t / 1000))"; else date +%s000; fi; }
+start=$(now_ms)
+# One WSL call: no MSYS conversion of Linux paths, no shell between wsl.exe and the command.
+wslx() {
+  local cd_args=()
+  if [[ ${1-} == --cd ]]; then cd_args=(--cd "$2"); shift 2; fi
+  MSYS2_ARG_CONV_EXCL='*' "$wsl" -d "$distro" "${cd_args[@]}" --exec "$@"
+}
+summary() { printf 'wsl-gate: distro=%s tree=%s exit=%s wall_ms=%s\n' "$1" "$2" "$3" "$(( $(now_ms) - start ))"; }
+# The fallback prints exactly one wsl-gate: line (the hint) and no summary line.
+fallback() {
+  local rc=0
+  printf 'wsl-gate: %s; running the native parallel-gate.sh\n' "$1"
+  bash plugins/issue-workflow/scripts/parallel-gate.sh "${options[@]}" plugins/issue-workflow/tests/test-*.sh || rc=$?
+  exit "$rc"
+}
+
+command -v "$wsl" >/dev/null 2>&1 || fallback 'wsl.exe not found'
+wslx true >/dev/null 2>&1 || fallback "distro $distro not available"
+wslx sh -c 'command -v "$1"' wsl-gate jq >/dev/null 2>&1 || fallback "jq missing in distro $distro"
+wslx sh -c 'command -v "$1"' wsl-gate git >/dev/null 2>&1 || fallback "git missing in distro $distro"
+
+worktree_tree() (
+  local top git_dir index_path tmp sha
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
+  git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) || return 1
+  index_path=$(git rev-parse --git-path index 2>/dev/null) || return 1
+  [[ $index_path == /* || $index_path =~ ^[A-Za-z]: ]] || index_path="$PWD/$index_path"
+  cd -- "$top" || return 1
+  tmp=$(mktemp "$git_dir/.wsl-gate-tree.XXXXXXXX") || return 1
+  trap 'rm -f -- "$tmp" "$tmp.lock"' EXIT
+  if [[ -f $index_path ]]; then cp -- "$index_path" "$tmp" || return 1; else
+    rm -f -- "$tmp"
+    GIT_INDEX_FILE="$tmp" git read-tree HEAD >/dev/null 2>&1 || return 1
+  fi
+  GIT_INDEX_FILE="$tmp" git add -A >/dev/null 2>&1 || return 1
+  sha=$(GIT_INDEX_FILE="$tmp" git write-tree 2>/dev/null) || return 1
+  printf '%s\n' "${sha%$'\r'}"
+)
+
+tree=$(worktree_tree) || { printf 'wsl-gate: staging failed\n'; exit 1; }
+printf 'WSL_GATE_TREE: %s\n' "$tree"
+common_dir=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
+real_head=$(git rev-parse --verify HEAD 2>/dev/null) || real_head=
+real_head=${real_head%$'\r'}
+parent_args=()
+[[ -z $real_head ]] || parent_args=(-p "$real_head")
+dest=
+cleanup() { [[ -z $dest ]] || wslx rm -rf -- "$dest" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+stage_failed() { printf 'wsl-gate: staging failed\n'; exit 1; }
+
+# A per-run directory in the distro's temp dir: writable for any default user.
+dest=$(wslx mktemp -d --tmpdir "iw-gate.$tree.XXXXXXXX") || { dest=; stage_failed; }
+dest=${dest%$'\r'}
+[[ $dest == /* ]] || { dest=; stage_failed; }
+git archive --format=tar "$tree" | wslx tar -x -C "$dest" || stage_failed
+wslx --cd "$dest" git init -q || stage_failed
+objects=$(wslx wslpath -a "$common_dir/objects") || stage_failed
+objects=${objects%$'\r'}
+printf '%s\n' "$objects" | wslx --cd "$dest" tee .git/objects/info/alternates >/dev/null || stage_failed
+snapshot_commit=$(wslx --cd "$dest" git -c user.name=wsl-gate -c user.email=wsl-gate@localhost commit-tree "$tree" "${parent_args[@]}" -m 'wsl-gate snapshot') || stage_failed
+snapshot_commit=${snapshot_commit%$'\r'}
+wslx --cd "$dest" git update-ref HEAD "$snapshot_commit" || stage_failed
+wslx --cd "$dest" git read-tree "$snapshot_commit" || stage_failed
+wslx --cd "$dest" git update-index -q --refresh || stage_failed
+
+rc=0
+wslx --cd "$dest" bash -c 'bash plugins/issue-workflow/scripts/parallel-gate.sh "$@" plugins/issue-workflow/tests/test-*.sh' wsl-gate "${options[@]}" || rc=$?
+summary "$distro" "$tree" "$rc"
+exit "$rc"

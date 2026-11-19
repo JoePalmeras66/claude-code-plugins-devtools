@@ -23,7 +23,7 @@ need_jq() { command -v jq >/dev/null 2>&1 || unsupported missing_jq; }
 need_git() { command -v git >/dev/null 2>&1 || unsupported missing_git; }
 need_bash() { command -v bash >/dev/null 2>&1 || unsupported missing_bash; }
 positive() { [[ $1 =~ ^[1-9][0-9]*$ ]] || usage; }
-field() { sed -n "s/^$2: //p" "$1" | head -n 1 | tr -d '\r'; }
+field() { sed -n "s/^$2: //p" "$1" | sed -n 1p | tr -d '\r'; }
 now_ms() { if [[ -n ${EPOCHREALTIME:-} ]]; then local t=${EPOCHREALTIME/[.,]/}; printf '%s\n' "$((10#$t / 1000))"; else date +%s000; fi; }
 native_dest() { [[ $1 == /* && $1 != /mnt && $1 != /mnt/* ]] || unsupported dest_not_native; }
 probe_wsl() {
@@ -178,7 +178,7 @@ internal_run() {
   end=$(now_ms); result=PASS; ((rc == 0)) || result=FAIL
   local files='[]'
   for file in "${tests[@]}"; do
-    line=$(grep -F " $file exit=" "$gate_log" | grep -E '^(PASS|FAIL) ' | head -n 1 || true)
+    line=$(grep -F " $file exit=" "$gate_log" | grep -E '^(PASS|FAIL) ' | sed -n 1p || true)
     status=FAIL; exit_n=1; ms=null
     if [[ $line =~ ^(PASS|FAIL)[[:space:]] ]]; then status=${BASH_REMATCH[1]}; fi
     if [[ $line =~ exit=([0-9]+) ]]; then exit_n=${BASH_REMATCH[1]}; fi

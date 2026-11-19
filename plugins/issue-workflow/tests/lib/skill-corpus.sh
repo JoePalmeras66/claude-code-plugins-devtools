@@ -111,7 +111,7 @@ skill_reference_lint() {
       elif (( n > 1 )); then
         _skill_reference_violation duplicate_trigger "$ref"
       fi
-      if tr -d '\r' <"$ref" | grep -Eq 'references/[A-Za-z0-9_.-]+'; then
+      if tr -d '\r' <"$ref" | grep -E 'references/[A-Za-z0-9_.-]+' >/dev/null; then
         _skill_reference_violation nested_reference "$ref"
       fi
       first="$(head -n 1 "$ref" | tr -d '\r')"

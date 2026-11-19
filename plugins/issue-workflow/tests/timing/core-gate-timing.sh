@@ -136,7 +136,7 @@ if [[ -d $core_out/core ]]; then
   for f in "$core_out"/core/*.md; do
     [[ -f $f ]] || continue
     core_nodes=$(( core_nodes + 1 ))
-    if tr -d '\r' <"$f" | grep -qx 'SKIP: yes'; then core_skipped=$(( core_skipped + 1 )); fi
+    if tr -d '\r' <"$f" | grep -x 'SKIP: yes' >/dev/null; then core_skipped=$(( core_skipped + 1 )); fi
   done
 fi
 

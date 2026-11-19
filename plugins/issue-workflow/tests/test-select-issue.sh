@@ -87,7 +87,7 @@ run_save() {
 has_line() { grep -Fxq -- "$1" <<<"$out" || fail "missing line '$1' in: $out"; }
 check_no_temp() {
   local left
-  left="$(find "$wf/select" -maxdepth 1 -name 'issue.*.json' 2>/dev/null | head -n 1)"
+  left="$(find "$wf/select" -maxdepth 1 -name 'issue.*.json' 2>/dev/null | sed -n 1p)"
   [[ -z "$left" ]] || fail "leftover temp file $left"
 }
 check_no_body() { [[ "$out" != *"$body_marker"* ]] || fail "stdout leaks the issue body"; }
@@ -158,7 +158,7 @@ run_save
 
 # (g) no leftover temp files at all.
 check_no_temp
-left="$(find "$wf/select" -maxdepth 1 -name 'select*.*' ! -name select.md 2>/dev/null | head -n 1)"
+left="$(find "$wf/select" -maxdepth 1 -name 'select*.*' ! -name select.md 2>/dev/null | sed -n 1p)"
 [[ -z "$left" ]] || fail "(g) leftover temp file $left"
 
 # (h) read-only gh calls, no herdr, no tracked change.

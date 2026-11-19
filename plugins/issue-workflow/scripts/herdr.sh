@@ -463,11 +463,11 @@ cmd_probe() {
   resolve_bin
   bin="$resolved_bin"
   require_jq
-  if ! version="$("$bin" --version </dev/null 2>/dev/null | head -n 1 | sed -E 's/^herdr[[:space:]]+//; s/[[:space:]]+$//')" || [[ -z "$version" ]]; then
+  if ! version="$("$bin" --version </dev/null 2>/dev/null | sed -n 1p | sed -E 's/^herdr[[:space:]]+//; s/[[:space:]]+$//')" || [[ -z "$version" ]]; then
     echo "herdr.sh: $bin did not answer \`--version\`; is it a Herdr binary?" >&2
     exit 70
   fi
-  jq_version="$(jq --version 2>/dev/null | head -n 1)"
+  jq_version="$(jq --version 2>/dev/null | sed -n 1p)"
   # A stopped server is a probe result, not a probe failure: `status --json`
   # exits 0 either way and reports .server.running.
   if "$bin" "${session_args[@]}" status --json </dev/null 2>/dev/null | jq -e '.server.running == true' >/dev/null 2>&1; then
