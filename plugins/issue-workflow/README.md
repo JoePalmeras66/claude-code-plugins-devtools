@@ -234,7 +234,7 @@ The large skills load their instructions progressively, in three levels: the fro
 | `atomic-commits-and-open-pr` | `auto-mode` |
 | `close-issue`, `github-issue-creator` | none (within budget) |
 
-The tests read each skill as its corpus — the core with every triggered reference inlined after its trigger line (`tests/lib/skill-corpus.sh`) — so every text contract still holds across core and references. `tests/test-skill-references.sh` enforces the rules above, phase coverage and the safety pins; `tests/test-skill-loading.sh` compares the loaded instruction size per scenario with the unsplit skills.
+The tests read each skill as its corpus — the core with every triggered reference inlined after its trigger line (`tests/lib/skill-corpus.sh`) — so every text contract still holds across core and references. `tests/test-skill-references.sh` enforces the rules above, phase coverage and the safety pins. `scripts/skill-budget.sh` is the single authority for skill loading budgets: `skill-budget.sh check` reports a per-skill scenario breakdown, the margin against the budget, and, on an overrun, the contributing files and advice. `skill-budget.sh precheck --out FILE` writes evidence with `PRECHECK`, `TASK`, `HEAD`, `TREE`, `SKILLS`, `RESULT`, and `ELAPSED_MS`, then prints `skill-budget: precheck result=<R> elapsed_ms=<n> skills=<list>`. `verify-tasks.sh run ... --precheck FILE` dispatches a validated FAIL precheck task `SEL-iw-skill-loading` first (`verify-tasks: precheck=first task=<id>`); invalid or stale prechecks are ignored (`verify-tasks: precheck=ignored reason=<r>`). `tests/test-skill-budget.sh` covers this behavior; measurements are in [`timing/skill-budget-precheck.md`](timing/skill-budget-precheck.md).
 
 ## Conventions the workflow relies on
 

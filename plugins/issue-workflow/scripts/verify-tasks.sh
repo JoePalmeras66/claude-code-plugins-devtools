@@ -14,7 +14,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # whatever the verdict), 75 timeout (one compact JSON line on stdout), 64 usage.
 # It polls with a foreground external `sleep 1` and starts no other process.
 # Tasks may write a lowercase underscore reason to VERIFY_TASK_BLOCKED_FILE before a nonzero exit to report BLOCKED.
-usage() { echo 'usage: verify-tasks.sh classify --tasks FILE | run --tasks FILE --out-dir DIR [--jobs N] | aggregate --tasks FILE --out-dir DIR | wait --out-dir DIR [--timeout SECONDS]' >&2; exit 64; }
+usage() { echo 'usage: verify-tasks.sh classify --tasks FILE | run --tasks FILE --out-dir DIR [--jobs N] [--precheck FILE] | aggregate --tasks FILE --out-dir DIR | wait --out-dir DIR [--timeout SECONDS]' >&2; exit 64; }
 bad_table() { printf 'verify-tasks: malformed tasks: %s\n' "$1" >&2; exit 3; }
 trim() { local v="$1"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; printf '%s' "$v"; }
 now_ms() {
@@ -53,12 +53,13 @@ if [[ $action == wait ]]; then
   exit 75
 fi
 case "$action" in classify|run|aggregate) ;; *) usage ;; esac
-tasks_file='' out_dir='' requested_jobs=''
+tasks_file='' out_dir='' requested_jobs='' precheck_file=''
 while (( $# )); do
   case "$1" in
     --tasks) (( $# >= 2 )) && [[ -n $2 ]] || usage; tasks_file="$2"; shift 2 ;;
     --out-dir) [[ $action != classify ]] && (( $# >= 2 )) && [[ -n $2 ]] || usage; out_dir="$2"; shift 2 ;;
     --jobs) [[ $action == run ]] && (( $# >= 2 )) || usage; requested_jobs="$2"; shift 2 ;;
+    --precheck) [[ $action == run ]] && (( $# >= 2 )) && [[ -n $2 ]] || usage; precheck_file="$2"; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -274,6 +275,39 @@ worktree_tree() (
   printf '%s\n' "$sha"
 )
 
+precheck_i=''
+if [[ -n $precheck_file ]]; then
+  precheck_header='' precheck_result='' precheck_task='' precheck_head='' precheck_tree=''
+  reason=''
+  if [[ ! -r $precheck_file ]]; then
+    reason=missing
+  else
+    while IFS= read -r line || [[ -n $line ]]; do
+      line="${line%$'\r'}"
+      case "$line" in
+        'PRECHECK: '*) precheck_header="${line#PRECHECK: }" ;;
+        'RESULT: '*) precheck_result="${line#RESULT: }" ;;
+        'TASK: '*) precheck_task="${line#TASK: }" ;;
+        'HEAD: '*) precheck_head="${line#HEAD: }" ;;
+        'TREE: '*) precheck_tree="${line#TREE: }" ;;
+      esac
+    done < "$precheck_file"
+    if [[ $precheck_header != skill-budget ]]; then reason=empty
+    elif [[ $precheck_result != FAIL ]]; then reason=not_fail
+    elif [[ -z $precheck_task ]]; then reason=unknown_task
+    elif [[ -z ${index[$precheck_task]+x} ]]; then reason=unknown_task
+    else
+      current_head="$(git rev-parse HEAD 2>/dev/null)" || current_head=''
+      current_tree="$(worktree_tree 2>/dev/null)" || current_tree=''
+      if [[ -z $current_head || $precheck_head != "$current_head" ]]; then reason=stale_head
+      elif [[ -z $current_tree || $precheck_tree != "$current_tree" ]]; then reason=stale_tree
+      else precheck_i="${index[$precheck_task]}"; fi
+    fi
+  fi
+  if [[ -n $reason ]]; then printf 'verify-tasks: precheck=ignored reason=%s\n' "$reason"
+  else printf 'verify-tasks: precheck=first task=%s\n' "$precheck_task"; fi
+fi
+
 mkdir -p "$out_dir/tasks" "$out_dir/logs" || exit 3
 tmp_base="${TMPDIR:-${TEMP:-/tmp}}"
 if [[ $tmp_base == *\\* || $tmp_base == [A-Za-z]:* ]] && command -v cygpath >/dev/null 2>&1; then tmp_base="$(cygpath -u "$tmp_base")"; fi
@@ -367,7 +401,13 @@ for i in "${topo[@]}"; do
 done
 
 parallel_count=0; serial_count=0
+if [[ -n $precheck_i ]]; then
+  if [[ ${groups[$precheck_i]} == parallel ]]; then parallel_count=$((parallel_count+1))
+  else serial_count=$((serial_count+1)); fi
+  run_one "$precheck_i"
+fi
 for i in "${!ids[@]}"; do
+  [[ $i != "$precheck_i" ]] || continue
   [[ ${groups[$i]} == parallel ]] || continue
   parallel_count=$((parallel_count+1))
   while (( $(jobs -pr | wc -l) >= jobs_n )); do wait -n 2>/dev/null || true; done
@@ -380,6 +420,7 @@ done
 wait
 
 for i in "${topo[@]}"; do
+  [[ $i != "$precheck_i" ]] || continue
   [[ ${groups[$i]} == serial ]] || continue
   serial_count=$((serial_count+1))
   blocked_by=''

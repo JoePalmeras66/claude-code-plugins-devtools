@@ -39,6 +39,21 @@ for verifier in "$role" "$adapter"; do
   done
 done
 
+# Issue #404: skill-loading precheck is diagnostic and precedes task verification.
+for verifier in "$role" "$adapter"; do
+  name="${verifier#"$plugin_root/"}"
+  for needle in 'skill-budget.sh precheck' '--precheck' 'never counts as PASS'; do
+    has "$verifier" "$name: $needle" "$needle"
+  done
+  if awk 'index($0, "skill-budget.sh precheck") && !precheck { precheck = NR }
+          index($0, "verify-tasks.sh run --tasks") && !task_run { task_run = NR }
+          END { exit !(precheck && task_run && precheck < task_run) }' "$verifier"; then
+    pass "$name: precheck precedes verify-tasks.sh run --tasks"
+  else
+    fail "$name: precheck precedes verify-tasks.sh run --tasks"
+  fi
+done
+
 # Issue #292: verify-tasks.sh wait is the only waiting path.
 for verifier in "$role" "$adapter"; do
   name="${verifier#"$plugin_root/"}"
