@@ -152,5 +152,89 @@ check 'F9 started task TERM' jq -e 'select(.event == "END" and .status == "TERM"
 sleep 2
 check 'F9 child gone' bash -c '! kill -0 "$1" 2>/dev/null' _ "$f9_child_pid"
 
+# A valid precheck prioritizes the late failing row; ignored prechecks keep table order.
+write_precheck() {
+  printf 'PRECHECK: skill-budget\nTASK: %s\nHEAD: %s\nTREE: %s\nSKILLS: -\nRESULT: %s\nELAPSED_MS: 1\n' \
+    "$2" "$3" "$4" "$5" > "$1"
+}
+start_ms() { jq -r 'select(.event == "START") | .t_ms' "$(run_dir "$1")/$2.jsonl"; }
+no_start() { ! grep -q '"event":"START"' "$1"; }
+precheck_line() {
+  if grep -qx "$1" "$2"; then return 0; fi
+  grep '^verify-tasks: precheck=' "$2" >&2 || true
+  return 1
+}
+invoke_precheck() (cd "$pre_repo" && invoke "$@")
+current_tree() (
+  local index_path temp
+  index_path="$(git rev-parse --git-path index)" || exit 1
+  temp="$(mktemp "$tmp/tree-index.XXXXXXXX")" || exit 1
+  trap 'rm -f "$temp" "$temp.lock"' EXIT
+  cp "$index_path" "$temp" || exit 1
+  { git ls-files -co --exclude-standard -z; git ls-files -d -z; } |
+    GIT_INDEX_FILE="$temp" git update-index -z --add --remove --stdin >/dev/null || exit 1
+  GIT_INDEX_FILE="$temp" git write-tree
+)
+for git_var in ${!GIT_@}; do unset "$git_var"; done
+pre_repo="$tmp/precheck-repo"
+git init -q "$pre_repo"
+git -C "$pre_repo" config user.name 'Precheck Fixture'
+git -C "$pre_repo" config user.email 'precheck@example.invalid'
+printf 'stable fixture\n' > "$pre_repo/fixture.txt"
+git -C "$pre_repo" add fixture.txt
+git -C "$pre_repo" commit -qm 'Create precheck fixture'
+head_sha="$(git -C "$pre_repo" rev-parse HEAD)"
+tree_sha="$(cd "$pre_repo" && current_tree)"
+check 'precheck fixture tree' test -n "$tree_sha"
+rows=()
+for (( n=1; n<=72; n++ )); do
+  printf -v id 'SEL-%03d' "$n"
+  rows+=("$(row "$id" test "$pass_cmd $id" - no)")
+done
+rows+=("$(row SEL-iw-skill-loading test "$fail_cmd 5" - no)")
+rows+=("$(row AC-MANDATORY test "$pass_cmd mandatory" - no)")
+table "$tmp/pre-many.md" "${rows[@]}"
+write_precheck "$tmp/precheck.md" SEL-iw-skill-loading "$head_sha" "$tree_sha" FAIL
+rc=$(CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST=on invoke_precheck "$tmp/pre-on.out" run --tasks "$tmp/pre-many.md" --out-dir "$tmp/pre-on" --jobs 4 --precheck "$tmp/precheck.md")
+check 'precheck on exit FAIL' test "$rc" = 1
+check 'precheck accepted' precheck_line 'verify-tasks: precheck=first task=SEL-iw-skill-loading' "$tmp/pre-on.out"
+check 'precheck task FAIL' assert_result "$tmp/pre-on" SEL-iw-skill-loading FAIL
+check 'precheck mandatory PASS' assert_result "$tmp/pre-on" AC-MANDATORY PASS
+first_ms="$(start_ms "$tmp/pre-on" SEL-iw-skill-loading)"
+for (( n=1; n<=72; n++ )); do
+  printf -v id 'SEL-%03d' "$n"
+  check "precheck $id skipped" assert_result "$tmp/pre-on" "$id" BLOCKED
+  check "precheck $id reason" grep -q '^Reason: not_run_due_to_fail_fast cause=SEL-iw-skill-loading ' "$tmp/pre-on/tasks/$id.md"
+  check "precheck $id no START" no_start "$(run_dir "$tmp/pre-on")/$id.jsonl"
+done
+check 'precheck first START' test "$first_ms" -lt "$(start_ms "$tmp/pre-on" AC-MANDATORY)"
+check 'precheck skipped count' grep -qx 'FAIL_FAST_NOT_RUN: 72' "$tmp/pre-on/aggregate.md"
+
+rc=$(CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST=off invoke_precheck "$tmp/pre-off.out" run --tasks "$tmp/pre-many.md" --out-dir "$tmp/pre-off" --jobs 4 --precheck "$tmp/precheck.md")
+check 'precheck off exit FAIL' test "$rc" = 1
+check 'precheck off first START' test "$(start_ms "$tmp/pre-off" SEL-iw-skill-loading)" -lt "$(start_ms "$tmp/pre-off" SEL-001)"
+check 'precheck off other PASS' assert_result "$tmp/pre-off" SEL-001 PASS
+
+table "$tmp/pre-small.md" "$(row SEL-FIRST test "$pass_cmd first" - no)" "$(row SEL-iw-skill-loading test "$fail_cmd 5" - no)"
+for mode in empty not_fail stale_head stale_tree unknown_task missing; do
+  file="$tmp/pre-$mode.md"
+  reason="$mode"
+  case "$mode" in
+    empty) : > "$file" ;;
+    not_fail) write_precheck "$file" SEL-iw-skill-loading "$head_sha" "$tree_sha" PASS ;;
+    stale_head) write_precheck "$file" SEL-iw-skill-loading 0000000000000000000000000000000000000000 "$tree_sha" FAIL ;;
+    stale_tree) write_precheck "$file" SEL-iw-skill-loading "$head_sha" 0000000000000000000000000000000000000000 FAIL ;;
+    unknown_task) write_precheck "$file" SEL-UNKNOWN "$head_sha" "$tree_sha" FAIL ;;
+    missing) : ;;
+  esac
+  rc=$(CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST=off invoke_precheck "$tmp/pre-$mode.out" run --tasks "$tmp/pre-small.md" --out-dir "$tmp/pre-$mode" --jobs 1 --precheck "$file")
+  check "precheck $mode ignored" precheck_line "verify-tasks: precheck=ignored reason=$reason" "$tmp/pre-$mode.out"
+  check "precheck $mode verdict FAIL" test "$rc" = 1
+  check "precheck $mode first PASS" assert_result "$tmp/pre-$mode" SEL-FIRST PASS
+  check "precheck $mode skill FAIL" assert_result "$tmp/pre-$mode" SEL-iw-skill-loading FAIL
+  check "precheck $mode table order" test "$(start_ms "$tmp/pre-$mode" SEL-FIRST)" -lt "$(start_ms "$tmp/pre-$mode" SEL-iw-skill-loading)"
+done
+check 'precheck fixture tree unchanged' test "$(cd "$pre_repo" && current_tree)" = "$tree_sha"
+
 if (( failures )); then printf 'test-verify-tasks-fail-fast: %s failure(s)\n' "$failures" >&2; exit 1; fi
 printf 'test-verify-tasks-fail-fast: all passed\n'

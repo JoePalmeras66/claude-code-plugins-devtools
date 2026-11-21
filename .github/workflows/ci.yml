@@ -155,6 +155,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-skill-references.sh
       - name: Skill loading dry-run tests (instruction bytes per scenario before and after the reference split; jq required)
         run: bash plugins/issue-workflow/tests/test-skill-loading.sh
+      - name: Skill budget tests (skill-budget.sh check/precheck on synthetic fixtures; temp dir; jq required)
+        run: bash plugins/issue-workflow/tests/test-skill-budget.sh
       - name: Gate timing tests (gate-timing.sh; temp dir)
         run: bash plugins/issue-workflow/tests/test-gate-timing.sh
       - name: Runner events tests (runner-events.sh library and report CLI with a fake clock; temp dir)

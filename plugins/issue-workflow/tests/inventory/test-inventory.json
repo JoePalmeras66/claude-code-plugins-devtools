@@ -105,6 +105,7 @@
         "plugins/issue-workflow/scripts/parallel-gate.sh",
         "plugins/issue-workflow/scripts/wsl-gate.sh",
         "plugins/issue-workflow/scripts/verify-tasks.sh",
+        "plugins/issue-workflow/scripts/skill-budget.sh",
         "plugins/issue-workflow/scripts/runner-events.sh",
         "plugins/issue-workflow/scripts/selective-tasks.sh",
         "plugins/issue-workflow/scripts/focused-test.sh",
@@ -345,6 +346,7 @@
         "plugins/issue-workflow/tests/test-evidence-reuse-contract.sh",
         "plugins/issue-workflow/tests/test-gate-docs.sh",
         "plugins/issue-workflow/tests/test-selective-verifier-contract.sh",
+        "plugins/issue-workflow/tests/test-skill-budget.sh",
         "plugins/issue-workflow/tests/test-skill-frontmatter.sh",
         "plugins/issue-workflow/tests/test-skill-loading.sh",
         "plugins/issue-workflow/tests/test-skill-references.sh",
@@ -1147,6 +1149,17 @@
       }
     },
     {
+      "id": "iw-skill-budget",
+      "domain": "contract-tests",
+      "class": "contract",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-skill-budget.sh"
+      }
+    },
+    {
       "id": "iw-skill-loading",
       "domain": "contract-tests",
       "class": "contract",
@@ -1399,6 +1412,10 @@
     {
       "path": "plugins/issue-workflow/scripts/test-inventory.sh",
       "reason": "inventory resolver; a fault can drop any test (runner risk path)"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/skill-budget.sh",
+      "reason": "skill budget checker; a fault can hide skill loading failures (runner risk path)"
     },
     {
       "path": "plugins/issue-workflow/scripts/verify-tasks.sh",
