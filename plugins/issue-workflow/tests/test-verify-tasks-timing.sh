@@ -10,9 +10,11 @@ plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$plugin_root/tests/lib/clean-env.sh"
 tool="$plugin_root/tests/timing/verify-tasks-timing.sh"
 [[ -x $tool ]] || { echo "$tool must exist and be executable" >&2; exit 1; }
+fail_fast_tool="$plugin_root/tests/timing/fail-fast-ab.sh"
+[[ -x $fail_fast_tool ]] || { echo "$fail_fast_tool must exist and be executable" >&2; exit 1; }
 
 tmp="$(fixture_tmpdir claude-verify-tasks-timing-test)"
-trap 'rm -rf "$tmp" || true' EXIT
+trap 'rm -rf "${tmp:?}" || true' EXIT
 export CLAUDE_ISSUE_VERIFY_TASK_JOBS=4
 
 {
@@ -58,6 +60,28 @@ for args in '--bogus' '--jobs 0'; do
   bash "$tool" $args >"$tmp/usage.out" 2>&1 </dev/null || rc=$?
   [[ $rc == 64 ]] && pass "usage '$args' exit 64" || fail "usage '$args' exit $rc"
 done
+
+rc=0
+bash "$fail_fast_tool" --runs 1 --unit-ms 1 --jobs 4 --json "$tmp/fail-fast.json" \
+  >"$tmp/fail-fast.stdout" 2>"$tmp/fail-fast.stderr" </dev/null || rc=$?
+[[ $rc == 0 ]] && pass 'fail-fast A/B smoke exit 0' || fail "fail-fast A/B exit $rc: $(cat "$tmp/fail-fast.stderr")"
+[[ $(wc -l <"$tmp/fail-fast.stdout" | tr -d ' ') == 1 ]] && pass 'fail-fast A/B one JSON line' || fail 'fail-fast A/B expected one stdout line'
+if jq -e '
+  (.off.runs | length) == 1 and (.on.runs | length) == 1 and
+  (.off.runs[0] | has("total_wall_ms") and has("parallel_span_ms") and has("serial_ms") and has("critical_path_ms")) and
+  (.on.runs[0] | has("total_wall_ms") and has("parallel_span_ms") and has("serial_ms") and has("critical_path_ms")) and
+  (.off.median_ms != null) and (.off.p95_ms != null) and
+  (.on.median_ms != null) and (.on.p95_ms != null) and
+  (.saving_ms | type == "number") and (.saving_pct | type == "number") and
+  .verdict_equal == true and .not_run.count > 0 and
+  (.not_run.ids | length) == .not_run.count and
+  .revert_flag == "CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST"
+' "$tmp/fail-fast.stdout" >/dev/null; then
+  pass 'fail-fast A/B JSON keys, equal verdicts, and lost breadth'
+else
+  fail "fail-fast A/B JSON: $(cat "$tmp/fail-fast.stdout")"
+fi
+[[ -f $tmp/fail-fast.json && $(cat "$tmp/fail-fast.json") == "$(cat "$tmp/fail-fast.stdout")" ]] && pass 'fail-fast A/B --json matches stdout' || fail 'fail-fast A/B --json differs from stdout'
 
 if (( failures > 0 )); then
   echo "test-verify-tasks-timing: $failures failure(s)" >&2

@@ -2,7 +2,7 @@
 # full_gate_command (scripts/config.sh): the optional parallel gate wins when
 # configured, the serial CLAUDE_ISSUE_VERIFY_CMD is the fallback, both empty
 # returns 1, and require_all_config never requires the parallel key.
-# verify_task_parallel_enabled and verify_task_jobs read their optional settings.
+# verify_task_parallel_enabled, verify_task_jobs and verify_task_fail_fast_enabled read their optional settings.
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -106,7 +106,7 @@ run_verify_task() {
   local dir="$1" helper="$2"; shift 2
   (
     cd "$dir"
-    unset CLAUDE_ISSUE_VERIFY_TASK_PARALLEL CLAUDE_ISSUE_VERIFY_TASK_JOBS
+    unset CLAUDE_ISSUE_VERIFY_TASK_PARALLEL CLAUDE_ISSUE_VERIFY_TASK_JOBS CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST
     for assignment in "$@"; do export "$assignment"; done
     # shellcheck source=/dev/null
     . "$config_sh"
@@ -148,11 +148,27 @@ expect 'task jobs -1 -> invalid' 'rc=1 out=' \
 expect 'task jobs abc -> invalid' 'rc=1 out=' \
   "$(run_verify_task "$verify_repo" verify_task_jobs 'CLAUDE_ISSUE_VERIFY_TASK_JOBS=abc')"
 
+expect 'task fail-fast unset -> disabled' 'rc=1 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_fail_fast_enabled)"
+expect 'task fail-fast empty -> disabled' 'rc=1 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_fail_fast_enabled 'CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST=')"
+expect 'task fail-fast off -> disabled' 'rc=1 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_fail_fast_enabled 'CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST=off')"
+expect 'task fail-fast ON -> disabled' 'rc=1 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_fail_fast_enabled 'CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST=ON')"
+expect 'task fail-fast yes -> disabled' 'rc=1 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_fail_fast_enabled 'CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST=yes')"
+expect 'task fail-fast 1 -> disabled' 'rc=1 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_fail_fast_enabled 'CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST=1')"
+expect 'task fail-fast on -> enabled' 'rc=0 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_fail_fast_enabled 'CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST=on')"
+
 cat >"$verify_repo/.claude/settings.json" <<'JSON'
 {
   "env": {
     "CLAUDE_ISSUE_VERIFY_TASK_JOBS": "2",
-    "CLAUDE_ISSUE_VERIFY_TASK_PARALLEL": "off"
+    "CLAUDE_ISSUE_VERIFY_TASK_PARALLEL": "off",
+    "CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST": "on"
   }
 }
 JSON
@@ -160,6 +176,8 @@ expect 'task jobs from settings.json -> 2' 'rc=0 out=2' \
   "$(run_verify_task "$verify_repo" verify_task_jobs)"
 expect 'task parallel from settings.json -> disabled' 'rc=1 out=' \
   "$(run_verify_task "$verify_repo" verify_task_parallel_enabled)"
+expect 'task fail-fast from settings.json -> enabled' 'rc=0 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_fail_fast_enabled)"
 
 if [[ "$failures" -gt 0 ]]; then
   printf '%s test(s) failed\n' "$failures" >&2

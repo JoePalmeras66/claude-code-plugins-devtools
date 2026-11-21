@@ -156,6 +156,25 @@ if [[ $action == classify ]]; then
   exit 0
 fi
 
+fail_fast_on=false
+if [[ $action == run ]] && verify_task_fail_fast_enabled; then fail_fast_on=true; fi
+declare -a skippable=() protected=()
+if [[ $fail_fast_on == true ]]; then
+  for i in "${!ids[@]}"; do
+    if [[ ${ids[$i]} == SEL-* && ${kinds[$i]} != browser && ${kinds[$i]} != subagent ]]; then
+      skippable[$i]=true
+    else
+      protected[$i]=true
+    fi
+  done
+  for (( pos=${#topo[@]}-1; pos>=0; pos-- )); do
+    i="${topo[$pos]}"
+    [[ ${protected[$i]:-} == true && ${depends[$i]} != - ]] || continue
+    IFS=, read -r -a deps <<< "${depends[$i]}"
+    for dep in "${deps[@]}"; do protected[${index[$dep]}]=true; skippable[${index[$dep]}]=false; done
+  done
+fi
+
 # Exactly one table row is accepted. The optional Reason line is informational.
 read_evidence() {
   local file="$1" expected="$2" line n=0
@@ -207,7 +226,7 @@ write_evidence() {
 }
 
 aggregate() {
-  local i result pass=0 fail=0 blocked=0 verdict tmp
+  local i result pass=0 fail=0 blocked=0 fail_fast_not_run=0 verdict tmp
   mkdir -p "$out_dir" || return 3
   tmp="$(mktemp "$out_dir/.aggregate.XXXXXX")" || return 3
   {
@@ -215,20 +234,45 @@ aggregate() {
     for i in "${!ids[@]}"; do
       result=BLOCKED
       if read_evidence "$out_dir/tasks/${ids[$i]}.md" "${ids[$i]}"; then result="$evidence_result"; fi
+      if [[ $result == BLOCKED ]] && grep -q '^Reason: not_run_due_to_fail_fast\([[:space:]]\|$\)' "$out_dir/tasks/${ids[$i]}.md" 2>/dev/null; then
+        fail_fast_not_run=$((fail_fast_not_run+1))
+      fi
       case "$result" in PASS) pass=$((pass+1));; FAIL) fail=$((fail+1));; BLOCKED) blocked=$((blocked+1));; esac
       printf '| %s | %s | %s |\n' "${ids[$i]}" "$result" "$out_dir/tasks/${ids[$i]}.md"
     done
     verdict=PASS
     (( blocked == 0 )) || verdict=BLOCKED
+    (( fail_fast_not_run == 0 || fail > 0 )) || verdict=BLOCKED
     (( fail == 0 )) || verdict=FAIL
     (( ${#ids[@]} > 0 )) || verdict=BLOCKED
     printf 'TASKS_VERDICT: %s\nTASKS: %s/%s/%s\n' "$verdict" "$pass" "$fail" "$blocked"
+    (( fail_fast_not_run == 0 )) || printf 'FAIL_FAST_NOT_RUN: %s\n' "$fail_fast_not_run"
   } > "$tmp"
   mv -f "$tmp" "$out_dir/aggregate.md"
   case "$verdict" in PASS) return 0;; FAIL) return 1;; BLOCKED) return 7;; esac
 }
 
 if [[ $action == aggregate ]]; then aggregate; exit $?; fi
+
+# The policy snapshot uses a temporary index. update-index expresses the same
+# index-plus-worktree contents without touching the real index.
+worktree_tree() (
+  local top index_path temp sha
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 1
+  index_path="$(git rev-parse --git-path index 2>/dev/null)" || exit 1
+  [[ $index_path == /* || $index_path =~ ^[A-Za-z]: ]] || index_path="$PWD/$index_path"
+  cd -- "$top" || exit 1
+  temp="$(mktemp "${TMPDIR:-/tmp}/core-gate-tree.XXXXXXXX")" || exit 1
+  trap 'rm -f -- "$temp" "$temp.lock"' EXIT
+  if [[ -f $index_path ]]; then cp -- "$index_path" "$temp"; else
+    rm -f -- "$temp"
+    GIT_INDEX_FILE="$temp" git read-tree HEAD >/dev/null
+  fi
+  { git ls-files -co --exclude-standard -z; git ls-files -d -z; } |
+    GIT_INDEX_FILE="$temp" git update-index -z --add --remove --stdin >/dev/null || exit 1
+  sha="$(GIT_INDEX_FILE="$temp" git write-tree)" || exit 1
+  printf '%s\n' "$sha"
+)
 
 mkdir -p "$out_dir/tasks" "$out_dir/logs" || exit 3
 tmp_base="${TMPDIR:-${TEMP:-/tmp}}"
@@ -278,6 +322,11 @@ run_one() {
     while [[ $reason == *$'\r' ]]; do reason="${reason%$'\r'}"; done
     if [[ $reason =~ ^[a-z_]+$ ]]; then result=BLOCKED; code=-; fi
   fi
+  if [[ $fail_fast_on == true && $result == FAIL ]] && (( rc >= 1 && rc <= 123 )); then
+    if mkdir "$work/failfast.d" 2>/dev/null; then
+      printf '%s %s\n' "${ids[$i]}" "$rc" > "$work/failfast.d/trigger"
+    fi
+  fi
   runner_event_end "${ids[$i]}" "${ids[$i]}" "${groups[$i]}" "$rc" "$result" "$event_start"
   rm -f "$work/started/$i"
   if [[ $result == BLOCKED ]]; then write_evidence "$i" "$result" "$code" "$ms" "$reason"
@@ -286,7 +335,28 @@ run_one() {
 
 # A task that never starts gets END without START: BLOCKED has exit null and no duration.
 end_not_run() {
-  runner_event_end "${ids[$1]}" "${ids[$1]}" "${groups[$1]}" "$3" "$2" -
+  runner_event_end "${ids[$1]}" "${ids[$1]}" "${groups[$1]}" "$3" "$2" - "${4:-}"
+}
+
+fail_fast_not_run=0; fail_fast_csv=''; fail_fast_tree=''; fail_fast_head=''
+not_run_fail_fast() {
+  local i="$1" trigger_id trigger_rc attempt=-
+  read -r trigger_id trigger_rc < "$work/failfast.d/trigger" || return 1
+  if [[ -z $fail_fast_head ]]; then
+    fail_fast_head="$(git rev-parse HEAD 2>/dev/null)" || fail_fast_head=-
+    [[ -n $fail_fast_head ]] || fail_fast_head=-
+    fail_fast_tree="$(worktree_tree 2>/dev/null)" || fail_fast_tree=-
+    [[ -n $fail_fast_tree ]] || fail_fast_tree=-
+  fi
+  if [[ ${CLAUDE_ISSUE_ATTEMPT_FENCE:-} =~ ^[a-z][a-z0-9-]*:[1-9][0-9]{0,8}:([^:[:space:]]+)$ ]]; then
+    attempt="${BASH_REMATCH[1]}"
+  fi
+  : > "$out_dir/logs/${ids[$i]}.log"
+  end_not_run "$i" BLOCKED - not_run_due_to_fail_fast
+  write_evidence "$i" BLOCKED - 0 "not_run_due_to_fail_fast cause=$trigger_id exit=$trigger_rc run=${RUNNER_EVENTS_RUN_ID:--} attempt=$attempt head=$fail_fast_head tree=$fail_fast_tree"
+  fail_fast_not_run=$((fail_fast_not_run+1))
+  [[ -z $fail_fast_csv ]] || fail_fast_csv+=,
+  fail_fast_csv+="${ids[$i]}"
 }
 
 for i in "${!ids[@]}"; do
@@ -301,6 +371,10 @@ for i in "${!ids[@]}"; do
   [[ ${groups[$i]} == parallel ]] || continue
   parallel_count=$((parallel_count+1))
   while (( $(jobs -pr | wc -l) >= jobs_n )); do wait -n 2>/dev/null || true; done
+  if [[ $fail_fast_on == true && ${skippable[$i]:-} == true && -f $work/failfast.d/trigger ]]; then
+    not_run_fail_fast "$i"
+    continue
+  fi
   run_one "$i" &
 done
 wait
@@ -328,10 +402,17 @@ for i in "${topo[@]}"; do
       # Evidence recorded by an external verifier: its result, without a runner span.
       end_not_run "$i" "$evidence_result" "$evidence_exit"
     fi
+  elif [[ $fail_fast_on == true && ${skippable[$i]:-} == true && -f $work/failfast.d/trigger ]]; then
+    not_run_fail_fast "$i"
   else
     run_one "$i"
   fi
 done
+
+if (( fail_fast_not_run > 0 )); then
+  read -r trigger_id trigger_rc < "$work/failfast.d/trigger"
+  runner_event_fail_fast "$trigger_id" "$trigger_rc" "$fail_fast_csv"
+fi
 
 failed=0; blocked=0
 for i in "${!ids[@]}"; do
@@ -359,4 +440,9 @@ if [[ -n $RUNNER_EVENTS_RUN_DIR && -f $out_dir/timing.json ]]; then
   [[ -n $total_wall ]] || total_wall=null
 fi
 printf 'verify-tasks: events=%s timing=%s total_wall_ms=%s\n' "$events_line" "$timing_line" "$total_wall"
+if [[ $fail_fast_on == true ]]; then
+  trigger_id=-
+  if [[ -f $work/failfast.d/trigger ]]; then read -r trigger_id trigger_rc < "$work/failfast.d/trigger"; fi
+  printf 'verify-tasks: fail_fast=on trigger=%s not_run=%s\n' "$trigger_id" "$fail_fast_not_run"
+fi
 exit "$rc"

@@ -96,8 +96,59 @@ absent "$decisions" 'reused' first
 run_tasks 0
 check_tasks 0 PASS
 contains "$out_dir/selection-check.md" 'NOT_SELECTED: 1' first
+contains "$out_dir/selection-check.md" 'FAIL_FAST_NOT_RUN: 0' first
 [[ ! -e "$out_dir/tasks/SEL-a-test.md" ]] || die 'not_selected evidence created'
 ok 'first run selects only b and preserves mandatory rows'
+
+cp "$out_dir/tasks/SEL-b-test.md" "$tmp/selected-pass.md"
+cp "$out_dir/tasks/AC-1.md" "$tmp/ac1-pass.md"
+cp "$out_dir/tasks/AC-2.md" "$tmp/ac2-pass.md"
+fail_fast_head="$(git rev-parse HEAD)"
+cat <<EOF | atomic "$out_dir/tasks/SEL-b-test.md"
+| Id | Criterion | Kind | Command | Exit | Ms | Result | Group | Log |
+|---|---|---|---|---|---|---|---|---|
+| SEL-b-test | selected:domain_changed:b | test | true | - | 0 | BLOCKED | parallel | $out_dir/logs/SEL-b-test.log |
+Reason: not_run_due_to_fail_fast cause=AC-2 exit=9 run=run-1 attempt=attempt-1 head=$fail_fast_head tree=-
+EOF
+cat <<EOF | atomic "$out_dir/tasks/AC-2.md"
+| Id | Criterion | Kind | Command | Exit | Ms | Result | Group | Log |
+|---|---|---|---|---|---|---|---|---|
+| AC-2 | AC-2 | command | true | 9 | 0 | FAIL | parallel | $out_dir/logs/AC-2.log |
+EOF
+check_tasks 1 FAIL
+contains "$out_dir/selection-check.md" '| selected | SEL-b-test | BLOCKED not_run_due_to_fail_fast |' fail_fast_selected
+contains "$out_dir/selection-check.md" 'FAIL_FAST_NOT_RUN: 1' fail_fast_count
+
+sed 's/head=[^ ]* tree=/head=0000000000000000000000000000000000000000 tree=/' \
+  "$out_dir/tasks/SEL-b-test.md" | atomic "$tmp/stale-fast.md"
+cat "$tmp/stale-fast.md" | atomic "$out_dir/tasks/SEL-b-test.md"
+check_tasks 1 FAIL
+contains "$out_dir/selection-check.md" '| selected | SEL-b-test | BLOCKED fail_fast_stale |' fail_fast_stale
+
+cat "$tmp/selected-pass.md" | atomic "$out_dir/tasks/SEL-b-test.md"
+cat <<EOF | atomic "$out_dir/tasks/AC-1.md"
+| Id | Criterion | Kind | Command | Exit | Ms | Result | Group | Log |
+|---|---|---|---|---|---|---|---|---|---|
+| AC-1 | AC-1 | command | true | - | 0 | BLOCKED | parallel | $out_dir/logs/AC-1.log |
+Reason: not_run_due_to_fail_fast cause=AC-2 exit=9 run=- attempt=- head=$fail_fast_head tree=-
+EOF
+check_tasks 1 FAIL
+contains "$out_dir/selection-check.md" '| fail_fast | AC-1 | BLOCKED fail_fast_mandatory |' fail_fast_mandatory
+contains "$out_dir/selection-check.md" 'FAIL_FAST_NOT_RUN: 1' fail_fast_mandatory_count
+
+cat "$tmp/ac1-pass.md" | atomic "$out_dir/tasks/AC-1.md"
+cat "$tmp/ac2-pass.md" | atomic "$out_dir/tasks/AC-2.md"
+cat <<EOF | atomic "$out_dir/tasks/SEL-b-test.md"
+| Id | Criterion | Kind | Command | Exit | Ms | Result | Group | Log |
+|---|---|---|---|---|---|---|---|---|---|
+| SEL-b-test | selected:domain_changed:b | test | true | - | 0 | BLOCKED | parallel | $out_dir/logs/SEL-b-test.log |
+Reason: not_run_due_to_fail_fast cause=AC-2 exit=9 run=- attempt=- head=$fail_fast_head tree=-
+EOF
+check_tasks 7 BLOCKED
+contains "$out_dir/selection-check.md" '| fail_fast | aggregate | BLOCKED fail_fast_without_fail |' fail_fast_without_fail
+contains "$out_dir/selection-check.md" 'FAIL_FAST_NOT_RUN: 1' fail_fast_without_fail_count
+cat "$tmp/selected-pass.md" | atomic "$out_dir/tasks/SEL-b-test.md"
+ok 'fail-fast evidence blocks selected and mandatory tasks and checks aggregate consistency'
 
 cp "$tasks" "$tmp/executed-tasks.md"
 grep -Fv '| SEL-b-test |' "$tasks" | atomic "$tmp/deferred-tasks.md"
@@ -355,8 +406,9 @@ git show 9e596e1:plugins/issue-workflow/scripts/selective-tasks.sh > "$tmp/head-
 check_tasks 1 FAIL
 cp "$out_dir/selection-check.md" "$tmp/current-check.md"
 invoke 1 bash "$tmp/head-scripts/selective-tasks.sh" check --tasks "$tasks" --out-dir "$out_dir" --criteria-count 2 --decisions "$decisions"
-cmp -s "$tmp/current-check.md" "$out_dir/selection-check.md" || die 'without deferred differs from HEAD version'
-ok 'without deferred check is byte-identical to HEAD version'
+sed '/^FAIL_FAST_NOT_RUN: 0$/d' "$tmp/current-check.md" | atomic "$tmp/legacy-format-check.md"
+cmp -s "$tmp/legacy-format-check.md" "$out_dir/selection-check.md" || die 'without deferred differs from HEAD version except fail-fast count'
+ok 'without deferred check matches HEAD version except fail-fast count'
 real_jq="$(command -v jq)"
 mkdir -p "$tmp/bin"
 cat <<SH | atomic "$tmp/bin/jq"
@@ -425,9 +477,14 @@ parity() {
     if [[ $side == legacy ]]; then legacy_rc=$rc; else new_rc=$rc; fi
   done
   [[ $legacy_rc == "$new_rc" ]] || die "$case_name check rc: legacy=$legacy_rc new=$new_rc"
-  cmp -s "$case_dir/legacy/check/selection-check.md" "$case_dir/new/check/selection-check.md" \
-    || { [[ ! -e "$case_dir/legacy/check/selection-check.md" && ! -e "$case_dir/new/check/selection-check.md" ]] \
-      || die "$case_name check output differs"; }
+  if [[ -e $case_dir/new/check/selection-check.md ]]; then
+    contains "$case_dir/new/check/selection-check.md" 'FAIL_FAST_NOT_RUN: 0' "$case_name count"
+    sed '/^FAIL_FAST_NOT_RUN: 0$/d' "$case_dir/new/check/selection-check.md" | atomic "$case_dir/new/legacy-format-check.md"
+    cmp -s "$case_dir/legacy/check/selection-check.md" "$case_dir/new/legacy-format-check.md" \
+      || die "$case_name check output differs"
+  else
+    [[ ! -e $case_dir/legacy/check/selection-check.md ]] || die "$case_name check output differs"
+  fi
   cmp -s "$case_dir/legacy/check.stderr" "$case_dir/new/check.stderr" || die "$case_name check stderr differs"
   count="$(wc -l < "$case_dir/new/jq.log")"
   parity_new_jq_count="$count"

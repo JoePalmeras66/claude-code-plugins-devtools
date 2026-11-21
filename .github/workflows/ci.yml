@@ -165,6 +165,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-verify-tasks.sh
       - name: Parallel verification task timing tests (verify-tasks.sh; temp dir)
         run: bash plugins/issue-workflow/tests/test-verify-tasks-timing.sh
+      - name: Parallel verification fail-fast tests (verify-tasks.sh; temp dir)
+        run: bash plugins/issue-workflow/tests/test-verify-tasks-fail-fast.sh
       - name: Parallel verification task contract tests (verifier and documentation)
         run: bash plugins/issue-workflow/tests/test-verify-tasks-contract.sh
       - name: Evidence impact tests (evidence-impact.sh delta classification in a temp git repo; jq required)

@@ -26,6 +26,11 @@ for verifier in "$role" "$adapter"; do
     'aggregate.md' \
     'CLAUDE_ISSUE_VERIFY_TASK_JOBS' \
     'CLAUDE_ISSUE_VERIFY_TASK_PARALLEL' \
+    'CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST' \
+    'not_run_due_to_fail_fast' \
+    'FAIL_FAST_NOT_RUN' \
+    'never stops at its first' \
+    'A fixed attempt needs a fresh verifier run with all tasks; never reuse not-run evidence.' \
     'never outweighed' \
     'carries no verdict' \
     'Browser calls are strictly sequential' \
@@ -99,6 +104,9 @@ for needle in \
   'they never decide whether a gate passed'; do
   has "$events_contract" "runner-events-contract.md: $needle" "$needle"
 done
+for needle in 'FAIL_FAST' 'fail_fast'; do
+  has "$events_contract" "runner-events-contract.md: $needle" "$needle"
+done
 
 for verifier in "$role" "$adapter"; do
   name="${verifier#"$plugin_root/"}"
@@ -116,6 +124,7 @@ readme="$plugin_root/README.md"
 for needle in \
   'CLAUDE_ISSUE_VERIFY_TASK_PARALLEL' \
   'CLAUDE_ISSUE_VERIFY_TASK_JOBS' \
+  'CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST' \
   'Parallel verification tasks' \
   'verify-tasks.sh' \
   'verify-tasks.sh wait' \

@@ -77,6 +77,9 @@
 #                                            verification tasks (fail closed to serial)
 #   CLAUDE_ISSUE_VERIFY_TASK_JOBS            positive integer upper bound of concurrent verification
 #                                            tasks, default 4; 1 = serial; invalid = usage error, never unbounded
+#   CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST       on|off, default off; only exactly 'on' enables fail-fast
+#                                            of verification tasks; any other value fails closed to off
+#                                            (today's behaviour); rollback = unset or off
 #   CLAUDE_ISSUE_TEST_INVENTORY              repository-relative path of the test inventory JSON;
 #                                            empty or unset = selection unavailable
 #   CLAUDE_ISSUE_SELECTIVE_MODE              off = no selection (pre-#208 behaviour);
@@ -346,6 +349,12 @@ verify_task_jobs() {
   value="${CLAUDE_ISSUE_VERIFY_TASK_JOBS:-4}"
   [[ "$value" =~ ^[1-9][0-9]*$ ]] || return 1
   printf '%s\n' "$value"
+}
+
+# Only an explicit "on" enables fail-fast of verification tasks; unset, off or any other value disables it.
+verify_task_fail_fast_enabled() {
+  load_settings_env CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST || true
+  [[ "${CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST:-off}" == on ]]
 }
 
 impact_shared_paths() {
