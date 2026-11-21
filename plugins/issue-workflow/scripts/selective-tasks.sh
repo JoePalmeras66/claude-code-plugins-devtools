@@ -309,11 +309,33 @@ parse_task_ids "$tasks"
 [[ -z $decisions ]] || parse_decisions "$decisions"
 if [[ -n $deferred ]]; then
   parse_deferred
-  current_head="$(git rev-parse --verify HEAD 2>/dev/null || true)"
-  current_head="${current_head%$'\r'}"
 fi
+current_head="$(git rev-parse --verify HEAD 2>/dev/null || true)"
+current_head="${current_head%$'\r'}"
+declare -A fail_fast_heads=()
+fail_fast_not_run=0
+for id in "${!task_ids[@]}"; do
+  evidence_file="$out_dir/tasks/$id.md"
+  [[ -r $evidence_file ]] || continue
+  while IFS= read -r line || [[ -n $line ]]; do
+    line="${line%$'\r'}"
+    [[ $line == 'Reason: not_run_due_to_fail_fast '* ]] || continue
+    fail_fast_heads[$id]=-
+    if [[ $line =~ (^|[[:space:]])head=([^[:space:]]+) ]]; then
+      fail_fast_heads[$id]="${BASH_REMATCH[2]}"
+    fi
+    fail_fast_not_run=$((fail_fast_not_run + 1))
+    break
+  done < "$evidence_file"
+done
 declare -a check_rows=()
 blocked=false failed=false pending=false not_selected_count=0
+for id in "${!fail_fast_heads[@]}"; do
+  if [[ $id != SEL-* ]]; then
+    check_rows+=("| fail_fast | $id | BLOCKED fail_fast_mandatory |")
+    blocked=true
+  fi
+done
 for (( c=1; c<=10#$criteria_count; c++ )); do
   criterion="AC-$c"; covered=false
   for id in "${!task_ids[@]}"; do
@@ -345,7 +367,13 @@ for i in "${!test_ids[@]}"; do
           *) result='BLOCKED missing_evidence'; blocked=true ;;
         esac
       fi
-    elif [[ -n ${task_ids[$id]+x} ]]; then result=PASS
+    elif [[ -n ${task_ids[$id]+x} ]]; then
+      if [[ -n ${fail_fast_heads[$id]+x} ]]; then
+        result='BLOCKED not_run_due_to_fail_fast'; blocked=true
+        if [[ ${fail_fast_heads[$id]} != - && ${fail_fast_heads[$id]} != "$current_head" ]]; then
+          result='BLOCKED fail_fast_stale'
+        fi
+      else result=PASS; fi
     else result='BLOCKED missing_selected'; blocked=true; fi
     check_rows+=("| $row_kind | $id | $result |")
   else
@@ -359,6 +387,10 @@ aggregate_rc=0
 bash "$script_dir/verify-tasks.sh" aggregate --tasks "$tasks" --out-dir "$out_dir" >/dev/null || aggregate_rc=$?
 case "$aggregate_rc" in 0) aggregate_result=PASS;; 1) aggregate_result=FAIL;; 7) aggregate_result=BLOCKED;; *) malformed tasks;; esac
 check_rows+=("| tasks | aggregate | $aggregate_result |")
+if (( fail_fast_not_run > 0 )) && [[ $aggregate_result != FAIL ]]; then
+  check_rows+=("| fail_fast | aggregate | BLOCKED fail_fast_without_fail |")
+  blocked=true
+fi
 verdict=PASS
 [[ $blocked == false && $aggregate_result != BLOCKED ]] || verdict=BLOCKED
 [[ $aggregate_result != FAIL && $failed == false ]] || verdict=FAIL
@@ -368,7 +400,7 @@ trap 'rm -f "$tmp_check"' EXIT
 {
   printf '| Check | Subject | Result |\n|---|---|---|\n'
   for row in "${check_rows[@]}"; do printf '%s\n' "$row"; done
-  printf 'NOT_SELECTED: %s\nSELECTION_VERDICT: %s\n' "$not_selected_count" "$verdict"
+  printf 'NOT_SELECTED: %s\nFAIL_FAST_NOT_RUN: %s\nSELECTION_VERDICT: %s\n' "$not_selected_count" "$fail_fast_not_run" "$verdict"
 } > "$tmp_check"
 mv -f "$tmp_check" "$out_dir/selection-check.md"
 trap - EXIT

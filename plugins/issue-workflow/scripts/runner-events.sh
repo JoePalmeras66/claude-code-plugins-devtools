@@ -6,8 +6,10 @@
 #                                            (the run directory) and RUNNER_EVENTS_RUN_ID
 #   runner_event_queued <key> <id> <group>   QUEUED  -> <run dir>/<key>.jsonl
 #   runner_event_start <key> <id> <group>    START   -> <run dir>/<key>.jsonl
-#   runner_event_end <key> <id> <group> <exit> <status> <start_ms>
+#   runner_event_end <key> <id> <group> <exit> <status> <start_ms> [reason]
 #                                            END     -> <run dir>/<key>.jsonl
+#   runner_event_fail_fast <trigger-id> <trigger-exit> <not-run-csv>
+#                                            FAIL_FAST -> <run dir>/run.jsonl
 #   runner_events_finish <exit> [status]     RUN_END -> <run dir>/run.jsonl
 #
 # Like progress-note.sh every function returns 0, never prints, never changes a
@@ -176,7 +178,7 @@ runner_event_start() {
 }
 
 runner_event_end() {
-  local status="${5:-}" exit start duration=null
+  local status="${5:-}" reason="${7-}" reason_field='' exit start duration=null
   [[ -n "$RUNNER_EVENTS_RUN_DIR" ]] || return 0
   _runner_events_key "${1:-}"
   _runner_events_task "${2-}" "${3:-}"
@@ -195,8 +197,33 @@ runner_event_end() {
     duration=$((_RE_NOW - start))
     if ((duration < 0)) || [[ "$duration" == 0 && "$status" != PASS ]]; then duration=null; fi
   fi
+  if [[ "$reason" =~ ^[a-z_]+$ ]]; then reason_field=",\"reason\":\"$reason\""; fi
   _runner_events_write "$_RE_KEY" END "$_RE_ID" "$_RE_GROUP" \
-    ",\"start_ms\":$start,\"duration_ms\":$duration,\"exit\":$exit,\"status\":\"$status\""
+    ",\"start_ms\":$start,\"duration_ms\":$duration,\"exit\":$exit,\"status\":\"$status\"$reason_field"
+  return 0
+}
+
+runner_event_fail_fast() {
+  local trigger trigger_exit csv="${3-}" id not_run='['
+  [[ -n "$RUNNER_EVENTS_RUN_DIR" ]] || return 0
+  _runner_events_json "${1-}"
+  trigger="$_RE_JSON"
+  _runner_events_int "${2-}"
+  trigger_exit="$_RE_INT"
+  if [[ -n "$csv" ]]; then
+    while :; do
+      id="${csv%%,*}"
+      _runner_events_json "$id"
+      [[ "$not_run" == '[' ]] || not_run+=','
+      not_run+="$_RE_JSON"
+      [[ "$csv" == *,* ]] || break
+      csv="${csv#*,}"
+    done
+  fi
+  not_run+=']'
+  _runner_events_now
+  _runner_events_write run FAIL_FAST null null \
+    ",\"trigger\":$trigger,\"trigger_exit\":$trigger_exit,\"not_run\":$not_run"
   return 0
 }
 
@@ -246,6 +273,7 @@ def union_ms:
 | if $rs == null then error("no_run_start") else . end
 | [$valid[] | select(.run_id == $rs.run_id)] as $ev
 | ([$ev[] | select(.event == "RUN_END")] | sort_by(.t_ms, .seq) | last) as $re
+| ([$ev[] | select(.event == "FAIL_FAST")] | sort_by(.t_ms, .seq) | last) as $ff
 | (if $re == null then "MISSING_END"
    elif ($re.status | valid_status) then $re.status else "FAIL" end) as $run_status
 | ($re != null and ($run_status == "TERM" or $run_status == "INT")) as $is_aborted
@@ -266,6 +294,7 @@ def union_ms:
           group: ([$e[].group | select(. == "parallel" or . == "serial")] | first),
           status: $st,
           exit: (if $end != null then ($end.exit | num) else null end),
+          reason: $end.reason,
           queued_ms: $q.t_ms,
           start_ms: $s.t_ms,
           end_ms: $end.t_ms,
@@ -278,7 +307,8 @@ def union_ms:
 | {schema: "iw.runner-timing", version: 1,
    run_id: $rs.run_id, runner: $rs.runner,
    status: $run_status,
-   pass: ($run_status == "PASS" and $invalid == 0 and all($tasks[]; .status == "PASS")),
+   pass: ($run_status == "PASS" and $invalid == 0 and $ff == null and all($tasks[]; .status == "PASS")),
+   fail_fast: (if $ff != null then {trigger: $ff.trigger, trigger_exit: $ff.trigger_exit, not_run: $ff.not_run} else null end),
    exit: (if $re != null then ($re.exit | num) else null end),
    run_start_ms: $rs.t_ms,
    run_end_ms: (if $re != null then $re.t_ms else null end),

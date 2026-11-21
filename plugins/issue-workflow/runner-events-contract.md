@@ -11,7 +11,8 @@ Source the script; sourcing defines only `runner_event*` functions and `RUNNER_E
 | `runner_events_init <dir> <runner>` | `<runner>` is `parallel-gate`, `verify-tasks` or `local-gate`. An empty `<dir>` falls back to `CLAUDE_ISSUE_RUNNER_EVENTS_DIR`. Creates `<dir>/<run_id>/` with `run_id=<runner>-<epoch ms>-<pid>`, writes `RUN_START` to `run.jsonl` and sets `RUNNER_EVENTS_RUN_DIR` (the run directory) and `RUNNER_EVENTS_RUN_ID`. Both are empty when events are disabled or the directory cannot be created; every other function is then a no-op. |
 | `runner_event_queued <key> <id> <group>` | `QUEUED` |
 | `runner_event_start <key> <id> <group>` | `START` |
-| `runner_event_end <key> <id> <group> <exit> <status> <start_ms>` | `END`; `<exit>` `-` (or any non-integer) becomes JSON `null`, `<start_ms>` is the `t_ms` of the matching `START` (`-` when unknown) |
+| `runner_event_end <key> <id> <group> <exit> <status> <start_ms> [reason]` | `END`; `<exit>` `-` (or any non-integer) becomes JSON `null`, `<start_ms>` is the `t_ms` of the matching `START` (`-` when unknown); optional `reason` is recorded only when it matches lowercase `[a-z_]+` (for example, `not_run_due_to_fail_fast`) |
+| `runner_event_fail_fast <trigger-id> <trigger-exit> <not-run-csv>` | `FAIL_FAST` in `run.jsonl`; `trigger` is the triggering task id, `trigger_exit` is its integer exit code, and `not_run` is an array of task ids from the comma-separated list (empty list gives `[]`) |
 | `runner_events_finish <exit> [status]` | `RUN_END`; without a status, exit 0 is `PASS`, 124 `TIMEOUT`, 130 `INT`, 143 `TERM`, anything else `FAIL` |
 
 `<key>` names the per-worker file `<run dir>/<key>.jsonl` (characters outside `A-Za-z0-9_.-` become `_`; the key `run` becomes `_run`). Each per-worker file is written only by the one worker that owns the key; `run.jsonl` only by the runner's main process. Every line is one complete `O_APPEND` write, so concurrent workers never interleave. `<group>` is `parallel` or `serial`; any other value is recorded as `null`.
@@ -26,7 +27,7 @@ One JSON object per line:
 |---|---|
 | `schema` | `"iw.runner-event"` |
 | `version` | `1` |
-| `event` | `RUN_START`, `QUEUED`, `START`, `END`, `RUN_END`, `REPORT_END` |
+| `event` | `RUN_START`, `QUEUED`, `START`, `END`, `FAIL_FAST`, `RUN_END`, `REPORT_END` |
 | `run_id` | `<runner>-<epoch ms>-<pid>` |
 | `parent_run_id` | from `CLAUDE_ISSUE_RUNNER_PARENT_RUN_ID`, else `null` |
 | `runner` | `parallel-gate`, `verify-tasks` or `local-gate` |
@@ -37,12 +38,14 @@ One JSON object per line:
 | `seq` | counter of the writing process, rising within one file |
 | `clock` | `epochrealtime` (bash `EPOCHREALTIME`), `date` (`date +%s`, second resolution) or `fake` |
 | `t_ms` | epoch milliseconds of the event |
+| `reason` | optional on `END`; lowercase `[a-z_]+` only |
+| `trigger`, `trigger_exit`, `not_run` | on `FAIL_FAST`: triggering task id, integer exit code, array of task ids that did not run |
 
-`END` adds `start_ms`, `duration_ms`, `exit` and `status`; `RUN_END` adds `exit` and `status`. Statuses are `PASS`, `FAIL`, `BLOCKED`, `TERM`, `INT` and `TIMEOUT`; the report adds `NOT_STARTED` and `MISSING_END`. Only `PASS` is a pass: `FAIL`, `BLOCKED`, `TERM`, `INT`, `TIMEOUT`, `NOT_STARTED` and `MISSING_END` are never PASS. A duration that did not run is `null`, never 0: `NOT_STARTED`, `MISSING_END`, and a `BLOCKED` task that never started have `duration_ms`/`active_ms` `null`; a non-PASS status never reports `0`. A task that starts and self-reports `BLOCKED` through `VERIFY_TASK_BLOCKED_FILE` instead has a real `START` and measured `duration_ms`/`active_ms`. Its task evidence records `Exit: -` and measured `Ms`; its runner `END` records the actual process exit code.
+`END` adds `start_ms`, `duration_ms`, `exit` and `status`, and may add `reason` when it matches lowercase `[a-z_]+`; `FAIL_FAST` adds `trigger`, `trigger_exit` and `not_run`; `RUN_END` adds `exit` and `status`. Statuses are `PASS`, `FAIL`, `BLOCKED`, `TERM`, `INT` and `TIMEOUT`; the report adds `NOT_STARTED` and `MISSING_END`. Only `PASS` is a pass: `FAIL`, `BLOCKED`, `TERM`, `INT`, `TIMEOUT`, `NOT_STARTED` and `MISSING_END` are never PASS. A not-run task is never PASS. A duration that did not run is `null`, never 0: `NOT_STARTED`, `MISSING_END`, and a `BLOCKED` task that never started have `duration_ms`/`active_ms` `null`; a non-PASS status never reports `0`. A task that starts and self-reports `BLOCKED` through `VERIFY_TASK_BLOCKED_FILE` instead has a real `START` and measured `duration_ms`/`active_ms`. Its task evidence records `Exit: -` and measured `Ms`; its runner `END` records the actual process exit code.
 
 ## Privacy
 
-No command, argument or stdout/stderr content or length is ever copied into an event or the report, and no environment value other than the listed ids (`CLAUDE_ISSUE_RUNNER_PARENT_RUN_ID`, `CLAUDE_ISSUE_ATTEMPT_FENCE`, `HERDR_PANE_ID`). The library has no parameter that could carry them; a runner passes only the key, the id, the group, the exit code and the status.
+No command, argument or stdout/stderr content or length is ever copied into an event or the report, and no environment value other than the listed ids (`CLAUDE_ISSUE_RUNNER_PARENT_RUN_ID`, `CLAUDE_ISSUE_ATTEMPT_FENCE`, `HERDR_PANE_ID`). The library has no parameter that could carry them; a runner passes only task ids, the key, the group, exit codes, status and the optional constrained reason.
 
 ## Report
 
@@ -52,13 +55,14 @@ No command, argument or stdout/stderr content or length is ever copied into an e
 |---|---|
 | `schema`, `version` | `"iw.runner-timing"`, `1` |
 | `status` | the `RUN_END` status, `MISSING_END` without `RUN_END` |
-| `pass` | true only when `status` is `PASS`, every task is `PASS` and `invalid_lines` is 0 |
+| `pass` | true only when `status` is `PASS`, every task is `PASS`, `invalid_lines` is 0 and `fail_fast` is `null` |
+| `fail_fast` | `null` without `FAIL_FAST`; otherwise `trigger`, `trigger_exit` and `not_run` from the last `FAIL_FAST` event of the run |
 | `total_wall_ms` | `RUN_END − RUN_START`, never a sum of task spans; `null` without `RUN_END` |
 | `queue_wait_ms` | per id: `START − QUEUED`, `null` when either is missing |
 | `active_ms` | per id: the task duration, `null` when it did not run |
 | `parallel_span_ms`, `serial_ms` | union of the spans of the `parallel` respectively `serial` tasks, so overlapping spans are not summed; `null` when none ran |
 | `report_end_ms` | time of the report |
-| `tasks` | per id: `id`, `group`, `status`, `exit`, `queued_ms`, `start_ms`, `end_ms`, `queue_wait_ms`, `active_ms` |
+| `tasks` | per id: `id`, `group`, `status`, `exit`, `reason` (the `END` reason, else `null`), `queued_ms`, `start_ms`, `end_ms`, `queue_wait_ms`, `active_ms` |
 | `missing`, `aborted` | ids with `START` but no `END`, status `MISSING_END`; `aborted` when the `RUN_END` status is `TERM` or `INT`, otherwise `missing` |
 | `not_started` | ids with `QUEUED` but no `START`, status `NOT_STARTED` |
 | `invalid_lines` | torn or unparseable lines; they never become PASS |

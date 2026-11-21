@@ -142,6 +142,7 @@
         "plugins/issue-workflow/tests/test-full-gate-policy.sh",
         "plugins/issue-workflow/tests/test-gate-dedup.sh",
         "plugins/issue-workflow/tests/test-verify-tasks.sh",
+        "plugins/issue-workflow/tests/test-verify-tasks-fail-fast.sh",
         "plugins/issue-workflow/tests/test-parallel-gate.sh",
         "plugins/issue-workflow/tests/test-wsl-gate.sh",
         "plugins/issue-workflow/tests/test-runner-events.sh",
@@ -1242,6 +1243,17 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-verify-tasks.sh"
+      }
+    },
+    {
+      "id": "iw-verify-tasks-fail-fast",
+      "domain": "selection",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-verify-tasks-fail-fast.sh"
       }
     },
     {
