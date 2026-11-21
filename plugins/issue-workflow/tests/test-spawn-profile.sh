@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Fixture-only test for tests/timing/spawn-profile.sh and its BASH_ENV hook
-# tests/timing/spawn-profile-hook.sh (issue #333). Asserts counts, shapes and
-# exit codes only, never wall-clock times.
+# Fixture test for tests/timing/spawn-profile.sh and its BASH_ENV hook
+# tests/timing/spawn-profile-hook.sh (issue #333). Section (l) checks the
+# committed Windows report (issue #330). Asserts counts, shapes and exit codes,
+# never wall-clock thresholds.
 # Run from anywhere:
 #   bash plugins/issue-workflow/tests/test-spawn-profile.sh
 set -euo pipefail
@@ -148,6 +149,76 @@ k_out=$(IW_SPAWN_PROFILE_LOG="$k_log" BASH_ENV="$hook" bash -c '
 [[ $k_out == $'cond-ok\nrc=7\nb' ]] && pass 'stdout and rc preserved' || fail "stdout: $k_out"
 [[ $(awk -F'\t' '$1 == "exec" && $2 == "jq" && $4 == "7"' "$k_log" | wc -l | tr -d ' ') == 1 ]] \
   && pass 'rc recorded' || fail 'rc 7 not recorded'
+
+# (l) committed Windows report (issue #330).
+committed_json="$plugin_root/timing/spawn-profile.json"
+committed_md="$plugin_root/timing/spawn-profile.md"
+herdr_files=(
+  'plugins/issue-workflow/tests/test-herdr-workflow.sh'
+  'plugins/issue-workflow/tests/test-herdr-agent.sh'
+  'plugins/issue-workflow/tests/test-herdr-answer.sh'
+)
+jq -e . "$committed_json" >/dev/null \
+  && pass 'committed Windows JSON parses' || fail 'committed Windows JSON does not parse'
+jq -e '
+  .meta.platformKind == "mingw64"
+  and (.meta.head | type == "string" and test("^[0-9a-f]{40}$"))
+  and (.meta.tree | type == "string" and test("^[0-9a-f]{40}$"))
+  and (.meta.bashVersion | type == "string" and length > 0)
+  and (.meta.jqVersion | type == "string" and length > 0)
+  and (.meta.gitVersion | type == "string" and length > 0)
+  and (.meta.platform | type == "string" and length > 0)
+  and (.meta.runsPerFile | type == "number" and . >= 3)' "$committed_json" >/dev/null \
+  && pass 'committed Windows metadata' || fail 'committed Windows metadata'
+for file in "${herdr_files[@]}"; do
+  jq -e --arg file "$file" '.meta.files | index($file) != null' "$committed_json" >/dev/null \
+    && pass "committed input $file" || fail "committed input $file"
+  jq -e --arg file "$file" '
+    any(.instrumentation[]; .file == $file
+      and (.baselineRuns | type == "number" and . >= 3)
+      and (.profiledRuns | type == "number" and . >= 3)
+      and (.deltaPct | type == "number")
+      and (.variants.baseline.wallMs.median | type == "number")
+      and (.variants.baseline.wallMs.p95 | type == "number")
+      and (.variants.profiled.wallMs.median | type == "number")
+      and (.variants.profiled.wallMs.p95 | type == "number"))' "$committed_json" >/dev/null \
+    && pass "committed instrumentation $file" || fail "committed instrumentation $file"
+  jq -e --arg file "$file" '
+    any(.exeClasses[]; .file == $file and .platform == "mingw64"
+      and (.class | type == "string" and length > 0)
+      and (.count | type == "number" and . > 0))
+    and any(.exeClasses[]; .file == $file and .platform == "mingw64"
+      and (.class | type == "string" and length > 0)
+      and (.count | type == "number" and . > 0)
+      and (.totalMs | type == "number"))' "$committed_json" >/dev/null \
+    && pass "committed exe classes $file" || fail "committed exe classes $file"
+  grep -Fq "$file" "$committed_md" \
+    && pass "committed Markdown names $file" || fail "committed Markdown lacks $file"
+done
+jq -e 'all(.exeClasses[]; .totalMs != null or (.gap | type == "string" and length > 0))' \
+  "$committed_json" >/dev/null \
+  && pass 'committed exe class gaps' || fail 'committed exe class gaps'
+jq -e '
+  (.hotspots | length >= 3)
+  and (.hotspots | to_entries | all(.[];
+    (.value.callsite | type == "string" and length > 0)
+    and (.value.exe | type == "string" and length > 0)
+    and (.value.count | type == "number")
+    and (.value.totalMs | type == "number")
+    and ((.value | has("rank") | not) or .value.rank == (.key + 1))))' \
+  "$committed_json" >/dev/null \
+  && pass 'committed hotspot ranking' || fail 'committed hotspot ranking'
+for section in '## Hosts and inputs' '## Instrumentation cost' '## Process starts per exe class' \
+  '## Hotspot ranking' '## Measurement gaps'; do
+  grep -Fxq "$section" "$committed_md" \
+    && pass "committed Markdown has $section" || fail "committed Markdown lacks $section"
+done
+secret_pattern='gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,}|(TOKEN|SECRET|PASSWORD|API_KEY)='
+if grep -Eq "$secret_pattern" "$committed_json" "$committed_md"; then
+  fail 'secret in committed Windows report'
+else
+  pass 'no secret in committed Windows report'
+fi
 
 if (( failures > 0 )); then
   echo "test-spawn-profile: $failures failure(s)" >&2
