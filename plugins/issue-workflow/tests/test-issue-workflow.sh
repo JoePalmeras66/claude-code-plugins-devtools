@@ -1856,7 +1856,7 @@ for role in issue-implementer implementation-fixer; do
     '`DELEGATE_ARGS` must contain `--fresh` and must not contain `--resume`, `--resume-last`, `--background` or `--wait`' \
     'in particular never add `--resume`' \
     'Every start, `CONTINUE: yes` included, launches a new delegate task with `DELEGATE_ARGS` unchanged' \
-    'take the state only from the spec, the `## Progress` section, the worktree, `git status --short` and a path-limited `git diff`' \
+    'take the state only from the spec, the `## Progress` section, the worktree and `git status --short`; the task text names these files and the changed paths by path only and never copies diff or file content' \
     'never take it from an earlier delegate thread' \
     'explicitly forbids `git add` and writing any workflow report; build, test and lint are run by the outer role through `run-quiet.sh`' \
     '`/plugin marketplace add openai/codex-plugin-cc`, `/plugin install codex@openai-codex`, `/reload-plugins`, `/codex:setup`' \
@@ -1883,8 +1883,39 @@ s32_hits="$(grep -rEn 'gpt-[0-9]|astra|--effort (high|medium)' agents roles scri
 grep -Fq 'codex:codex-rescue (background subagent)' README.md || { echo "README.md must document the rescue bridge ([S32], ISSUE-026)" >&2; exit 1; }
 grep -Fq 'codex:codex-rescue (background) -> Codex' workflow-architecture.md || { echo "workflow-architecture.md must document the rescue bridge ([S32], ISSUE-026)" >&2; exit 1; }
 bash "$scripts/roles.sh" check-sync >/dev/null || { echo "agents/ must stay in sync with the rescue bridge rules ([S32], ISSUE-026)" >&2; exit 1; }
+# ISSUE-411: the delegate task text names files only by path and carries no shell metacharacters
+# (issue 397: a copied diff with backticks, $ and quotes broke codex-companion's shell quoting).
+for role in issue-implementer implementation-fixer; do
+  for contract in "roles/$role.md" "agents/$role.md"; do
+    for needle in 'only by their absolute file paths and tells the delegate to read them itself; it never copies their content' \
+      'After the `DELEGATE_ARGS` text, the task text contains no backticks, no `$`, no single or double quotes and no backslashes' \
+      'finish with status `BLOCKED` and `BLOCKER: delegate task text contains shell metacharacters`' \
+      'never copies diff or file content' \
+      'A task line that follows this rule:'; do
+      grep -Fq -- "$needle" "$contract" || { echo "$contract must state: $needle ([S32], ISSUE-411)" >&2; exit 1; }
+    done
+    grep -Fq 'path-limited `git diff` and put it into the task text' "$contract" \
+      && { echo "$contract must not put diff content into the delegate task text ([S32], ISSUE-411)" >&2; exit 1; } || true
+    sample="$(awk '/A task line that follows this rule:/ { f = 1; next } f && /^[[:space:]]*```text[[:space:]]*$/ { s = 1; next } s && /^[[:space:]]*```[[:space:]]*$/ { exit } s { print }' "$contract")"
+    [[ -n "${sample//[[:space:]]/}" ]] || { echo "$contract must document a fenced sample task line after 'A task line that follows this rule:' ([S32], ISSUE-411)" >&2; exit 1; }
+    [[ "$sample" == *[\`\$\'\"\\]* ]] && { echo "the sample task line of $contract must contain no backtick, \$, quote or backslash ([S32], ISSUE-411)" >&2; exit 1; } || true
+  done
+  cmp -s <(sed -n '/^## Delegated execution/,$p' "roles/$role.md") <(sed -n '/^## Delegated execution/,$p' "agents/$role.md") \
+    || { echo "the Delegated execution sections of roles/$role.md and agents/$role.md must be identical ([S32], ISSUE-411)" >&2; exit 1; }
+done
+# The issue-397 regression fixture really violates the rule: it carries backticks, $ and quotes.
+quoting_fixture="$plugin_root/tests/fixtures/delegate-quoting/delegate-task.txt"
+[[ -f "$quoting_fixture" ]] || { echo "$quoting_fixture must exist (ISSUE-411)" >&2; exit 1; }
+(( $(tr -cd '`' <"$quoting_fixture" | wc -c) >= 1 )) || { echo "$quoting_fixture must contain a backtick (ISSUE-411)" >&2; exit 1; }
+(( $(tr -cd '$' <"$quoting_fixture" | wc -c) >= 1 )) || { echo "$quoting_fixture must contain a \$ (ISSUE-411)" >&2; exit 1; }
+(( $(tr -cd "\"'" <"$quoting_fixture" | wc -c) >= 1 )) || { echo "$quoting_fixture must contain a quote (ISSUE-411)" >&2; exit 1; }
+# AUTO routes a delegate blocker to role-recovery, except lost Codex auth and bad delegate args.
+for needle in '--event delegate_blocked' 'delegate codex auth lost' 'delegate args'; do
+  grep -Fq -- "$needle" skills/develop-issue/references/implementer-results.md \
+    || { echo "skills/develop-issue/references/implementer-results.md must state: $needle (ISSUE-411)" >&2; exit 1; }
+done
 # The released version.
-grep -Fq '"version": "0.17.24"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.17.24" >&2; exit 1; }
+grep -Fq '"version": "0.17.25"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.17.25" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }

@@ -22,7 +22,7 @@
 # Every attempt stalls once: a repeat, from check or from next --event stalled,
 # replays .lastStall with replayed:true and changes nothing. That includes a check
 # that saw an attempt which another process stalled while this one probed.
-# next <issue> <ctx> --event stalled|exhausted|transient|invariant|no_fallback|dialog|unknown_state|auto_deny [--attempt <n>]
+# next <issue> <ctx> --event stalled|exhausted|transient|invariant|no_fallback|dialog|unknown_state|auto_deny|delegate_blocked [--attempt <n>]
 # --attempt names the attempt the caller acted on. A stale one replays on
 # --event stalled and otherwise, or with nothing to replay, exits 5 {error:stale_attempt}.
 # Without it next --event stalled needs no budget: it stalls the current attempt.
@@ -36,7 +36,8 @@
 # stale tokens on begin/next exit 5 {error:stale_attempt}; bad positive-integer knobs
 # exit 4 {error:invalid_configuration}; an unreadable generations file exits 4
 # {error:invalid_generations}; a fence lock timeout exits 6 {error:lock_timeout}
-# with nothing written; material-progress.sh exits 4 on stderr; usage exits 64.
+# with nothing written; material-progress.sh exits 4 on stderr; usage exits 64,
+# and so does a failed runtime read, after a "runtime read failed: <step>" line.
 # Knobs: CLAUDE_ISSUE_MAX_STALL_RESTARTS=1,
 # CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES=2, CLAUDE_ISSUE_MAX_SAFE_CONTINUES=3,
 # CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES=180,
@@ -49,6 +50,13 @@ set -euo pipefail
 
 usage() { echo 'usage: role-recovery.sh begin <issue> <ctx> --role <role> | check <issue> <ctx> [--worktree <path>] [--pr <n>] | show <issue> <ctx> | fence <issue> <ctx> --attempt <n> | next <issue> <ctx> --event <event> [--attempt <n>] [--countdown <seconds> for auto_deny]' >&2; exit 64; }
 error() { printf '{"error":"%s"}\n' "$1"; exit "$2"; }
+# A failed runtime read keeps the usage exit 64 but names its step on stderr
+# first, so that it is attributable and never looks like bad arguments.
+runtime_usage() { echo "role-recovery.sh: runtime read failed: $1" >&2; usage; }
+# git can fail transiently under heavy parallel load with its stderr hidden; a
+# second try separates that from a call outside a repository.
+git_root() { git rev-parse --show-toplevel 2>/dev/null || { sleep 0.2; git rev-parse --show-toplevel 2>/dev/null; }; }
+recovery_paths() { fence_paths "$issue" || { sleep 0.2; fence_paths "$issue"; } || runtime_usage 'fence paths'; }
 command -v jq >/dev/null 2>&1 || usage
 # shellcheck source=attempt-fence.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/attempt-fence.sh"
@@ -62,7 +70,7 @@ event='' countdown='' requested_attempt='' worktree='' pr=''
 case "$cmd" in
   begin) [[ $# -eq 5 && "$4" == --role && "$5" != '' ]] || usage ;;
   next)
-    [[ "${4:-}" == --event && "${5:-}" =~ ^(stalled|exhausted|transient|invariant|no_fallback|dialog|unknown_state|auto_deny)$ ]] || usage
+    [[ "${4:-}" == --event && "${5:-}" =~ ^(stalled|exhausted|transient|invariant|no_fallback|dialog|unknown_state|auto_deny|delegate_blocked)$ ]] || usage
     event="$5"
     set -- "${@:6}"
     while (( $# )); do
@@ -102,14 +110,14 @@ for var in CLAUDE_ISSUE_MAX_STALL_RESTARTS CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES CL
   [[ "$value" =~ ^[1-9][0-9]*$ ]] || error invalid_configuration 4
   printf -v "$var" '%s' "$value"
 done
-root="$(git rev-parse --show-toplevel 2>/dev/null)" || usage
+root="$(git_root)" || runtime_usage "git root"
 cd "$root"
 dir=".claude/worktrees/workflow/issue-$issue/recovery"
 file="$dir/$ctx.json"
 circuits_file="$dir/circuits.json"
 taxonomy_file="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/failure-taxonomy.json"
-[[ -f "$taxonomy_file" ]] || usage
-taxonomy="$(jq -ce 'select(.schema == 1 and (.stopReasons | type == "object") and (.technicalSignals | type == "object"))' "$taxonomy_file" | tr -d '\r')" || usage
+[[ -f "$taxonomy_file" ]] || runtime_usage taxonomy
+taxonomy="$(jq -ce 'select(.schema == 1 and (.stopReasons | type == "object") and (.technicalSignals | type == "object"))' "$taxonomy_file" | tr -d '\r')" || runtime_usage taxonomy
 now="$(date -u +%s)"
 trap fence_lock_release EXIT
 write() {
@@ -128,7 +136,7 @@ read_circuits() {
 }
 open_circuit() {
   local role="$1" circuits temp until
-  circuits="$(read_circuits)" || usage
+  circuits="$(read_circuits)" || runtime_usage circuits
   until=$((now + CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES * 60))
   circuits="$(jq -c --arg role "$role" --argjson now "$now" --argjson until "$until" \
     '.roles[$role]={state:"OPEN",openedAt:$now,until:$until}' <<<"$circuits" | tr -d '\r')"
@@ -140,7 +148,7 @@ open_circuit() {
 # Raises the generation and keeps the fence lock; the caller releases it after
 # writing the chain. Sets fence_identity.
 mint_identity() {
-  fence_paths "$issue" || usage
+  recovery_paths
   [[ -n "$FENCE_LOCK_HELD" ]] || fence_lock_acquire || error lock_timeout 6
   fence_mint_locked "$ctx" "$1" || error invalid_generations 4
   fence_identity="$(fence_jq -cn --arg runId "$FENCE_RUN_ID" --argjson generation "$FENCE_GENERATION" \
@@ -153,21 +161,21 @@ authorize_mutation() {
   [[ -n "$token" ]] || return 0
   token_ctx="${token%%:*}"
   fence_parse_token "$token" "$token_ctx" || fence_usage
-  fence_paths "$issue" || usage
+  recovery_paths
   fence_lock_acquire || error lock_timeout 6
   fence_authorize "$token_ctx" "role-$cmd"
 }
 # Holds the fence lock for a read that decides; the caller writes and releases.
 lock_chain() {
-  fence_paths "$issue" || usage
+  recovery_paths
   [[ -n "$FENCE_LOCK_HELD" ]] || fence_lock_acquire || error lock_timeout 6
 }
-read_chain() { state="$(jq -ce 'select(.schema == 1)' "$file" | tr -d '\r')" || usage; }
+read_chain() { state="$(jq -ce 'select(.schema == 1)' "$file" | tr -d '\r')" || runtime_usage chain; }
 read_position() {
   stage="$(jq -r '.stage' <<<"$state" | tr -d '\r')"
   attempt="$(jq -r '.attempt' <<<"$state" | tr -d '\r')"
   deadline="$(jq -r '.deadlineAt' <<<"$state" | tr -d '\r')"
-  [[ "$deadline" =~ ^[0-9]+$ ]] || usage
+  [[ "$deadline" =~ ^[0-9]+$ ]] || runtime_usage "chain deadline"
   fallback=false
   if [[ "$stage" == fallback ]]; then fallback=true; fi
 }
@@ -181,7 +189,7 @@ fresh_progress() {
   local budget mono pane offset=0 spool
   budget="$(progress_budget "$1")" || exit "$?"
   mono="$(progress_now)" || exit "$?"
-  fence_paths "$issue" || usage
+  recovery_paths
   pane="$(current_pane)"
   if [[ -n "$pane" ]]; then
     spool="$FENCE_ROOT/.claude/worktrees/workflow/progress/$(progress_sanitize_pane "$pane").spool"
@@ -195,7 +203,7 @@ fresh_progress() {
 # not fit the spool of the new one. Runs before the probe, which reads the chain.
 rebind_spool() {
   local pane
-  fence_paths "$issue" || usage
+  recovery_paths
   pane="$(current_pane)"
   [[ -n "$pane" && "$pane" != "$(jq -r '.progress.spoolPane // empty' <<<"$state" | tr -d '\r')" ]] || return 0
   authorize_mutation
@@ -228,7 +236,7 @@ decide_progress() {
   mono="$(progress_now)" || exit "$?"
   last="$(jq -r '.progress.lastMaterialMono' <<<"$state" | tr -d '\r')"
   budget="$(jq -r '.progress.budgetSeconds' <<<"$state" | tr -d '\r')"
-  [[ "$last" =~ ^[0-9]+$ && "$budget" =~ ^[0-9]+$ ]] || usage
+  [[ "$last" =~ ^[0-9]+$ && "$budget" =~ ^[0-9]+$ ]] || runtime_usage "chain progress"
   old="$(jq -r '.progress.fingerprints | to_entries[] | "\(.key) \(.value)"' <<<"$state" | tr -d '\r')"
   changed="$(progress_diff "$old" "$probed")"
   kind="${changed%%$'\n'*}"
@@ -286,7 +294,7 @@ ledger_transition() {
 }
 if [[ "$cmd" == begin ]]; then
   authorize_mutation
-  circuits="$(read_circuits)" || usage
+  circuits="$(read_circuits)" || runtime_usage circuits
   circuit=CLOSED
   if jq -e --arg role "$5" --argjson now "$now" \
     '.roles[$role] | .state == "OPEN" and (.until | type == "number" and . > $now)' <<<"$circuits" >/dev/null; then
@@ -298,7 +306,7 @@ if [[ "$cmd" == begin ]]; then
     --argjson minutes "$CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES" --argjson identity "$fence_identity" --argjson progress "$progress_state" \
     '{schema:1,role:$role,ctx:$ctx,startedAt:$now,deadlineAt:($now+$minutes*60),
       stage:(if $circuit == "OPEN" then "fallback" else "primary" end),attempt:1,circuit:$circuit,
-      stallRestarts:0,transientRetries:0,safeContinues:0,fallbackUsed:($circuit == "OPEN"),
+      stallRestarts:0,transientRetries:0,safeContinues:0,delegateRetries:0,fallbackUsed:($circuit == "OPEN"),
       autoDenyUntil:null,lastEvent:null,events:[],stalledAttempts:[],lastStall:null,progress:$progress} + $identity' | tr -d '\r')"
   write "$state"
   fence_lock_release
@@ -376,7 +384,13 @@ else
     no_fallback)
       previous="$(jq -r '.lastEvent.event // .lastEvent // empty' <<<"$state" | tr -d '\r')"
       if [[ "$previous" == stalled ]]; then action=fail stop=stalled signal=stall_budget_exceeded
+      elif [[ "$previous" == delegate_blocked ]]; then action=fail stop=implementation_blocked
       else action=fail stop=provider_exhausted; fi ;;
+    delegate_blocked)
+      # One fresh restart, then the fallback profile, then implementation_blocked.
+      if [[ "$stage" == fallback ]]; then action=fail stop=implementation_blocked
+      elif (( $(jq -r '.delegateRetries // 0' <<<"$state" | tr -d '\r') < 1 )); then action=restart counter=delegateRetries
+      else action=fallback; fi ;;
     transient)
       if (( $(jq -r '.transientRetries' <<<"$state") < CLAUDE_ISSUE_MAX_TRANSIENT_RETRIES )); then action=restart counter=transientRetries
       else action=fail stop=runtime_failure signal=transient_retries_exhausted; fi ;;
@@ -398,7 +412,7 @@ fi
 result="$(decision "$action" "$stage" "$fallback" "$attempt" "$event" "$stop" "$signal")"
 state="$(jq -c --argjson result "$result" --arg event "$event" --argjson now "$now" --arg counter "$counter" --argjson autoDenyUntil "$auto_deny_until" --argjson identity "$fence_identity" --argjson stalled "$stalled_attempt" \
   '. + $identity | .stage=$result.stage | .fallbackUsed=(.fallbackUsed or $result.useFallback) | .attempt=$result.attempt
-   | if $counter != "" then .[$counter] += 1 else . end
+   | if $counter != "" then .[$counter] = ((.[$counter] // 0) + 1) else . end
    | if $event == "auto_deny" then .autoDenyUntil=$autoDenyUntil else . end
    | if $event == "stalled" then .stalledAttempts=((.stalledAttempts // []) + [$stalled]) | .lastStall=$result else . end
    | .lastEvent={event:$event,at:$now,decision:$result}
