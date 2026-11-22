@@ -157,8 +157,58 @@ if [[ $action == classify ]]; then
   exit 0
 fi
 
+# The policy snapshot uses a temporary index. update-index expresses the same
+# index-plus-worktree contents without touching the real index.
+worktree_tree() (
+  local top index_path temp sha
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 1
+  index_path="$(git rev-parse --git-path index 2>/dev/null)" || exit 1
+  [[ $index_path == /* || $index_path =~ ^[A-Za-z]: ]] || index_path="$PWD/$index_path"
+  cd -- "$top" || exit 1
+  temp="$(mktemp "${TMPDIR:-/tmp}/core-gate-tree.XXXXXXXX")" || exit 1
+  trap 'rm -f -- "$temp" "$temp.lock"' EXIT
+  if [[ -f $index_path ]]; then cp -- "$index_path" "$temp"; else
+    rm -f -- "$temp"
+    GIT_INDEX_FILE="$temp" git read-tree HEAD >/dev/null
+  fi
+  { git ls-files -co --exclude-standard -z; git ls-files -d -z; } |
+    GIT_INDEX_FILE="$temp" git update-index -z --add --remove --stdin >/dev/null || exit 1
+  sha="$(GIT_INDEX_FILE="$temp" git write-tree)" || exit 1
+  printf '%s\n' "$sha"
+)
+
 fail_fast_on=false
 if [[ $action == run ]] && verify_task_fail_fast_enabled; then fail_fast_on=true; fi
+shared_on=false
+if [[ $action == run ]] && verify_task_shared_evidence_enabled; then shared_on=true; fi
+declare -a shared_leader=() shared_members=() shared_eligible=()
+shared_groups=0 shared_member_count=0
+if [[ $shared_on == true ]]; then
+  for i in "${topo[@]}"; do
+    [[ ${ids[$i]} =~ ^AC-[1-9][0-9]*(\.[A-Za-z0-9_-]+)?$ ]] || continue
+    [[ ${kinds[$i]} == test || ${kinds[$i]} == command ]] || continue
+    [[ ${mutates[$i]} == no && ${depends[$i]} == - && -z ${edges[${ids[$i]}]:-} ]] || continue
+    [[ ${reasons[$i]} != mutating-command && ${reasons[$i]} != serial-only ]] || continue
+    [[ ! ${commands[$i]} =~ $mutation_re ]] || continue
+    read -r first rest <<< "${commands[$i]}"
+    if [[ $first == bash ]]; then read -r first rest <<< "$rest"; fi
+    if [[ -f $first ]] && grep -q '^# issue-workflow: serial-only' "$first"; then continue; fi
+    shared_eligible[$i]=true
+    leader=''
+    for j in "${topo[@]}"; do
+      [[ $j == "$i" ]] && break
+      [[ ${shared_eligible[$j]:-} == true ]] || continue
+      [[ ${commands[$j]} == "${commands[$i]}" ]] || continue
+      leader="${shared_leader[$j]:-$j}"
+      break
+    done
+    [[ -n $leader ]] || continue
+    if [[ -z ${shared_members[$leader]:-} ]]; then shared_groups=$((shared_groups+1)); fi
+    shared_leader[$i]="$leader"
+    shared_members[$leader]="${shared_members[$leader]:+${shared_members[$leader]},}${ids[$i]}"
+    shared_member_count=$((shared_member_count+1))
+  done
+fi
 declare -a skippable=() protected=()
 if [[ $fail_fast_on == true ]]; then
   for i in "${!ids[@]}"; do
@@ -176,13 +226,18 @@ if [[ $fail_fast_on == true ]]; then
   done
 fi
 
-# Exactly one table row is accepted. The optional Reason line is informational.
-read_evidence() {
+# Exactly one table row is accepted. Metadata stays outside the table.
+read_evidence_raw() {
   local file="$1" expected="$2" line n=0
-  evidence_result='' evidence_ms='' evidence_exit=''
+  evidence_result='' evidence_ms='' evidence_exit='' evidence_log='' evidence_shared='' evidence_members='' evidence_fingerprint=''
   [[ -r $file ]] || return 1
   while IFS= read -r line || [[ -n $line ]]; do
     line="${line%$'\r'}"
+    case "$line" in
+      'Shared: '*) [[ -z $evidence_shared ]] || return 1; evidence_shared="${line#Shared: }"; [[ -n $evidence_shared ]] || return 1; continue ;;
+      'Shared-Members: '*) [[ -z $evidence_members ]] || return 1; evidence_members="${line#Shared-Members: }"; [[ -n $evidence_members ]] || return 1; continue ;;
+      'Fingerprint: '*) [[ -z $evidence_fingerprint ]] || return 1; evidence_fingerprint="${line#Fingerprint: }"; [[ -n $evidence_fingerprint ]] || return 1; continue ;;
+    esac
     [[ $line == '|'* ]] || continue
     bars="${line//[^|]/}"
     [[ ${#bars} == 10 ]] || return 1
@@ -203,7 +258,7 @@ read_evidence() {
           FAIL) [[ ${f[4]} =~ ^[0-9]+$ && ${f[4]} != 0 ]] || return 1 ;;
           BLOCKED) [[ ${f[4]} == - ]] || return 1 ;;
         esac
-        evidence_result="${f[6]}"; evidence_ms="${f[5]}"; evidence_exit="${f[4]}" ;;
+        evidence_result="${f[6]}"; evidence_ms="${f[5]}"; evidence_exit="${f[4]}"; evidence_log="${f[8]}" ;;
       *) return 1 ;;
     esac
     n=$((n + 1))
@@ -211,23 +266,43 @@ read_evidence() {
   [[ $n == 3 ]]
 }
 
+read_evidence() {
+  local file="$1" expected="$2" leader member_result member_exit member_fp member_log
+  read_evidence_raw "$file" "$expected" || return 1
+  [[ -n $evidence_shared ]] || return 0
+  [[ -n ${index[$evidence_shared]+x} && -n $evidence_fingerprint ]] || return 1
+  [[ -z $evidence_members ]] || return 1
+  leader="$evidence_shared" member_result="$evidence_result" member_exit="$evidence_exit" member_fp="$evidence_fingerprint"
+  member_log="$evidence_log"
+  [[ ${commands[${index[$leader]}]} == "${commands[${index[$expected]}]}" ]] || return 1
+  read_evidence_raw "$out_dir/tasks/$leader.md" "$leader" || return 1
+  [[ -z $evidence_shared && -n $evidence_members && $evidence_fingerprint == "$member_fp" ]] || return 1
+  [[ $evidence_result == "$member_result" && $evidence_exit == "$member_exit" ]] || return 1
+  [[ $member_log == "$out_dir/logs/$leader.log" ]] || return 1
+  [[ ,$evidence_members, == *,$expected,* ]] || return 1
+  evidence_result="$member_result"; evidence_exit="$member_exit"; evidence_fingerprint="$member_fp"
+}
+
 write_evidence() {
-  local i="$1" result="$2" code="$3" ms="$4" reason="${5:-}" file tmp
+  local i="$1" result="$2" code="$3" ms="$4" reason="${5:-}" log_id="${6:-${ids[$1]}}" shared="${7:-}" fp="${8:-}" members="${9:-}" file tmp
   file="$out_dir/tasks/${ids[$i]}.md"
   tmp="$(mktemp "$out_dir/tasks/.${ids[$i]}.XXXXXX")" || return 1
   {
     printf '| Id | Criterion | Kind | Command | Exit | Ms | Result | Group | Log |\n'
     printf '|---|---|---|---|---|---|---|---|---|\n'
     printf '| %s | %s | %s | %s | %s | %s | %s | %s | %s |\n' \
-      "${ids[$i]}" "${criteria[$i]}" "${kinds[$i]}" "${commands[$i]}" "$code" "$ms" "$result" "${groups[$i]}" "$out_dir/logs/${ids[$i]}.log"
+      "${ids[$i]}" "${criteria[$i]}" "${kinds[$i]}" "${commands[$i]}" "$code" "$ms" "$result" "${groups[$i]}" "$out_dir/logs/$log_id.log"
     [[ -z $reason ]] || printf 'Reason: %s\n' "$reason"
+    [[ -z $shared ]] || printf 'Shared: %s\n' "$shared"
+    [[ -z $fp ]] || printf 'Fingerprint: %s\n' "$fp"
+    [[ -z $members ]] || printf 'Shared-Members: %s\n' "$members"
   } > "$tmp"
   mv -f "$tmp" "$file" || return
   progress_note test
 }
 
 aggregate() {
-  local i result pass=0 fail=0 blocked=0 fail_fast_not_run=0 verdict tmp
+  local i result pass=0 fail=0 blocked=0 fail_fast_not_run=0 shared_count=0 verdict tmp
   mkdir -p "$out_dir" || return 3
   tmp="$(mktemp "$out_dir/.aggregate.XXXXXX")" || return 3
   {
@@ -235,6 +310,7 @@ aggregate() {
     for i in "${!ids[@]}"; do
       result=BLOCKED
       if read_evidence "$out_dir/tasks/${ids[$i]}.md" "${ids[$i]}"; then result="$evidence_result"; fi
+      if [[ -r $out_dir/tasks/${ids[$i]}.md ]] && grep -q '^Shared: ' "$out_dir/tasks/${ids[$i]}.md"; then shared_count=$((shared_count+1)); fi
       if [[ $result == BLOCKED ]] && grep -q '^Reason: not_run_due_to_fail_fast\([[:space:]]\|$\)' "$out_dir/tasks/${ids[$i]}.md" 2>/dev/null; then
         fail_fast_not_run=$((fail_fast_not_run+1))
       fi
@@ -247,6 +323,7 @@ aggregate() {
     (( fail == 0 )) || verdict=FAIL
     (( ${#ids[@]} > 0 )) || verdict=BLOCKED
     printf 'TASKS_VERDICT: %s\nTASKS: %s/%s/%s\n' "$verdict" "$pass" "$fail" "$blocked"
+    (( shared_count == 0 )) || printf 'SHARED: %s\n' "$shared_count"
     (( fail_fast_not_run == 0 )) || printf 'FAIL_FAST_NOT_RUN: %s\n' "$fail_fast_not_run"
   } > "$tmp"
   mv -f "$tmp" "$out_dir/aggregate.md"
@@ -254,26 +331,6 @@ aggregate() {
 }
 
 if [[ $action == aggregate ]]; then aggregate; exit $?; fi
-
-# The policy snapshot uses a temporary index. update-index expresses the same
-# index-plus-worktree contents without touching the real index.
-worktree_tree() (
-  local top index_path temp sha
-  top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 1
-  index_path="$(git rev-parse --git-path index 2>/dev/null)" || exit 1
-  [[ $index_path == /* || $index_path =~ ^[A-Za-z]: ]] || index_path="$PWD/$index_path"
-  cd -- "$top" || exit 1
-  temp="$(mktemp "${TMPDIR:-/tmp}/core-gate-tree.XXXXXXXX")" || exit 1
-  trap 'rm -f -- "$temp" "$temp.lock"' EXIT
-  if [[ -f $index_path ]]; then cp -- "$index_path" "$temp"; else
-    rm -f -- "$temp"
-    GIT_INDEX_FILE="$temp" git read-tree HEAD >/dev/null
-  fi
-  { git ls-files -co --exclude-standard -z; git ls-files -d -z; } |
-    GIT_INDEX_FILE="$temp" git update-index -z --add --remove --stdin >/dev/null || exit 1
-  sha="$(GIT_INDEX_FILE="$temp" git write-tree)" || exit 1
-  printf '%s\n' "$sha"
-)
 
 precheck_i=''
 if [[ -n $precheck_file ]]; then
@@ -307,6 +364,7 @@ if [[ -n $precheck_file ]]; then
   if [[ -n $reason ]]; then printf 'verify-tasks: precheck=ignored reason=%s\n' "$reason"
   else printf 'verify-tasks: precheck=first task=%s\n' "$precheck_task"; fi
 fi
+if [[ -n $precheck_i && -n ${shared_leader[$precheck_i]:-} ]]; then precheck_i="${shared_leader[$precheck_i]}"; fi
 
 mkdir -p "$out_dir/tasks" "$out_dir/logs" || exit 3
 tmp_base="${TMPDIR:-${TEMP:-/tmp}}"
@@ -338,10 +396,22 @@ trap cleanup EXIT
 trap 'on_signal INT 130' INT
 trap 'on_signal TERM 143' TERM
 
+shared_fingerprint() {
+  local head tree config
+  head="$(git rev-parse --verify HEAD 2>/dev/null)" || head=unavailable
+  tree="$(worktree_tree 2>/dev/null)" || tree=unavailable
+  config="$(config_fingerprint 2>/dev/null)" || config=unavailable
+  {
+    printf 'HEAD: %s\nTREE: %s\nCONFIG_FINGERPRINT: %s\nCOMMAND: %s\n' "$head" "$tree" "$config" "$1"
+    env | LC_ALL=C sort | grep '^CLAUDE_ISSUE_' || true
+  } | git hash-object --stdin
+}
+
 run_one() {
-  local i="$1" start rc ms result event_start reason='' blocked_file code
+  local i="$1" start rc ms result event_start reason='' blocked_file code fp='' after_fp='' member member_result member_code member_reason
   mkdir -p "$work/tmp/${ids[$i]}"
   blocked_file="$work/blocked/${ids[$i]}"
+  if [[ -n ${shared_members[$i]:-} ]]; then fp="$(shared_fingerprint "${commands[$i]}")" || fp=unavailable; fi
   runner_event_start "${ids[$i]}" "${ids[$i]}" "${groups[$i]}"
   event_start="$_RE_NOW"
   printf '%s\n' "$event_start" > "$work/started/$i"
@@ -363,7 +433,19 @@ run_one() {
   fi
   runner_event_end "${ids[$i]}" "${ids[$i]}" "${groups[$i]}" "$rc" "$result" "$event_start"
   rm -f "$work/started/$i"
-  if [[ $result == BLOCKED ]]; then write_evidence "$i" "$result" "$code" "$ms" "$reason"
+  if [[ -n ${shared_members[$i]:-} ]]; then
+    after_fp="$(shared_fingerprint "${commands[$i]}")" || after_fp=unavailable
+    write_evidence "$i" "$result" "$code" "$ms" "$reason" "${ids[$i]}" '' "$fp" "${shared_members[$i]}"
+    IFS=, read -r -a members <<< "${shared_members[$i]}"
+    for member in "${members[@]}"; do
+      local mi="${index[$member]}"
+      member_result="$result" member_code="$code" member_reason=''
+      if [[ $fp != "$after_fp" ]]; then member_result=BLOCKED; member_code=-; member_reason=shared_fingerprint_drift
+      elif [[ $result == BLOCKED ]]; then member_result=BLOCKED; member_code=-; member_reason=shared_leader_blocked; fi
+      end_not_run "$mi" "$member_result" "$member_code"
+      write_evidence "$mi" "$member_result" "$member_code" "$ms" "$member_reason" "${ids[$i]}" "${ids[$i]}" "$fp"
+    done
+  elif [[ $result == BLOCKED ]]; then write_evidence "$i" "$result" "$code" "$ms" "$reason"
   else write_evidence "$i" "$result" "$code" "$ms"; fi
 }
 
@@ -410,6 +492,7 @@ for i in "${!ids[@]}"; do
   [[ $i != "$precheck_i" ]] || continue
   [[ ${groups[$i]} == parallel ]] || continue
   parallel_count=$((parallel_count+1))
+  [[ -z ${shared_leader[$i]:-} ]] || continue
   while (( $(jobs -pr | wc -l) >= jobs_n )); do wait -n 2>/dev/null || true; done
   if [[ $fail_fast_on == true && ${skippable[$i]:-} == true && -f $work/failfast.d/trigger ]]; then
     not_run_fail_fast "$i"
@@ -423,6 +506,7 @@ for i in "${topo[@]}"; do
   [[ $i != "$precheck_i" ]] || continue
   [[ ${groups[$i]} == serial ]] || continue
   serial_count=$((serial_count+1))
+  [[ -z ${shared_leader[$i]:-} ]] || continue
   blocked_by=''
   if [[ ${depends[$i]} != - ]]; then
     IFS=, read -r -a deps <<< "${depends[$i]}"
@@ -472,6 +556,8 @@ run_rc=0
 runner_events_finish "$run_rc"
 events_report
 aggregate; rc=$?
+if [[ $shared_on == true ]]; then printf 'verify-tasks: shared_evidence=on groups=%s members=%s\n' "$shared_groups" "$shared_member_count"
+else printf 'verify-tasks: shared_evidence=off\n'; fi
 printf 'verify-tasks: tasks=%s parallel=%s serial=%s failed=%s blocked=%s jobs=%s\n' \
   "${#ids[@]}" "$parallel_count" "$serial_count" "$failed" "$blocked" "$jobs_n"
 events_line='-' timing_line='-' total_wall=null

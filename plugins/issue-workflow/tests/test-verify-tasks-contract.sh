@@ -155,6 +155,14 @@ for needle in 'verify-tasks.sh' 'aggregate.md'; do
   has "$architecture" "workflow-architecture.md: $needle" "$needle"
 done
 
+inventory_contract="$plugin_root/test-inventory-contract.md"
+for needle in \
+  'verify-tasks: shared_evidence=on groups=<g> members=<m>' \
+  'verify-tasks: shared_evidence=off' \
+  'SHARED: <members>'; do
+  has "$inventory_contract" "test-inventory-contract.md: $needle" "$needle"
+done
+
 for script in \
   scripts/verify-tasks.sh \
   tests/test-verify-tasks.sh \

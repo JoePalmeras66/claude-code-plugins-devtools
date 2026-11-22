@@ -108,6 +108,7 @@
         "plugins/issue-workflow/scripts/skill-budget.sh",
         "plugins/issue-workflow/scripts/runner-events.sh",
         "plugins/issue-workflow/scripts/selective-tasks.sh",
+        "plugins/issue-workflow/scripts/selection-report.sh",
         "plugins/issue-workflow/scripts/focused-test.sh",
         "plugins/issue-workflow/scripts/focused-adapters.sh",
         "plugins/issue-workflow/scripts/change-impact.sh",
@@ -129,6 +130,7 @@
       "testPaths": [
         "plugins/issue-workflow/tests/fixtures/test-inventory",
         "plugins/issue-workflow/tests/fixtures/selective-tasks",
+        "plugins/issue-workflow/tests/fixtures/selective-fanout",
         "plugins/issue-workflow/tests/fixtures/core-gate",
         "plugins/issue-workflow/tests/test-core-gate.sh",
         "plugins/issue-workflow/tests/test-core-gate-e2e.sh",
@@ -137,6 +139,8 @@
         "plugins/issue-workflow/tests/test-test-inventory.sh",
         "plugins/issue-workflow/tests/test-change-impact.sh",
         "plugins/issue-workflow/tests/test-selective-tasks.sh",
+        "plugins/issue-workflow/tests/test-selection-report.sh",
+        "plugins/issue-workflow/tests/test-selection-fallback.sh",
         "plugins/issue-workflow/tests/test-focused-test.sh",
         "plugins/issue-workflow/tests/test-selective-shadow.sh",
         "plugins/issue-workflow/tests/test-evidence-impact.sh",
@@ -144,6 +148,7 @@
         "plugins/issue-workflow/tests/test-gate-dedup.sh",
         "plugins/issue-workflow/tests/test-verify-tasks.sh",
         "plugins/issue-workflow/tests/test-verify-tasks-fail-fast.sh",
+        "plugins/issue-workflow/tests/test-verify-tasks-shared.sh",
         "plugins/issue-workflow/tests/test-parallel-gate.sh",
         "plugins/issue-workflow/tests/test-wsl-gate.sh",
         "plugins/issue-workflow/tests/test-runner-events.sh",
@@ -1094,6 +1099,28 @@
       }
     },
     {
+      "id": "iw-selection-fallback",
+      "domain": "selection",
+      "class": "integration",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-selection-fallback.sh"
+      }
+    },
+    {
+      "id": "iw-selection-report",
+      "domain": "selection",
+      "class": "integration",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-selection-report.sh"
+      }
+    },
+    {
       "id": "iw-selective-eval",
       "domain": "timing",
       "class": "unit",
@@ -1267,6 +1294,17 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-verify-tasks-fail-fast.sh"
+      }
+    },
+    {
+      "id": "iw-verify-tasks-shared",
+      "domain": "selection",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-verify-tasks-shared.sh"
       }
     },
     {

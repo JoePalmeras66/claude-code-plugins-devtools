@@ -1,0 +1,5 @@
+M plugins/issue-workflow/.claude-plugin/plugin.json
+M plugins/issue-workflow/scripts/work-packages.sh
+M plugins/issue-workflow/skills/develop-issue/references/implement-parallel.md
+M plugins/issue-workflow/tests/test-issue-workflow.sh
+M plugins/issue-workflow/tests/test-work-packages-rebuild.sh

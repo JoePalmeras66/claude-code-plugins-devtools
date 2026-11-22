@@ -58,6 +58,37 @@ if [[ -n $base ]]; then
   [[ -z $removed ]] || { printf '%s\n' "$removed" >&2; die 'APPROVE workflow test changed'; }
 fi
 
+check_prompt_pipefail() {
+  awk '
+    BEGIN {
+      pipefail = 1
+      quote = sprintf("%c", 39)
+      unsafe = "printf[[:space:]]+" quote "%s\\\\n" quote "[[:space:]]+\"\\$[[:alpha:]_][[:alnum:]_]*\"[[:space:]]*\\|[[:space:]]*grep[[:space:]]+-[[:alpha:]]*q[[:alpha:]]*([[:space:]]|$)"
+    }
+    /^[[:space:]]*set[[:space:]]+\+o[[:space:]]+pipefail([[:space:]]|$)/ { pipefail = 0 }
+    /^[[:space:]]*set[[:space:]]+[^#]*-[a-z]*o[[:space:]]+pipefail([[:space:]]|$)/ { pipefail = 1 }
+    pipefail && $0 ~ unsafe { bad = 1 }
+    END { exit bad }
+  ' "$1"
+}
+pipefail_fixture="$(mktemp)" || die 'pipefail guard fixture failed'
+cat >"$pipefail_fixture" <<'EOF'
+set -o pipefail
+set +o pipefail
+printf '%s\n' "$guarded" | grep -Fxq "$line"
+EOF
+check_prompt_pipefail "$pipefail_fixture" || die 'pipefail guard rejected guarded fixture'
+cat >>"$pipefail_fixture" <<'EOF'
+set -o pipefail
+printf '%s\n' "$unguarded" | grep -Fxq "$line"
+EOF
+if check_prompt_pipefail "$pipefail_fixture"; then
+  rm -f -- "$pipefail_fixture"
+  die 'pipefail guard missed unguarded fixture'
+fi
+rm -f -- "$pipefail_fixture"
+check_prompt_pipefail "$plugin_root/tests/test-herdr-workflow.sh" || die 'prompt grep -q pipeline runs with pipefail on'
+
 fixture_dirs=()
 cleanup() {
   local dir

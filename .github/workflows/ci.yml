@@ -131,6 +131,10 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-change-impact.sh
       - name: Selective verification task tests (selector, task evidence and reuse in a temp git repo; jq required)
         run: bash plugins/issue-workflow/tests/test-selective-tasks.sh
+      - name: Selection report tests (selector explanation; jq required)
+        run: bash plugins/issue-workflow/tests/test-selection-report.sh
+      - name: Selection fallback tests (selective fanout; jq required)
+        run: bash plugins/issue-workflow/tests/test-selection-fallback.sh
       - name: Focused test runner tests (focused-test.sh adapters, validation and pytest fixture; real pytest section self-skips without pytest; jq required)
         run: bash plugins/issue-workflow/tests/test-focused-test.sh
       - name: Full-gate policy tests (full-gate-policy.sh risk matrix, decision per mode, config fingerprint, merge-gate regression; jq required)
@@ -169,6 +173,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-verify-tasks-timing.sh
       - name: Parallel verification fail-fast tests (verify-tasks.sh; temp dir)
         run: bash plugins/issue-workflow/tests/test-verify-tasks-fail-fast.sh
+      - name: Shared verification task evidence tests (verify-tasks.sh; temp dir)
+        run: bash plugins/issue-workflow/tests/test-verify-tasks-shared.sh
       - name: Parallel verification task contract tests (verifier and documentation)
         run: bash plugins/issue-workflow/tests/test-verify-tasks-contract.sh
       - name: Evidence impact tests (evidence-impact.sh delta classification in a temp git repo; jq required)
