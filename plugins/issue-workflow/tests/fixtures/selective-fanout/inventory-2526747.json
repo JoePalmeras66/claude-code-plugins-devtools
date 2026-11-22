@@ -1,0 +1,1413 @@
+{
+  "format": "issue-workflow.test-inventory",
+  "schemaVersion": 1,
+  "domains": [
+    {
+      "id": "contracts",
+      "paths": [
+        "plugins/issue-workflow/agents",
+        "plugins/issue-workflow/roles",
+        "plugins/issue-workflow/skills",
+        "plugins/issue-workflow/README.md",
+        "plugins/issue-workflow/auto-completion.md",
+        "plugins/issue-workflow/auto-contract.md",
+        "plugins/issue-workflow/workflow-architecture.md",
+        "plugins/issue-workflow/codex-parallel-implementer.md"
+      ],
+      "configPaths": [],
+      "testPaths": [],
+      "interfaces": [
+        "issue-workflow.contracts"
+      ],
+      "consumes": []
+    },
+    {
+      "id": "profiles",
+      "paths": [
+        "herdr-plugins/issue-workflow-profiles"
+      ],
+      "configPaths": [],
+      "testPaths": [
+        "plugins/issue-workflow/tests/test-profiles.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.profiles"
+      ],
+      "consumes": []
+    },
+    {
+      "id": "planning",
+      "paths": [
+        "plugins/issue-workflow/scripts/work-packages.sh",
+        "plugins/issue-workflow/scripts/repo-inventory.sh",
+        "plugins/issue-workflow/scripts/outline.sh",
+        "plugins/issue-workflow/scripts/select-issue.sh",
+        "plugins/issue-workflow/scripts/select-issue-save.sh"
+      ],
+      "configPaths": [],
+      "testPaths": [
+        "plugins/issue-workflow/tests/test-work-packages-rebuild.sh",
+        "plugins/issue-workflow/tests/test-repo-inventory.sh",
+        "plugins/issue-workflow/tests/test-select-issue.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.planning"
+      ],
+      "consumes": []
+    },
+    {
+      "id": "summary",
+      "paths": [
+        "plugins/issue-workflow/scripts/workflow-summary.sh",
+        "plugins/issue-workflow/scripts/verify-recovery.sh",
+        "plugins/issue-workflow/scripts/completion-state.sh",
+        "plugins/issue-workflow/failure-taxonomy.json"
+      ],
+      "configPaths": [],
+      "testPaths": [
+        "plugins/issue-workflow/tests/test-verify-recovery.sh",
+        "plugins/issue-workflow/tests/test-failure-taxonomy.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.summary"
+      ],
+      "consumes": []
+    },
+    {
+      "id": "capabilities",
+      "paths": [
+        "plugins/issue-workflow/scripts/capabilities.sh",
+        "plugins/issue-workflow/scripts/stack-proposals.sh",
+        "plugins/issue-workflow/capability-contract.md",
+        "plugins/issue-workflow/capabilities.json"
+      ],
+      "configPaths": [],
+      "testPaths": [
+        "plugins/issue-workflow/tests/fixtures/stacks",
+        "plugins/issue-workflow/tests/fixtures/capabilities",
+        "plugins/issue-workflow/tests/test-capabilities.sh",
+        "plugins/issue-workflow/tests/test-capability-adapters.sh",
+        "plugins/issue-workflow/tests/test-stack-detect.sh",
+        "plugins/issue-workflow/tests/test-stack-proposals.sh",
+        "plugins/issue-workflow/tests/test-stack-fixtures.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.capabilities"
+      ],
+      "consumes": []
+    },
+    {
+      "id": "selection",
+      "paths": [
+        "plugins/issue-workflow/scripts/config.sh",
+        "plugins/issue-workflow/scripts/run-quiet.sh",
+        "plugins/issue-workflow/scripts/progress-note.sh",
+        "plugins/issue-workflow/scripts/parallel-gate.sh",
+        "plugins/issue-workflow/scripts/wsl-gate.sh",
+        "plugins/issue-workflow/scripts/verify-tasks.sh",
+        "plugins/issue-workflow/scripts/runner-events.sh",
+        "plugins/issue-workflow/scripts/selective-tasks.sh",
+        "plugins/issue-workflow/scripts/focused-test.sh",
+        "plugins/issue-workflow/scripts/focused-adapters.sh",
+        "plugins/issue-workflow/scripts/change-impact.sh",
+        "plugins/issue-workflow/scripts/test-inventory.sh",
+        "plugins/issue-workflow/scripts/full-gate-policy.sh",
+        "plugins/issue-workflow/scripts/gate-dedup.sh",
+        "plugins/issue-workflow/scripts/core-gate.sh",
+        "plugins/issue-workflow/scripts/evidence-impact.sh",
+        "plugins/issue-workflow/scripts/selective-shadow.sh",
+        "plugins/issue-workflow/scripts/dependency-manifests.txt",
+        "plugins/issue-workflow/test-inventory-contract.md",
+        "plugins/issue-workflow/core-gate-contract.md",
+        "plugins/issue-workflow/runner-events-contract.md"
+      ],
+      "configPaths": [
+        "plugins/issue-workflow/examples/test-inventory",
+        "plugins/issue-workflow/examples/core-gate"
+      ],
+      "testPaths": [
+        "plugins/issue-workflow/tests/fixtures/test-inventory",
+        "plugins/issue-workflow/tests/fixtures/selective-tasks",
+        "plugins/issue-workflow/tests/fixtures/core-gate",
+        "plugins/issue-workflow/tests/test-core-gate.sh",
+        "plugins/issue-workflow/tests/test-core-gate-e2e.sh",
+        "plugins/issue-workflow/tests/lib",
+        "plugins/issue-workflow/tests/inventory",
+        "plugins/issue-workflow/tests/test-test-inventory.sh",
+        "plugins/issue-workflow/tests/test-change-impact.sh",
+        "plugins/issue-workflow/tests/test-selective-tasks.sh",
+        "plugins/issue-workflow/tests/test-focused-test.sh",
+        "plugins/issue-workflow/tests/test-selective-shadow.sh",
+        "plugins/issue-workflow/tests/test-evidence-impact.sh",
+        "plugins/issue-workflow/tests/test-full-gate-policy.sh",
+        "plugins/issue-workflow/tests/test-gate-dedup.sh",
+        "plugins/issue-workflow/tests/test-verify-tasks.sh",
+        "plugins/issue-workflow/tests/test-parallel-gate.sh",
+        "plugins/issue-workflow/tests/test-wsl-gate.sh",
+        "plugins/issue-workflow/tests/test-runner-events.sh",
+        "plugins/issue-workflow/tests/serial-only.txt",
+        "plugins/issue-workflow/tests/test-gate-config.sh",
+        "plugins/issue-workflow/tests/test-repo-test-inventory.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.selection"
+      ],
+      "consumes": [
+        "pr"
+      ]
+    },
+    {
+      "id": "security",
+      "paths": [
+        "plugins/issue-workflow/scripts/hooks",
+        "plugins/issue-workflow/scripts/permissions.sh",
+        "plugins/issue-workflow/permissions.md",
+        "plugins/issue-workflow/safeguards.md",
+        "plugins/issue-workflow/scripts/codex-auth.sh",
+        "plugins/issue-workflow/scripts/roles.sh"
+      ],
+      "configPaths": [],
+      "testPaths": [
+        "plugins/issue-workflow/tests/test-permissions.sh",
+        "plugins/issue-workflow/tests/test-codex-auth.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.security"
+      ],
+      "consumes": [
+        "contracts",
+        "herdr",
+        "pr"
+      ]
+    },
+    {
+      "id": "pr",
+      "paths": [
+        "plugins/issue-workflow/scripts/atomic-pr.sh",
+        "plugins/issue-workflow/scripts/merge-strategy.sh",
+        "plugins/issue-workflow/scripts/ci-workflow.sh",
+        "plugins/issue-workflow/scripts/ci-recovery.sh",
+        "plugins/issue-workflow/scripts/close-issue.sh",
+        "plugins/issue-workflow/scripts/branch-sync.sh",
+        "plugins/issue-workflow/scripts/auto-worktree.sh",
+        "plugins/issue-workflow/scripts/release-pr.sh"
+      ],
+      "configPaths": [],
+      "testPaths": [
+        "plugins/issue-workflow/tests/test-atomic-pr-recovery.sh",
+        "plugins/issue-workflow/tests/test-merge-reconcile.sh",
+        "plugins/issue-workflow/tests/test-auto-recovery.sh",
+        "plugins/issue-workflow/tests/test-close-reconcile.sh",
+        "plugins/issue-workflow/tests/test-auto-worktree.sh",
+        "plugins/issue-workflow/tests/test-ci-recovery.sh",
+        "plugins/issue-workflow/tests/test-branch-policy.sh",
+        "plugins/issue-workflow/tests/test-release-pr.sh",
+        "plugins/issue-workflow/tests/test-workflow-summary.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.pr"
+      ],
+      "consumes": [
+        "planning",
+        "summary"
+      ]
+    },
+    {
+      "id": "herdr",
+      "paths": [
+        "plugins/issue-workflow/scripts/herdr.sh",
+        "plugins/issue-workflow/scripts/herdr-agent.sh",
+        "plugins/issue-workflow/scripts/herdr-context.sh",
+        "plugins/issue-workflow/scripts/herdr-result.sh",
+        "plugins/issue-workflow/scripts/role-recovery.sh",
+        "plugins/issue-workflow/scripts/material-progress.sh",
+        "plugins/issue-workflow/scripts/hooks/record-tool-progress.sh",
+        "plugins/issue-workflow/scripts/attempt-fence.sh",
+        "plugins/issue-workflow/scripts/execution-ledger.sh",
+        "plugins/issue-workflow/scripts/browser-capability.sh",
+        "plugins/issue-workflow/browser-runtime.md"
+      ],
+      "configPaths": [],
+      "testPaths": [
+        "plugins/issue-workflow/tests/fixtures/browser",
+        "plugins/issue-workflow/tests/fakes",
+        "plugins/issue-workflow/tests/test-herdr.sh",
+        "plugins/issue-workflow/tests/test-herdr-agent.sh",
+        "plugins/issue-workflow/tests/test-herdr-answer.sh",
+        "plugins/issue-workflow/tests/test-herdr-context.sh",
+        "plugins/issue-workflow/tests/test-herdr-prompt.sh",
+        "plugins/issue-workflow/tests/test-herdr-result.sh",
+        "plugins/issue-workflow/tests/test-herdr-resume.sh",
+        "plugins/issue-workflow/tests/test-herdr-smoke.sh",
+        "plugins/issue-workflow/tests/test-role-recovery.sh",
+        "plugins/issue-workflow/tests/test-material-progress.sh",
+        "plugins/issue-workflow/tests/fixtures/stall",
+        "plugins/issue-workflow/tests/test-attempt-fence.sh",
+        "plugins/issue-workflow/tests/test-browser-capability.sh",
+        "plugins/issue-workflow/tests/test-browser-smoke.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.herdr"
+      ],
+      "consumes": [
+        "contracts",
+        "planning",
+        "summary",
+        "profiles"
+      ]
+    },
+    {
+      "id": "herdr-workflow",
+      "paths": [],
+      "configPaths": [],
+      "testPaths": [
+        "plugins/issue-workflow/tests/test-herdr-workflow.sh",
+        "plugins/issue-workflow/tests/test-execution-ledger.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.herdr-workflow"
+      ],
+      "consumes": [
+        "herdr",
+        "pr"
+      ]
+    },
+    {
+      "id": "preflight",
+      "paths": [
+        "plugins/issue-workflow/scripts/auto-preflight.sh",
+        "plugins/issue-workflow/scripts/dev-server.sh"
+      ],
+      "configPaths": [],
+      "testPaths": [
+        "plugins/issue-workflow/tests/test-auto-preflight.sh",
+        "plugins/issue-workflow/tests/test-auto-preflight-github.sh",
+        "plugins/issue-workflow/tests/test-dev-server.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.preflight"
+      ],
+      "consumes": [
+        "herdr",
+        "pr",
+        "summary"
+      ]
+    },
+    {
+      "id": "auto-e2e",
+      "paths": [],
+      "configPaths": [],
+      "testPaths": [
+        "plugins/issue-workflow/tests/fixtures/auto-e2e",
+        "plugins/issue-workflow/tests/test-auto-e2e-completion.sh",
+        "plugins/issue-workflow/tests/test-auto-e2e-matrix.sh",
+        "plugins/issue-workflow/tests/test-auto-e2e-pipeline.sh",
+        "plugins/issue-workflow/tests/test-auto-e2e-roles.sh",
+        "plugins/issue-workflow/tests/test-auto-e2e-smoke.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.auto-e2e"
+      ],
+      "consumes": [
+        "herdr",
+        "pr",
+        "summary"
+      ]
+    },
+    {
+      "id": "audit",
+      "paths": [
+        "plugins/issue-workflow/scripts/compliance-matrix.sh",
+        "plugins/issue-workflow/scripts/neutrality-matrix.sh",
+        "plugins/issue-workflow/audit"
+      ],
+      "configPaths": [],
+      "testPaths": [
+        "plugins/issue-workflow/tests/test-compliance-matrix.sh",
+        "plugins/issue-workflow/tests/test-neutrality-matrix.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.audit"
+      ],
+      "consumes": [
+        "contracts",
+        "herdr"
+      ]
+    },
+    {
+      "id": "contract-tests",
+      "paths": [],
+      "configPaths": [],
+      "testPaths": [
+        "plugins/issue-workflow/tests/fixtures/skill-loading",
+        "plugins/issue-workflow/tests/test-auto-contract.sh",
+        "plugins/issue-workflow/tests/test-evidence-reuse-contract.sh",
+        "plugins/issue-workflow/tests/test-gate-docs.sh",
+        "plugins/issue-workflow/tests/test-selective-verifier-contract.sh",
+        "plugins/issue-workflow/tests/test-skill-frontmatter.sh",
+        "plugins/issue-workflow/tests/test-skill-loading.sh",
+        "plugins/issue-workflow/tests/test-skill-references.sh",
+        "plugins/issue-workflow/tests/test-verify-tasks-contract.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.contract-tests"
+      ],
+      "consumes": [
+        "contracts",
+        "herdr",
+        "audit"
+      ]
+    },
+    {
+      "id": "timing",
+      "paths": [
+        "plugins/issue-workflow/timing"
+      ],
+      "configPaths": [],
+      "testPaths": [
+        "plugins/issue-workflow/tests/timing",
+        "plugins/issue-workflow/tests/fixtures/benchmark",
+        "plugins/issue-workflow/tests/fixtures/linux-pilot",
+        "plugins/issue-workflow/tests/fixtures/selective-eval",
+        "plugins/issue-workflow/tests/fixtures/spawn-profile",
+        "plugins/issue-workflow/tests/test-gate-timing.sh",
+        "plugins/issue-workflow/tests/test-verify-tasks-timing.sh",
+        "plugins/issue-workflow/tests/test-workflow-benchmark.sh",
+        "plugins/issue-workflow/tests/test-selective-eval.sh",
+        "plugins/issue-workflow/tests/test-repo-shadow.sh",
+        "plugins/issue-workflow/tests/test-linux-pilot.sh",
+        "plugins/issue-workflow/tests/test-spawn-profile.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.timing"
+      ],
+      "consumes": [
+        "selection"
+      ]
+    },
+    {
+      "id": "release",
+      "paths": [
+        "plugins/issue-workflow/.claude-plugin"
+      ],
+      "configPaths": [],
+      "testPaths": [
+        "plugins/issue-workflow/tests/test-plugin-version-bump.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.release"
+      ],
+      "consumes": []
+    },
+    {
+      "id": "workflow-contract",
+      "paths": [],
+      "configPaths": [],
+      "testPaths": [
+        "plugins/issue-workflow/tests/test-issue-workflow.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.workflow-contract"
+      ],
+      "consumes": [
+        "contracts",
+        "profiles",
+        "planning",
+        "summary",
+        "capabilities",
+        "selection",
+        "security",
+        "pr",
+        "herdr",
+        "herdr-workflow",
+        "preflight",
+        "auto-e2e",
+        "audit",
+        "contract-tests",
+        "timing",
+        "release"
+      ]
+    }
+  ],
+  "tests": [
+    {
+      "id": "iw-atomic-pr-recovery",
+      "domain": "pr",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-atomic-pr-recovery.sh"
+      }
+    },
+    {
+      "id": "iw-attempt-fence",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-attempt-fence.sh"
+      }
+    },
+    {
+      "id": "iw-execution-ledger",
+      "domain": "herdr-workflow",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-execution-ledger.sh"
+      }
+    },
+    {
+      "id": "iw-auto-contract",
+      "domain": "contract-tests",
+      "class": "contract",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-auto-contract.sh"
+      }
+    },
+    {
+      "id": "iw-auto-e2e-completion",
+      "domain": "auto-e2e",
+      "class": "e2e",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-auto-e2e-completion.sh"
+      }
+    },
+    {
+      "id": "iw-auto-e2e-matrix",
+      "domain": "auto-e2e",
+      "class": "e2e",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-auto-e2e-matrix.sh"
+      }
+    },
+    {
+      "id": "iw-auto-e2e-pipeline",
+      "domain": "auto-e2e",
+      "class": "e2e",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-auto-e2e-pipeline.sh"
+      }
+    },
+    {
+      "id": "iw-auto-e2e-roles",
+      "domain": "auto-e2e",
+      "class": "e2e",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-auto-e2e-roles.sh"
+      }
+    },
+    {
+      "id": "iw-auto-e2e-smoke",
+      "domain": "auto-e2e",
+      "class": "e2e",
+      "cost": "high",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-auto-e2e-smoke.sh"
+      }
+    },
+    {
+      "id": "iw-auto-preflight",
+      "domain": "preflight",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-auto-preflight.sh"
+      }
+    },
+    {
+      "id": "iw-auto-preflight-github",
+      "domain": "preflight",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-auto-preflight-github.sh"
+      }
+    },
+    {
+      "id": "iw-auto-recovery",
+      "domain": "pr",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-auto-recovery.sh"
+      }
+    },
+    {
+      "id": "iw-auto-worktree",
+      "domain": "pr",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-auto-worktree.sh"
+      }
+    },
+    {
+      "id": "iw-branch-policy",
+      "domain": "pr",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-branch-policy.sh"
+      }
+    },
+    {
+      "id": "iw-browser-capability",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-browser-capability.sh"
+      }
+    },
+    {
+      "id": "iw-browser-smoke",
+      "domain": "herdr",
+      "class": "e2e",
+      "cost": "high",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-browser-smoke.sh"
+      }
+    },
+    {
+      "id": "iw-capabilities",
+      "domain": "capabilities",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-capabilities.sh"
+      }
+    },
+    {
+      "id": "iw-capability-adapters",
+      "domain": "capabilities",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-capability-adapters.sh"
+      }
+    },
+    {
+      "id": "iw-change-impact",
+      "domain": "selection",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-change-impact.sh"
+      }
+    },
+    {
+      "id": "iw-ci-recovery",
+      "domain": "pr",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-ci-recovery.sh"
+      }
+    },
+    {
+      "id": "iw-close-reconcile",
+      "domain": "pr",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-close-reconcile.sh"
+      }
+    },
+    {
+      "id": "iw-codex-auth",
+      "domain": "security",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-codex-auth.sh"
+      }
+    },
+    {
+      "id": "iw-compliance-matrix",
+      "domain": "audit",
+      "class": "contract",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-compliance-matrix.sh"
+      }
+    },
+    {
+      "id": "iw-core-gate",
+      "domain": "selection",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-core-gate.sh"
+      }
+    },
+    {
+      "id": "iw-core-gate-e2e",
+      "domain": "selection",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-core-gate-e2e.sh"
+      }
+    },
+    {
+      "id": "iw-dev-server",
+      "domain": "preflight",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-dev-server.sh"
+      }
+    },
+    {
+      "id": "iw-evidence-impact",
+      "domain": "selection",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-evidence-impact.sh"
+      }
+    },
+    {
+      "id": "iw-evidence-reuse-contract",
+      "domain": "contract-tests",
+      "class": "contract",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-evidence-reuse-contract.sh"
+      }
+    },
+    {
+      "id": "iw-failure-taxonomy",
+      "domain": "summary",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-failure-taxonomy.sh"
+      }
+    },
+    {
+      "id": "iw-full-gate-policy",
+      "domain": "selection",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-full-gate-policy.sh"
+      }
+    },
+    {
+      "id": "iw-gate-config",
+      "domain": "selection",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-gate-config.sh"
+      }
+    },
+    {
+      "id": "iw-gate-dedup",
+      "domain": "selection",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-gate-dedup.sh"
+      }
+    },
+    {
+      "id": "iw-gate-docs",
+      "domain": "contract-tests",
+      "class": "contract",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-gate-docs.sh"
+      }
+    },
+    {
+      "id": "iw-gate-timing",
+      "domain": "timing",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-gate-timing.sh"
+      }
+    },
+    {
+      "id": "iw-herdr",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-herdr.sh"
+      }
+    },
+    {
+      "id": "iw-herdr-agent",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "high",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-herdr-agent.sh"
+      }
+    },
+    {
+      "id": "iw-herdr-answer",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-herdr-answer.sh"
+      }
+    },
+    {
+      "id": "iw-herdr-context",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-herdr-context.sh"
+      }
+    },
+    {
+      "id": "iw-herdr-prompt",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-herdr-prompt.sh"
+      }
+    },
+    {
+      "id": "iw-herdr-result",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-herdr-result.sh"
+      }
+    },
+    {
+      "id": "iw-herdr-resume",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-herdr-resume.sh"
+      }
+    },
+    {
+      "id": "iw-herdr-smoke",
+      "domain": "herdr",
+      "class": "e2e",
+      "cost": "high",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-herdr-smoke.sh"
+      }
+    },
+    {
+      "id": "iw-herdr-workflow",
+      "domain": "herdr-workflow",
+      "class": "e2e",
+      "cost": "high",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-herdr-workflow.sh"
+      }
+    },
+    {
+      "id": "iw-issue-workflow",
+      "domain": "workflow-contract",
+      "class": "contract",
+      "cost": "high",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-issue-workflow.sh"
+      }
+    },
+    {
+      "id": "iw-linux-pilot",
+      "domain": "timing",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-linux-pilot.sh"
+      }
+    },
+    {
+      "id": "iw-material-progress",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-material-progress.sh"
+      }
+    },
+    {
+      "id": "iw-merge-reconcile",
+      "domain": "pr",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-merge-reconcile.sh"
+      }
+    },
+    {
+      "id": "iw-neutrality-matrix",
+      "domain": "audit",
+      "class": "contract",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-neutrality-matrix.sh"
+      }
+    },
+    {
+      "id": "iw-parallel-gate",
+      "domain": "selection",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-parallel-gate.sh"
+      }
+    },
+    {
+      "id": "iw-wsl-gate",
+      "domain": "selection",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-wsl-gate.sh"
+      }
+    },
+    {
+      "id": "iw-permissions",
+      "domain": "security",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-permissions.sh"
+      }
+    },
+    {
+      "id": "iw-plugin-version-bump",
+      "domain": "release",
+      "class": "contract",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-plugin-version-bump.sh"
+      }
+    },
+    {
+      "id": "iw-profiles",
+      "domain": "profiles",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-profiles.sh"
+      }
+    },
+    {
+      "id": "iw-release-pr",
+      "domain": "pr",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-release-pr.sh"
+      }
+    },
+    {
+      "id": "iw-repo-inventory",
+      "domain": "planning",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-repo-inventory.sh"
+      }
+    },
+    {
+      "id": "iw-repo-shadow",
+      "domain": "timing",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-repo-shadow.sh"
+      }
+    },
+    {
+      "id": "iw-repo-test-inventory",
+      "domain": "selection",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-repo-test-inventory.sh"
+      }
+    },
+    {
+      "id": "iw-role-recovery",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-role-recovery.sh"
+      }
+    },
+    {
+      "id": "iw-runner-events",
+      "domain": "selection",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-runner-events.sh"
+      }
+    },
+    {
+      "id": "iw-select-issue",
+      "domain": "planning",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-select-issue.sh"
+      }
+    },
+    {
+      "id": "iw-selective-eval",
+      "domain": "timing",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-selective-eval.sh"
+      }
+    },
+    {
+      "id": "iw-selective-shadow",
+      "domain": "selection",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-selective-shadow.sh"
+      }
+    },
+    {
+      "id": "iw-selective-tasks",
+      "domain": "selection",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-selective-tasks.sh"
+      }
+    },
+    {
+      "id": "iw-selective-verifier-contract",
+      "domain": "contract-tests",
+      "class": "contract",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-selective-verifier-contract.sh"
+      }
+    },
+    {
+      "id": "iw-skill-frontmatter",
+      "domain": "contract-tests",
+      "class": "contract",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-skill-frontmatter.sh"
+      }
+    },
+    {
+      "id": "iw-skill-loading",
+      "domain": "contract-tests",
+      "class": "contract",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-skill-loading.sh"
+      }
+    },
+    {
+      "id": "iw-skill-references",
+      "domain": "contract-tests",
+      "class": "contract",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-skill-references.sh"
+      }
+    },
+    {
+      "id": "iw-spawn-profile",
+      "domain": "timing",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-spawn-profile.sh"
+      }
+    },
+    {
+      "id": "iw-stack-detect",
+      "domain": "capabilities",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-stack-detect.sh"
+      }
+    },
+    {
+      "id": "iw-stack-fixtures",
+      "domain": "capabilities",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-stack-fixtures.sh"
+      }
+    },
+    {
+      "id": "iw-stack-proposals",
+      "domain": "capabilities",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-stack-proposals.sh"
+      }
+    },
+    {
+      "id": "iw-test-inventory",
+      "domain": "selection",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-test-inventory.sh"
+      }
+    },
+    {
+      "id": "iw-verify-recovery",
+      "domain": "summary",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-verify-recovery.sh"
+      }
+    },
+    {
+      "id": "iw-verify-tasks",
+      "domain": "selection",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-verify-tasks.sh"
+      }
+    },
+    {
+      "id": "iw-verify-tasks-contract",
+      "domain": "contract-tests",
+      "class": "contract",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-verify-tasks-contract.sh"
+      }
+    },
+    {
+      "id": "iw-verify-tasks-timing",
+      "domain": "timing",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-verify-tasks-timing.sh"
+      }
+    },
+    {
+      "id": "iw-work-packages-rebuild",
+      "domain": "planning",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-work-packages-rebuild.sh"
+      }
+    },
+    {
+      "id": "iw-workflow-benchmark",
+      "domain": "timing",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-workflow-benchmark.sh"
+      }
+    },
+    {
+      "id": "iw-workflow-summary",
+      "domain": "pr",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-workflow-summary.sh"
+      }
+    },
+    {
+      "id": "iw-focused-test",
+      "domain": "selection",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-focused-test.sh"
+      }
+    }
+  ],
+  "sharedPaths": [
+    {
+      "path": "plugins/issue-workflow/capabilities.json",
+      "reason": "capability contract read by config.sh, capabilities.sh and test-inventory.sh"
+    },
+    {
+      "path": "plugins/issue-workflow/failure-taxonomy.json",
+      "reason": "shared failure and reason-code contract of recovery, summary, browser and AUTO contracts"
+    },
+    {
+      "path": "plugins/issue-workflow/permissions.md",
+      "reason": "security risk path: permission contract"
+    },
+    {
+      "path": "plugins/issue-workflow/safeguards.md",
+      "reason": "security risk path: safeguard contract"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/change-impact.sh",
+      "reason": "change-impact selector; a fault can drop any test (runner risk path)"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/codex-auth.sh",
+      "reason": "security risk path: Codex delegate authentication"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/config.sh",
+      "reason": "sourced by about 20 scripts and every gate; runner risk path"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/core-gate.sh",
+      "reason": "core-gate runner; a fault can pass the core gate and skip the full gate for every test (runner risk path)"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/dependency-manifests.txt",
+      "reason": "input of config_fingerprint() for every gate"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/evidence-impact.sh",
+      "reason": "evidence reuse; a fault can reuse stale evidence for every test (runner risk path)"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/full-gate-policy.sh",
+      "reason": "full-gate policy; a fault can skip the full gate for every test (runner risk path)"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/hooks",
+      "reason": "security risk path: tool-call gates of every role"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/parallel-gate.sh",
+      "reason": "parallel full-gate runner; a fault can hide failures of every test (runner risk path)"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/permissions.sh",
+      "reason": "security risk path: permission rules of every role"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/progress-note.sh",
+      "reason": "sourced by run-quiet.sh, parallel-gate.sh and verify-tasks.sh inside every test run (runner risk path)"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/roles.sh",
+      "reason": "role and permission registry referenced by hooks, herdr and codex-auth (security boundary)"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/run-quiet.sh",
+      "reason": "test runner; a fault can hide failures of every test (runner risk path)"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/selective-tasks.sh",
+      "reason": "selective verifier task builder; a fault can drop any test (runner risk path)"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/test-inventory.sh",
+      "reason": "inventory resolver; a fault can drop any test (runner risk path)"
+    },
+    {
+      "path": "plugins/issue-workflow/scripts/verify-tasks.sh",
+      "reason": "verifier task runner; a fault can hide failures of every test (runner risk path)"
+    },
+    {
+      "path": "plugins/issue-workflow/test-inventory-contract.md",
+      "reason": "selection contract: format, DIAG set and shadow rollout"
+    },
+    {
+      "path": "plugins/issue-workflow/tests/fakes",
+      "reason": "fake gh, herdr and clock binaries used by tests of the herdr, pr, preflight and workflow-contract domains"
+    },
+    {
+      "path": "plugins/issue-workflow/tests/inventory",
+      "reason": "the inventory itself; any edit can re-map every test"
+    },
+    {
+      "path": "plugins/issue-workflow/tests/lib",
+      "reason": "sourced by every test (tmpdir, clean env, skill corpus, auto-e2e helpers); runner risk path"
+    }
+  ],
+  "overrides": []
+}

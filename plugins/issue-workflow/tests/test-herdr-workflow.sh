@@ -409,9 +409,11 @@ render_scenario a b
 # The delivered text is exactly the prompt file plus the marker as its last line: paths only.
 delivered="$(cat "$fake_dir/prompts/iw9-wp-a.txt")"
 [[ "$delivered" == "$(cat "$(prompt_file_of a)")"$'\n''<!-- iw-delivery 9/wp-a/1 -->' ]] || { echo "the delivered text must be the prompt file plus the marker: $delivered" >&2; exit 1; }
+set +o pipefail  # grep -q stops reading early; printf would die of SIGPIPE
 for line in 'MODE: package' 'ROLE: issue-implementer' "CONTRACT: $contract" "REPO: $root" 'ISSUE: 9' 'PACKAGE: a' "SPEC: $root/.claude/worktrees/workflow/issue-9/packages/wp-a.md" "WORKTREE: $(wt_of a)" 'BRANCH: issue/9-wp-a' "BASE: $base_sha" 'TEST: true' "REPORT: $(report_of a)"; do
   printf '%s\n' "$delivered" | grep -Fxq "$line" || { echo "the prompt must carry the line '$line'" >&2; exit 1; }
 done
+set -o pipefail
 if printf '%s' "$delivered" | grep -Eq '^(a|b|c)$|^diff |^\+\+\+ '; then echo "the prompt must never carry file contents or diffs" >&2; exit 1; fi
 # The contract travels as a path, never as text: not one of its sections may be in the prompt.
 if printf '%s' "$delivered" | grep -Eq '^## Gates|^# Role: |^## Report protocol'; then
@@ -458,11 +460,13 @@ jq -e '.role == "implementation-merger" and .agentKind == "codex" and .gates == 
   || { echo "the merger record must name the role and the profile runtime: $(cat "$root/.claude/worktrees/workflow/issue-$I/herdr/role-merge.json")" >&2; exit 1; }
 role_prompt "$I" merge implementation-merger "$(merge_prompt_of)"; expect_rc 0 "prompt iw$I-merge"
 merge_delivered="$(cat "$fake_dir/prompts/iw$I-merge.txt")"
+set +o pipefail  # grep -q stops reading early; printf would die of SIGPIPE
 for line in 'ROLE: implementation-merger' "CONTRACT: $merger_contract" 'ISSUE: 9' "REPO: $root" \
   "ISSUE_BRANCH: $issue_branch" "BASE_REF: $base_sha" 'WAVE: 1' 'PACKAGES: a b' \
   "REPORTS: $root/.claude/worktrees/workflow/issue-9/reports/" "REPORT: $(merge_report_of 1)" 'FINALIZE: no'; do
   printf '%s\n' "$merge_delivered" | grep -Fxq "$line" || { echo "the merger prompt must carry the line '$line'" >&2; exit 1; }
 done
+set -o pipefail
 merge_result 1; expect_rc 0 "role role-merge wave 1"
 [[ "$(field .status)" == READY_FOR_NEXT_WAVE ]] || { echo "wave 1 must be READY_FOR_NEXT_WAVE: $out" >&2; exit 1; }
 git -C "$repo" show-ref --verify --quiet refs/heads/issue/9-integration || { echo "the merger must have merged wave 1 through work-packages.sh" >&2; exit 1; }

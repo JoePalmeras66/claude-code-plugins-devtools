@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage: test-inventory.sh validate|graph <inventory.json>
 #        test-inventory.sh resolve <inventory.json> --changes <file>
+#        test-inventory.sh trace <inventory.json> --changes <file>
 # Exit 0: resolved; 3: invalid inventory; 64: invalid usage.
 set -euo pipefail
 
@@ -9,21 +10,21 @@ source "$script_dir/config.sh"
 contract="$script_dir/../capabilities.json"
 export LC_ALL=C
 
-usage() { echo 'usage: test-inventory.sh validate|graph <inventory.json> | resolve <inventory.json> --changes <file>' >&2; exit 64; }
+usage() { echo 'usage: test-inventory.sh validate|graph <inventory.json> | resolve|trace <inventory.json> --changes <file>' >&2; exit 64; }
 command -v jq >/dev/null 2>&1 || { echo 'issue-workflow test inventory requires jq' >&2; exit 64; }
 case "${1:-}" in
   validate|graph) [[ $# -eq 2 ]] || usage; changes_file="$2" ;;
-  resolve) [[ $# -eq 4 && "$3" == --changes ]] || usage; changes_file="$4" ;;
+  resolve|trace) [[ $# -eq 4 && "$3" == --changes ]] || usage; changes_file="$4" ;;
   *) usage ;;
 esac
 [[ -r "$contract" ]] || { echo 'issue-workflow capability contract is unreadable' >&2; exit 64; }
 [[ -r "$2" ]] || { printf 'DIAG format inventory\n'; exit 3; }
-if [[ "$1" == resolve && ! -r "$changes_file" ]]; then
+if [[ ( "$1" == resolve || "$1" == trace ) && ! -r "$changes_file" ]]; then
   printf 'SELECTION=all\nDIAG invalid_change changes\n'
   exit 3
 fi
 changes=''
-[[ "$1" != resolve ]] || changes="$(cat -- "$changes_file")"
+[[ "$1" != resolve && "$1" != trace ]] || changes="$(cat -- "$changes_file")"
 
 filter=$(cat <<'JQ'
 def arr: if type == "array" then . else [] end;
@@ -156,6 +157,23 @@ else
   "SELECTION=\(if $widen then "all" else "selective" end)",
   ([$all_errors[] | select(. | startswith("DIAG unknown_command ") | not)] +
    [$ts[] | select(.adapter == "unknown") | select(.domain | IN($selected[])) | diag("unknown_command"; .id)] | unique | sort | .[]),
+  (if $mode == "trace" then
+    ([$mapped[] | . as $m |
+      if (.ids | length) == 0 then "MAP \(.path) - unmapped"
+      elif .kind == "shared" then "MAP \(.path) * shared"
+      else .ids[] | "MAP \($m.path) \(.) changed" end] | sort | .[]),
+    ([$mapped[] | .ids[]] | unique) as $roots |
+    (def depths($front; $seen; $depth):
+      if ($front | length) == 0 then $seen
+      else (reduce $front[] as $id ($seen; .[$id] = $depth)) as $next_seen |
+        ([$links[] | select(.from | IN($front[])) | .to | select($next_seen[.] == null)] | unique | sort) as $next |
+        depths($next; $next_seen; $depth + 1) end;
+     depths($roots; {}; 0)) as $depths |
+    ([$links[] | select((.from | IN($selected[])) and (.to | IN($selected[]))) |
+      select($depths[.from] != null and $depths[.to] != null and $depths[.from] < $depths[.to]) |
+      "VIA \(.to) \(.from) \($depths[.to])"] | sort | .[]),
+    (if $widen then "FALLBACK all:\(([$all_errors[] | select(startswith("DIAG "))][0] | split(" ")[1]) // "unknown")" else empty end)
+   else
   ([$selected[] as $id |
     (if $widen then "changed"
      elif any($mapped[]; .kind == "shared" and (.ids | index($id) != null)) then "shared"
@@ -163,13 +181,14 @@ else
      else "consumer" end) as $kind |
     "DOMAIN \($id) \($kind)"] | sort | .[]),
   ([$ts[] | select(.domain | IN($selected[])) | "TEST \(.id) \(.domain) \(.class) \(.cost)"] | sort | .[])
+   end)
 end
 JQ
 )
 
 output=''
 if ! output="$(jq -nr --arg mode "$1" --arg changes "$changes" --slurpfile inv "$2" --slurpfile caps "$contract" "$filter" 2>/dev/null | tr -d '\r')"; then
-  if [[ "$1" == resolve ]]; then printf 'SELECTION=all\n'; fi
+  if [[ "$1" == resolve || "$1" == trace ]]; then printf 'SELECTION=all\n'; fi
   printf 'DIAG format inventory\n'
   exit 3
 fi

@@ -100,6 +100,40 @@ contains "$out_dir/selection-check.md" 'FAIL_FAST_NOT_RUN: 0' first
 [[ ! -e "$out_dir/tasks/SEL-a-test.md" ]] || die 'not_selected evidence created'
 ok 'first run selects only b and preserves mandatory rows'
 
+# Shared AC evidence must preserve selection decisions and count every criterion.
+cp "$decisions" "$tmp/selection-shared-off.md"
+export CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE=on
+build 0
+cmp -s "$tmp/selection-shared-off.md" "$decisions" || die 'shared evidence changed selection fingerprints'
+run_tasks 0
+check_tasks 0 PASS
+for id in AC-1 AC-2; do
+  contains "$out_dir/selection-check.md" "| criterion | $id | PASS |" shared_criterion
+done
+contains "$out_dir/selection-check.md" '| tasks | aggregate | PASS |' shared_aggregate
+contains "$out_dir/selection-check.md" '| not_selected | SEL-a-test | not_selected |' shared_not_selected
+[[ ! -e "$out_dir/tasks/SEL-a-test.md" ]] || die 'shared run created not_selected evidence'
+contains "$out_dir/tasks/AC-1.md" 'Shared-Members: AC-2' shared_leader
+contains "$out_dir/tasks/AC-2.md" 'Shared: AC-1' shared_member
+shared_fp="$(sed -n 's/^Fingerprint: //p' "$out_dir/tasks/AC-1.md")"
+[[ -n $shared_fp ]] || die 'shared leader fingerprint missing'
+contains "$out_dir/tasks/AC-2.md" "Fingerprint: $shared_fp" shared_member_fp
+cp "$out_dir/tasks/AC-1.md" "$tmp/shared-leader.md"
+ok 'shared AC members pass selection without changing not_selected decisions or fingerprints'
+
+rm -f -- "$out_dir/tasks/AC-1.md"
+check_tasks 7 BLOCKED
+contains "$out_dir/selection-check.md" '| tasks | aggregate | BLOCKED |' shared_missing_leader
+cat "$tmp/shared-leader.md" | atomic "$out_dir/tasks/AC-1.md"
+ok 'missing shared leader blocks selection aggregate'
+
+sed 's/^Fingerprint: .*/Fingerprint: changed/' "$tmp/shared-leader.md" | atomic "$out_dir/tasks/AC-1.md"
+check_tasks 7 BLOCKED
+contains "$out_dir/selection-check.md" '| tasks | aggregate | BLOCKED |' shared_tampered_leader
+cat "$tmp/shared-leader.md" | atomic "$out_dir/tasks/AC-1.md"
+unset CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE
+ok 'tampered shared leader blocks selection aggregate'
+
 cp "$out_dir/tasks/SEL-b-test.md" "$tmp/selected-pass.md"
 cp "$out_dir/tasks/AC-1.md" "$tmp/ac1-pass.md"
 cp "$out_dir/tasks/AC-2.md" "$tmp/ac2-pass.md"

@@ -80,6 +80,8 @@
 #   CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST       on|off, default off; only exactly 'on' enables fail-fast
 #                                            of verification tasks; any other value fails closed to off
 #                                            (today's behaviour); rollback = unset or off
+#   CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE on|off, default off; only exactly 'on' enables
+#                                            shared evidence for identical read-only verification tasks
 #   CLAUDE_ISSUE_TEST_INVENTORY              repository-relative path of the test inventory JSON;
 #                                            empty or unset = selection unavailable
 #   CLAUDE_ISSUE_SELECTIVE_MODE              off = no selection (pre-#208 behaviour);
@@ -357,6 +359,11 @@ verify_task_fail_fast_enabled() {
   [[ "${CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST:-off}" == on ]]
 }
 
+verify_task_shared_evidence_enabled() {
+  load_settings_env CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE || true
+  [[ "${CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE:-off}" == on ]]
+}
+
 impact_shared_paths() {
   load_settings_env CLAUDE_ISSUE_IMPACT_SHARED_PATHS || true
   printf '%s\n' "${CLAUDE_ISSUE_IMPACT_SHARED_PATHS:-} CLAUDE.md .claude/settings.json .github"
@@ -404,6 +411,7 @@ config_fingerprint() (
     CLAUDE_ISSUE_IMPACT_SHARED_PATHS CLAUDE_ISSUE_IMPACT_UI_PATHS
     CLAUDE_ISSUE_RISK_PATHS CLAUDE_ISSUE_EVIDENCE_REUSE
     CLAUDE_ISSUE_VERIFY_TASK_PARALLEL CLAUDE_ISSUE_VERIFY_TASK_JOBS
+    CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE
     CLAUDE_ISSUE_FOCUSED_TEST_ADAPTER CLAUDE_ISSUE_FOCUSED_TEST_RUNNER
     CLAUDE_ISSUE_FOCUSED_TEST_TIMEOUT
   )

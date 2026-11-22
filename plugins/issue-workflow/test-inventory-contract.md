@@ -37,11 +37,17 @@ Run from the repository root with `jq` available:
 bash plugins/issue-workflow/scripts/test-inventory.sh validate <inventory.json>
 bash plugins/issue-workflow/scripts/test-inventory.sh graph <inventory.json>
 bash plugins/issue-workflow/scripts/test-inventory.sh resolve <inventory.json> --changes <file>
+bash plugins/issue-workflow/scripts/test-inventory.sh trace <inventory.json> --changes <file>
+bash plugins/issue-workflow/scripts/selection-report.sh explain --selection <selection-raw.md> --inventory <json> [--tasks <tasks.md>] [--evidence-dir <dir>] --out <file>
 ```
 
 `validate` prints `INVENTORY: OK <domains> <tests>` on success. `graph` prints sorted `EDGE <provider> <consumer>` lines, followed by `ORDER <id>...`, a stable topological order with id ties broken lexically. A cycle is `DIAG cycle <ids>`. Both commands print sorted `DIAG <code> <subject>` lines and exit 3 when the inventory is invalid.
 
 The change file for `resolve` contains `A <path>`, `M <path>`, `D <path>`, or `R <old> <new>` lines. A rename counts both paths; a deletion counts its path. The script does not inspect the filesystem for changed paths. Output order is `SELECTION=selective|all`, sorted `DIAG` lines, sorted `DOMAIN <id> changed|consumer|shared` lines, then sorted `TEST <id> <domain> <class> <cost>` lines. For a widened selection, all domains are printed as `changed`. Sorting uses `LC_ALL=C` and output uses LF endings.
+
+`trace` uses the same change input and ownership rules as `resolve`. It prints `MAP <path> <domain> changed|shared` for an owned path, `MAP <path> * shared` for a shared path, and `MAP <path> - unmapped` when no owner exists. `VIA <consumer> <from> <depth>` records propagation to a consuming domain. A widened selection includes `FALLBACK all:<diag code>`.
+
+`selection-report.sh explain` is report-only: it explains an existing selector result using the inventory trace and may annotate tasks and evidence, but never writes `selection-raw.md`, `selection.md`, or `tasks.md` and never narrows the selection. Its consistency guard compares the selector decisions with traced impact. Exit 0 writes `EXPLAIN_STATUS: OK`; exit 3 writes `EXPLAIN_STATUS: INCONSISTENT <test>`; exit 64 is a usage error. Conservative fallback classes are `shared`, `unknown`, `security`, `release`, `runner`, and `multi-domain`. An inconsistent explanation is diagnostic; it does not change tasks or the verifier verdict.
 
 Valid requests exit 0, including a selective result with `unknown_command` and a result widened by an unmapped path or malformed change line. An invalid inventory exits 3; unreadable inventory or change input also exits 3. Wrong arguments or missing `jq` or capability contract exit 64. An unreadable change file prints `SELECTION=all` and `DIAG invalid_change changes`. A readable but invalid inventory during `resolve` prints `SELECTION=all` with diagnostics, all domains and tests, and exits 3. An unreadable inventory instead prints `DIAG format inventory` and exits 3 before resolution.
 
@@ -129,6 +135,10 @@ selective-tasks.sh check --tasks <tasks.md> --out-dir <dir> --criteria-count <n>
 `build` exits 0 on success, 3 for an input or inventory problem, and 64 for a usage error. `check` exits 0/1/7 for its verdict, 3 for an input or inventory problem, and 64 for a usage error.
 
 `build` reads the inventory with one `jq` process per run, resolves only the selected ids, and fails closed with exit 3 (`malformed inventory`) on a missing, duplicate, non-object or invalid selected entry, an unreadable inventory, or a truncated/mismatched batch result; outputs are unchanged from before.
+
+After `build` in either shadow or active mode, once `tasks.md` exists, the verifier runs `selection-report.sh explain --selection <REPORT .d>/selection-raw.md --inventory <inv> --tasks <REPORT .d>/tasks.md --out <REPORT .d>/selection-report.md`. This explanation is diagnostic only: record exit 3 in `commands.md` without changing tasks or the verdict.
+
+`CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE` is off by default; only `on` enables shared evidence through `verify_task_shared_evidence_enabled`. Unset, `off`, or any other value rolls back to per-task execution. Sharing is eligible only for duplicate-command `AC-<k>` tasks (including a task suffix) of kind `test` or `command` that declare no mutation, have no dependencies or dependents, and are not marked mutating or serial-only. The runner excludes mutation-like commands and scripts marked `# issue-workflow: serial-only`. It fingerprints HEAD, the worktree tree, configuration, the command, and sorted `CLAUDE_ISSUE_` environment before and after the leader runs. The leader evidence has `Shared-Members: <ids>` and `Fingerprint: <fp>`; each member's own `tasks/AC-<k>.md` has `Shared: <leader-id>` and `Fingerprint: <fp>` and points to the leader log. A changed fingerprint blocks members with `shared_fingerprint_drift`; a blocked leader blocks members with `shared_leader_blocked`. `BLOCKED shared_*` is never PASS. The runner prints `verify-tasks: shared_evidence=on groups=<g> members=<m>` or `verify-tasks: shared_evidence=off`, and `aggregate.md` records `SHARED: <members>` when members were shared. `evidence.md` still has one row per AC referencing its own `tasks/AC-<k>.md`; a shared result proves only the command outcome. An AC passes only when its own planned expected result is observed in the shared log.
 
 ### Direct focused tasks
 

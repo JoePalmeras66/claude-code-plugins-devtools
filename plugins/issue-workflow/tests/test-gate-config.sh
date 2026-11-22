@@ -2,7 +2,8 @@
 # full_gate_command (scripts/config.sh): the optional parallel gate wins when
 # configured, the serial CLAUDE_ISSUE_VERIFY_CMD is the fallback, both empty
 # returns 1, and require_all_config never requires the parallel key.
-# verify_task_parallel_enabled, verify_task_jobs and verify_task_fail_fast_enabled read their optional settings.
+# verify_task_parallel_enabled, verify_task_jobs, verify_task_fail_fast_enabled and
+# verify_task_shared_evidence_enabled read their optional settings.
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -106,7 +107,7 @@ run_verify_task() {
   local dir="$1" helper="$2"; shift 2
   (
     cd "$dir"
-    unset CLAUDE_ISSUE_VERIFY_TASK_PARALLEL CLAUDE_ISSUE_VERIFY_TASK_JOBS CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST
+    unset CLAUDE_ISSUE_VERIFY_TASK_PARALLEL CLAUDE_ISSUE_VERIFY_TASK_JOBS CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE
     for assignment in "$@"; do export "$assignment"; done
     # shellcheck source=/dev/null
     . "$config_sh"
@@ -162,6 +163,24 @@ expect 'task fail-fast 1 -> disabled' 'rc=1 out=' \
   "$(run_verify_task "$verify_repo" verify_task_fail_fast_enabled 'CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST=1')"
 expect 'task fail-fast on -> enabled' 'rc=0 out=' \
   "$(run_verify_task "$verify_repo" verify_task_fail_fast_enabled 'CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST=on')"
+
+expect 'task shared evidence unset -> disabled' 'rc=1 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_shared_evidence_enabled)"
+expect 'task shared evidence empty -> disabled' 'rc=1 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_shared_evidence_enabled 'CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE=')"
+expect 'task shared evidence off -> disabled' 'rc=1 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_shared_evidence_enabled 'CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE=off')"
+expect 'task shared evidence ON -> disabled' 'rc=1 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_shared_evidence_enabled 'CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE=ON')"
+expect 'task shared evidence yes -> disabled' 'rc=1 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_shared_evidence_enabled 'CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE=yes')"
+expect 'task shared evidence on -> enabled' 'rc=0 out=' \
+  "$(run_verify_task "$verify_repo" verify_task_shared_evidence_enabled 'CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE=on')"
+if awk '/^  local -a keys=\(/ { in_keys=1; next } in_keys && /^  \)/ { exit } in_keys && $1 == "CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE" { found=1 } END { exit !found }' "$config_sh"; then
+  pass 'task shared evidence is in config fingerprint settings keys'
+else
+  fail 'task shared evidence is missing from config fingerprint settings keys'
+fi
 
 cat >"$verify_repo/.claude/settings.json" <<'JSON'
 {

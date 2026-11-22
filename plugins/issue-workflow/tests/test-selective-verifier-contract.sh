@@ -27,6 +27,17 @@ for verifier in "$plugin_root/roles/acceptance-verifier.md" "$plugin_root/agents
     has "$verifier" "$needle"
   done
 done
+for verifier in "$plugin_root/roles/acceptance-verifier.md" "$plugin_root/agents/acceptance-verifier.md"; do
+  for needle in \
+    'selection-report.sh explain --selection <REPORT .d>/selection-raw.md --inventory <inv> --tasks <REPORT .d>/tasks.md --out <REPORT .d>/selection-report.md' \
+    'The explanation is diagnostic only: exit 3 is recorded in `commands.md` and never changes `tasks.md`, the selection, a criterion, or `VERIFICATION:`.' \
+    'CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE=on' \
+    'keep one `evidence.md` row per AC referencing that AC' \
+    'Mark a criterion `PASS` only when that AC' \
+    '`BLOCKED shared_fingerprint_drift` and `BLOCKED shared_leader_blocked` are never `PASS`'; do
+    has "$verifier" "$needle"
+  done
+done
 has "$plugin_root/scripts/config.sh" 'CLAUDE_ISSUE_TEST_INVENTORY'
 has "$plugin_root/README.md" 'CLAUDE_ISSUE_TEST_INVENTORY'
 has "$plugin_root/scripts/config.sh" 'CLAUDE_ISSUE_RISK_PATHS'

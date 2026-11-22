@@ -83,6 +83,52 @@ else
 fi
 [[ -f $tmp/fail-fast.json && $(cat "$tmp/fail-fast.json") == "$(cat "$tmp/fail-fast.stdout")" ]] && pass 'fail-fast A/B --json matches stdout' || fail 'fail-fast A/B --json differs from stdout'
 
+shared_tool="$plugin_root/tests/timing/shared-evidence-ab.sh"
+[[ -x $shared_tool ]] && pass 'shared evidence A/B executable' || fail 'shared evidence A/B must be executable'
+rc=0
+bash "$shared_tool" --runs 3 --jobs 4 --command true --out "$tmp/se.json" \
+  >"$tmp/se.stdout" 2>"$tmp/se.stderr" </dev/null || rc=$?
+[[ $rc == 0 ]] && grep -qx 'PARITY: ok' "$tmp/se.stdout" && pass 'shared evidence A/B parity exit 0' || fail "shared evidence A/B exit $rc: $(cat "$tmp/se.stderr")"
+if [[ -f $tmp/se.json ]] && jq -e '
+  .runs == 3 and .jobs == 4 and .command == "true" and .parity == "ok" and
+  (.snapshot.head | type == "string") and (.snapshot.dirty | type == "boolean") and
+  (.modes.off.runs_ms | length) == 3 and (.modes.on.runs_ms | length) == 3 and
+  (.modes.off.median_ms | type == "number") and (.modes.on.median_ms | type == "number") and
+  (.modes.off.p95_ms | type == "number") and (.modes.on.p95_ms | type == "number") and
+  .modes.off.executions == 4 and .modes.on.executions == 1 and
+  (.modes.off.task_ms_sums | length) == 3 and (.modes.on.task_ms_sums | length) == 3
+' "$tmp/se.json" >/dev/null; then
+  pass 'shared evidence A/B JSON timing, executions, and parity'
+else
+  fail 'shared evidence A/B JSON fields'
+fi
+rc=0
+bash "$shared_tool" --runs 2 --jobs 4 --command true --out "$tmp/rejected.json" \
+  >"$tmp/rejected.stdout" 2>"$tmp/rejected.stderr" </dev/null || rc=$?
+[[ $rc == 64 ]] && pass 'shared evidence A/B rejects fewer than three runs' || fail "shared evidence A/B --runs 2 exit $rc"
+
+timing_dir="$plugin_root/timing"
+shared_md="$timing_dir/shared-evidence.md"
+shared_json="$timing_dir/shared-evidence.json"
+fanout_md="$timing_dir/selective-fanout-395.md"
+if [[ -f $shared_md ]] && grep -Fqx 'PARITY: ok' "$shared_md"; then
+  pass 'measured shared evidence markdown parity'
+else
+  fail 'measured shared evidence markdown parity'
+fi
+recorded_runs="$(sed -nE 's/^Runs per mode: ([0-9]+)$/\1/p' "$shared_md" 2>/dev/null | head -n 1 || true)"
+[[ $recorded_runs =~ ^[0-9]+$ ]] && (( 10#$recorded_runs >= 3 )) && pass 'measured shared evidence runs per mode' || fail 'measured shared evidence runs per mode'
+if [[ -f $shared_json ]] && jq -e '.parity == "ok" and .runs >= 3 and .modes.off.executions == 4 and .modes.on.executions == 1' "$shared_json" >/dev/null; then
+  pass 'measured shared evidence JSON parity and executions'
+else
+  fail 'measured shared evidence JSON parity and executions'
+fi
+if [[ -f $fanout_md ]] && grep -Fq '72/80' "$fanout_md" && grep -Fqx 'DECISION: no-narrowing' "$fanout_md"; then
+  pass 'selective fanout baseline and decision'
+else
+  fail 'selective fanout baseline and decision'
+fi
+
 if (( failures > 0 )); then
   echo "test-verify-tasks-timing: $failures failure(s)" >&2
   exit 1
