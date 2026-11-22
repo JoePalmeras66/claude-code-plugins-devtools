@@ -4,6 +4,13 @@
 #       1 staging failure.
 # Environment: CLAUDE_ISSUE_WSL_DISTRO (default Ubuntu),
 #              CLAUDE_ISSUE_WSL_GATE_LAUNCHER (default wsl.exe).
+# Non-empty CLAUDE_ISSUE_RUNNER_EVENTS, CLAUDE_ISSUE_RUNNER_EVENTS_DIR and
+# CLAUDE_ISSUE_RUNNER_PARENT_RUN_ID are forwarded; the events directory is
+# translated with wslpath -a. Logs and events are written through the WSL mount
+# into a kept Windows directory under ${TMPDIR:-${TEMP:-/tmp}} named
+# wsl-gate-logs.XXXXXX; output paths are rewritten to their Windows form.
+# WSL TMPDIR is a per-run iw-gate-tmp.<tree>.XXXXXXXX directory removed on exit,
+# so no parallel-gate* directory remains in the distro's /tmp.
 # Every WSL call uses --exec (no shell re-splitting) and disables MSYS path
 # conversion for that call only, so the native fallback keeps the default
 # conversion. Each run stages into its own mktemp directory in the distro, so
@@ -32,6 +39,7 @@ wslx() {
   if [[ ${1-} == --cd ]]; then cd_args=(--cd "$2"); shift 2; fi
   MSYS2_ARG_CONV_EXCL='*' "$wsl" -d "$distro" "${cd_args[@]}" --exec "$@"
 }
+win_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
 summary() { printf 'wsl-gate: distro=%s tree=%s exit=%s wall_ms=%s\n' "$1" "$2" "$3" "$(( $(now_ms) - start ))"; }
 # The fallback prints exactly one wsl-gate: line (the hint) and no summary line.
 fallback() {
@@ -72,7 +80,11 @@ real_head=${real_head%$'\r'}
 parent_args=()
 [[ -z $real_head ]] || parent_args=(-p "$real_head")
 dest=
-cleanup() { [[ -z $dest ]] || wslx rm -rf -- "$dest" >/dev/null 2>&1 || true; }
+gate_tmp=
+cleanup() {
+  [[ -z $gate_tmp ]] || wslx rm -rf -- "$gate_tmp" >/dev/null 2>&1 || true
+  [[ -z $dest ]] || wslx rm -rf -- "$dest" >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -93,7 +105,40 @@ wslx --cd "$dest" git update-ref HEAD "$snapshot_commit" || stage_failed
 wslx --cd "$dest" git read-tree "$snapshot_commit" || stage_failed
 wslx --cd "$dest" git update-index -q --refresh || stage_failed
 
+gate_tmp=$(wslx mktemp -d --tmpdir "iw-gate-tmp.$tree.XXXXXXXX") || { gate_tmp=; stage_failed; }
+gate_tmp=${gate_tmp%$'\r'}
+[[ $gate_tmp == /* ]] || { gate_tmp=; stage_failed; }
+win_logs=$(mktemp -d "${TMPDIR:-${TEMP:-/tmp}}/wsl-gate-logs.XXXXXX") || stage_failed
+win_logs=$(win_path "$win_logs") || stage_failed
+wsl_logs=$(wslx wslpath -a "$win_logs") || stage_failed
+wsl_logs=${wsl_logs%$'\r'}
+[[ $wsl_logs == /* ]] || stage_failed
+
+env_args=("TMPDIR=$gate_tmp")
+for name in CLAUDE_ISSUE_RUNNER_EVENTS CLAUDE_ISSUE_RUNNER_PARENT_RUN_ID; do
+  value=${!name:-}
+  [[ -z $value ]] || env_args+=("$name=$value")
+done
+win_events=
+wsl_events=
+if [[ -n ${CLAUDE_ISSUE_RUNNER_EVENTS_DIR:-} ]]; then
+  mkdir -p -- "$CLAUDE_ISSUE_RUNNER_EVENTS_DIR" || stage_failed
+  win_events=$(win_path "$CLAUDE_ISSUE_RUNNER_EVENTS_DIR") || stage_failed
+  wsl_events=$(wslx wslpath -a "$win_events") || stage_failed
+  wsl_events=${wsl_events%$'\r'}
+  [[ $wsl_events == /* ]] || stage_failed
+  env_args+=("CLAUDE_ISSUE_RUNNER_EVENTS_DIR=$wsl_events")
+fi
+rewrite_paths() {
+  local line
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ -z $wsl_events ]] || line=${line//"$wsl_events"/"$win_events"}
+    line=${line//"$wsl_logs"/"$win_logs"}
+    printf '%s\n' "$line"
+  done
+}
 rc=0
-wslx --cd "$dest" bash -c 'bash plugins/issue-workflow/scripts/parallel-gate.sh "$@" plugins/issue-workflow/tests/test-*.sh' wsl-gate "${options[@]}" || rc=$?
+wslx --cd "$dest" env "${env_args[@]}" bash -c 'bash plugins/issue-workflow/scripts/parallel-gate.sh "$@" plugins/issue-workflow/tests/test-*.sh' wsl-gate --log-dir "$wsl_logs" "${options[@]}" | rewrite_paths
+rc=${PIPESTATUS[0]}
 summary "$distro" "$tree" "$rc"
 exit "$rc"
