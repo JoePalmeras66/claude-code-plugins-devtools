@@ -198,6 +198,7 @@ out_check '.evidence.outputFile == ".claude/worktrees/workflow/issue-9/logs/wp-a
 [[ -f "$log_file" && "$(cat "$log_file")" == "$pane_text" ]] || { echo "the pane text must be saved to $log_file" >&2; exit 1; }
 [[ "$(calls_joined)" == "agent get iw9-wp-a|agent read iw9-wp-a --source recent-unwrapped --lines 200|" ]] || { echo "collect must only get and read the agent, got $(calls_joined)" >&2; exit 1; }
 out_check '.reasons | any(test("does not exist"))' "MISSING must name the missing report"
+out_check '.fields == {}' "collect must emit an empty fields object for a missing report"
 # `done` is not a result either.
 idle_agent done
 collect; expect_status MISSING 3
@@ -345,6 +346,13 @@ write_report 'IMPLEMENTATION_STATUS: BLOCKED' 'BLOCKER: spec impossible'
 idle_agent
 collect; expect_status BLOCKED 7
 out_check '.reportStatus == "BLOCKED"' "reportStatus must be BLOCKED"
+out_check '.fields.BLOCKER == "spec impossible" and .fields.IMPLEMENTATION_STATUS == "BLOCKED"' "collect must expose the report fields"
+# A delegate blocker is readable as fields.BLOCKER (issue 411); the existing keys stay.
+write_report 'IMPLEMENTATION_STATUS: BLOCKED' 'BLOCKER: delegate codex:codex-rescue failed' 'COMMITS: none'
+idle_agent
+collect; expect_status BLOCKED 7
+out_check '.status == "BLOCKED" and .fields.BLOCKER == "delegate codex:codex-rescue failed" and .fields.COMMITS == "none"' "collect must expose the delegate blocker as fields.BLOCKER"
+out_check 'has("reportStatus") and has("reportFile") and has("canonicalReport") and has("mode") and has("role") and has("evidence") and has("reasons")' "fields must be additive"
 
 # A report from before the current agent start cannot block or complete this attempt.
 write_report 'IMPLEMENTATION_STATUS: BLOCKED'
@@ -352,6 +360,7 @@ touch -t 200001010000 "$report"
 idle_agent
 collect; expect_status MISSING 3
 out_check '.reportStatus == null and .evidence.reportStale == true and .evidence.reportMtime != null and .evidence.startedAt != null and (.reasons | any(test("previous attempt")))' "a stale BLOCKED report must be ignored"
+out_check '.fields == {}' "collect must emit an empty fields object for a stale report"
 write_report 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
 touch -t 200001010000 "$report"
 idle_agent

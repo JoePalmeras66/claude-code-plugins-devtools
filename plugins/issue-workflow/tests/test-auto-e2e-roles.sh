@@ -191,3 +191,46 @@ for id in 2 3 4 5 6 13 24 26 27 28; do
   esac
   printf 'ok - auto e2e role case %s\n' "$id"
 done
+
+# Standalone case (no matrix id): a delegate-blocked implementer is restarted once
+# with a fresh attempt and the run continues to step 5 without a user question.
+id=29
+case_name=delegate-blocked
+sink_init "$E2E_TMP/sink-$case_name"
+workflow="$E2E_REPO/.claude/worktrees/workflow/issue-$id"
+run_script "$summary" start "$id" AUTO; expect_rc "$case_name" 0
+run_script "$recovery" begin "$id" role-impl --role issue-implementer; expect_rc "$case_name" 0
+open_runtime "$id" "pane-${id}-1" "ws-${id}-1" issue-implementer
+first_pane="$(jq -r .agentPaneId "$(herdr_file "$id")")"
+mkdir -p "$workflow/reports"
+single_report="$workflow/reports/single.md"
+printf '%s\n' '# Report single' '' 'IMPLEMENTATION_STATUS: BLOCKED' \
+  'BLOCKER: delegate codex:codex-rescue failed before any change' >"$single_report"
+status_line="$(grep -E '^IMPLEMENTATION_STATUS: ' "$single_report" | tail -n 1 | tr -d '\r')"
+blocker="$(sed -n 's/^BLOCKER: //p' "$single_report" | tr -d '\r')"
+[[ $status_line == 'IMPLEMENTATION_STATUS: BLOCKED' ]] || fail "$case_name" "implementer not blocked: $status_line"
+[[ $blocker == 'delegate '* ]] || fail "$case_name" "blocker is not a delegate blocker: $blocker"
+[[ $blocker != 'delegate codex auth lost'* && $blocker != 'delegate args '* ]] || fail "$case_name" "blocker must not be auth-lost or args: $blocker"
+close_runtime "$id" "ws-${id}-1"
+run_script "$recovery" next "$id" role-impl --event delegate_blocked; expect_rc "$case_name" 0
+expect_json "$case_name" '.action=="restart" and .attempt==2'
+jq -e '.attempt==2 and .delegateRetries==1 and .lastEvent.event=="delegate_blocked"' "$(chain_file "$id")" >/dev/null || fail "$case_name" 'delegate_blocked restart not recorded in chain'
+before="$(jq -r .recoveryCount "$(summary_file "$id")")"
+run_script "$summary" recover "$id" AUTO_RECOVERABLE; expect_rc "$case_name" 0
+jq -e --argjson count "$((before + 1))" '.status=="running" and .recoveryCount==$count' "$(summary_file "$id")" >/dev/null || fail "$case_name" 'recover AUTO_RECOVERABLE did not update summary'
+# The fresh attempt runs in a new conversation pane and finishes ready for verification.
+open_runtime "$id" "pane-${id}-2" "ws-${id}-2" issue-implementer
+second_pane="$(jq -r .agentPaneId "$(herdr_file "$id")")"
+[[ -n $first_pane && -n $second_pane && $first_pane != "$second_pane" ]] || fail "$case_name" 'fresh attempt reused the first conversation pane'
+printf '%s\n' '# Report single' '' 'IMPLEMENTATION_STATUS: READY_FOR_VERIFICATION' >"$single_report"
+close_runtime "$id" "ws-${id}-2"
+status_line="$(grep -E '^IMPLEMENTATION_STATUS: ' "$single_report" | tail -n 1 | tr -d '\r')"
+[[ $status_line == 'IMPLEMENTATION_STATUS: READY_FOR_VERIFICATION' ]] || fail "$case_name" "fresh attempt not ready: $status_line"
+# Step 5: verification begins on the fixture issue and acceptance matrix.
+mkdir -p "$workflow/plan"
+jq -cn '{body:"## Acceptance Criteria\n- [ ] AC-1 Fixture criterion\n"}' >"$workflow/issue.json"
+printf '%s\n' 'AC-1: fixture criterion' >"$workflow/plan/acceptance-matrix.md"
+run_script "$verify" begin "$id"; expect_rc "$case_name" 0
+jq -e '.status=="running" and .stopReason==null' "$(summary_file "$id")" >/dev/null || fail "$case_name" 'summary not running after step 5 entry'
+sink_assert "$case_name" 0 || fail "$case_name" 'delegate-blocked recovery raised a user question'
+printf 'ok - auto e2e role case %s\n' "$case_name"

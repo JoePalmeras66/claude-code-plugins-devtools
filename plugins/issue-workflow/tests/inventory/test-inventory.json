@@ -412,7 +412,8 @@
       "paths": [],
       "configPaths": [],
       "testPaths": [
-        "plugins/issue-workflow/tests/test-issue-workflow.sh"
+        "plugins/issue-workflow/tests/test-issue-workflow.sh",
+        "plugins/issue-workflow/tests/fixtures/delegate-quoting"
       ],
       "interfaces": [
         "issue-workflow.workflow-contract"

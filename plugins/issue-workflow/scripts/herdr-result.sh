@@ -78,6 +78,9 @@
 # stdout: one JSON object {"status", "reportStatus", "reportFile", "mode",
 # "role" (the logical workflow role of the record, null when the agent was
 # started before roles existed; diagnostic only, it decides nothing),
+# "fields" (the same object as `role` emits: the last value of every
+# `^[A-Z][A-Z_ ]*:` line of the report, e.g. fields.BLOCKER; {} when the
+# report is missing or stale; it decides nothing),
 # "evidence": {"commit", "dirty", "untracked", "modified", "commits", "base", "branch",
 # "branchMismatch", "reportStale", "reportMtime", "startedAt", "agentStatus",
 # "herdrError", "exhausted" (true when the
@@ -153,6 +156,23 @@ report_staleness() {
   report_mtime="$(jq -nr --argjson epoch "$mtime" '$epoch | todateiso8601' 2>/dev/null | tr -d '\r')" || { report_mtime=""; return 0; }
   [[ -n "$report_mtime" ]] || return 0
   if (( mtime < started_epoch )); then report_stale=true; fi
+}
+
+# Print the `fields` JSON object of a report: the last value (trimmed) of
+# every `^[A-Z][A-Z_ ]*:` line, keyed by its key. Shared by `role` and
+# `collect`; the caller passes only a current (existing, not stale) report and
+# uses '{}' otherwise.
+report_fields() {
+  local report_path="$1"
+  tr -d '\r' <"$report_path" | awk '
+    match($0, /^[A-Z][A-Z_ ]*:/) {
+      k = substr($0, 1, RLENGTH - 1)
+      v = substr($0, RLENGTH + 1)
+      sub(/^[ \t]+/, "", v)
+      sub(/[ \t]+$/, "", v)
+      printf "%s\t%s\n", k, v
+    }' | jq -R -s '
+      split("\n") | map(select(length > 0) | split("\t") | {(.[0]): (.[1:] | join("\t"))}) | (add // {})' | tr -d '\r'
 }
 
 # --- attempt fence --------------------------------------------------------
@@ -314,15 +334,7 @@ cmd_role() {
     role_reason "report $report predates the agent's start at $started_at (mtime $report_mtime); it is the result of a previous attempt and is ignored"
   elif [[ -f "$report" ]]; then
     line="$(tr -d '\r' <"$report" | awk -v p="$prefix" 'index($0, p) == 1' | tail -n 1 || true)"
-    fields="$(tr -d '\r' <"$report" | awk '
-      match($0, /^[A-Z][A-Z_ ]*:/) {
-        k = substr($0, 1, RLENGTH - 1)
-        v = substr($0, RLENGTH + 1)
-        sub(/^[ \t]+/, "", v)
-        sub(/[ \t]+$/, "", v)
-        printf "%s\t%s\n", k, v
-      }' | jq -R -s '
-        split("\n") | map(select(length > 0) | split("\t") | {(.[0]): (.[1:] | join("\t"))}) | (add // {})' | tr -d '\r')"
+    fields="$(report_fields "$report")"
     if [[ -z "$line" ]]; then
       status=MALFORMED
       role_reason "report $report has no '$status_key:' line"
@@ -509,10 +521,13 @@ report="$effective_report"
 # MALFORMED, never guessed.
 report_status=null
 report_line=""
+report_fields_json='{}'
 report_staleness "$report" "$started_at"
 if [[ "$report_stale" == true ]]; then
   reason "report $report predates the agent's start at $started_at (mtime $report_mtime); it is the result of a previous attempt and is ignored"
 elif [[ -f "$report" ]]; then
+  report_fields_json="$(report_fields "$report")"
+  [[ -n "$report_fields_json" ]] || report_fields_json='{}'
   report_line="$(tr -d '\r' <"$report" | grep -E '^IMPLEMENTATION_STATUS:[[:space:]]*[^[:space:]]' | tail -n 1 || true)"
   if [[ -z "$report_line" ]]; then
     report_status='"MALFORMED"'
@@ -758,7 +773,9 @@ result="$(jq -cn \
   --arg agentStatus "$agent_status" --argjson herdrError "$herdr_error" --argjson outputFile "$output_file" \
   --argjson reportStale "$report_stale" --arg reportMtime "$report_mtime" --arg startedAt "$started_at" \
   --argjson role "$role_value" --argjson exhausted "$exhausted_evidence" --arg commitMode "$commit_mode" \
+  --argjson fields "$report_fields_json" \
   --args '{status: $status, reportStatus: $reportStatus, reportFile: $reportFile, canonicalReport: $canonicalReport, mode: $mode, role: $role,
+    fields: $fields,
     evidence: {commit: $commitMode, dirty: $dirty, untracked: $untracked, modified: $modified, commits: $commits, base: $base,
       branch: $branch, branchMismatch: $branchMismatch, agentStatus: $agentStatus, herdrError: $herdrError,
       reportStale: $reportStale, reportMtime: (if $reportMtime == "" then null else $reportMtime end),

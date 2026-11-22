@@ -22,7 +22,9 @@ unset CLAUDE_PLUGIN_ROOT
 file="$repo/.claude/worktrees/workflow/issue-9/recovery/role-test.json"
 circuits="$repo/.claude/worktrees/workflow/issue-9/recovery/circuits.json"
 herdr_record="$repo/.claude/worktrees/workflow/issue-9/herdr/role-test.json"
+last_call=''
 run() {
+  last_call="${1##*/} ${*:2}"
   set +e
   (cd "$repo" && bash "$1" "${@:2}") >"$tmp/out" 2>"$tmp/err"
   rc=$?
@@ -30,7 +32,7 @@ run() {
   out="$(tr -d '\r' <"$tmp/out")"
   err="$(tr -d '\r' <"$tmp/err")"
 }
-assert() { [[ "$1" == "$2" ]] || { echo "expected $2, got $1: ${3:-$out} $err" >&2; exit 1; }; }
+assert() { [[ "$1" == "$2" ]] || { echo "expected $2, got $1 (line ${BASH_LINENO[0]}, call: $last_call): ${3:-$out} $err" >&2; exit 1; }; }
 field() { jq -r "$1" "$file" | tr -d '\r'; }
 begin() { rm -f "$circuits"; run "$chain" begin 9 role-test --role issue-implementer; assert "$rc" 0; }
 next() { run "$chain" next 9 role-test --event "$1"; }
@@ -127,6 +129,49 @@ begin; expect stalled 0 restart primary STALLED '' ''
 expect no_fallback 7 fail primary STALLED stalled stall_budget_exceeded
 begin; expect exhausted 0 fallback fallback AUTO_RECOVERABLE '' ''
 expect no_fallback 7 fail fallback AUTO_TECHNICAL_FAILED provider_exhausted ''
+begin; assert "$(field .delegateRetries)" 0
+expect delegate_blocked 0 restart primary AUTO_RECOVERABLE '' ''
+assert "$(field .delegateRetries)" 1
+assert "$(field .attempt)" 2
+expect delegate_blocked 0 fallback fallback AUTO_RECOVERABLE '' ''
+assert "$(field .fallbackUsed)" true
+assert "$(field .delegateRetries)" 1
+assert "$(field .attempt)" 3
+expect delegate_blocked 7 fail fallback IMPLEMENTATION_DEFECT implementation_blocked ''
+assert "$(field .attempt)" 3
+assert "$(field '.events | map(.event) | join(",")')" delegate_blocked,delegate_blocked,delegate_blocked
+begin; expect delegate_blocked 0 restart primary AUTO_RECOVERABLE '' ''
+expect delegate_blocked 0 fallback fallback AUTO_RECOVERABLE '' ''
+expect no_fallback 7 fail fallback IMPLEMENTATION_DEFECT implementation_blocked ''
+# A chain written before delegateRetries existed still counts from zero.
+begin
+temp="$(mktemp "$(dirname "$file")/.legacy.XXXXXX")"
+jq -c 'del(.delegateRetries)' "$file" | tr -d '\r' >"$temp"
+mv "$temp" "$file"
+expect delegate_blocked 0 restart primary AUTO_RECOVERABLE '' ''
+assert "$(field .delegateRetries)" 1
+expect delegate_blocked 0 fallback fallback AUTO_RECOVERABLE '' ''
+begin; rewrite_deadline 0
+expect delegate_blocked 7 fail primary STALLED stalled recovery_deadline_exceeded
+begin; run "$chain" next 9 role-test --event delegate_blocked --countdown 5; assert "$rc" 64
+# A git call that fails once, silently, as under heavy parallel load, is retried
+# and never turns a valid call into the usage exit 64.
+real_git="$(command -v git)"; flaky_bin="$tmp/flaky-git"; mkdir -p "$flaky_bin"
+printf '%s\n' '#!/usr/bin/env bash' \
+  "if [[ \"\$1\" == rev-parse && ! -e \"$tmp/git-failed-\$2\" ]]; then : >\"$tmp/git-failed-\$2\"; exit 128; fi" \
+  "exec \"$real_git\" \"\$@\"" >"$flaky_bin/git"
+chmod +x "$flaky_bin/git"
+rm -f "$tmp"/git-failed-*
+begin; PATH="$flaky_bin:$PATH" run "$chain" next 9 role-test --event delegate_blocked; assert "$rc" 0
+jq -e '.action=="restart"' <<<"$out" >/dev/null
+[[ -e "$tmp/git-failed---show-toplevel" && -e "$tmp/git-failed---git-common-dir" ]] || { echo 'flaky git was not exercised' >&2; exit 1; }
+# A failed runtime read keeps exit 64 but names its step, unlike bad arguments.
+temp="$(mktemp "$(dirname "$file")/.corrupt.XXXXXX")"
+printf '%s\n' '{"schema":2}' >"$temp"; mv "$temp" "$file"
+run "$chain" next 9 role-test --event delegate_blocked; assert "$rc" 64
+[[ "$err" == *'runtime read failed: chain'* ]] || { echo "unnamed runtime failure: $err" >&2; exit 1; }
+run "$chain" next 9 role-test --event bogus; assert "$rc" 64
+[[ "$err" != *'runtime read failed'* ]] || { echo "usage named a runtime failure: $err" >&2; exit 1; }
 begin; rewrite_deadline 0
 run "$chain" check 9 role-test; assert "$rc" 7
 jq -e '.action=="fail" and .stopReason=="stalled" and .signal=="recovery_deadline_exceeded" and .class=="STALLED"' <<<"$out" >/dev/null
