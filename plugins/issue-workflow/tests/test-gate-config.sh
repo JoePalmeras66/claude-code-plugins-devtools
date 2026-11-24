@@ -2,8 +2,8 @@
 # full_gate_command (scripts/config.sh): the optional parallel gate wins when
 # configured, the serial CLAUDE_ISSUE_VERIFY_CMD is the fallback, both empty
 # returns 1, and require_all_config never requires the parallel key.
-# verify_task_parallel_enabled, verify_task_jobs, verify_task_fail_fast_enabled and
-# verify_task_shared_evidence_enabled read their optional settings.
+# verify_task_parallel_enabled, verify_task_jobs, verify_task_fail_fast_enabled,
+# verify_task_shared_evidence_enabled and verify_task_platform read optional settings.
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -107,7 +107,7 @@ run_verify_task() {
   local dir="$1" helper="$2"; shift 2
   (
     cd "$dir"
-    unset CLAUDE_ISSUE_VERIFY_TASK_PARALLEL CLAUDE_ISSUE_VERIFY_TASK_JOBS CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE
+    unset CLAUDE_ISSUE_VERIFY_TASK_PARALLEL CLAUDE_ISSUE_VERIFY_TASK_JOBS CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE CLAUDE_ISSUE_VERIFY_TASK_PLATFORM
     for assignment in "$@"; do export "$assignment"; done
     # shellcheck source=/dev/null
     . "$config_sh"
@@ -176,6 +176,39 @@ expect 'task shared evidence yes -> disabled' 'rc=1 out=' \
   "$(run_verify_task "$verify_repo" verify_task_shared_evidence_enabled 'CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE=yes')"
 expect 'task shared evidence on -> enabled' 'rc=0 out=' \
   "$(run_verify_task "$verify_repo" verify_task_shared_evidence_enabled 'CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE=on')"
+
+expect 'task platform unset -> native' 'rc=0 out=native' \
+  "$(run_verify_task "$verify_repo" verify_task_platform)"
+expect 'task platform native -> native' 'rc=0 out=native' \
+  "$(run_verify_task "$verify_repo" verify_task_platform 'CLAUDE_ISSUE_VERIFY_TASK_PLATFORM=native')"
+expect 'task platform wsl -> wsl' 'rc=0 out=wsl' \
+  "$(run_verify_task "$verify_repo" verify_task_platform 'CLAUDE_ISSUE_VERIFY_TASK_PLATFORM=wsl')"
+expect 'task platform require-wsl -> require-wsl' 'rc=0 out=require-wsl' \
+  "$(run_verify_task "$verify_repo" verify_task_platform 'CLAUDE_ISSUE_VERIFY_TASK_PLATFORM=require-wsl')"
+expect 'task platform WSL -> native' 'rc=0 out=native' \
+  "$(run_verify_task "$verify_repo" verify_task_platform 'CLAUDE_ISSUE_VERIFY_TASK_PLATFORM=WSL')"
+expect 'task platform empty -> native' 'rc=0 out=native' \
+  "$(run_verify_task "$verify_repo" verify_task_platform 'CLAUDE_ISSUE_VERIFY_TASK_PLATFORM=')"
+
+fingerprint_without_platform="$(run_verify_task "$verify_repo" config_fingerprint)"
+fingerprint_empty_platform="$(run_verify_task "$verify_repo" config_fingerprint 'CLAUDE_ISSUE_VERIFY_TASK_PLATFORM=')"
+fingerprint_wsl_platform="$(run_verify_task "$verify_repo" config_fingerprint 'CLAUDE_ISSUE_VERIFY_TASK_PLATFORM=wsl')"
+if [[ "$fingerprint_without_platform" =~ ^rc=0\ out=[0-9a-f]{40}$ && "$fingerprint_wsl_platform" =~ ^rc=0\ out=[0-9a-f]{40}$ ]]; then
+  pass 'task platform fingerprints are valid hashes'
+else
+  fail 'task platform fingerprints are not valid hashes'
+fi
+expect 'task platform unset keeps fingerprint without key' "$fingerprint_without_platform" "$fingerprint_empty_platform"
+if [[ "$fingerprint_wsl_platform" != "$fingerprint_without_platform" ]]; then
+  pass 'task platform wsl changes config fingerprint'
+else
+  fail 'task platform wsl does not change config fingerprint'
+fi
+if awk '/^  local -a keys=\(/ { in_keys=1; next } in_keys && /^  \)/ { exit } in_keys && $1 == "CLAUDE_ISSUE_VERIFY_TASK_PLATFORM" { found=1 } END { exit found }' "$config_sh"; then
+  pass 'task platform is absent from unconditional fingerprint keys'
+else
+  fail 'task platform is in unconditional fingerprint keys'
+fi
 if awk '/^  local -a keys=\(/ { in_keys=1; next } in_keys && /^  \)/ { exit } in_keys && $1 == "CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE" { found=1 } END { exit !found }' "$config_sh"; then
   pass 'task shared evidence is in config fingerprint settings keys'
 else

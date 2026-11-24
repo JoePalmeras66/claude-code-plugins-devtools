@@ -6,14 +6,11 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 . "$script_dir/config.sh"
 
 usage() { echo 'usage: gate-dedup.sh prove --selection FILE --inventory JSON --tasks FILE --full-gate FILE --out FILE | apply --tasks FILE --dedup FILE | reconcile --dedup FILE --gate-log FILE --full-gate-result PASS|FAIL|SKIPPED --out FILE' >&2; exit 64; }
-malformed() { echo "gate-dedup: malformed $1" >&2; exit 3; }
+malformed() { [[ -z ${scratch:-} || -d $scratch ]] || { echo "gate-dedup: scratch directory vanished: $scratch" >&2; exit 3; }; echo "gate-dedup: malformed $1" >&2; exit 3; }
 trim() { local x="$1"; x="${x#"${x%%[![:space:]]*}"}"; x="${x%"${x##*[![:space:]]}"}"; printf '%s' "$x"; }
 field() { sed -n "s/^$2: //p" "$1" | tr -d '\r'; }
 sha() { [[ $1 =~ ^[0-9a-f]{40}$ ]]; }
 atomic() { local target="$1" source="$2" temp; temp="$(mktemp "$(dirname -- "$target")/.gate-dedup.XXXXXX")" || return 1; cp -- "$source" "$temp" && mv -f -- "$temp" "$target" || { rm -f -- "$temp"; return 1; }; }
-scratch="$(mktemp -d)" || exit 3
-trap 'rm -rf -- "$scratch"' EXIT
-
 [[ $# -gt 0 ]] || usage
 action="$1"; shift
 case "$action" in prove|apply|reconcile) ;; *) usage ;; esac
@@ -31,6 +28,11 @@ case "$action" in
   apply) [[ ${#opts[@]} == 2 ]] || usage ;;
   reconcile) [[ ${#opts[@]} == 4 ]] || usage; case "${opts[--full-gate-result]}" in PASS|FAIL|SKIPPED) ;; *) usage ;; esac ;;
 esac
+# Scratch lives beside the caller-owned output, never under TMPDIR: under
+# parallel load a task's TMPDIR scratch dir vanished mid-run (issue 401).
+case "$action" in apply) anchor="${opts[--tasks]}" ;; *) anchor="${opts[--out]}" ;; esac
+scratch="$(mktemp -d "$(dirname -- "$anchor")/.gate-dedup-scratch.XXXXXX" 2>/dev/null)" || { echo 'gate-dedup: cannot create a scratch directory beside the output' >&2; exit 3; }
+trap 'rm -rf -- "$scratch"' EXIT
 
 read_dedup() {
   local doc="$1" line task file group

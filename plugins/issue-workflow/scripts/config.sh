@@ -82,6 +82,8 @@
 #                                            (today's behaviour); rollback = unset or off
 #   CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE on|off, default off; only exactly 'on' enables
 #                                            shared evidence for identical read-only verification tasks
+#   CLAUDE_ISSUE_VERIFY_TASK_PLATFORM        native (default) | wsl | require-wsl;
+#                                            rollback = unset or native
 #   CLAUDE_ISSUE_TEST_INVENTORY              repository-relative path of the test inventory JSON;
 #                                            empty or unset = selection unavailable
 #   CLAUDE_ISSUE_SELECTIVE_MODE              off = no selection (pre-#208 behaviour);
@@ -364,6 +366,14 @@ verify_task_shared_evidence_enabled() {
   [[ "${CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE:-off}" == on ]]
 }
 
+verify_task_platform() {
+  load_settings_env CLAUDE_ISSUE_VERIFY_TASK_PLATFORM || true
+  case "${CLAUDE_ISSUE_VERIFY_TASK_PLATFORM:-}" in
+    wsl|require-wsl) printf '%s\n' "$CLAUDE_ISSUE_VERIFY_TASK_PLATFORM" ;;
+    *) printf 'native\n' ;;
+  esac
+}
+
 impact_shared_paths() {
   load_settings_env CLAUDE_ISSUE_IMPACT_SHARED_PATHS || true
   printf '%s\n' "${CLAUDE_ISSUE_IMPACT_SHARED_PATHS:-} CLAUDE.md .claude/settings.json .github"
@@ -425,14 +435,13 @@ config_fingerprint() (
   [[ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" == true ]] || return 1
   top="$(git rev-parse --show-toplevel 2>/dev/null)" || return 1
   cd -- "$top" || return 1
-  load_settings_env "${keys[@]}" CLAUDE_ISSUE_INTEGRATION_BRANCH CLAUDE_ISSUE_RELEASE_BRANCH CLAUDE_ISSUE_RELEASE_CI_CHECK CLAUDE_ISSUE_GATE_DEDUP CLAUDE_ISSUE_CORE_GATE_MODE CLAUDE_ISSUE_CORE_GATE_MANIFEST || return 1
-  # Branch-policy keys, the gate-dedup key and the core-gate keys join the
-  # fingerprint only when set, so legacy
-  # fingerprints stay byte-for-byte unchanged.
+  load_settings_env "${keys[@]}" CLAUDE_ISSUE_INTEGRATION_BRANCH CLAUDE_ISSUE_RELEASE_BRANCH CLAUDE_ISSUE_RELEASE_CI_CHECK CLAUDE_ISSUE_GATE_DEDUP CLAUDE_ISSUE_CORE_GATE_MODE CLAUDE_ISSUE_CORE_GATE_MANIFEST CLAUDE_ISSUE_VERIFY_TASK_PLATFORM || return 1
+  # Branch-policy, gate-dedup, core-gate and verification-platform keys join
+  # the fingerprint only when set, so legacy fingerprints stay byte-for-byte unchanged.
   for key in CLAUDE_ISSUE_INTEGRATION_BRANCH CLAUDE_ISSUE_RELEASE_BRANCH CLAUDE_ISSUE_RELEASE_CI_CHECK CLAUDE_ISSUE_GATE_DEDUP; do
     [[ -z "${!key:-}" ]] || keys+=("$key")
   done
-  for key in CLAUDE_ISSUE_CORE_GATE_MODE CLAUDE_ISSUE_CORE_GATE_MANIFEST; do
+  for key in CLAUDE_ISSUE_CORE_GATE_MODE CLAUDE_ISSUE_CORE_GATE_MANIFEST CLAUDE_ISSUE_VERIFY_TASK_PLATFORM; do
     [[ -z "${!key:-}" ]] || keys+=("$key")
   done
   inventory="${CLAUDE_ISSUE_TEST_INVENTORY:-}"

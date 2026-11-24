@@ -28,6 +28,7 @@
 # CLAUDE_ISSUE_BROWSER_SMOKE_TIMEOUT_S bounds the wait for the probe report
 # (default 600).
 # issue-workflow: serial-only (drives a real Herdr server, claude and Chrome)
+# issue-workflow: windows-only (uses a real Herdr pane on Windows)
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

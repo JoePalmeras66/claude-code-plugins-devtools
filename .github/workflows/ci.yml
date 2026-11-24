@@ -109,6 +109,10 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-parallel-gate.sh
       - name: WSL gate tests (wsl-gate.sh against a stub launcher; temp dir)
         run: bash plugins/issue-workflow/tests/test-wsl-gate.sh
+      - name: WSL task backend tests (wsl-tasks.sh stage/exec/check/cleanup against a stub launcher; temp dir)
+        run: bash plugins/issue-workflow/tests/test-wsl-tasks.sh
+      - name: Verify task WSL platform tests (verify-tasks.sh native vs require-wsl parity, stub launcher; jq required)
+        run: bash plugins/issue-workflow/tests/test-verify-tasks-wsl.sh
       - name: Stack proposal tests (stack-proposals.sh parallel proposals; temp dir)
         run: bash plugins/issue-workflow/tests/test-stack-proposals.sh
       - name: Stack detection tests (stack-proposals.sh detect; temp dirs)

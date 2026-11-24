@@ -67,7 +67,8 @@ run_dir() { cat "$tmp/$1.dir"; }
 # ---------------------------------------------------------------- contract
 for needle in 'iw.runner-event' 'version 1' 'never PASS' 'RUNNER_EVENTS_RUN_DIR' \
   'No command, argument or stdout/stderr content or length' \
-  PASS FAIL BLOCKED TERM INT TIMEOUT NOT_STARTED MISSING_END total_wall_ms stale_attempt; do
+  PASS FAIL BLOCKED TERM INT TIMEOUT NOT_STARTED MISSING_END total_wall_ms stale_attempt \
+  platform backend fallback_reason platforms; do
   grep -qF -- "$needle" "$contract" && pass "contract names $needle" || fail "contract lacks $needle"
 done
 
@@ -111,9 +112,49 @@ check "$dir/a.jsonl" '[.schema, .version, .clock, .group, .seq > 0]' '["iw.runne
 ["iw.runner-event",1,"fake","parallel",true]
 ["iw.runner-event",1,"fake","parallel",true]' "event lines carry schema, version, clock, group, seq"
 check "$dir/a.jsonl" 'select(.event == "END") | [.start_ms, .duration_ms, .exit, .status]' '[1100,3000,0,"PASS"]' "END fields"
+# Existing six-argument END remains byte-for-byte unchanged.
+legacy_line="$(tail -n 1 "$dir/a.jsonl" | tr -d '\r')"
+expected_legacy="{\"schema\":\"iw.runner-event\",\"version\":1,\"event\":\"END\",\"run_id\":\"$(basename "$dir")\",\"parent_run_id\":null,\"runner\":\"parallel-gate\",\"attempt\":null,\"herdr_pane\":null,\"id\":\"tests/test-a.sh\",\"group\":\"parallel\",\"seq\":6,\"clock\":\"fake\",\"t_ms\":4100,\"start_ms\":1100,\"duration_ms\":3000,\"exit\":0,\"status\":\"PASS\"}"
+[[ "$legacy_line" == "$expected_legacy" ]] && pass "six-argument END bytes unchanged" || fail "six-argument END changed: $legacy_line"
 # A second report run is idempotent on the numbers.
 report "$dir"
 check "$tmp/report.json" '[.total_wall_ms, .invalid_lines, .status]' '[5400,0,"PASS"]' "report reruns over its own REPORT_END"
+
+# ---------------------------------------------------------------- optional END fields
+body_optional() {
+  at 100; runner_events_init "$tmp/ev" verify-tasks
+  at 110; runner_event_start old6 task-old6 serial
+  at 120; runner_event_end old6 task-old6 serial 0 PASS 110
+  at 130; runner_event_start old7 task-old7 serial
+  at 140; runner_event_end old7 task-old7 serial 0 PASS 130 retry
+  at 150; runner_event_start valid task-valid serial
+  at 160; runner_event_end valid task-valid serial 0 PASS 150 retry native git-bash shell_unavailable
+  at 170; runner_event_start empty task-empty serial
+  at 180; runner_event_end empty task-empty serial 0 PASS 170 '' wsl wsl native_unavailable
+  at 190; runner_event_start invalid task-invalid serial
+  at 200; runner_event_end invalid task-invalid serial 0 PASS 190 '' linux cmd Bad-Value
+  at 210; runner_event_start mixed task-mixed serial
+  at 220; runner_event_end mixed task-mixed serial 0 PASS 210 '' native cmd Bad-Value
+  at 230; runner_events_finish 0
+}
+run_lib optional body_optional
+odir="$(run_dir optional)"
+check "$odir/old6.jsonl" 'select(.event == "END") | [has("reason"), has("platform"), has("backend"), has("fallback_reason")]' '[false,false,false,false]' "six-argument END has no optional fields"
+check "$odir/old7.jsonl" 'select(.event == "END") | [keys_unsorted[-1], .reason, has("platform"), has("backend"), has("fallback_reason")]' '["reason","retry",false,false,false]' "seven-argument END keeps reason as final field"
+legacy7_line="$(tail -n 1 "$odir/old7.jsonl" | tr -d '\r')"
+expected_legacy7="{\"schema\":\"iw.runner-event\",\"version\":1,\"event\":\"END\",\"run_id\":\"$(basename "$odir")\",\"parent_run_id\":null,\"runner\":\"verify-tasks\",\"attempt\":null,\"herdr_pane\":null,\"id\":\"task-old7\",\"group\":\"serial\",\"seq\":5,\"clock\":\"fake\",\"t_ms\":140,\"start_ms\":130,\"duration_ms\":10,\"exit\":0,\"status\":\"PASS\",\"reason\":\"retry\"}"
+[[ "$legacy7_line" == "$expected_legacy7" ]] && pass "seven-argument END bytes unchanged" || fail "seven-argument END changed: $legacy7_line"
+check "$odir/valid.jsonl" 'select(.event == "END") | [.reason, .platform, .backend, .fallback_reason]' '["retry","native","git-bash","shell_unavailable"]' "valid optional END fields recorded"
+check "$odir/empty.jsonl" 'select(.event == "END") | [has("reason"), .platform, .backend, .fallback_reason]' '[false,"wsl","wsl","native_unavailable"]' "empty reason permits later fields"
+check "$odir/invalid.jsonl" 'select(.event == "END") | [has("reason"), has("platform"), has("backend"), has("fallback_reason")]' '[false,false,false,false]' "invalid optional values omitted"
+check "$odir/mixed.jsonl" 'select(.event == "END") | [.platform, has("backend"), has("fallback_reason")]' '["native",false,false]' "optional fields validated independently"
+report "$odir"
+[[ $rc == 0 ]] && pass "optional-field report exits 0" || fail "optional-field report exit $rc"
+check "$tmp/report.json" '[.tasks[] | [.id, .reason, .platform, .backend, .fallback_reason]]' '[["task-empty",null,"wsl","wsl","native_unavailable"],["task-invalid",null,null,null,null],["task-mixed",null,"native",null,null],["task-old6",null,null,null,null],["task-old7","retry",null,null,null],["task-valid","retry","native","git-bash","shell_unavailable"]]' "report maps optional fields and nulls"
+check "$tmp/report.json" '.platforms' '{"native":2,"wsl":1}' "platforms counts tasks with recorded platforms"
+check "$tmp/report.json" '[.tasks[].active_ms]' '[10,10,10,10,10,10]' "optional fields do not change task wall time"
+report "$dir"
+check "$tmp/report.json" '.platforms' '{}' "legacy run has no recorded platforms"
 
 # ---------------------------------------------------------------- statuses
 body_statuses() {
