@@ -28,6 +28,7 @@ pass() { printf 'ok: %s\n' "$*"; }
 
 # fixture <name> <exit code> [serial]: a test file that counts its runs,
 # records its TMPDIR and appends start/end lines to the shared order file.
+# PG_FX_SLEEP_<name> sets its run time in seconds (default 1, issue #338).
 # A requested rendezvous waits for peer starts, with a bounded timeout.
 fixture() {
   local name="$1" code="$2" serial="${3:-}"
@@ -48,7 +49,8 @@ if [[ -n \${PG_FX_RENDEZVOUS:-} ]]; then
     sleep 0.1
   done
 else
-  sleep 1
+  sleep_var="PG_FX_SLEEP_$name"
+  sleep "\${!sleep_var:-1}"
 fi
 echo "fixture $name output line"
 echo "end $name" >>"\$PG_FX_STATE/order"
@@ -148,7 +150,7 @@ grep -qx 'parallel-gate: files=3 parallel=2 serial=1 failed=0 jobs=1' "$tmp/t4.o
 
 # Usage errors exit 64 and run nothing.
 reset_state
-for case_args in "--jobs 0 $fx/pass_a.sh" "--jobs abc $fx/pass_a.sh" "--jobs -2 $fx/pass_a.sh" "$fx/missing.sh $fx/pass_a.sh" "" "--bogus $fx/pass_a.sh" "--jobs"; do
+for case_args in "--order foo $fx/pass_a.sh" "--order" "--profile" "--jobs 0 $fx/pass_a.sh" "--jobs abc $fx/pass_a.sh" "--jobs -2 $fx/pass_a.sh" "$fx/missing.sh $fx/pass_a.sh" "" "--bogus $fx/pass_a.sh" "--jobs"; do
   # shellcheck disable=SC2086
   rc="$(gate "$tmp/usage.out" $case_args)"
   [[ $rc == 64 ]] && pass "usage '$case_args' exit 64" || fail "usage '$case_args' exit $rc: $(cat "$tmp/usage.out")"
@@ -217,8 +219,10 @@ if [[ -n $ev2 && -f $ev2/run.jsonl ]]; then
   grep -q '"event":"RUN_END".*"exit":1,"status":"FAIL"' "$ev2/run.jsonl" && pass "E1 RUN_END exit 1" || fail "E1 RUN_END: $(cat "$ev2/run.jsonl")"
   grep -qE "^parallel-gate: events=$ev2 timing=$ev2/timing.json total_wall_ms=[0-9]+$" "$tmp/t2.out" \
     && pass "E1 timing line" || fail "E1 timing line: $(cat "$tmp/t2.out")"
-  [[ "$(tail -n 1 "$tmp/t2.out")" == "parallel-gate: events="* && "$(tail -n 2 "$tmp/t2.out" | sed -n 1p)" == 'parallel-gate: files=4 parallel=4 serial=0 failed=1 jobs=2' ]] \
-    && pass "E1 timing line right after the summary" || fail "E1 tail: $(tail -n 2 "$tmp/t2.out")"
+  # Issue #338: the order line sits between the summary and the timing line.
+  [[ "$(tail -n 1 "$tmp/t2.out")" == "parallel-gate: events="* && "$(tail -n 3 "$tmp/t2.out" | sed -n 1p)" == 'parallel-gate: files=4 parallel=4 serial=0 failed=1 jobs=2' \
+     && "$(tail -n 2 "$tmp/t2.out" | sed -n 1p)" == 'parallel-gate: order=legacy reason=flag_off jobs=2 jobs_cap='* ]] \
+    && pass "E1 summary, order line, then timing line" || fail "E1 tail: $(tail -n 3 "$tmp/t2.out")"
   [[ -s $ev2/timing.json ]] && grep -q '"total_wall_ms":[0-9]' "$ev2/timing.json" && pass "E1 timing.json" || fail "E1 timing.json missing"
 else
   fail "E1 no run dir under $tmp/logs2/events"
@@ -290,6 +294,187 @@ grep -q '"event":"RUN_END".*"exit":143,"status":"TERM"' "${ev_e4:-/nonexistent}/
 ! grep -qh '"status":"PASS"' "${ev_e4:-/nonexistent}"/*.jsonl 2>/dev/null && ! grep -q '^PASS ' "$tmp/e4.out" \
   && pass "E4 never PASS" || fail "E4 PASS recorded"
 grep -q '"status":"TERM"' "${ev_e4:-/nonexistent}/timing.json" 2>/dev/null && pass "E4 timing.json TERM" || fail "E4 timing.json"
+
+# ------------------------------------------------- gate-order.sh units (issue #338)
+order_sh="$plugin_root/scripts/gate-order.sh"
+go_dir="$tmp/go"
+mkdir -p "$go_dir"
+now_s="$(date +%s)"
+os_name="$(uname -s)"
+# profile <file> <created_epoch> <platform> <durations json>
+profile() {
+  printf '{"schema":"iw.gate-profile","version":1,"platform":"%s","created_epoch":%s,"runs":1,"durations":%s}\n' \
+    "$3" "$2" "$4" >"$1"
+}
+# go_order <args...>: gate-order.sh order output (CR stripped), never fails.
+go_order() { bash "$order_sh" order "$@" 2>&1 </dev/null | tr -d '\r' || true; }
+
+# U1 build: medians from three timing.json files; serial and FAIL tasks ignored.
+timing() { printf '{"schema":"iw.runner-timing","version":1,"tasks":[%s]}\n' "$2" >"$1"; }
+t_task() { printf '{"id":"%s","group":"%s","status":"%s","active_ms":%s}' "$1" "$2" "$3" "$4"; }
+timing "$go_dir/t1.json" "$(t_task a parallel PASS 100),$(t_task b parallel PASS 50),$(t_task s serial PASS 900),$(t_task f parallel FAIL 700)"
+timing "$go_dir/t2.json" "$(t_task a parallel PASS 300),$(t_task b parallel PASS 70),$(t_task f parallel PASS 10)"
+timing "$go_dir/t3.json" "$(t_task a parallel PASS 200)"
+rc=0
+bash "$order_sh" build --out "$go_dir/built.json" "$go_dir/t1.json" "$go_dir/t2.json" "$go_dir/t3.json" >/dev/null 2>&1 </dev/null || rc=$?
+built="$(jq -c -S '{schema, version, runs, durations, platform}' "$go_dir/built.json" 2>/dev/null | tr -d '\r' || true)"
+[[ $rc == 0 && $built == "{\"durations\":{\"a\":200,\"b\":50,\"f\":10},\"platform\":\"$os_name\",\"runs\":3,\"schema\":\"iw.gate-profile\",\"version\":1}" ]] \
+  && pass "U1 build medians (lower middle, serial/FAIL ignored)" || fail "U1 build rc=$rc: $built"
+
+# U2 order lpt: descending duration, ties by ascending position.
+profile "$go_dir/ok.json" "$now_s" "$os_name" '{"x":100,"y":300,"z":100,"w":300}'
+out="$(go_order --profile "$go_dir/ok.json" x y z w)"
+[[ $out == $'ORDER lpt\n1\n3\n0\n2' ]] && pass "U2 ORDER lpt descending, tie-stable" || fail "U2 order: $out"
+[[ "$(go_order --profile "$go_dir/ok.json" x y z w)" == "$out" && "$(go_order --profile "$go_dir/ok.json" x y z w)" == "$out" ]] \
+  && pass "U2 determinism: repeated calls identical" || fail "U2 not deterministic"
+
+# U3 legacy fallbacks, one per reason.
+expect_legacy() {
+  local reason="$1" label="$2"; shift 2
+  local o
+  o="$(go_order "$@")"
+  [[ $o == "ORDER legacy $reason" ]] && pass "U3 $label -> $reason" || fail "U3 $label: '$o'"
+  [[ "$(go_order "$@")" == "$o" ]] || fail "U3 $label not deterministic"
+}
+expect_legacy profile_missing "missing file" --profile "$go_dir/nope.json" x
+printf 'not json\n' >"$go_dir/garbled.json"
+expect_legacy profile_invalid "not JSON" --profile "$go_dir/garbled.json" x
+printf '{"schema":"other","version":1,"platform":"%s","created_epoch":%s,"durations":{"x":1}}\n' "$os_name" "$now_s" >"$go_dir/schema.json"
+expect_legacy profile_invalid "wrong schema" --profile "$go_dir/schema.json" x
+profile "$go_dir/str.json" "$now_s" "$os_name" '{"x":"100"}'
+expect_legacy invalid_value "string duration" --profile "$go_dir/str.json" x
+profile "$go_dir/zero.json" "$now_s" "$os_name" '{"x":0}'
+expect_legacy invalid_value "zero duration" --profile "$go_dir/zero.json" x
+profile "$go_dir/neg.json" "$now_s" "$os_name" '{"x":-5}'
+expect_legacy invalid_value "negative duration" --profile "$go_dir/neg.json" x
+profile "$go_dir/old.json" 0 "$os_name" '{"x":100}'
+expect_legacy profile_stale "created_epoch 0" --profile "$go_dir/old.json" x
+profile "$go_dir/future.json" "$((now_s + 864000))" "$os_name" '{"x":100}'
+expect_legacy profile_stale "future created_epoch" --profile "$go_dir/future.json" x
+profile "$go_dir/plat.json" "$now_s" "NoSuchOS" '{"x":100}'
+expect_legacy platform_mismatch "other platform" --profile "$go_dir/plat.json" x
+expect_legacy key_missing "unknown key" --profile "$go_dir/ok.json" x q
+expect_legacy shell_unsupported "bash 4.2" --profile "$go_dir/ok.json" --bash-version 4.2 x y
+
+# -------------------------------------------- gate scheduler cases (issue #338)
+# starts: the start lines of the order file, names only, space-separated.
+starts() { sed -n 's/^start //p' "$PG_FX_STATE/order" | tr '\n' ' ' | sed 's/ $//'; }
+# results <out>: PASS/FAIL lines without the timing.
+results() { grep -E '^(PASS|FAIL) ' "$1" | sed -E 's/ [0-9]+ms$//'; }
+wall() { sed -n 's/^parallel-gate: events=.* total_wall_ms=\([0-9]*\)$/\1/p' "$1"; }
+# peak: the maximum number of fixtures running at the same time.
+peak() {
+  local line cur=0 max=0
+  while IFS= read -r line; do
+    case $line in
+      'start '*) cur=$((cur + 1)); (( cur > max )) && max=$cur ;;
+      'end '*) cur=$((cur - 1)) ;;
+    esac
+  done <"$PG_FX_STATE/order"
+  echo "$max"
+}
+fixture pass_d 0
+fixture slow_tail 0
+lpt_profile="$tmp/lpt-profile.json"
+profile "$lpt_profile" "$now_s" "$os_name" \
+  "{\"$fx/pass_a.sh\":1000,\"$fx/pass_b.sh\":1000,\"$fx/pass_c.sh\":1000,\"$fx/pass_d.sh\":1000,\"$fx/slow_tail.sh\":3000,\"$fx/broken.sh\":1000}"
+stale_profile="$tmp/stale-profile.json"
+profile "$stale_profile" 0 "$os_name" "{\"$fx/pass_a.sh\":1000,\"$fx/pass_b.sh\":1000,\"$fx/slow_tail.sh\":3000}"
+tail_set=("$fx/pass_a.sh" "$fx/pass_b.sh" "$fx/pass_c.sh" "$fx/pass_d.sh" "$fx/slow_tail.sh")
+
+# S-a (AC-1) slow tail: legacy vs lpt, same results, slow file first under lpt,
+# lpt critical path not longer than legacy (+500 ms tolerance).
+reset_state
+rc_leg="$(PG_FX_SLEEP_slow_tail=3 gate "$tmp/sa-leg.out" --jobs 2 --log-dir "$tmp/logs-sa-leg" "${tail_set[@]}")"
+leg_starts="$(starts)"
+reset_state
+rc_lpt="$(PG_FX_SLEEP_slow_tail=3 gate "$tmp/sa-lpt.out" --jobs 2 --order lpt --profile "$lpt_profile" --log-dir "$tmp/logs-sa-lpt" "${tail_set[@]}")"
+lpt_starts="$(starts)"
+[[ $rc_leg == 0 && $rc_lpt == 0 && "$(results "$tmp/sa-leg.out")" == "$(results "$tmp/sa-lpt.out")" ]] \
+  && pass "S-a identical PASS/FAIL lines and exit" || fail "S-a rc $rc_leg/$rc_lpt: $(cat "$tmp/sa-lpt.out")"
+grep -qx 'parallel-gate: files=5 parallel=5 serial=0 failed=0 jobs=2' "$tmp/sa-lpt.out" \
+  && grep -qx 'parallel-gate: order=lpt reason=ok jobs=2 jobs_cap=[0-9]*' "$tmp/sa-lpt.out" \
+  && grep -qx 'parallel-gate: order=legacy reason=flag_off jobs=2 jobs_cap=[0-9]*' "$tmp/sa-leg.out" \
+  && pass "S-a summary unchanged, order lines" || fail "S-a order lines: $(grep '^parallel-gate:' "$tmp/sa-lpt.out" "$tmp/sa-leg.out")"
+[[ " $(cut -d' ' -f1-2 <<<"$lpt_starts") " == *' slow_tail '* && "${leg_starts##* }" == slow_tail ]] \
+  && pass "S-a slow file starts first under lpt, last under legacy" || fail "S-a starts legacy='$leg_starts' lpt='$lpt_starts'"
+w_leg="$(wall "$tmp/sa-leg.out")"; w_lpt="$(wall "$tmp/sa-lpt.out")"
+[[ -n $w_leg && -n $w_lpt ]] && (( w_lpt <= w_leg + 500 )) \
+  && pass "S-a lpt total_wall_ms $w_lpt <= legacy $w_leg + 500" || fail "S-a wall lpt=$w_lpt legacy=$w_leg"
+# Exact lpt start order with one worker and no sleeps: slow first, then input order.
+reset_state
+rc="$(PG_FX_SLEEP_pass_a=0 PG_FX_SLEEP_pass_b=0 PG_FX_SLEEP_pass_c=0 PG_FX_SLEEP_pass_d=0 PG_FX_SLEEP_slow_tail=0 \
+  gate "$tmp/sa1.out" --jobs 1 --order lpt --profile "$lpt_profile" --log-dir "$tmp/logs-sa1" "${tail_set[@]}")"
+[[ $rc == 0 && "$(starts)" == 'slow_tail pass_a pass_b pass_c pass_d' ]] \
+  && pass "S-a lpt start order (jobs 1)" || fail "S-a jobs 1 rc=$rc starts '$(starts)'"
+grep -q "\"event\":\"QUEUED\"" "$(run_dir "$tmp/logs-sa1/events")/slow_tail.sh.jsonl" 2>/dev/null \
+  && [[ "$(results "$tmp/sa1.out" | sed 's/ exit=.*//' | tr '\n' ' ')" == "PASS $fx/pass_a.sh PASS $fx/pass_b.sh PASS $fx/pass_c.sh PASS $fx/pass_d.sh PASS $fx/slow_tail.sh " ]] \
+  && pass "S-a result lines stay in argument order" || fail "S-a result order: $(results "$tmp/sa1.out")"
+
+# S-b (AC-3) stale, missing and absent profile: legacy with the reason, input order.
+zero_sleep=(env PG_FX_SLEEP_pass_a=0 PG_FX_SLEEP_pass_b=0 PG_FX_SLEEP_slow_tail=0)
+for sb in "profile_stale|--profile $stale_profile" "profile_missing|--profile $tmp/no-such-profile.json" "profile_missing|"; do
+  reason="${sb%%|*}"; extra="${sb#*|}"
+  reset_state
+  rc=0
+  # shellcheck disable=SC2086
+  "${zero_sleep[@]}" bash "$gate_sh" --jobs 1 --order lpt $extra --log-dir "$tmp/logs-sb" \
+    "$fx/pass_a.sh" "$fx/pass_b.sh" "$fx/slow_tail.sh" >"$tmp/sb.out" 2>&1 </dev/null || rc=$?
+  [[ $rc == 0 ]] && grep -qx "parallel-gate: order=legacy reason=$reason jobs=1 jobs_cap=[0-9]*" "$tmp/sb.out" \
+    && [[ "$(starts)" == 'pass_a pass_b slow_tail' ]] \
+    && pass "S-b '$extra' -> legacy $reason, input order" || fail "S-b '$extra' rc=$rc starts '$(starts)': $(cat "$tmp/sb.out")"
+done
+reset_state
+rc="$(CLAUDE_ISSUE_GATE_ORDER=lpt CLAUDE_ISSUE_GATE_PROFILE="$lpt_profile" PG_FX_SLEEP_pass_a=0 PG_FX_SLEEP_slow_tail=0 \
+  gate "$tmp/sb-env.out" --jobs 1 --log-dir "$tmp/logs-sb-env" "$fx/pass_a.sh" "$fx/slow_tail.sh")"
+[[ $rc == 0 && "$(starts)" == 'slow_tail pass_a' ]] && grep -qx 'parallel-gate: order=lpt reason=ok jobs=1 jobs_cap=[0-9]*' "$tmp/sb-env.out" \
+  && pass "S-b CLAUDE_ISSUE_GATE_ORDER/PROFILE enable lpt" || fail "S-b env rc=$rc starts '$(starts)': $(cat "$tmp/sb-env.out")"
+
+# S-c (AC-2) serial-only under lpt: runs once, after every parallel end.
+reset_state
+rc="$(gate "$tmp/sc.out" --jobs 2 --order lpt --profile "$lpt_profile" --log-dir "$tmp/logs-sc" "$fx/serial_one.sh" "$fx/pass_a.sh" "$fx/pass_b.sh")"
+serial_start="$(grep -n '^start serial_one$' "$PG_FX_STATE/order" | cut -d: -f1)"
+last_par_end="$(grep -n '^end pass_' "$PG_FX_STATE/order" | tail -1 | cut -d: -f1)"
+[[ $rc == 0 && $(runs serial_one) == 1 && -n $serial_start && -n $last_par_end ]] && (( serial_start > last_par_end )) \
+  && grep -qx 'parallel-gate: order=lpt reason=ok jobs=2 jobs_cap=[0-9]*' "$tmp/sc.out" \
+  && pass "S-c serial-only once and after the parallel group under lpt" || fail "S-c rc=$rc: $(tr '\n' ' ' <"$PG_FX_STATE/order") $(cat "$tmp/sc.out")"
+
+# S-d fail under lpt: failed=1, exit 1, every other file ran once.
+reset_state
+rc="$(gate "$tmp/sd.out" --jobs 2 --order lpt --profile "$lpt_profile" --log-dir "$tmp/logs-sd" "$fx/broken.sh" "$fx/pass_a.sh" "$fx/pass_b.sh" "$fx/pass_c.sh")"
+[[ $rc == 1 && $(runs broken) == 1 && $(runs pass_a) == 1 && $(runs pass_b) == 1 && $(runs pass_c) == 1 ]] \
+  && grep -qx 'parallel-gate: files=4 parallel=4 serial=0 failed=1 jobs=2' "$tmp/sd.out" \
+  && grep -qx "FAIL $fx/broken.sh exit=3 log=$tmp/logs-sd/broken.sh.log" "$tmp/sd.out" \
+  && pass "S-d fail under lpt aggregated" || fail "S-d rc=$rc: $(cat "$tmp/sd.out")"
+
+# S-e (AC-4) worker bound: --jobs 50 with CLAUDE_ISSUE_GATE_MAX_JOBS=2.
+reset_state
+rc="$(CLAUDE_ISSUE_GATE_MAX_JOBS=2 gate "$tmp/se.out" --jobs 50 --log-dir "$tmp/logs-se" "$fx/pass_a.sh" "$fx/pass_b.sh" "$fx/pass_c.sh" "$fx/pass_d.sh")"
+cap_line="$(grep -n '^parallel-gate: jobs 50 capped to 2$' "$tmp/se.out" | cut -d: -f1)"
+first_result="$(grep -nE '^(PASS|FAIL) ' "$tmp/se.out" | head -1 | cut -d: -f1)"
+[[ $rc == 0 && -n $cap_line && -n $first_result ]] && (( cap_line < first_result )) \
+  && pass "S-e 'jobs 50 capped to 2' before the results" || fail "S-e cap line rc=$rc: $(cat "$tmp/se.out")"
+grep -qx 'parallel-gate: files=4 parallel=4 serial=0 failed=0 jobs=2' "$tmp/se.out" \
+  && grep -qx 'parallel-gate: order=legacy reason=flag_off jobs=2 jobs_cap=2' "$tmp/se.out" \
+  && pass "S-e summary jobs=2 and jobs_cap=2" || fail "S-e summary: $(cat "$tmp/se.out")"
+p="$(peak)"
+(( p <= 2 )) && pass "S-e at most 2 overlapping fixtures (peak $p)" || fail "S-e peak $p: $(tr '\n' ' ' <"$PG_FX_STATE/order")"
+for bad in x 0 -1 1.5; do
+  reset_state
+  rc="$(CLAUDE_ISSUE_GATE_MAX_JOBS="$bad" gate "$tmp/se-bad.out" --jobs 1 "$fx/pass_a.sh")"
+  [[ $rc == 64 && $(runs pass_a) == 0 ]] && pass "S-e CLAUDE_ISSUE_GATE_MAX_JOBS='$bad' exit 64" || fail "S-e MAX_JOBS='$bad' rc=$rc"
+done
+grep -q 'capped' "$tmp/t1.out" && fail "S-e T1 printed a cap line" || pass "S-e no cap line below the cap"
+
+# S-f (V-2) flag off: no --order / variable -> legacy flag_off, summary unchanged;
+# an invalid variable falls back to legacy invalid_order.
+grep -qx 'parallel-gate: order=legacy reason=flag_off jobs=2 jobs_cap=[0-9]*' "$tmp/t1.out" \
+  && grep -qx 'parallel-gate: files=2 parallel=2 serial=0 failed=0 jobs=2' "$tmp/t1.out" \
+  && pass "S-f flag off: order=legacy reason=flag_off" || fail "S-f T1: $(cat "$tmp/t1.out")"
+reset_state
+rc="$(CLAUDE_ISSUE_GATE_ORDER=bogus PG_FX_SLEEP_pass_a=0 gate "$tmp/sf.out" --jobs 1 --log-dir "$tmp/logs-sf" "$fx/pass_a.sh")"
+[[ $rc == 0 ]] && grep -qx 'parallel-gate: order=legacy reason=invalid_order jobs=1 jobs_cap=[0-9]*' "$tmp/sf.out" \
+  && pass "S-f invalid CLAUDE_ISSUE_GATE_ORDER -> legacy invalid_order" || fail "S-f rc=$rc: $(cat "$tmp/sf.out")"
 
 if (( failures > 0 )); then
   echo "test-parallel-gate: $failures failure(s)" >&2

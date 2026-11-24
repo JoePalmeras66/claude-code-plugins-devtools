@@ -73,6 +73,18 @@
 #                                            deduplication of an already-proven full gate
 #                                            (gate-dedup.sh prove); any other value fails closed
 #                                            with reason `disabled`; rollback = unset or off
+#   CLAUDE_ISSUE_GATE_ORDER                  legacy|lpt, default legacy (feature flag off): start
+#                                            order of parallel-gate.sh's parallel group; lpt =
+#                                            longest profile duration first (gate-order.sh); any
+#                                            other value falls back to legacy, reason invalid_order;
+#                                            --order overrides it; rollback = unset or legacy
+#   CLAUDE_ISSUE_GATE_PROFILE                duration profile (iw.gate-profile v1, gate-order.sh
+#                                            build) read under lpt; --profile overrides it; unset,
+#                                            missing, stale or invalid = legacy with the reason
+#   CLAUDE_ISSUE_GATE_PROFILE_MAX_AGE_DAYS   maximum profile age in days, default 14 (gate-order.sh)
+#   CLAUDE_ISSUE_GATE_MAX_JOBS               positive integer cap of parallel-gate.sh workers;
+#                                            unset or empty = 2 x CPU count (min 2); a larger
+#                                            --jobs is clamped to it; invalid = exit 64
 #   CLAUDE_ISSUE_VERIFY_TASK_PARALLEL        on|off, default on; any other value disables parallel
 #                                            verification tasks (fail closed to serial)
 #   CLAUDE_ISSUE_VERIFY_TASK_JOBS            positive integer upper bound of concurrent verification

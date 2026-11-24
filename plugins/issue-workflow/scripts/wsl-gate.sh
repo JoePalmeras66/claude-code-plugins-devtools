@@ -6,7 +6,11 @@
 #              CLAUDE_ISSUE_WSL_GATE_LAUNCHER (default wsl.exe).
 # Non-empty CLAUDE_ISSUE_RUNNER_EVENTS, CLAUDE_ISSUE_RUNNER_EVENTS_DIR and
 # CLAUDE_ISSUE_RUNNER_PARENT_RUN_ID are forwarded; the events directory is
-# translated with wslpath -a. Logs and events are written through the WSL mount
+# translated with wslpath -a. Non-empty CLAUDE_ISSUE_GATE_ORDER,
+# CLAUDE_ISSUE_GATE_MAX_JOBS and CLAUDE_ISSUE_GATE_PROFILE_MAX_AGE_DAYS are
+# forwarded verbatim; CLAUDE_ISSUE_GATE_PROFILE is translated with wslpath -a
+# and dropped when untranslatable (the gate then falls back to profile_missing).
+# Logs and events are written through the WSL mount
 # into a kept Windows directory under ${TMPDIR:-${TEMP:-/tmp}} named
 # wsl-gate-logs.XXXXXX; output paths are rewritten to their Windows form.
 # WSL TMPDIR is a per-run iw-gate-tmp.<tree>.XXXXXXXX directory removed on exit,
@@ -115,10 +119,17 @@ wsl_logs=${wsl_logs%$'\r'}
 [[ $wsl_logs == /* ]] || stage_failed
 
 env_args=("TMPDIR=$gate_tmp")
-for name in CLAUDE_ISSUE_RUNNER_EVENTS CLAUDE_ISSUE_RUNNER_PARENT_RUN_ID; do
+for name in CLAUDE_ISSUE_RUNNER_EVENTS CLAUDE_ISSUE_RUNNER_PARENT_RUN_ID \
+  CLAUDE_ISSUE_GATE_ORDER CLAUDE_ISSUE_GATE_MAX_JOBS CLAUDE_ISSUE_GATE_PROFILE_MAX_AGE_DAYS; do
   value=${!name:-}
   [[ -z $value ]] || env_args+=("$name=$value")
 done
+# An untranslatable profile path is dropped; the gate then reports profile_missing.
+if [[ -n ${CLAUDE_ISSUE_GATE_PROFILE:-} ]]; then
+  wsl_profile=$(wslx wslpath -a "$(win_path "$CLAUDE_ISSUE_GATE_PROFILE")" 2>/dev/null) || wsl_profile=
+  wsl_profile=${wsl_profile%$'\r'}
+  [[ $wsl_profile != /* ]] || env_args+=("CLAUDE_ISSUE_GATE_PROFILE=$wsl_profile")
+fi
 win_events=
 wsl_events=
 if [[ -n ${CLAUDE_ISSUE_RUNNER_EVENTS_DIR:-} ]]; then

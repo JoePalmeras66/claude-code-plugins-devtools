@@ -87,7 +87,9 @@ has "$skill" 'setup: pytest proposal requires detection' 'Never apply a Python/p
 
 readme="$plugin_root/README.md"
 has "$readme" 'README: config row' '| `CLAUDE_ISSUE_VERIFY_PARALLEL_CMD` | optional, opt-in parallel full gate'
-has "$readme" 'README: names parallel-gate.sh usage' 'scripts/parallel-gate.sh [--jobs N] [--log-dir DIR] [--list] <test file>...'
+has "$readme" 'README: names parallel-gate.sh usage' 'scripts/parallel-gate.sh [--jobs N] [--order legacy|lpt] [--profile FILE] [--log-dir DIR] [--events-dir DIR] [--list] <test file>...'
+has "$readme" 'README: names parallel-gate.sh order line' 'parallel-gate: order=<legacy|lpt> reason=<flag_off|ok|<reason>> jobs=<N> jobs_cap=<C>'
+has "$readme" 'README: names parallel-gate.sh jobs cap clamp' 'parallel-gate: jobs <requested> capped to <cap>'
 has "$readme" 'README: names the serial-only marker' '# issue-workflow: serial-only'
 has "$readme" 'README: names gate-timing.sh' 'tests/timing/gate-timing.sh [--serial-cmd CMD] [--parallel-cmd CMD] [--json OUT]'
 has "$readme" 'README: numbers tracked in #191' 'The measured numbers are tracked in #191'

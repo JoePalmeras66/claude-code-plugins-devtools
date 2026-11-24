@@ -103,6 +103,7 @@
         "plugins/issue-workflow/scripts/run-quiet.sh",
         "plugins/issue-workflow/scripts/progress-note.sh",
         "plugins/issue-workflow/scripts/parallel-gate.sh",
+        "plugins/issue-workflow/scripts/gate-order.sh",
         "plugins/issue-workflow/scripts/wsl-gate.sh",
         "plugins/issue-workflow/scripts/wsl-tasks.sh",
         "plugins/issue-workflow/scripts/verify-tasks.sh",

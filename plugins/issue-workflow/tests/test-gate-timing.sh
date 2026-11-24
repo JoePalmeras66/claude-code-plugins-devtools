@@ -4,7 +4,9 @@
 # the real verification gate never runs. Every case runs in a temporary
 # directory outside any git repository, so no .claude/settings.json fallback
 # applies. It also covers tests/timing/full-gate-check.sh (issue #191) on
-# fixture run files and a fixture report. Run from anywhere:
+# fixture run files and a fixture report, and tests/timing/parallel-gate-sweep.sh
+# plus parallel-gate-sweep-check.sh (issue #338) on one bounded synthetic sweep
+# with temp-dir report and data. Run from anywhere:
 #   bash plugins/issue-workflow/tests/test-gate-timing.sh
 set -euo pipefail
 
@@ -209,6 +211,73 @@ if [[ $rc -eq 64 ]]; then pass "full-gate-check: malformed run file"; else fail 
 
 run_check "$fg/report.md" "$fg/data" --bogus
 if [[ $rc -eq 64 ]]; then pass "full-gate-check: unknown option"; else fail "full-gate-check: unknown option: exit $rc"; fi
+
+# 19-25. tests/timing/parallel-gate-sweep.sh and parallel-gate-sweep-check.sh
+# (issue #338): one bounded synthetic sweep (unit 200 ms, jobs 2, 3 runs per
+# order) whose report and data stay in $tmp; the committed timing files are
+# never read here.
+sweep="$plugin_root/tests/timing/parallel-gate-sweep.sh"
+sweep_check="$plugin_root/tests/timing/parallel-gate-sweep-check.sh"
+[[ -x "$sweep" ]] || fail "$sweep must exist and be executable"
+[[ -x "$sweep_check" ]] || fail "$sweep_check must exist and be executable"
+sw="$tmp/sweep"
+mkdir -p "$sw"
+rc=0
+bash "$sweep" --synthetic --unit-ms 200 --runs 3 --jobs-list 2 --orders legacy,lpt \
+  --json "$sw/data.json" >"$sw/report.md" 2>"$sw/stderr" || rc=$?
+if [[ $rc -eq 0 && -s "$sw/data.json" && -s "$sw/report.md" ]]; then
+  pass "sweep: synthetic run exits 0 and writes report and data"
+else
+  fail "sweep: synthetic run exit $rc: $(tail -n 5 "$sw/stderr" | tr -d '\r')"
+fi
+if [[ -s "$sw/data.json" ]] && tr -d '\r' <"$sw/data.json" | jq -e '
+    .schema == "iw.gate-sweep" and .version == 1 and (.platform | type) == "string"
+    and (.cpus | type) == "number" and (.head | type) == "string"
+    and (.inputs | length) == 7
+    and (.runs | length) == 6
+    and all(.runs[]; .exit == 0 and .jobs == 2 and .jobs_effective <= .jobs_cap)
+    and all(.runs[]; . as $r | all(["total_wall_ms", "parallel_span_ms", "serial_ms", "queue_wait_sum_ms",
+              "queue_wait_max_ms", "active_sum_ms", "peak_concurrency", "utilisation_pct", "cpu_ms"][];
+              ($r[.] | type) == "number"))
+    and ([.runs[] | select(.order == "lpt")] | length == 3 and all(.[]; .reason == "ok" and .gate_order == "lpt"))
+    and ([.runs[] | select(.order == "legacy")] | length == 3 and all(.[]; .reason == "flag_off" and .gate_order == "legacy"))
+    and ([.variants[] | "\(.order)/\(.jobs)"] == ["legacy/2", "lpt/2"])
+    and all(.variants[]; .runs == 3 and .failed == 0 and (.wall_median_ms | type) == "number"
+      and (.wall_p95_ms | type) == "number" and (.queue_median_ms | type) == "number"
+      and (.cpu_median_ms | type) == "number" and .peak_concurrency <= 2)' >/dev/null; then
+  pass "sweep: 6 runs, both variants, all exits 0, fields present, lpt reason=ok, legacy reason=flag_off"
+else
+  fail "sweep: JSON data does not have the expected shape"
+fi
+if grep -q '^| legacy | 2 |' "$sw/report.md" && grep -q '^| lpt | 2 |' "$sw/report.md"; then
+  pass "sweep: report table names both variants"
+else
+  fail "sweep: report table lacks a variant row"
+fi
+
+rc=0
+bash "$sweep" --synthetic --unit-ms 200 --runs 2 --jobs-list 2 >/dev/null 2>&1 || rc=$?
+if [[ $rc -eq 64 ]]; then pass "sweep: --runs 2 exits 64"; else fail "sweep: --runs 2: exit $rc, want 64"; fi
+
+# run_sweep_check <report> <data> : sets out, rc.
+run_sweep_check() {
+  rc=0
+  out="$(bash "$sweep_check" "$1" "$2" 2>&1)" || rc=$?
+  out="${out//$'\r'/}"
+}
+run_sweep_check "$sw/report.md" "$sw/data.json"
+if [[ $rc -eq 0 && "$out" == "parallel-gate-sweep-check: PASS" ]]; then pass "sweep-check: generated report"; else fail "sweep-check: generated report: exit $rc: $out"; fi
+
+# Tamper with the legacy wall median (8th column) in the report.
+awk -F' \\| ' 'BEGIN { OFS = " | " } /^\| legacy \| 2 \|/ { $8 = $8 + 1 } { print }' "$sw/report.md" >"$sw/tampered.md"
+if cmp -s "$sw/report.md" "$sw/tampered.md"; then fail "sweep-check: tampered fixture is unchanged"; fi
+run_sweep_check "$sw/tampered.md" "$sw/data.json"
+if [[ $rc -eq 1 && "$out" == *"parallel-gate-sweep-check: FAIL report row legacy/2 differs"* ]]; then pass "sweep-check: tampered number"; else fail "sweep-check: tampered number: exit $rc: $out"; fi
+
+# A variant with only 2 runs.
+tr -d '\r' <"$sw/data.json" | jq -c '.runs |= map(select(.order != "lpt" or .run != 3))' | tr -d '\r' >"$sw/two-runs.json"
+run_sweep_check "$sw/report.md" "$sw/two-runs.json"
+if [[ $rc -eq 1 && "$out" == *"FAIL variant lpt/2 has 2 runs (< 3)"* ]]; then pass "sweep-check: 2-run variant"; else fail "sweep-check: 2-run variant: exit $rc: $out"; fi
 
 if [[ "$failures" -gt 0 ]]; then
   echo "$failures failure(s)" >&2
