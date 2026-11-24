@@ -35,7 +35,7 @@ git rev-parse HEAD^ >"$STUB_PROBE.parent"
 git cat-file -e "$STUB_OLDER^{commit}"
 git rev-parse "$STUB_OLDER^{commit}" >"$STUB_PROBE.older"
 git status --porcelain >"$STUB_PROBE.status"
-env | grep '^CLAUDE_ISSUE_RUNNER_' >"$STUB_PROBE.env" || true
+env | grep -E '^CLAUDE_ISSUE_(RUNNER|GATE)_' >"$STUB_PROBE.env" || true
 EOF
 git -C "$repo" add -A
 git -C "$repo" commit -qm 'fixture history'
@@ -48,6 +48,7 @@ printf 'conv=%s %s\n' "${MSYS2_ARG_CONV_EXCL-unset}" "$*" >>"$STUB_LOG"
 # Windows environment does not cross into WSL; staging uses the distro's temp dir.
 unset MSYS2_ARG_CONV_EXCL
 unset CLAUDE_ISSUE_RUNNER_EVENTS CLAUDE_ISSUE_RUNNER_EVENTS_DIR CLAUDE_ISSUE_RUNNER_PARENT_RUN_ID
+unset CLAUDE_ISSUE_GATE_ORDER CLAUDE_ISSUE_GATE_MAX_JOBS CLAUDE_ISSUE_GATE_PROFILE CLAUDE_ISSUE_GATE_PROFILE_MAX_AGE_DAYS
 export TMPDIR="$STUB_ROOT/tmp"
 mkdir -p "$TMPDIR"
 [[ $# -ge 4 && $1 == -d && -n $2 ]] || exit 64
@@ -83,6 +84,7 @@ fi
 if [[ $1 == sh && ${2-} == -c && ${!#} == jq && ${STUB_NO_JQ:-} == 1 ]]; then exit 1; fi
 if [[ $1 == wslpath && ${2-} == -a && $# -eq 3 ]]; then
   printf 'wslpath %s\n' "$3" >>"$STUB_LOG"
+  [[ $3 != *untranslatable* ]] || exit 1
   if [[ $3 == */objects ]]; then
     printf '%s\n' "$3"
   else
@@ -179,12 +181,14 @@ check_cleanup 'clean pass' "$clean_tree"
 
 # Runner settings are passed explicitly into the distro only when supplied.
 unset CLAUDE_ISSUE_RUNNER_EVENTS CLAUDE_ISSUE_RUNNER_EVENTS_DIR CLAUDE_ISSUE_RUNNER_PARENT_RUN_ID
+unset CLAUDE_ISSUE_GATE_ORDER CLAUDE_ISSUE_GATE_MAX_JOBS CLAUDE_ISSUE_GATE_PROFILE CLAUDE_ISSUE_GATE_PROFILE_MAX_AGE_DAYS
 : >"$STUB_LOG"
 before_tmp=$(count_distro_tmp)
 run
 check_code 'unset runner variables' 0
 [[ ! -s $STUB_PROBE.env ]] && pass || fail 'unset runner variables reached WSL'
 ! grep -q 'CLAUDE_ISSUE_RUNNER_' "$STUB_LOG" && pass || fail 'unset runner variables appeared in launcher argv'
+! grep -q 'CLAUDE_ISSUE_GATE_' "$STUB_LOG" && pass || fail 'unset gate variables appeared in launcher argv'
 [[ $(count_distro_tmp) -eq $before_tmp ]] && pass || fail 'unset runner run left distro temp'
 
 export CLAUDE_ISSUE_RUNNER_EVENTS=off
@@ -216,6 +220,31 @@ event_dir_unix=$(to_unix "$event_dir")
 [[ -f $event_dir_unix/run.jsonl ]] && jq -e 'select(.event == "RUN_START" and .parent_run_id == "parent-397")' "$event_dir_unix/run.jsonl" >/dev/null && pass || fail 'RUN_START lacks parent run ID'
 [[ $(count_distro_tmp) -eq $before_tmp ]] && pass || fail 'parent ID run left distro temp'
 unset CLAUDE_ISSUE_RUNNER_EVENTS_DIR CLAUDE_ISSUE_RUNNER_PARENT_RUN_ID
+
+# Gate order, worker cap and profile settings reach the distro only when supplied.
+export CLAUDE_ISSUE_RUNNER_EVENTS=off CLAUDE_ISSUE_GATE_ORDER=lpt CLAUDE_ISSUE_GATE_MAX_JOBS=3
+export CLAUDE_ISSUE_GATE_PROFILE="$tmp/gate-profile.json" CLAUDE_ISSUE_GATE_PROFILE_MAX_AGE_DAYS=7
+: >"$STUB_LOG"
+before_tmp=$(count_distro_tmp)
+run
+check_code 'gate variables' 0
+grep -Fxq 'CLAUDE_ISSUE_GATE_ORDER=lpt' "$STUB_PROBE.env" && pass || fail 'gate order did not reach WSL'
+grep -Fxq 'CLAUDE_ISSUE_GATE_MAX_JOBS=3' "$STUB_PROBE.env" && pass || fail 'gate worker cap did not reach WSL'
+grep -Fxq 'CLAUDE_ISSUE_GATE_PROFILE_MAX_AGE_DAYS=7' "$STUB_PROBE.env" && pass || fail 'gate profile age did not reach WSL'
+grep -Fxq "CLAUDE_ISSUE_GATE_PROFILE=$tmp/gate-profile.json/." "$STUB_PROBE.env" && pass || fail 'gate profile was not translated'
+grep -Fq "wslpath $(to_win "$tmp/gate-profile.json")" "$STUB_LOG" && pass || fail 'gate profile did not use wslpath'
+grep -Fq 'CLAUDE_ISSUE_GATE_MAX_JOBS=3' "$STUB_LOG" && pass || fail 'gate worker cap missing from launcher argv'
+[[ $(count_distro_tmp) -eq $before_tmp ]] && pass || fail 'gate variables run left distro temp'
+
+unset CLAUDE_ISSUE_GATE_ORDER CLAUDE_ISSUE_GATE_MAX_JOBS CLAUDE_ISSUE_GATE_PROFILE_MAX_AGE_DAYS
+export CLAUDE_ISSUE_GATE_PROFILE="$tmp/untranslatable/gate-profile.json"
+: >"$STUB_LOG"
+run
+check_code 'untranslatable gate profile' 0
+! grep -q '^CLAUDE_ISSUE_GATE_' "$STUB_PROBE.env" && pass || fail 'untranslatable profile or unset gate variables reached WSL'
+grep -Fq 'wslpath ' "$STUB_LOG" && ! grep -q 'CLAUDE_ISSUE_GATE_' <(grep -v '^wslpath ' "$STUB_LOG") && pass || fail 'untranslatable profile appeared in launcher argv'
+[[ $output != *'staging failed'* ]] && pass || fail 'untranslatable profile failed staging'
+unset CLAUDE_ISSUE_GATE_PROFILE
 
 printf '#!/usr/bin/env bash\necho wsl-gate-fail-marker\nexit 1\n' >"$repo/plugins/issue-workflow/tests/test-a.sh"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/plugins/issue-workflow/tests/test-c.sh"
