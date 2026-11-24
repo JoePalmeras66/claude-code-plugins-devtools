@@ -71,8 +71,10 @@ jobs_n="$configured_jobs"
 if [[ -n $requested_jobs ]] && (( 10#$requested_jobs < 10#$configured_jobs )); then jobs_n="$requested_jobs"; fi
 parallel_on=true
 verify_task_parallel_enabled || parallel_on=false
+platform_mode="$(verify_task_platform)" || usage
+case "$platform_mode" in native|wsl|require-wsl) ;; *) usage ;; esac
 
-declare -a ids=() criteria=() kinds=() commands=() depends=() mutates=() groups=() reasons=() topo=()
+declare -a ids=() criteria=() kinds=() commands=() depends=() mutates=() groups=() reasons=() topo=() platforms=() platform_reasons=() fallback_reasons=()
 declare -A index=() edges=()
 state=header
 while IFS= read -r line || [[ -n $line ]]; do
@@ -149,10 +151,33 @@ for i in "${!ids[@]}"; do
   if [[ -n $reason ]]; then groups[$i]=serial; else groups[$i]=parallel; fi
 done
 
+if [[ $platform_mode != native ]]; then
+  repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 3
+  for i in "${!ids[@]}"; do
+    platforms[$i]=native; platform_reasons[$i]=''
+    if [[ ${kinds[$i]} != test ]]; then platform_reasons[$i]=kind
+    elif [[ ${mutates[$i]} != no ]]; then platform_reasons[$i]=mutates
+    elif [[ ${reasons[$i]} == mutating-command ]]; then platform_reasons[$i]=ineligible_command
+    elif [[ ${commands[$i]} =~ ^bash[\ ]([A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*)\.sh$ ]]; then
+      script_path="${BASH_REMATCH[1]}.sh"
+      if [[ $script_path == *..* || ! -f $repo_root/$script_path ]]; then platform_reasons[$i]=ineligible_command
+      elif grep -Eq '^# issue-workflow: windows-only( \(.*\))?[[:space:]]*$' "$repo_root/$script_path"; then platform_reasons[$i]=windows_only
+      else platforms[$i]=wsl; fi
+    else platform_reasons[$i]=ineligible_command; fi
+  done
+else
+  for i in "${!ids[@]}"; do platforms[$i]=native; done
+fi
+
 if [[ $action == classify ]]; then
   for i in "${!ids[@]}"; do
-    if [[ ${groups[$i]} == parallel ]]; then printf 'parallel %s\n' "${ids[$i]}"
-    else printf 'serial %s reason=%s\n' "${ids[$i]}" "${reasons[$i]}"; fi
+    if [[ ${groups[$i]} == parallel ]]; then printf 'parallel %s' "${ids[$i]}"
+    else printf 'serial %s reason=%s' "${ids[$i]}" "${reasons[$i]}"; fi
+    if [[ $platform_mode != native ]]; then
+      printf ' platform=%s' "${platforms[$i]}"
+      [[ -z ${platform_reasons[$i]} ]] || printf ' platform_reason=%s' "${platform_reasons[$i]}"
+    fi
+    printf '\n'
   done
   exit 0
 fi
@@ -228,8 +253,9 @@ fi
 
 # Exactly one table row is accepted. Metadata stays outside the table.
 read_evidence_raw() {
-  local file="$1" expected="$2" line n=0
+  local file="$1" expected="$2" line n=0 seen_platform=false seen_backend=false seen_fallback=false seen_snapshot=false
   evidence_result='' evidence_ms='' evidence_exit='' evidence_log='' evidence_shared='' evidence_members='' evidence_fingerprint=''
+  evidence_platform='' evidence_backend='' evidence_fallback='' evidence_snapshot=''
   [[ -r $file ]] || return 1
   while IFS= read -r line || [[ -n $line ]]; do
     line="${line%$'\r'}"
@@ -237,6 +263,10 @@ read_evidence_raw() {
       'Shared: '*) [[ -z $evidence_shared ]] || return 1; evidence_shared="${line#Shared: }"; [[ -n $evidence_shared ]] || return 1; continue ;;
       'Shared-Members: '*) [[ -z $evidence_members ]] || return 1; evidence_members="${line#Shared-Members: }"; [[ -n $evidence_members ]] || return 1; continue ;;
       'Fingerprint: '*) [[ -z $evidence_fingerprint ]] || return 1; evidence_fingerprint="${line#Fingerprint: }"; [[ -n $evidence_fingerprint ]] || return 1; continue ;;
+      'Platform: '*) [[ $seen_platform == false ]] || return 1; seen_platform=true; evidence_platform="${line#Platform: }"; [[ $evidence_platform == native || $evidence_platform == wsl ]] || return 1; continue ;;
+      'Backend: '*) [[ $seen_backend == false ]] || return 1; seen_backend=true; evidence_backend="${line#Backend: }"; [[ $evidence_backend == git-bash || $evidence_backend == wsl:* ]] || return 1; continue ;;
+      'Fallback-Reason: '*) [[ $seen_fallback == false ]] || return 1; seen_fallback=true; evidence_fallback="${line#Fallback-Reason: }"; [[ $evidence_fallback =~ ^[a-z_]+$ ]] || return 1; continue ;;
+      'Snapshot: '*) [[ $seen_snapshot == false ]] || return 1; seen_snapshot=true; evidence_snapshot="${line#Snapshot: }"; [[ -n $evidence_snapshot ]] || return 1; continue ;;
     esac
     [[ $line == '|'* ]] || continue
     bars="${line//[^|]/}"
@@ -267,17 +297,19 @@ read_evidence_raw() {
 }
 
 read_evidence() {
-  local file="$1" expected="$2" leader member_result member_exit member_fp member_log
+  local file="$1" expected="$2" leader member_result member_exit member_fp member_log member_platform member_backend member_fallback member_snapshot
   read_evidence_raw "$file" "$expected" || return 1
   [[ -n $evidence_shared ]] || return 0
   [[ -n ${index[$evidence_shared]+x} && -n $evidence_fingerprint ]] || return 1
   [[ -z $evidence_members ]] || return 1
   leader="$evidence_shared" member_result="$evidence_result" member_exit="$evidence_exit" member_fp="$evidence_fingerprint"
   member_log="$evidence_log"
+  member_platform="$evidence_platform" member_backend="$evidence_backend" member_fallback="$evidence_fallback" member_snapshot="$evidence_snapshot"
   [[ ${commands[${index[$leader]}]} == "${commands[${index[$expected]}]}" ]] || return 1
   read_evidence_raw "$out_dir/tasks/$leader.md" "$leader" || return 1
   [[ -z $evidence_shared && -n $evidence_members && $evidence_fingerprint == "$member_fp" ]] || return 1
   [[ $evidence_result == "$member_result" && $evidence_exit == "$member_exit" ]] || return 1
+  [[ $evidence_platform == "$member_platform" && $evidence_backend == "$member_backend" && $evidence_fallback == "$member_fallback" && $evidence_snapshot == "$member_snapshot" ]] || return 1
   [[ $member_log == "$out_dir/logs/$leader.log" ]] || return 1
   [[ ,$evidence_members, == *,$expected,* ]] || return 1
   evidence_result="$member_result"; evidence_exit="$member_exit"; evidence_fingerprint="$member_fp"
@@ -296,20 +328,45 @@ write_evidence() {
     [[ -z $shared ]] || printf 'Shared: %s\n' "$shared"
     [[ -z $fp ]] || printf 'Fingerprint: %s\n' "$fp"
     [[ -z $members ]] || printf 'Shared-Members: %s\n' "$members"
+    if [[ $platform_mode != native ]]; then
+      printf 'Platform: %s\n' "${platforms[$i]}"
+      if [[ ${platforms[$i]} == wsl ]]; then
+        printf 'Backend: wsl:%s\n' "$wsl_distro"
+        [[ -z $wsl_snapshot ]] || printf 'Snapshot: %s\n' "$wsl_snapshot"
+      else
+        printf 'Backend: git-bash\n'
+      fi
+      [[ -z ${fallback_reasons[$i]:-} ]] || printf 'Fallback-Reason: %s\n' "${fallback_reasons[$i]}"
+    fi
   } > "$tmp"
   mv -f "$tmp" "$file" || return
   progress_note test
 }
 
 aggregate() {
-  local i result pass=0 fail=0 blocked=0 fail_fast_not_run=0 shared_count=0 verdict tmp
+  local i result pass=0 fail=0 blocked=0 fail_fast_not_run=0 shared_count=0 wsl_drift=0 verdict tmp current_head='' current_tree='' current_config='' snapshot_head snapshot_tree snapshot_config
   mkdir -p "$out_dir" || return 3
   tmp="$(mktemp "$out_dir/.aggregate.XXXXXX")" || return 3
   {
     printf '| Id | Result | Evidence |\n|---|---|---|\n'
     for i in "${!ids[@]}"; do
       result=BLOCKED
-      if read_evidence "$out_dir/tasks/${ids[$i]}.md" "${ids[$i]}"; then result="$evidence_result"; fi
+      if read_evidence "$out_dir/tasks/${ids[$i]}.md" "${ids[$i]}"; then
+        result="$evidence_result"
+        if [[ $evidence_platform == wsl ]]; then
+          if [[ -z $current_head ]]; then
+            current_head="$(git rev-parse --verify HEAD 2>/dev/null)" || current_head=-
+            current_tree="$(worktree_tree 2>/dev/null)" || current_tree=-
+            current_config="$(config_fingerprint 2>/dev/null)" || current_config=-
+          fi
+          if [[ $evidence_snapshot =~ ^head=([0-9a-f]{40,64})[[:space:]]tree=([0-9a-f]{40,64})[[:space:]]config=([0-9a-f]{40,64})[[:space:]]attempt=([^[:space:]]+)$ ]]; then
+            snapshot_head="${BASH_REMATCH[1]}" snapshot_tree="${BASH_REMATCH[2]}" snapshot_config="${BASH_REMATCH[3]}"
+            if [[ $snapshot_head != "$current_head" || $snapshot_tree != "$current_tree" || $snapshot_config != "$current_config" ]]; then result=BLOCKED; wsl_drift=$((wsl_drift+1)); fi
+          else result=BLOCKED; wsl_drift=$((wsl_drift+1)); fi
+        fi
+      elif [[ -r $out_dir/tasks/${ids[$i]}.md ]] && grep -q '^Platform: wsl$' "$out_dir/tasks/${ids[$i]}.md"; then
+        wsl_drift=$((wsl_drift+1))
+      fi
       if [[ -r $out_dir/tasks/${ids[$i]}.md ]] && grep -q '^Shared: ' "$out_dir/tasks/${ids[$i]}.md"; then shared_count=$((shared_count+1)); fi
       if [[ $result == BLOCKED ]] && grep -q '^Reason: not_run_due_to_fail_fast\([[:space:]]\|$\)' "$out_dir/tasks/${ids[$i]}.md" 2>/dev/null; then
         fail_fast_not_run=$((fail_fast_not_run+1))
@@ -325,6 +382,7 @@ aggregate() {
     printf 'TASKS_VERDICT: %s\nTASKS: %s/%s/%s\n' "$verdict" "$pass" "$fail" "$blocked"
     (( shared_count == 0 )) || printf 'SHARED: %s\n' "$shared_count"
     (( fail_fast_not_run == 0 )) || printf 'FAIL_FAST_NOT_RUN: %s\n' "$fail_fast_not_run"
+    (( wsl_drift == 0 )) || printf 'WSL_DRIFT: %s\n' "$wsl_drift"
   } > "$tmp"
   mv -f "$tmp" "$out_dir/aggregate.md"
   case "$verdict" in PASS) return 0;; FAIL) return 1;; BLOCKED) return 7;; esac
@@ -371,7 +429,15 @@ tmp_base="${TMPDIR:-${TEMP:-/tmp}}"
 if [[ $tmp_base == *\\* || $tmp_base == [A-Za-z]:* ]] && command -v cygpath >/dev/null 2>&1; then tmp_base="$(cygpath -u "$tmp_base")"; fi
 work="$(mktemp -d "$tmp_base/verify-tasks.XXXXXX")" || exit 3
 mkdir -p "$work/started" "$work/blocked" || exit 3
-cleanup() { local pids; pids="$(jobs -pr)"; [[ -z $pids ]] || kill $pids 2>/dev/null || true; rm -rf "$work"; }
+wsl_backend="$script_dir/wsl-tasks.sh" wsl_session="$work/wsl-session" wsl_distro="${CLAUDE_ISSUE_WSL_DISTRO:-Ubuntu}" wsl_snapshot='' wsl_stage_reason=''
+wsl_requested=0
+for i in "${!ids[@]}"; do [[ ${platforms[$i]} != wsl ]] || wsl_requested=$((wsl_requested+1)); done
+cleanup() {
+  local pids
+  pids="$(jobs -pr)"; [[ -z $pids ]] || kill $pids 2>/dev/null || true
+  if (( wsl_requested > 0 )); then bash "$wsl_backend" cleanup --session-dir "$wsl_session" >/dev/null 2>&1 || true; fi
+  rm -rf -- "${work:?}"
+}
 # Timing events (issue 332): ids, groups and codes only, never a task command.
 runner_events_init "$out_dir/events" verify-tasks
 events_report() {
@@ -386,8 +452,10 @@ on_signal() {
     [[ -f $f ]] || continue
     i="${f##*/}"; start=''
     { read -r start < "$f"; } 2>/dev/null || true
-    runner_event_end "${ids[$i]}" "${ids[$i]}" "${groups[$i]}" "$code" "$status" "${start:--}"
+    if [[ $platform_mode == native ]]; then runner_event_end "${ids[$i]}" "${ids[$i]}" "${groups[$i]}" "$code" "$status" "${start:--}"
+    else runner_event_end "${ids[$i]}" "${ids[$i]}" "${groups[$i]}" "$code" "$status" "${start:--}" '' "${platforms[$i]}" "$(task_backend "$i")" "${fallback_reasons[$i]:-}"; fi
   done
+  if (( wsl_requested > 0 )); then bash "$wsl_backend" cleanup --session-dir "$wsl_session" >/dev/null 2>&1 || true; fi
   runner_events_finish "$code" "$status"
   events_report
   exit "$code"
@@ -395,6 +463,44 @@ on_signal() {
 trap cleanup EXIT
 trap 'on_signal INT 130' INT
 trap 'on_signal TERM 143' TERM
+
+task_backend() {
+  if [[ ${platforms[$1]} == wsl ]]; then printf 'wsl:%s' "$wsl_distro"; else printf 'git-bash'; fi
+}
+task_end() {
+  local i="$1" code="$2" result="$3" start="$4" reason="${5:-}"
+  if [[ $platform_mode == native ]]; then
+    if (( $# >= 5 )); then runner_event_end "${ids[$i]}" "${ids[$i]}" "${groups[$i]}" "$code" "$result" "$start" "$reason"
+    else runner_event_end "${ids[$i]}" "${ids[$i]}" "${groups[$i]}" "$code" "$result" "$start"; fi
+  else runner_event_end "${ids[$i]}" "${ids[$i]}" "${groups[$i]}" "$code" "$result" "$start" "$reason" "${platforms[$i]}" "$(task_backend "$i")" "${fallback_reasons[$i]:-}"; fi
+}
+
+if (( wsl_requested > 0 )); then
+  stage_output="$(bash "$wsl_backend" stage --session-dir "$wsl_session" --log-dir "$out_dir/logs")"
+  stage_rc=$?
+  if (( stage_rc != 0 )); then
+    if [[ $stage_output == 'WSL_TASKS_UNAVAILABLE: '* ]]; then wsl_stage_reason="${stage_output#WSL_TASKS_UNAVAILABLE: }"
+    else wsl_stage_reason=staging_failed; fi
+    [[ $wsl_stage_reason =~ ^[a-z_]+$ ]] || wsl_stage_reason=staging_failed
+    if [[ $platform_mode == wsl ]]; then
+      for i in "${!ids[@]}"; do
+        if [[ ${platforms[$i]} == wsl ]]; then platforms[$i]=native; fallback_reasons[$i]="$wsl_stage_reason"; fi
+      done
+    fi
+  else
+    session_head='' session_tree='' session_config='' session_attempt=''
+    while IFS='=' read -r key value; do
+      case "$key" in
+        HEAD) session_head="$value" ;;
+        TREE) session_tree="$value" ;;
+        CONFIG) session_config="$value" ;;
+        ATTEMPT) session_attempt="$value" ;;
+        DISTRO) wsl_distro="$value" ;;
+      esac
+    done < "$wsl_session/session"
+    wsl_snapshot="head=${session_head:--} tree=${session_tree:--} config=${session_config:--} attempt=${session_attempt:--}"
+  fi
+fi
 
 shared_fingerprint() {
   local head tree config
@@ -408,7 +514,22 @@ shared_fingerprint() {
 }
 
 run_one() {
-  local i="$1" start rc ms result event_start reason='' blocked_file code fp='' after_fp='' member member_result member_code member_reason
+  local i="$1" start rc ms result event_start reason='' blocked_file code fp='' after_fp='' member member_result member_code member_reason exec_output check_output check_rc
+  if [[ ${platforms[$i]} == wsl && -n $wsl_stage_reason ]]; then
+    : > "$out_dir/logs/${ids[$i]}.log"
+    end_not_run "$i" BLOCKED - "wsl_$wsl_stage_reason"
+    write_evidence "$i" BLOCKED - 0 "wsl_$wsl_stage_reason"
+    if [[ -n ${shared_members[$i]:-} ]]; then
+      IFS=, read -r -a members <<< "${shared_members[$i]}"
+      for member in "${members[@]}"; do
+        local mi="${index[$member]}"
+        platforms[$mi]="${platforms[$i]}"
+        end_not_run "$mi" BLOCKED - "wsl_$wsl_stage_reason"
+        write_evidence "$mi" BLOCKED - 0 "wsl_$wsl_stage_reason" "${ids[$i]}"
+      done
+    fi
+    return 0
+  fi
   mkdir -p "$work/tmp/${ids[$i]}"
   blocked_file="$work/blocked/${ids[$i]}"
   if [[ -n ${shared_members[$i]:-} ]]; then fp="$(shared_fingerprint "${commands[$i]}")" || fp=unavailable; fi
@@ -416,22 +537,44 @@ run_one() {
   event_start="$_RE_NOW"
   printf '%s\n' "$event_start" > "$work/started/$i"
   start="$(now_ms)"
-  TMPDIR="$work/tmp/${ids[$i]}" VERIFY_TASK_BLOCKED_FILE="$blocked_file" bash -c "${commands[$i]}" >"$out_dir/logs/${ids[$i]}.log" 2>&1 </dev/null
-  rc=$?
+  if [[ ${platforms[$i]} == wsl ]]; then
+    script_path="${commands[$i]#bash }"
+    exec_output="$(bash "$wsl_backend" exec --session-dir "$wsl_session" --id "${ids[$i]}" --log "$out_dir/logs/${ids[$i]}.log" --blocked-file "$blocked_file" --script "$script_path")"
+    rc=$?
+    if (( rc == 69 )); then
+      if [[ $exec_output == 'WSL_TASKS_UNAVAILABLE: '* ]]; then reason="wsl_${exec_output#WSL_TASKS_UNAVAILABLE: }"
+      else reason=wsl_staging_failed; fi
+      [[ $reason =~ ^wsl_[a-z_]+$ ]] || reason=wsl_staging_failed
+    fi
+    check_output="$(bash "$wsl_backend" check --session-dir "$wsl_session")"
+    check_rc=$?
+  else
+    TMPDIR="$work/tmp/${ids[$i]}" VERIFY_TASK_BLOCKED_FILE="$blocked_file" bash -c "${commands[$i]}" >"$out_dir/logs/${ids[$i]}.log" 2>&1 </dev/null
+    rc=$?
+    check_rc=0
+  fi
   ms=$(( $(now_ms) - start ))
   result=PASS; (( rc == 0 )) || result=FAIL
   code="$rc"
+  if [[ ${platforms[$i]} == wsl && $rc == 69 ]]; then result=BLOCKED; code=-; fi
   if (( rc != 0 )) && [[ -f $blocked_file ]]; then
     reason="$(< "$blocked_file")"
     while [[ $reason == *$'\r' ]]; do reason="${reason%$'\r'}"; done
     if [[ $reason =~ ^[a-z_]+$ ]]; then result=BLOCKED; code=-; fi
+  fi
+  if [[ ${platforms[$i]} == wsl && $check_rc != 0 ]]; then
+    result=BLOCKED; code=-
+    if (( check_rc == 5 )); then reason=wsl_snapshot_drift
+    elif [[ $check_output == 'WSL_TASKS_UNAVAILABLE: '* ]]; then reason="wsl_${check_output#WSL_TASKS_UNAVAILABLE: }"
+    else reason=wsl_staging_failed; fi
   fi
   if [[ $fail_fast_on == true && $result == FAIL ]] && (( rc >= 1 && rc <= 123 )); then
     if mkdir "$work/failfast.d" 2>/dev/null; then
       printf '%s %s\n' "${ids[$i]}" "$rc" > "$work/failfast.d/trigger"
     fi
   fi
-  runner_event_end "${ids[$i]}" "${ids[$i]}" "${groups[$i]}" "$rc" "$result" "$event_start"
+  if [[ $platform_mode == native ]]; then task_end "$i" "$rc" "$result" "$event_start"
+  else task_end "$i" "$rc" "$result" "$event_start" "$reason"; fi
   rm -f "$work/started/$i"
   if [[ -n ${shared_members[$i]:-} ]]; then
     after_fp="$(shared_fingerprint "${commands[$i]}")" || after_fp=unavailable
@@ -439,6 +582,7 @@ run_one() {
     IFS=, read -r -a members <<< "${shared_members[$i]}"
     for member in "${members[@]}"; do
       local mi="${index[$member]}"
+      platforms[$mi]="${platforms[$i]}"; fallback_reasons[$mi]="${fallback_reasons[$i]:-}"
       member_result="$result" member_code="$code" member_reason=''
       if [[ $fp != "$after_fp" ]]; then member_result=BLOCKED; member_code=-; member_reason=shared_fingerprint_drift
       elif [[ $result == BLOCKED ]]; then member_result=BLOCKED; member_code=-; member_reason=shared_leader_blocked; fi
@@ -451,7 +595,7 @@ run_one() {
 
 # A task that never starts gets END without START: BLOCKED has exit null and no duration.
 end_not_run() {
-  runner_event_end "${ids[$1]}" "${ids[$1]}" "${groups[$1]}" "$3" "$2" - "${4:-}"
+  task_end "$1" "$3" "$2" - "${4:-}"
 }
 
 fail_fast_not_run=0; fail_fast_csv=''; fail_fast_tree=''; fail_fast_head=''
@@ -514,7 +658,9 @@ for i in "${topo[@]}"; do
       if ! read_evidence "$out_dir/tasks/$dep.md" "$dep" || [[ $evidence_result != PASS ]]; then blocked_by="$dep"; break; fi
     done
   fi
-  if [[ -n $blocked_by ]]; then
+  if [[ ${platforms[$i]} == wsl && -n $wsl_stage_reason ]]; then
+    run_one "$i"
+  elif [[ -n $blocked_by ]]; then
     : > "$out_dir/logs/${ids[$i]}.log"
     end_not_run "$i" BLOCKED -
     write_evidence "$i" BLOCKED - 0 "dependency $blocked_by"
@@ -539,10 +685,26 @@ if (( fail_fast_not_run > 0 )); then
   runner_event_fail_fast "$trigger_id" "$trigger_rc" "$fail_fast_csv"
 fi
 
-failed=0; blocked=0
+failed=0; blocked=0; platform_wsl=0; platform_native=0; platform_fallback=0; platform_wsl_blocked=0
+summary_head='' summary_tree='' summary_config=''
 for i in "${!ids[@]}"; do
   if read_evidence "$out_dir/tasks/${ids[$i]}.md" "${ids[$i]}"; then
     result="$evidence_result"; ms="$evidence_ms"
+    if [[ $platform_mode != native ]]; then
+      if [[ $evidence_platform == wsl ]]; then
+        if [[ -z $summary_head ]]; then
+          summary_head="$(git rev-parse --verify HEAD 2>/dev/null)" || summary_head=-
+          summary_tree="$(worktree_tree 2>/dev/null)" || summary_tree=-
+          summary_config="$(config_fingerprint 2>/dev/null)" || summary_config=-
+        fi
+        if [[ $evidence_snapshot =~ ^head=([0-9a-f]{40,64})[[:space:]]tree=([0-9a-f]{40,64})[[:space:]]config=([0-9a-f]{40,64})[[:space:]]attempt=([^[:space:]]+)$ ]]; then
+          if [[ ${BASH_REMATCH[1]} != "$summary_head" || ${BASH_REMATCH[2]} != "$summary_tree" || ${BASH_REMATCH[3]} != "$summary_config" ]]; then result=BLOCKED; fi
+        else result=BLOCKED; fi
+        platform_wsl=$((platform_wsl+1))
+        [[ $result != BLOCKED ]] || platform_wsl_blocked=$((platform_wsl_blocked+1))
+      else platform_native=$((platform_native+1)); fi
+      [[ -z $evidence_fallback ]] || platform_fallback=$((platform_fallback+1))
+    fi
   else result=BLOCKED; ms=0; fi
   [[ $result != FAIL ]] || failed=$((failed+1))
   [[ $result != BLOCKED ]] || blocked=$((blocked+1))
@@ -560,6 +722,12 @@ if [[ $shared_on == true ]]; then printf 'verify-tasks: shared_evidence=on group
 else printf 'verify-tasks: shared_evidence=off\n'; fi
 printf 'verify-tasks: tasks=%s parallel=%s serial=%s failed=%s blocked=%s jobs=%s\n' \
   "${#ids[@]}" "$parallel_count" "$serial_count" "$failed" "$blocked" "$jobs_n"
+if [[ $platform_mode != native ]]; then
+  distro_line=-
+  (( wsl_requested == 0 )) || distro_line="$wsl_distro"
+  printf 'verify-tasks: platform=%s wsl=%s native=%s fallback=%s wsl_blocked=%s distro=%s\n' \
+    "$platform_mode" "$platform_wsl" "$platform_native" "$platform_fallback" "$platform_wsl_blocked" "$distro_line"
+fi
 events_line='-' timing_line='-' total_wall=null
 if [[ -n $RUNNER_EVENTS_RUN_DIR && -f $out_dir/timing.json ]]; then
   events_line="$RUNNER_EVENTS_RUN_DIR" timing_line="$out_dir/timing.json"

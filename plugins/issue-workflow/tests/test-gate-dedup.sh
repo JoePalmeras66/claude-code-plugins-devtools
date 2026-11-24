@@ -125,6 +125,24 @@ invoke 0 bash "$policy" decide --mode local --selection "$selection" --target in
 expect_off skip_marker
 cp "$tmp/serial-original" tests/test-serial.sh; cp "$tmp/full-original" "$full_gate"
 
+# Regression (issue 401): under parallel load the TMPDIR scratch dir vanished
+# mid-run and the shared_gate proof failed with "malformed inventory". A mktemp
+# shim records every call: gate-dedup.sh must create its own scratch dir beside the
+# output, not under TMPDIR, and must leave none behind.
+shim="$tmp/mktemp-shim"; mkdir -p "$shim"; real_mktemp="$(command -v mktemp)"
+cat > "$shim/mktemp" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$tmp/mktemp-calls"
+exec "$real_mktemp" "\$@"
+EOF
+chmod +x "$shim/mktemp"; : > "$tmp/mktemp-calls"
+calls() { tr '\n' ';' < "$tmp/mktemp-calls"; }
+rc=0; output="$(PATH="$shim:$PATH" bash "$dedup" prove --selection "$selection" --inventory "$inventory" --tasks "$tasks" --full-gate "$full_gate" --out "$proof" 2>&1)" || rc=$?
+[[ $rc == 0 && $output == 'GATE_DEDUP: on reason=shared_gate' ]] || die "proof with mktemp shim: rc=$rc $output"
+grep -Fxq -- "-d $(dirname -- "$proof")/.gate-dedup-scratch.XXXXXX" "$tmp/mktemp-calls" || die "scratch not beside the proof: $(calls)"
+! compgen -G "$(dirname -- "$proof")/.gate-dedup-scratch.*" >/dev/null || die 'scratch dir left beside the proof'
+ok 'proof scratch independent of TMPDIR'
+
 prove
 [[ $output == 'GATE_DEDUP: on reason=shared_gate' ]] || die "proof: $output"
 invoke 0 bash "$dedup" apply --tasks "$tasks" --dedup "$proof"

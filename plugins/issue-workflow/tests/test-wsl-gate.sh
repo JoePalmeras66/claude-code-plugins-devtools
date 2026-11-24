@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# issue-workflow: windows-only (stub launcher tests Windows to WSL behavior)
 # The WSL gate is exercised only in a temporary repository with a stub launcher.
 set -euo pipefail
 

@@ -6,7 +6,7 @@
 #                                            (the run directory) and RUNNER_EVENTS_RUN_ID
 #   runner_event_queued <key> <id> <group>   QUEUED  -> <run dir>/<key>.jsonl
 #   runner_event_start <key> <id> <group>    START   -> <run dir>/<key>.jsonl
-#   runner_event_end <key> <id> <group> <exit> <status> <start_ms> [reason]
+#   runner_event_end <key> <id> <group> <exit> <status> <start_ms> [reason] [platform] [backend] [fallback_reason]
 #                                            END     -> <run dir>/<key>.jsonl
 #   runner_event_fail_fast <trigger-id> <trigger-exit> <not-run-csv>
 #                                            FAIL_FAST -> <run dir>/run.jsonl
@@ -178,7 +178,7 @@ runner_event_start() {
 }
 
 runner_event_end() {
-  local status="${5:-}" reason="${7-}" reason_field='' exit start duration=null
+  local status="${5:-}" reason="${7-}" reason_field='' platform_field='' backend_field='' fallback_reason_field='' exit start duration=null
   [[ -n "$RUNNER_EVENTS_RUN_DIR" ]] || return 0
   _runner_events_key "${1:-}"
   _runner_events_task "${2-}" "${3:-}"
@@ -198,8 +198,15 @@ runner_event_end() {
     if ((duration < 0)) || [[ "$duration" == 0 && "$status" != PASS ]]; then duration=null; fi
   fi
   if [[ "$reason" =~ ^[a-z_]+$ ]]; then reason_field=",\"reason\":\"$reason\""; fi
+  case "${8-}" in
+    native | wsl) platform_field=",\"platform\":\"$8\"" ;;
+  esac
+  case "${9-}" in
+    git-bash | wsl) backend_field=",\"backend\":\"$9\"" ;;
+  esac
+  if [[ "${10-}" =~ ^[a-z_]+$ ]]; then fallback_reason_field=",\"fallback_reason\":\"${10}\""; fi
   _runner_events_write "$_RE_KEY" END "$_RE_ID" "$_RE_GROUP" \
-    ",\"start_ms\":$start,\"duration_ms\":$duration,\"exit\":$exit,\"status\":\"$status\"$reason_field"
+    ",\"start_ms\":$start,\"duration_ms\":$duration,\"exit\":$exit,\"status\":\"$status\"$reason_field$platform_field$backend_field$fallback_reason_field"
   return 0
 }
 
@@ -295,6 +302,9 @@ def union_ms:
           status: $st,
           exit: (if $end != null then ($end.exit | num) else null end),
           reason: $end.reason,
+          platform: $end.platform,
+          backend: $end.backend,
+          fallback_reason: $end.fallback_reason,
           queued_ms: $q.t_ms,
           start_ms: $s.t_ms,
           end_ms: $end.t_ms,
@@ -319,6 +329,7 @@ def union_ms:
    queue_wait_ms: ($tasks | map({(.id): .queue_wait_ms}) | add // {}),
    active_ms: ($tasks | map({(.id): .active_ms}) | add // {}),
    tasks: ($tasks | map(del(.span))),
+   platforms: ([$tasks[] | .platform | select(. == "native" or . == "wsl")] | group_by(.) | map({(.[0]): length}) | add // {}),
    missing: (if $is_aborted then [] else $missing_end end),
    aborted: (if $is_aborted then $missing_end else [] end),
    not_started: [$tasks[] | select(.status == "NOT_STARTED") | .id],

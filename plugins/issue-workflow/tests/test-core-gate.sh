@@ -13,7 +13,11 @@ repo="$(git rev-parse --show-toplevel)"
 gate="$plugin_root/scripts/core-gate.sh"
 fixture="$plugin_root/tests/fixtures/core-gate"
 manifest="$tmp/manifest.json"
-jq '.profiles[].nodes[].timeoutSeconds = 1' "$fixture/manifest.json" > "$manifest"
+# Generous budget for every node so parallel load never turns a fast node into
+# a timeout; only the timeout cases use timeout_manifest, where unit-a alone has 1 s.
+jq '.profiles[].nodes[].timeoutSeconds = 120' "$fixture/manifest.json" > "$manifest"
+timeout_manifest="$tmp/timeout-manifest.json"
+jq '.profiles[0].nodes[0].timeoutSeconds = 1' "$manifest" > "$timeout_manifest"
 failures=0 checks=0
 check() { checks=$((checks+1)); if ! eval "$1"; then printf 'FAIL core-gate: %s\n' "$2" >&2; failures=$((failures+1)); fi; }
 run() { local rc=0; output="$("$@" 2>&1)" || rc=$?; status=$rc; }
@@ -74,11 +78,12 @@ check 'grep -Eq "^\\| CORE-unit-b \\|.*\\| yes \\|$" "$tmp/mutates-tasks.md"' 'm
 
 exec_case() {
   local label=$1 node=$2 behaviour=$3 expected_class=$4 expected_status=$5
-  local dir="$tmp/exec-$label"
+  local dir="$tmp/exec-$label" case_manifest="$manifest"
+  if [[ $behaviour == timeout ]]; then case_manifest="$timeout_manifest"; fi
   mkdir -p "$dir"
   local var="CORE_GATE_STUB_$(printf '%s' "$node" | tr '[:lower:]-' '[:upper:]_')"
   export "$var=$behaviour"
-  run bash "$gate" exec --manifest "$manifest" --node "$node" --out-dir "$dir"
+  run bash "$gate" exec --manifest "$case_manifest" --node "$node" --out-dir "$dir"
   expect "$expected_status" '' "exec $label exit"
   check 'has "$(cat "$dir/core/$node.md")" "CLASS: $expected_class"' "exec $label class"
   if [[ $label == pass ]]; then
@@ -94,6 +99,13 @@ exec_case timeout unit-a timeout timeout 7
 exec_case missing unit-a missing runner_missing 7
 exec_case error unit-a unknown error 7
 exec_case skip unit-a skip unexpected_skip 7
+# Regression (issue 401): a node slower than 1 s under load must not be classified
+# as timeout in the non-timeout cases; only timeout_manifest keeps the 1 s budget.
+check '[[ "$(jq "[.profiles[].nodes[].timeoutSeconds] | min" "$manifest")" -ge 60 ]]' 'non-timeout cases keep a load-safe budget'
+check 'is "$(jq -c "[.profiles[].nodes[].timeoutSeconds]" "$timeout_manifest")" "[1,120,120,120]"' 'only unit-a has the 1 s timeout budget'
+CORE_GATE_STUB_UNIT_B=timeout CORE_GATE_STUB_SLEEP=2 run bash "$gate" exec --manifest "$manifest" --node unit-b --out-dir "$tmp/exec-slow"
+expect 0 '' 'slow node under load exit'
+check 'has "$(cat "$tmp/exec-slow/core/unit-b.md")" "CLASS: pass"' 'slow node under load is not a timeout'
 crlf_skip="$tmp/crlf-skip.json"
 jq --arg command "printf 'SKIPPED unit-a\\r\\n'" '.profiles[0].nodes[0].command = $command' "$manifest" > "$crlf_skip"
 run bash "$gate" exec --manifest "$crlf_skip" --node unit-a --out-dir "$tmp/exec-crlf-skip"
@@ -113,12 +125,12 @@ check 'has "$(cat "$tmp/exec-no-runner/core/unit-a.md")" "CLASS: runner_missing"
 
 # Execute the fixture in isolated output directories to exercise evaluation.
 prepare() {
-  local dir=$1 behaviour=${2:-pass} node rc=0
+  local dir=$1 behaviour=${2:-pass} case_manifest=${3:-$manifest} node rc=0
   mkdir -p "$dir"
   for node in unit-a unit-b serial-db dependent; do
     case "$node" in
-      unit-a) CORE_GATE_STUB_UNIT_A="$behaviour" bash "$gate" exec --manifest "$manifest" --node "$node" --out-dir "$dir" >/dev/null 2>&1 || rc=$? ;;
-      *) bash "$gate" exec --manifest "$manifest" --node "$node" --out-dir "$dir" >/dev/null 2>&1 || rc=$? ;;
+      unit-a) CORE_GATE_STUB_UNIT_A="$behaviour" bash "$gate" exec --manifest "$case_manifest" --node "$node" --out-dir "$dir" >/dev/null 2>&1 || rc=$? ;;
+      *) bash "$gate" exec --manifest "$case_manifest" --node "$node" --out-dir "$dir" >/dev/null 2>&1 || rc=$? ;;
     esac
   done
 }
@@ -135,8 +147,10 @@ for field in 'CORE_GATE: PASS' 'HEAD:' 'TREE:' 'CONFIG_FINGERPRINT:' 'MANIFEST_F
 done
 for spec in 'fail|assertion_failure|1' 'dependency|dependency_missing|7' 'timeout|timeout|7' 'missing|runner_missing|7' 'skip|unexpected_skip|7'; do
   label=${spec%%|*}; rest=${spec#*|}; class=${rest%%|*}; rc=${rest##*|}
-  prepare "$tmp/eval-$label" "$label"
-  run bash "$gate" evaluate --manifest "$manifest" --out-dir "$tmp/eval-$label" --out "$tmp/eval-$label/result.md"
+  case_manifest="$manifest"
+  if [[ $label == timeout ]]; then case_manifest="$timeout_manifest"; fi
+  prepare "$tmp/eval-$label" "$label" "$case_manifest"
+  run bash "$gate" evaluate --manifest "$case_manifest" --out-dir "$tmp/eval-$label" --out "$tmp/eval-$label/result.md"
   expect "$rc" '' "evaluate $label"
   check 'has "$(cat "$tmp/eval-$label/result.md")" "CORE_REASON: $class"' "evaluate $label reason"
   if [[ $rc == 1 ]]; then gate_result=FAIL; else gate_result=BLOCKED; fi

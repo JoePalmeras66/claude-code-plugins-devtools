@@ -104,6 +104,7 @@
         "plugins/issue-workflow/scripts/progress-note.sh",
         "plugins/issue-workflow/scripts/parallel-gate.sh",
         "plugins/issue-workflow/scripts/wsl-gate.sh",
+        "plugins/issue-workflow/scripts/wsl-tasks.sh",
         "plugins/issue-workflow/scripts/verify-tasks.sh",
         "plugins/issue-workflow/scripts/skill-budget.sh",
         "plugins/issue-workflow/scripts/runner-events.sh",
@@ -147,6 +148,8 @@
         "plugins/issue-workflow/tests/test-full-gate-policy.sh",
         "plugins/issue-workflow/tests/test-gate-dedup.sh",
         "plugins/issue-workflow/tests/test-verify-tasks.sh",
+        "plugins/issue-workflow/tests/test-verify-tasks-wsl.sh",
+        "plugins/issue-workflow/tests/test-wsl-tasks.sh",
         "plugins/issue-workflow/tests/test-verify-tasks-fail-fast.sh",
         "plugins/issue-workflow/tests/test-verify-tasks-shared.sh",
         "plugins/issue-workflow/tests/test-parallel-gate.sh",
@@ -1284,6 +1287,28 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-verify-tasks.sh"
+      }
+    },
+    {
+      "id": "iw-wsl-tasks",
+      "domain": "selection",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-wsl-tasks.sh"
+      }
+    },
+    {
+      "id": "iw-verify-tasks-wsl",
+      "domain": "selection",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-verify-tasks-wsl.sh"
       }
     },
     {
