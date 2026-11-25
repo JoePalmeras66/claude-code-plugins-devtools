@@ -191,6 +191,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-spawn-profile.sh
       - name: Linux pilot fixture tests (linux-pilot.sh; stub wsl.exe; jq required)
         run: bash plugins/issue-workflow/tests/test-linux-pilot.sh
+      - name: Verifier E2E harness fixture tests (deterministic fixtures in a temp git repo; the timing harness itself never runs in CI; jq required)
+        run: bash plugins/issue-workflow/tests/test-verifier-e2e.sh
       - name: Browser capability tests (browser-capability.sh classify/probe-prompt/main-probe)
         run: bash plugins/issue-workflow/tests/test-browser-capability.sh
       - name: Browser smoke test (opt-in real Herdr pane; self-skipping in CI)

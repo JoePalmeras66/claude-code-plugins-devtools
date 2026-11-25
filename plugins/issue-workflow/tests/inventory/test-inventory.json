@@ -382,13 +382,15 @@
         "plugins/issue-workflow/tests/fixtures/linux-pilot",
         "plugins/issue-workflow/tests/fixtures/selective-eval",
         "plugins/issue-workflow/tests/fixtures/spawn-profile",
+        "plugins/issue-workflow/tests/fixtures/verifier-e2e",
         "plugins/issue-workflow/tests/test-gate-timing.sh",
         "plugins/issue-workflow/tests/test-verify-tasks-timing.sh",
         "plugins/issue-workflow/tests/test-workflow-benchmark.sh",
         "plugins/issue-workflow/tests/test-selective-eval.sh",
         "plugins/issue-workflow/tests/test-repo-shadow.sh",
         "plugins/issue-workflow/tests/test-linux-pilot.sh",
-        "plugins/issue-workflow/tests/test-spawn-profile.sh"
+        "plugins/issue-workflow/tests/test-spawn-profile.sh",
+        "plugins/issue-workflow/tests/test-verifier-e2e.sh"
       ],
       "interfaces": [
         "issue-workflow.timing"
@@ -1376,6 +1378,17 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-workflow-benchmark.sh"
+      }
+    },
+    {
+      "id": "iw-verifier-e2e",
+      "domain": "timing",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-verifier-e2e.sh"
       }
     },
     {
