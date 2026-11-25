@@ -139,3 +139,5 @@ Reason: WSL2 Ubuntu is available, but the bounded selection routes no task to WS
 
 DECISION_SHELL_SCHEDULER: refuted
 Reason: the low-risk scheduler change (LPT order with 6 jobs) is 1.6 s slower in median than legacy at 8 jobs end to end, and shared evidence saves no measurable wall time on real tasks; no scheduler or shell default should change on this data.
+
+Epic-level traceability: [epic-331.md](epic-331.md).

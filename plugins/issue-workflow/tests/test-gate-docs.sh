@@ -147,6 +147,23 @@ has "$epic206" 'epic #206: selective-active link' '[`selective-active.md`](selec
 has "$readme" 'README: links epic-206.md' 'timing/epic-206.md'
 has "$plugin_root/timing/selective-active.md" 'selective-active.md: links epic-206.md' '[epic-206.md](epic-206.md)'
 
+# Epic #331 verifier shell acceleration traceability.
+epic331="$plugin_root/timing/epic-331.md"
+has "$epic331" 'epic #331: title' '# Epic #331 – verifier shell acceleration traceability (ISSUE-173)'
+for heading in '## Children' '## Acceptance criteria' '## Verification items' '## Safety invariants' '## Open items'; do
+  has "$epic331" "epic #331: $heading" "$heading"
+done
+for number in 335 336 337 338 339 401 394; do
+  has "$epic331" "epic #331: child #$number" "#$number"
+done
+for criterion in AC-1 AC-2 AC-3 AC-4 AC-5 T-1 T-2 T-3 T-4 T-5 T-6 T-7; do
+  has "$epic331" "epic #331: item $criterion" "$criterion"
+done
+has "$epic331" 'epic #331: verifier-e2e-339 link' '[`verifier-e2e-339.md`](verifier-e2e-339.md)'
+has "$epic331" 'epic #331: linux-pilot link' '[`linux-pilot.md`](linux-pilot.md)'
+has "$readme" 'README: links epic-331.md' 'timing/epic-331.md'
+has "$plugin_root/timing/verifier-e2e-339.md" 'verifier-e2e-339.md: links epic-331.md' '[epic-331.md](epic-331.md)'
+
 # Release scenarios, rollout and E2E runbook (issue #287).
 release_e2e="$plugin_root/timing/release-e2e.md"
 has "$release_e2e" 'release-e2e: title' '# Develop-to-master release: scenarios, rollout and E2E runbook (issue #287)'

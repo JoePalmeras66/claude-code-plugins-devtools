@@ -398,9 +398,31 @@ grep -qx 'parallel-gate: files=5 parallel=5 serial=0 failed=0 jobs=2' "$tmp/sa-l
   && pass "S-a summary unchanged, order lines" || fail "S-a order lines: $(grep '^parallel-gate:' "$tmp/sa-lpt.out" "$tmp/sa-leg.out")"
 [[ " $(cut -d' ' -f1-2 <<<"$lpt_starts") " == *' slow_tail '* && "${leg_starts##* }" == slow_tail ]] \
   && pass "S-a slow file starts first under lpt, last under legacy" || fail "S-a starts legacy='$leg_starts' lpt='$lpt_starts'"
+# Wall clock: one sample per variant is load noise on a busy host (issue #331:
+# lpt=38341 vs legacy=22746 under a parallel gate). Two more interleaved
+# legacy/lpt pairs run; the best (minimum) wall of each variant is compared with
+# the same 500 ms tolerance, and every extra pair must keep identical results
+# and the lpt slow-first start.
 w_leg="$(wall "$tmp/sa-leg.out")"; w_lpt="$(wall "$tmp/sa-lpt.out")"
+walls_leg="$w_leg" walls_lpt="$w_lpt"
+for sa_pair in 2 3; do
+  reset_state
+  rc_leg="$(PG_FX_SLEEP_slow_tail=3 gate "$tmp/sa-leg-$sa_pair.out" --jobs 2 --log-dir "$tmp/logs-sa-leg-$sa_pair" "${tail_set[@]}")"
+  reset_state
+  rc_lpt="$(PG_FX_SLEEP_slow_tail=3 gate "$tmp/sa-lpt-$sa_pair.out" --jobs 2 --order lpt --profile "$lpt_profile" --log-dir "$tmp/logs-sa-lpt-$sa_pair" "${tail_set[@]}")"
+  pair_starts="$(starts)"
+  [[ $rc_leg == 0 && $rc_lpt == 0 && "$(results "$tmp/sa-leg-$sa_pair.out")" == "$(results "$tmp/sa-lpt.out")" \
+    && "$(results "$tmp/sa-lpt-$sa_pair.out")" == "$(results "$tmp/sa-lpt.out")" \
+    && " $(cut -d' ' -f1-2 <<<"$pair_starts") " == *' slow_tail '* ]] \
+    || fail "S-a pair $sa_pair rc $rc_leg/$rc_lpt starts '$pair_starts'"
+  walls_leg+=" $(wall "$tmp/sa-leg-$sa_pair.out")"; walls_lpt+=" $(wall "$tmp/sa-lpt-$sa_pair.out")"
+done
+min_wall() { local v m=''; for v in $1; do [[ $v =~ ^[0-9]+$ ]] || { echo ''; return; }; [[ -z $m ]] || (( v < m )) && m=$v; done; echo "$m"; }
+[[ $(wc -w <<<"$walls_leg") -eq 3 && $(wc -w <<<"$walls_lpt") -eq 3 ]] || { walls_leg=''; walls_lpt=''; }
+w_leg="$(min_wall "$walls_leg")"; w_lpt="$(min_wall "$walls_lpt")"
 [[ -n $w_leg && -n $w_lpt ]] && (( w_lpt <= w_leg + 500 )) \
-  && pass "S-a lpt total_wall_ms $w_lpt <= legacy $w_leg + 500" || fail "S-a wall lpt=$w_lpt legacy=$w_leg"
+  && pass "S-a lpt best total_wall_ms $w_lpt <= legacy best $w_leg + 500 (lpt: $walls_lpt; legacy: $walls_leg)" \
+  || fail "S-a wall lpt=$w_lpt legacy=$w_leg (lpt: $walls_lpt; legacy: $walls_leg)"
 # Exact lpt start order with one worker and no sleeps: slow first, then input order.
 reset_state
 rc="$(PG_FX_SLEEP_pass_a=0 PG_FX_SLEEP_pass_b=0 PG_FX_SLEEP_pass_c=0 PG_FX_SLEEP_pass_d=0 PG_FX_SLEEP_slow_tail=0 \
