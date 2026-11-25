@@ -535,5 +535,6 @@ The end-to-end verifier comparison (#339) uses `tests/timing/verifier-e2e.sh` (t
 
 The epic #116 acceptance traceability is in [`timing/epic-116.md`](timing/epic-116.md).
 The epic #206 acceptance traceability is in [`timing/epic-206.md`](timing/epic-206.md).
+The epic #331 acceptance traceability is in [`timing/epic-331.md`](timing/epic-331.md).
 
 CI (`.github/workflows/ci.yml`) runs these checks as independent parallel jobs: one job each for the contract test, the smoke test, the profiles, Codex auth, dev server and workflow-summary tests, the manifest validation and the executable-bit/LF hygiene check, plus a `herdr` matrix with exactly one `tests/test-herdr*.sh` per job (discovered from the glob by `herdr-discover`, smoke test excluded, `fail-fast: false` so every case reports). No job waits for another except the matrix for its discovery job. The aggregate job `required` runs with `if: always()` after all of them and fails through `.github/scripts/ci-required.sh` when any upstream job failed, was cancelled or skipped; it is the single check that branch protection should require. Locally the complete command stays `for t in plugins/issue-workflow/tests/test-*.sh; do bash "$t" || exit 1; done`.

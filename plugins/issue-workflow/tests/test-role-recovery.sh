@@ -490,8 +490,11 @@ rm -f "$ledger_log"
 run "$ledger" begin 9 --mode AUTO --input-head "$(printf 'a%.0s' {1..40})" --branch issue/9; assert "$rc" 0
 tick 1000; begin; tick 2000
 for round in 1 2; do
+  # A generous lock limit: under a loaded parallel gate the peer's check can
+  # hold the fence lock past the 30 s default and the waiter exits 6
+  # lock_timeout (issue #331); the asserted exit codes stay unchanged.
   for i in 1 2; do
-    (rc=0; cd "$repo"; bash "$chain" check 9 role-test >"$tmp/concurrent-$i.out" 2>/dev/null || rc=$?; echo "$rc" >"$tmp/concurrent-$i.rc") &
+    (rc=0; cd "$repo"; CLAUDE_ISSUE_FENCE_LOCK_SECONDS=300 bash "$chain" check 9 role-test >"$tmp/concurrent-$i.out" 2>/dev/null || rc=$?; echo "$rc" >"$tmp/concurrent-$i.rc") &
   done
   wait
   rcs="$(cat "$tmp/concurrent-1.rc" "$tmp/concurrent-2.rc" | tr -d '\r' | sort | tr '\n' ' ')"
