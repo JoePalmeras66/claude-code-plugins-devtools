@@ -164,3 +164,17 @@ For each run, the recorded procedure was `bash plugins/issue-workflow/scripts/pa
 | After | `test-workflow-benchmark.sh` |
 
 All three files passed in every run (exit 0); both sets had three complete `PASS` runs, and `compare` exited 0 with `sameTestList=true` and `sameVerifierResult=true`. The `wallMs` median delta was -3528 ms (-10.7%) and p95 delta was -6610 ms (-18.3%); the `criticalPathMs` median delta was -3511 ms (-10.7%) and p95 delta was -6616 ms (-18.3%). With the same code, HEAD, and test list, the difference is run-to-run noise (before `wallMs` spread 7774 ms versus after 1725 ms). This shows reproducibility and unchanged results and test coverage, not a speedup.
+
+### End-to-end verifier comparison (#339)
+
+`tests/timing/verifier-e2e.sh` measures the complete verifier path per scenario (`selective`, `full-gate`, `fail-fast`) and variant. `run` executes every variant at least three times, interleaved per run index, each run in its own directory and `TMPDIR` with stdin `/dev/null` and every `CLAUDE_ISSUE_*` variable unset except the variant's keys (`NAME=-` is the unset baseline). Each run appends one raw object (schema `iw.verifier-e2e` v1) to `runs.jsonl`. Guards mark a run `stale_output`, `timeout`, `orphan` or `fingerprint_drift` (HEAD, tree or inventory changed); no guard turns a non-complete run into `PASS`. `--profile-children` adds one extra profiled run per variant for `childProcesses`; profiled runs never enter wall statistics.
+
+`summarize` and `compare` use complete, non-profiled runs only: median, nearest-rank p95 and spread (`max - min`); a missing value is `"unavailable"`, never `0`. A hypothesis is judged from the outer `wallMs` only: `gain` needs parity (same test list, fingerprint, verdict, task results, assertions and coverage) and a candidate median lower by more than both the baseline spread and `minDeltaMs` with a p95 not higher; `refuted` when the candidate median is not lower; otherwise `inconclusive`. Exit codes: 0 ok (also with warnings), 2 parity failure or fingerprint drift, 3 insufficient runs, 4 warnings under `--strict` (local only), 64 usage, 69 `jq` missing.
+
+The `verifierE2e` budget in [`benchmark-budget.json`](benchmark-budget.json) is `{"decision":"warn","minRuns":3,"medianPct":10,"p95Pct":25,"minDeltaMs":2000,"noiseRule":"spread"}`. It is warn-only: thresholds print warnings and never fail CI; only a local `compare --strict` exits 4.
+
+`tests/timing/verifier-e2e-check.sh <report.md> <raw.json>` recomputes every published number, parity row and `HYPOTHESIS` line of a report from its raw archive and prints `verifier-e2e-check: PASS` or the first mismatch (exit 1). A report records each decision only as `recommend opt-in`, `keep opt-in` or `refuted`; the harness changes no flag default and has no evidence authority.
+
+Rollback flags (rollback = leave the variable unset, which restores the default): `CLAUDE_ISSUE_VERIFY_TASK_SHARED_EVIDENCE`, `CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST`, `CLAUDE_ISSUE_VERIFY_TASK_PLATFORM`, `CLAUDE_ISSUE_GATE_ORDER` and `CLAUDE_ISSUE_GATE_PROFILE`.
+
+The measured report and its raw runs are [`verifier-e2e-339.md`](verifier-e2e-339.md) and `verifier-e2e-339.json`.

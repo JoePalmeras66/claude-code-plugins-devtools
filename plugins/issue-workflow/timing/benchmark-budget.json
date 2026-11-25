@@ -17,5 +17,13 @@
     "p95Pct": 50,
     "minDeltaMs": 5000,
     "childProcessesMin": 10
+  },
+  "verifierE2e": {
+    "decision": "warn",
+    "minRuns": 3,
+    "medianPct": 10,
+    "p95Pct": 25,
+    "minDeltaMs": 2000,
+    "noiseRule": "spread"
   }
 }
