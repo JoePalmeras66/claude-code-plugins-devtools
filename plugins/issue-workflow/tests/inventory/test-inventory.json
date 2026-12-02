@@ -229,6 +229,7 @@
         "plugins/issue-workflow/scripts/herdr.sh",
         "plugins/issue-workflow/scripts/herdr-agent.sh",
         "plugins/issue-workflow/scripts/herdr-context.sh",
+        "plugins/issue-workflow/scripts/herdr-remote.sh",
         "plugins/issue-workflow/scripts/herdr-result.sh",
         "plugins/issue-workflow/scripts/role-recovery.sh",
         "plugins/issue-workflow/scripts/material-progress.sh",
@@ -236,7 +237,8 @@
         "plugins/issue-workflow/scripts/attempt-fence.sh",
         "plugins/issue-workflow/scripts/execution-ledger.sh",
         "plugins/issue-workflow/scripts/browser-capability.sh",
-        "plugins/issue-workflow/browser-runtime.md"
+        "plugins/issue-workflow/browser-runtime.md",
+        "plugins/issue-workflow/herdr-remote-access.md"
       ],
       "configPaths": [],
       "testPaths": [
@@ -246,6 +248,7 @@
         "plugins/issue-workflow/tests/test-herdr-agent.sh",
         "plugins/issue-workflow/tests/test-herdr-answer.sh",
         "plugins/issue-workflow/tests/test-herdr-context.sh",
+        "plugins/issue-workflow/tests/test-herdr-remote.sh",
         "plugins/issue-workflow/tests/test-herdr-prompt.sh",
         "plugins/issue-workflow/tests/test-herdr-result.sh",
         "plugins/issue-workflow/tests/test-herdr-resume.sh",
@@ -861,6 +864,17 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-herdr-context.sh"
+      }
+    },
+    {
+      "id": "iw-herdr-remote",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-herdr-remote.sh"
       }
     },
     {
