@@ -12,10 +12,12 @@ timeout_s="${CLAUDE_ISSUE_HERDR_REMOTE_TIMEOUT_S:-15}"
 usage() {
   echo 'usage: herdr-remote.sh inventory [--target <ssh-target>]' >&2
   echo '       herdr-remote.sh poc --target <ssh-target> --session <name>' >&2
+  echo '       herdr-remote.sh exec --target <ssh-target> [--session <name>] -- <herdr args...>' >&2
   exit 2
 }
 safe_name() { [[ -n "$1" && "$1" =~ ^[A-Za-z0-9._@-]+$ ]]; }
 safe_arg() { [[ -n "$1" && "$1" =~ ^[A-Za-z0-9._@:-]+$ ]]; }
+safe_text() { [[ -n "$1" && "$1" =~ ^[A-Za-z0-9\ ._@:=/-]+$ ]]; }
 [[ "$remote_bin" =~ ^[A-Za-z0-9._-]+$ ]] || usage
 [[ "$timeout_s" =~ ^[1-9][0-9]*$ ]] || usage
 
@@ -24,23 +26,53 @@ command_name="${1:-}"
 shift
 target=''
 session=''
+herdr_args=()
 while (( $# )); do
   case "$1" in
     --target) (( $# >= 2 )) || usage; target="$2"; shift 2 ;;
     --session) (( $# >= 2 )) || usage; session="$2"; shift 2 ;;
+    --) [[ "$command_name" == exec ]] || usage; shift; herdr_args=("$@"); break ;;
     *) usage ;;
   esac
 done
 case "$command_name" in
   inventory) [[ -z "$session" ]] || usage ;;
   poc) [[ -n "$target" && -n "$session" ]] || usage ;;
+  exec) [[ -n "$target" && ${#herdr_args[@]} -gt 0 ]] || usage ;;
   *) usage ;;
 esac
 [[ -z "$target" ]] || safe_name "$target" || usage
 [[ -z "$session" ]] || safe_name "$session" || usage
+if [[ "$command_name" == exec ]]; then
+  for arg in "${herdr_args[@]}"; do
+    if [[ "$arg" == 'echo '* ]]; then
+      safe_text "$arg" || usage
+    else
+      safe_arg "$arg" || usage
+    fi
+  done
+fi
 
 ssh_call() {
   "$ssh_bin" -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 "$target" "$remote_bin" "$@" 2>&1
+}
+
+remote_exec() {
+  local response_file rc=0 result=0
+  response_file="$(mktemp)" || exit 4
+  if [[ -n "$session" ]]; then
+    ssh_call --session "$session" "${herdr_args[@]}" >"$response_file" || rc=$?
+  else
+    ssh_call "${herdr_args[@]}" >"$response_file" || rc=$?
+  fi
+  tr -d '\r' <"$response_file"
+  if (( rc == 255 )) || grep -Fq 'Permission denied' "$response_file"; then
+    result=3
+  elif (( rc != 0 )); then
+    result=4
+  fi
+  rm -f "$response_file"
+  return "$result"
 }
 
 json_step() {
@@ -201,4 +233,5 @@ poc() {
 case "$command_name" in
   inventory) inventory ;;
   poc) poc ;;
+  exec) remote_exec ;;
 esac

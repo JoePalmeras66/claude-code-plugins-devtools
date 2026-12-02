@@ -44,6 +44,8 @@ case "$*" in
   'session list')
     if [[ "$mode" == session_stopped ]]; then echo 'demo stopped'; else echo 'demo running'; fi ;;
   '--session demo pane list') echo '{"id":"cli:pane:list","result":{"panes":[]}}' ;;
+  'status --json') printf '{"status":"ok"}\r\n' ;;
+  '--session demo pane run w1:p1 echo hello world') echo '{"type":"ok"}' ;;
   '--session demo workspace create --label '*)
     label="$6"
     [[ "$5" == --label && "$7" == --no-focus && "$label" == iw-remote-poc-* ]] || exit 1
@@ -85,6 +87,47 @@ assert_result() {
 }
 calls() { [[ -f "$tmp/ssh-calls.jsonl" ]] && jq -r 'join(" ")' "$tmp/ssh-calls.jsonl" | tr -d '\r' || :; }
 reset_calls() { rm -f "$tmp/ssh-calls.jsonl" "$tmp/marker"; }
+
+echo pass >"$tmp/mode"
+run_remote exec --target remote -- status --json
+[[ "$rc" -eq 0 && "$(cat "$tmp/out")" == '{"status":"ok"}' ]] || fail "exec must pass through stdout without CR (exit $rc, out: $(cat "$tmp/out"), err: $(cat "$tmp/err"))"
+jq -e 'length == 10 and .[0:6] == ["-o","BatchMode=yes","-o","LogLevel=ERROR","-o","ConnectTimeout=10"] and
+  .[6:] == ["remote","herdr","status","--json"]' "$tmp/ssh-calls.jsonl" >/dev/null ||
+  fail 'exec must use the existing SSH transport and preserve arguments'
+
+reset_calls
+run_remote exec --target remote --session demo -- pane list
+[[ "$rc" -eq 0 ]] || fail 'exec with session must succeed'
+jq -e '.[6:] == ["remote","herdr","--session","demo","pane","list"]' "$tmp/ssh-calls.jsonl" >/dev/null ||
+  fail 'exec must pass the session and Herdr arguments unchanged'
+
+reset_calls
+run_remote exec --target remote --session demo -- pane run w1:p1 'echo hello world'
+[[ "$rc" -eq 0 ]] || fail 'exec must allow safe echo payloads'
+jq -e '.[6:] == ["remote","herdr","--session","demo","pane","run","w1:p1","echo hello world"]' "$tmp/ssh-calls.jsonl" >/dev/null ||
+  fail 'exec must preserve a safe echo payload as one argument'
+
+for case_name in auth_failed herdr_missing; do
+  reset_calls
+  echo "$case_name" >"$tmp/mode"
+  run_remote exec --target remote -- status --json
+  case "$case_name" in
+    auth_failed) [[ "$rc" -eq 3 ]] || fail 'exec must map SSH authentication failure to exit 3' ;;
+    herdr_missing) [[ "$rc" -eq 4 ]] || fail 'exec must map unavailable Herdr to exit 4' ;;
+  esac
+  [[ "$(wc -l <"$tmp/ssh-calls.jsonl")" -eq 1 ]] || fail 'exec must make exactly one SSH call'
+done
+
+echo pass >"$tmp/mode"
+for bad in 'a&b' '^' '|' '"' '<' '>' '%'; do
+  reset_calls
+  run_remote exec --target remote -- pane run "$bad"
+  [[ "$rc" -eq 2 && ! -f "$tmp/ssh-calls.jsonl" ]] || fail "unsafe exec argument must fail before SSH: $bad"
+done
+
+reset_calls
+run_remote exec --target remote --
+[[ "$rc" -eq 2 && ! -f "$tmp/ssh-calls.jsonl" ]] || fail 'exec requires a Herdr command'
 
 echo pass >"$tmp/mode"
 run_remote poc --target remote --session demo

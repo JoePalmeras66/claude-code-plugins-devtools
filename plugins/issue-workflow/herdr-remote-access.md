@@ -110,3 +110,8 @@ and keyboard-interactive disabled) was rejected with SSH exit 255.
 R02–R05 use plain `ssh <target> herdr ...` through the existing script. No new
 adapter is needed; the cmd.exe argument and SSH authentication constraints
 still apply.
+
+The [Herdr remote gateway](herdr-gateway.md) uses that script for the gaps
+listed in its mapping table: structured session discovery, bounded pane reads,
+polling, and explicitly granted actions. It is limited to those gaps and does
+not replace the Herdr CLI or provide a general remote adapter.
