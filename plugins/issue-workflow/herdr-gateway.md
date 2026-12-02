@@ -1,0 +1,107 @@
+# Herdr remote gateway
+
+The gateway is a versioned JSON-line boundary around the existing Herdr CLI over private SSH. It lets callers discover sessions, workspaces, panes, and agents, read pane output, and perform three explicitly granted actions. The [contract file](herdr-gateway-contract.json) defines the machine-readable operations and fields; [herdr-gateway.sh](scripts/herdr-gateway.sh) implements them through [herdr-remote.sh](scripts/herdr-remote.sh).
+
+## Gaps and gateway mapping
+
+| Finding from [remote access inventory](herdr-remote-access.md) | Gateway response |
+| --- | --- |
+| No HTTP API; socket API is host-local; remote attach is interactive | `ssh <target> herdr ...` through the existing remote script; no new adapter or listener |
+| `session list` prints text instead of JSON | `sessions.list` parses named session objects with status |
+| `machine list` prints text and requires saved machine configuration | Reused unchanged: the gateway addresses an explicit SSH target and does not use saved machines |
+| `pane wait-output` needs `--match` and `--timeout` | `pane.read` returns recent text; callers poll with their own deadline |
+| The remote shell is Windows `cmd.exe` | Validated target, identifiers, labels, and a restricted `pane.run` command grammar |
+| No event stream; notifications only expose `show` | `agents.list` and `pane.read` support polling; no notification or subscription operation |
+| `workspace`, `pane`, and `agent` commands already return JSON | `workspaces.list`, `panes.list`, `agents.list`, `workspace.create`, `pane.run`, and `workspace.close` reuse their CLI results, wrapping or selecting contract fields |
+
+## Contract v1
+
+Run `bash plugins/issue-workflow/scripts/herdr-gateway.sh capabilities [--target <private-ssh-target>]` or `request --contract-version 1 --op <operation> --target <private-ssh-target> [--session <name>] [--workspace <id>] [--pane <id>] [--label <label>] [--text <command>] [--request-id <id>]`. Each call emits exactly one JSON object. The request ID is echoed in the response. `--workspace` and `--pane` carry workspace and pane IDs respectively; `--text` carries the command for `pane.run`.
+
+| Object | Fields |
+| --- | --- |
+| session | `id`, `name`, `status` |
+| workspace | `id`, `label` (Herdr may include more fields) |
+| pane | `id`, `workspace_id` (Herdr may include more fields) |
+| agent | `pane_id`, `workspace_id`, `agent_status` (Herdr may include more fields) |
+| action | `op`, `request_id`; action responses identify the affected workspace or pane |
+
+| Operation | Required arguments | `result` fields |
+| --- | --- | --- |
+| `capabilities` | target optional in capabilities mode; target in request mode | `version`, `supported_versions`, `operations`, `transport` |
+| `sessions.list` | target | `sessions` array |
+| `workspaces.list` | target, session | `workspaces` array |
+| `panes.list` | target, session | `panes` array |
+| `agents.list` | target, session | `agents` array |
+| `pane.read` | target, session, pane | `pane_id`, `text` |
+| `workspace.create` | target, session, label | `workspace`, `root_pane` |
+| `pane.run` | target, session, pane, text | `pane_id`, `accepted` |
+| `workspace.close` | target, session, workspace | `workspace_id`, `closed` |
+
+Example read request and response (illustrative IDs):
+
+```bash
+bash plugins/issue-workflow/scripts/herdr-gateway.sh request --contract-version 1 --op panes.list --target Administrator@localhost --session SOFTWARE_FACTORY --request-id example-1
+```
+
+```json
+{"contract":"herdr-remote-gateway","version":1,"request_id":"example-1","op":"panes.list","ok":true,"result":{"panes":[{"id":"w1:p1","workspace_id":"w1"}]}}
+```
+
+Example action request and response (requires a `workspace.create SOFTWARE_FACTORY` grant):
+
+```bash
+bash plugins/issue-workflow/scripts/herdr-gateway.sh request --contract-version 1 --op workspace.create --target Administrator@localhost --session SOFTWARE_FACTORY --label iw-gw-test-example --request-id example-2
+```
+
+```json
+{"contract":"herdr-remote-gateway","version":1,"request_id":"example-2","op":"workspace.create","ok":true,"result":{"workspace":{"id":"w2","label":"iw-gw-test-example"},"root_pane":{"id":"w2:p1","workspace_id":"w2"}}}
+```
+
+These examples show the shape of the contract, not live evidence. The gateway preserves additional Herdr fields in returned workspace and pane objects.
+
+## Errors and exit codes
+
+Errors use `{"contract":"herdr-remote-gateway","version":1,"request_id":"...","op":"...","ok":false,"error":{"code":"...","message":"..."}}`. A successful call exits 0. The stable error codes and exits are:
+
+| Exit | Error code | Meaning |
+| ---: | --- | --- |
+| 10 | `unsupported_version` | Requested contract version is unknown |
+| 11 | `unknown_operation` | Operation is absent from the contract |
+| 12 | `invalid_argument` | Missing, unexpected, or unsafe argument |
+| 13 | `unauthenticated` | SSH authentication failed |
+| 14 | `unauthorized` | Action lacks an explicit grant |
+| 15 | `private_transport_required` | Target is not private or explicitly granted |
+| 16 | `herdr_unavailable` | SSH or Herdr could not service the request |
+| 17 | `not_found` | Herdr reports a missing resource |
+| 18 | `herdr_error` | Other Herdr error or malformed response |
+
+The gateway checks the contract version and operation before transport or action. Unknown versions therefore cannot open SSH or create a workspace.
+
+## Capabilities
+
+`capabilities` returns the supported contract versions, all operation names, and `transport:"ssh-key-private"`. With `--target`, it also probes `herdr --version` through the private transport; the Herdr version is checked for availability but is not a response field. Without a target, capability discovery stays local and does not open SSH. Contract v1 currently supports only version `1`; callers must discover versions and send `--contract-version 1` for requests.
+
+## Security
+
+Transport is SSH with a key-only, batch-mode login to a private target. The gateway and remote script open no listening socket, HTTP endpoint, or SSH port forward. Loopback and private addresses are accepted; a named host requires an exact `host <name>` line in the grants file. Arguments are validated before they reach the Windows remote shell.
+
+Actions are deny by default. Set `CLAUDE_ISSUE_HERDR_GATEWAY_GRANTS` to a readable file containing exact `<operation> <session>` lines, such as `workspace.create SOFTWARE_FACTORY`, `pane.run SOFTWARE_FACTORY`, and `workspace.close SOFTWARE_FACTORY`. Read operations do not require action grants. The gateway authenticates before sending a mutating Herdr command. Replay protection, grant revocation, and audit records are deferred to issue #433.
+
+## No orchestration boundary
+
+This gateway provides transport and contract translation only. It neither starts agents nor manages issue workflow roles, contexts, results, or work packages. Callers remain responsible for their own polling, deadlines, and action policy.
+
+## Tests
+
+From the repository root, run the fake SSH contract test with `bash plugins/issue-workflow/tests/test-herdr-gateway.sh`. Run the live contract test with `bash plugins/issue-workflow/tests/test-herdr-gateway-live.sh`; without `CLAUDE_ISSUE_HERDR_GATEWAY_LIVE_TARGET` it exits 0 after exactly one `SKIP` line. To exercise a running session and loopback SSH key:
+
+```bash
+CLAUDE_ISSUE_HERDR_GATEWAY_LIVE_TARGET=Administrator@localhost CLAUDE_ISSUE_HERDR_GATEWAY_LIVE_SESSION=SOFTWARE_FACTORY bash plugins/issue-workflow/tests/test-herdr-gateway-live.sh
+```
+
+The live test uses only the gateway, creates a unique `iw-gw-test-<nonce>` workspace, runs an echo in its root pane, verifies a standalone marker line, and closes the workspace through an exit cleanup trap. Its negative cases compare workspace lists before and after each rejected request.
+
+## Live evidence
+
+Pending the live run against `SOFTWARE_FACTORY` and the loopback SSH key.

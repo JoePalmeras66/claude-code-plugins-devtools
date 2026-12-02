@@ -1,0 +1,106 @@
+{
+  "contract": "herdr-remote-gateway",
+  "version": 1,
+  "supported_versions": [1],
+  "objects": {
+    "session": { "id": "string", "name": "string", "status": "string" },
+    "workspace": { "id": "string", "label": "string" },
+    "pane": { "id": "string", "workspace_id": "string" },
+    "agent": { "pane_id": "string", "workspace_id": "string", "agent_status": "string" },
+    "action": { "op": "string", "request_id": "string" }
+  },
+  "operations": [
+    {
+      "op": "capabilities",
+      "kind": "read",
+      "request": { "version": "integer", "request_id": "string", "target": "string" },
+      "response": { "version": "integer", "supported_versions": "integer[]", "operations": "string[]", "transport": "string" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "private_transport_required", "herdr_unavailable"],
+      "herdr": "herdr-remote.sh inventory --target <target>",
+      "gap": "Capability discovery over private, key-only SSH; no HTTP API or remotely accessible socket API exists."
+    },
+    {
+      "op": "sessions.list",
+      "kind": "read",
+      "request": { "version": "integer", "request_id": "string", "target": "string" },
+      "response": { "sessions": "session[]" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "herdr_error"],
+      "herdr": "ssh <target> herdr session list",
+      "gap": "Herdr session list prints text; the gateway parses it into session objects."
+    },
+    {
+      "op": "workspaces.list",
+      "kind": "read",
+      "request": { "version": "integer", "request_id": "string", "target": "string", "session": "string" },
+      "response": { "workspaces": "workspace[]" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error"],
+      "herdr": "ssh <target> herdr --session <session> workspace list",
+      "gap": null
+    },
+    {
+      "op": "panes.list",
+      "kind": "read",
+      "request": { "version": "integer", "request_id": "string", "target": "string", "session": "string" },
+      "response": { "panes": "pane[]" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error"],
+      "herdr": "ssh <target> herdr --session <session> pane list",
+      "gap": null
+    },
+    {
+      "op": "agents.list",
+      "kind": "read",
+      "request": { "version": "integer", "request_id": "string", "target": "string", "session": "string" },
+      "response": { "agents": "agent[]" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error"],
+      "herdr": "ssh <target> herdr --session <session> agent list",
+      "gap": "No event stream exists; clients poll agent status."
+    },
+    {
+      "op": "pane.read",
+      "kind": "read",
+      "request": { "version": "integer", "request_id": "string", "target": "string", "session": "string", "pane_id": "string" },
+      "response": { "pane_id": "string", "text": "string" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error"],
+      "herdr": "ssh <target> herdr --session <session> pane read <pane_id> --source recent",
+      "gap": "No event stream exists; clients poll pane output."
+    },
+    {
+      "op": "workspace.create",
+      "kind": "action",
+      "request": { "version": "integer", "request_id": "string", "target": "string", "session": "string", "label": "string" },
+      "response": { "workspace": "workspace", "root_pane": "pane" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error"],
+      "herdr": "ssh <target> herdr --session <session> workspace create --label <label> --no-focus",
+      "gap": null
+    },
+    {
+      "op": "pane.run",
+      "kind": "action",
+      "request": { "version": "integer", "request_id": "string", "target": "string", "session": "string", "pane_id": "string", "command": "string" },
+      "response": { "pane_id": "string", "accepted": "boolean" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error"],
+      "herdr": "ssh <target> herdr --session <session> pane run <pane_id> <command>",
+      "gap": "The Windows cmd.exe remote shell requires rejecting unsafe command arguments (^ & | \" < > %)."
+    },
+    {
+      "op": "workspace.close",
+      "kind": "action",
+      "request": { "version": "integer", "request_id": "string", "target": "string", "session": "string", "workspace_id": "string" },
+      "response": { "workspace_id": "string", "closed": "boolean" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error"],
+      "herdr": "ssh <target> herdr --session <session> workspace close <workspace_id>",
+      "gap": null
+    }
+  ],
+  "errors": [
+    { "code": "unsupported_version", "exit": 10 },
+    { "code": "unknown_operation", "exit": 11 },
+    { "code": "invalid_argument", "exit": 12 },
+    { "code": "unauthenticated", "exit": 13 },
+    { "code": "unauthorized", "exit": 14 },
+    { "code": "private_transport_required", "exit": 15 },
+    { "code": "herdr_unavailable", "exit": 16 },
+    { "code": "not_found", "exit": 17 },
+    { "code": "herdr_error", "exit": 18 }
+  ]
+}
