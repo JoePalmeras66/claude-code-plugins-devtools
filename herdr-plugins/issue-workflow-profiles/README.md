@@ -409,6 +409,10 @@ cancel  = esc
 A role without a `[profile <role>]` section is refused with exit 3 `unknown_profile`; the workflow
 stops there instead of starting a default agent.
 
+## Remote access
+
+See [Herdr remote access](../../plugins/issue-workflow/herdr-remote-access.md) for the live inventory, SSH PoC, capability matrix, and gaps. Profiles need no remote-specific configuration.
+
 ## Tests
 
 `bash ../../plugins/issue-workflow/tests/test-profiles.sh` runs `bin/profiles.sh` against a temporary
