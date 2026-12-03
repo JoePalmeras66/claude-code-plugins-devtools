@@ -58,11 +58,20 @@
     {
       "op": "pane.read",
       "kind": "read",
-      "request": { "version": "integer", "request_id": "string", "target": "string", "session": "string", "pane_id": "string" },
-      "response": { "pane_id": "string", "text": "string" },
+      "request": { "version": "integer", "request_id": "string", "target": "string", "session": "string", "pane_id": "string", "format": "text|ansi (optional, default text)", "lines": "integer 1..2000 (optional)" },
+      "response": { "pane_id": "string", "text": "string", "format": "text|ansi" },
       "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error"],
-      "herdr": "ssh <target> herdr --session <session> pane read <pane_id> --source recent",
+      "herdr": "ssh <target> herdr --session <session> pane read <pane_id> --source recent [--format text|ansi] [--lines 1..2000]",
       "gap": "No event stream exists; clients poll pane output."
+    },
+    {
+      "op": "pane.layout",
+      "kind": "read",
+      "request": { "version": "integer", "request_id": "string", "target": "string", "session": "string", "pane_id": "string" },
+      "response": { "pane_id": "string", "layout": "object (Herdr JSON)" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error"],
+      "herdr": "ssh <target> herdr --session <session> pane layout --pane <pane_id>",
+      "gap": null
     },
     {
       "op": "workspace.create",
@@ -89,6 +98,33 @@
       "response": { "workspace_id": "string", "closed": "boolean" },
       "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error"],
       "herdr": "ssh <target> herdr --session <session> workspace close <workspace_id>",
+      "gap": null
+    },
+    {
+      "op": "pane.send-text",
+      "kind": "action",
+      "request": { "version": "integer", "request_id": "string", "target": "string", "session": "string", "pane_id": "string", "text": "string (safe_text grammar)" },
+      "response": { "pane_id": "string", "accepted": "boolean" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error"],
+      "herdr": "ssh <target> herdr --session <session> pane send-text <pane_id> <text>",
+      "gap": "The Windows cmd.exe remote shell requires restricted text arguments."
+    },
+    {
+      "op": "pane.send-keys",
+      "kind": "action",
+      "request": { "version": "integer", "request_id": "string", "target": "string", "session": "string", "pane_id": "string", "keys": "comma-separated enter|esc|tab|backspace|up|down|left|right|ctrl-c" },
+      "response": { "pane_id": "string", "accepted": "boolean" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error"],
+      "herdr": "ssh <target> herdr --session <session> pane send-keys <pane_id> <KEY>...",
+      "gap": null
+    },
+    {
+      "op": "pane.resize",
+      "kind": "action",
+      "request": { "version": "integer", "request_id": "string", "target": "string", "session": "string", "pane_id": "string", "direction": "left|right|up|down", "amount": "decimal 0.01..0.9" },
+      "response": { "pane_id": "string", "accepted": "boolean" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error"],
+      "herdr": "ssh <target> herdr --session <session> pane resize --pane <pane_id> --direction <direction> --amount <amount>",
       "gap": null
     }
   ],

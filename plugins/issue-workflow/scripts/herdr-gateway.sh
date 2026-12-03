@@ -8,6 +8,7 @@ contract="$script_dir/../herdr-gateway-contract.json"
 grants="${CLAUDE_ISSUE_HERDR_GATEWAY_GRANTS:-}"
 
 request_id='' op='' target='' session='' workspace='' pane='' label='' payload='' version=''
+format='' lines='' keys='' direction='' amount=''
 fail() {
   local code="$1" exit_code
   case "$code" in
@@ -84,6 +85,11 @@ while (( $# )); do
     --pane) [[ "$mode" == request && -z "$pane" ]] || fail invalid_argument; pane="$2" ;;
     --label) [[ "$mode" == request && -z "$label" ]] || fail invalid_argument; label="$2" ;;
     --text) [[ "$mode" == request && -z "$payload" ]] || fail invalid_argument; payload="$2" ;;
+    --format) [[ "$mode" == request && -z "$format" ]] || fail invalid_argument; format="$2" ;;
+    --lines) [[ "$mode" == request && -z "$lines" ]] || fail invalid_argument; lines="$2" ;;
+    --keys) [[ "$mode" == request && -z "$keys" ]] || fail invalid_argument; keys="$2" ;;
+    --direction) [[ "$mode" == request && -z "$direction" ]] || fail invalid_argument; direction="$2" ;;
+    --amount) [[ "$mode" == request && -z "$amount" ]] || fail invalid_argument; amount="$2" ;;
     --request-id) [[ "$mode" == request && -z "$request_id" ]] || fail invalid_argument; request_id="$2" ;;
     *) fail invalid_argument ;;
   esac
@@ -104,12 +110,33 @@ done
 if [[ "$mode" == request ]]; then
   [[ -n "$target" ]] || fail invalid_argument
   case "$op" in
-    capabilities|sessions.list) [[ -z "$session$workspace$pane$label$payload" ]] || fail invalid_argument ;;
-    workspaces.list|panes.list|agents.list) [[ -n "$session" && -z "$workspace$pane$label$payload" ]] || fail invalid_argument ;;
-    pane.read) [[ -n "$session" && -n "$pane" && -z "$workspace$label$payload" ]] || fail invalid_argument ;;
-    workspace.create) [[ -n "$session" && -n "$label" && -z "$workspace$pane$payload" ]] || fail invalid_argument ;;
-    pane.run) [[ -n "$session" && -n "$pane" && -n "$payload" && -z "$workspace$label" ]] || fail invalid_argument; safe_text "$payload" || fail invalid_argument ;;
-    workspace.close) [[ -n "$session" && -n "$workspace" && -z "$pane$label$payload" ]] || fail invalid_argument ;;
+    capabilities|sessions.list) [[ -z "$session$workspace$pane$label$payload$format$lines$keys$direction$amount" ]] || fail invalid_argument ;;
+    workspaces.list|panes.list|agents.list) [[ -n "$session" && -z "$workspace$pane$label$payload$format$lines$keys$direction$amount" ]] || fail invalid_argument ;;
+    pane.read)
+      [[ -n "$session" && -n "$pane" && -z "$workspace$label$payload$keys$direction$amount" ]] || fail invalid_argument
+      [[ -z "$format" || "$format" == text || "$format" == ansi ]] || fail invalid_argument
+      if [[ -n "$lines" ]]; then
+        [[ "$lines" =~ ^[1-9][0-9]*$ && ${#lines} -le 4 ]] || fail invalid_argument
+        (( 10#$lines <= 2000 )) || fail invalid_argument
+      fi ;;
+    pane.layout) [[ -n "$session" && -n "$pane" && -z "$workspace$label$payload$format$lines$keys$direction$amount" ]] || fail invalid_argument ;;
+    workspace.create) [[ -n "$session" && -n "$label" && -z "$workspace$pane$payload$format$lines$keys$direction$amount" ]] || fail invalid_argument ;;
+    pane.run|pane.send-text)
+      [[ -n "$session" && -n "$pane" && -n "$payload" && -z "$workspace$label$format$lines$keys$direction$amount" ]] || fail invalid_argument
+      safe_text "$payload" || fail invalid_argument ;;
+    pane.send-keys)
+      [[ -n "$session" && -n "$pane" && -n "$keys" && -z "$workspace$label$payload$format$lines$direction$amount" ]] || fail invalid_argument
+      IFS=',' read -r -a key_list <<<"$keys"
+      [[ "$keys" != ,* && "$keys" != *, && "$keys" != *,,* ]] || fail invalid_argument
+      for key in "${key_list[@]}"; do
+        case "$key" in enter|esc|tab|backspace|up|down|left|right|ctrl-c) ;; *) fail invalid_argument ;; esac
+      done ;;
+    pane.resize)
+      [[ -n "$session" && -n "$pane" && -n "$direction" && -n "$amount" && -z "$workspace$label$payload$format$lines$keys" ]] || fail invalid_argument
+      case "$direction" in left|right|up|down) ;; *) fail invalid_argument ;; esac
+      [[ "$amount" =~ ^0\.[0-9]+$ ]] || fail invalid_argument
+      awk -v a="$amount" 'BEGIN {exit !(a >= 0.01 && a <= 0.9)}' || fail invalid_argument ;;
+    workspace.close) [[ -n "$session" && -n "$workspace" && -z "$pane$label$payload$format$lines$keys$direction$amount" ]] || fail invalid_argument ;;
   esac
 fi
 if [[ -n "$target" ]]; then private_target "$target" || fail private_transport_required; fi
@@ -132,9 +159,18 @@ case "$op" in
   workspaces.list) remote workspace list; result="$(jq -ce '(.result // .) | select(.workspaces | type == "array") | {workspaces:.workspaces}' <<<"$remote_output")" || fail herdr_error ;;
   panes.list) remote pane list; result="$(jq -ce '(.result // .) | select(.panes | type == "array") | {panes:.panes}' <<<"$remote_output")" || fail herdr_error ;;
   agents.list) remote agent list; result="$(jq -ce '(.result // .) | select(.agents | type == "array") | {agents:.agents}' <<<"$remote_output")" || fail herdr_error ;;
-  pane.read) remote pane read "$pane" --source recent; result="$(jq -cn --arg pane "$pane" --arg text "$remote_output" '{pane_id:$pane,text:$text}')" ;;
+  pane.read)
+    read_args=(pane read "$pane" --source recent)
+    [[ -z "$format" ]] || read_args+=(--format "$format")
+    [[ -z "$lines" ]] || read_args+=(--lines "$lines")
+    remote "${read_args[@]}"
+    result="$(jq -cn --arg pane "$pane" --arg text "$remote_output" --arg format "${format:-text}" '{pane_id:$pane,text:$text,format:$format}')" ;;
+  pane.layout) remote pane layout --pane "$pane"; result="$(jq -c . <<<"$remote_output")" || fail herdr_error; result="$(jq -cn --arg pane "$pane" --argjson layout "$result" '{pane_id:$pane,layout:$layout}')" ;;
   workspace.create) remote workspace create --label "$label" --no-focus; result="$(jq -ce '(.result // .) | select(.workspace != null and .root_pane != null) | {workspace,root_pane}' <<<"$remote_output")" || fail herdr_error ;;
   pane.run) remote pane run "$pane" "$payload"; result="$(jq -cn --arg pane "$pane" '{pane_id:$pane,accepted:true}')" ;;
+  pane.send-text) remote pane send-text "$pane" "$payload"; result="$(jq -cn --arg pane "$pane" '{pane_id:$pane,accepted:true}')" ;;
+  pane.send-keys) remote pane send-keys "$pane" "${key_list[@]}"; result="$(jq -cn --arg pane "$pane" '{pane_id:$pane,accepted:true}')" ;;
+  pane.resize) remote pane resize --pane "$pane" --direction "$direction" --amount "$amount"; result="$(jq -cn --arg pane "$pane" '{pane_id:$pane,accepted:true}')" ;;
   workspace.close) remote workspace close "$workspace"; result="$(jq -cn --arg workspace "$workspace" '{workspace_id:$workspace,closed:true}')" ;;
 esac
 [[ -n "${result:-}" ]] && jq -e . >/dev/null 2>&1 <<<"$result" || fail herdr_error

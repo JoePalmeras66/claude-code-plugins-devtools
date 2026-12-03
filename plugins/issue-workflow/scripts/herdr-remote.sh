@@ -44,8 +44,10 @@ esac
 [[ -z "$target" ]] || safe_name "$target" || usage
 [[ -z "$session" ]] || safe_name "$session" || usage
 if [[ "$command_name" == exec ]]; then
-  for arg in "${herdr_args[@]}"; do
-    if [[ "$arg" == 'echo '* ]]; then
+  for i in "${!herdr_args[@]}"; do
+    arg="${herdr_args[$i]}"
+    if [[ "$arg" == 'echo '* ]] ||
+       [[ ${#herdr_args[@]} -eq 4 && "${herdr_args[0]}" == pane && "${herdr_args[1]}" == send-text && "$i" -eq 3 ]]; then
       safe_text "$arg" || usage
     else
       safe_arg "$arg" || usage

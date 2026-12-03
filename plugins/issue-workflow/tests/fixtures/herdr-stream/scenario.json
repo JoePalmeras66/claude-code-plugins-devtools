@@ -1,0 +1,20 @@
+{
+  "target": "remote",
+  "session": "demo",
+  "pane": "p1",
+  "output": "\u001b[31mred\u001b[0m\u001b]0;title\u0007\u001b]52;c;secret\u0007\u001bPprivate\u001b\\\u001b[2J\u0001 visible",
+  "agents": [
+    {"pane_id": "p1", "agent_status": "working"}
+  ],
+  "changed_agents": [
+    {"pane_id": "p1", "agent_status": "done"}
+  ],
+  "layout_before": {"width": 80, "height": 24},
+  "layout_after": {"width": 60, "height": 24},
+  "ledger": [
+    {"seq": 1, "phase": "implementation", "state": "running"},
+    {"seq": 2, "phase": "acceptanceVerification", "state": "running"}
+  ],
+  "overflow_frames": 10,
+  "buffer": 4
+}

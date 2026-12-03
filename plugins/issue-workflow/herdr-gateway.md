@@ -1,6 +1,6 @@
 # Herdr remote gateway
 
-The gateway is a versioned JSON-line boundary around the existing Herdr CLI over private SSH. It lets callers discover sessions, workspaces, panes, and agents, read pane output, and perform three explicitly granted actions. The [contract file](herdr-gateway-contract.json) defines the machine-readable operations and fields; [herdr-gateway.sh](scripts/herdr-gateway.sh) implements them through [herdr-remote.sh](scripts/herdr-remote.sh).
+The gateway is a versioned JSON-line boundary around the existing Herdr CLI over private SSH. It lets callers discover sessions, workspaces, panes, and agents, read pane output and layout, and perform explicitly granted actions. The [contract file](herdr-gateway-contract.json) defines the machine-readable operations and fields; [herdr-gateway.sh](scripts/herdr-gateway.sh) implements them through [herdr-remote.sh](scripts/herdr-remote.sh).
 
 ## Gaps and gateway mapping
 
@@ -10,13 +10,13 @@ The gateway is a versioned JSON-line boundary around the existing Herdr CLI over
 | `session list` prints text instead of JSON | `sessions.list` parses named session objects with status |
 | `machine list` prints text and requires saved machine configuration | Reused unchanged: the gateway addresses an explicit SSH target and does not use saved machines |
 | `pane wait-output` needs `--match` and `--timeout` | `pane.read` returns recent text; callers poll with their own deadline |
-| The remote shell is Windows `cmd.exe` | Validated target, identifiers, labels, and a restricted `pane.run` command grammar |
-| No event stream; notifications only expose `show` | `agents.list` and `pane.read` support polling; no notification or subscription operation |
-| `workspace`, `pane`, and `agent` commands already return JSON | `workspaces.list`, `panes.list`, `agents.list`, `workspace.create`, `pane.run`, and `workspace.close` reuse their CLI results, wrapping or selecting contract fields |
+| The remote shell is Windows `cmd.exe` | Validated target, identifiers, labels, and restricted text grammar for `pane.run` and `pane.send-text` |
+| No event stream; notifications only expose `show` | [herdr-stream.md](herdr-stream.md) describes the client-side stream; `agents.list` and `pane.read` remain available for polling |
+| `workspace`, `pane`, and `agent` commands already return JSON | `workspaces.list`, `panes.list`, `agents.list`, `pane.layout`, `workspace.create`, `pane.run`, and `workspace.close` reuse their CLI results, wrapping or selecting contract fields |
 
 ## Contract v1
 
-Run `bash plugins/issue-workflow/scripts/herdr-gateway.sh capabilities [--target <private-ssh-target>]` or `request --contract-version 1 --op <operation> --target <private-ssh-target> [--session <name>] [--workspace <id>] [--pane <id>] [--label <label>] [--text <command>] [--request-id <id>]`. Each call emits exactly one JSON object. The request ID is echoed in the response. `--workspace` and `--pane` carry workspace and pane IDs respectively; `--text` carries the command for `pane.run`.
+Run `bash plugins/issue-workflow/scripts/herdr-gateway.sh capabilities [--target <private-ssh-target>]` or `request --contract-version 1 --op <operation> --target <private-ssh-target> [--session <name>] [--workspace <id>] [--pane <id>] [--label <label>] [--text <text>] [--format text|ansi] [--lines <1..2000>] [--keys <comma-list>] [--direction left|right|up|down] [--amount <0.01..0.9>] [--request-id <id>]`. Each call emits exactly one JSON object. The request ID is echoed in the response. `--workspace` and `--pane` carry workspace and pane IDs respectively; `--text` carries the command for `pane.run` or text for `pane.send-text`.
 
 | Object | Fields |
 | --- | --- |
@@ -33,9 +33,13 @@ Run `bash plugins/issue-workflow/scripts/herdr-gateway.sh capabilities [--target
 | `workspaces.list` | target, session | `workspaces` array |
 | `panes.list` | target, session | `panes` array |
 | `agents.list` | target, session | `agents` array |
-| `pane.read` | target, session, pane | `pane_id`, `text` |
+| `pane.read` | target, session, pane; optional format (`text` default or `ansi`) and lines (1..2000) | `pane_id`, `text`, `format` |
+| `pane.layout` | target, session, pane | `pane_id`, `layout` (Herdr JSON with pane size) |
 | `workspace.create` | target, session, label | `workspace`, `root_pane` |
 | `pane.run` | target, session, pane, text | `pane_id`, `accepted` |
+| `pane.send-text` | target, session, pane, text | `pane_id`, `accepted` |
+| `pane.send-keys` | target, session, pane, keys | `pane_id`, `accepted` |
+| `pane.resize` | target, session, pane, direction, amount | `pane_id`, `accepted` |
 | `workspace.close` | target, session, workspace | `workspace_id`, `closed` |
 
 Example read request and response (illustrative IDs):
@@ -86,7 +90,7 @@ The gateway checks the contract version and operation before transport or action
 
 Transport is SSH with a key-only, batch-mode login to a private target. The gateway and remote script open no listening socket, HTTP endpoint, or SSH port forward. Loopback and private addresses are accepted; a named host requires an exact `host <name>` line in the grants file. Arguments are validated before they reach the Windows remote shell.
 
-Actions are deny by default. Set `CLAUDE_ISSUE_HERDR_GATEWAY_GRANTS` to a readable file containing exact `<operation> <session>` lines, such as `workspace.create SOFTWARE_FACTORY`, `pane.run SOFTWARE_FACTORY`, and `workspace.close SOFTWARE_FACTORY`. Read operations do not require action grants. The gateway authenticates before sending a mutating Herdr command. Replay protection, grant revocation, and audit records are deferred to issue #433.
+Actions are deny by default. Set `CLAUDE_ISSUE_HERDR_GATEWAY_GRANTS` to a readable file containing exact `<operation> <session>` lines, such as `workspace.create SOFTWARE_FACTORY`, `pane.run SOFTWARE_FACTORY`, `workspace.close SOFTWARE_FACTORY`, `pane.send-text SOFTWARE_FACTORY`, `pane.send-keys SOFTWARE_FACTORY`, and `pane.resize SOFTWARE_FACTORY`. Read operations do not require action grants. The gateway authenticates before sending a mutating Herdr command. Text uses the same restricted grammar as `pane.run` and cannot contain a newline. Keys are a comma list from `enter,esc,tab,backspace,up,down,left,right,ctrl-c`; resize amount is decimal from 0.01 through 0.9. Replay protection, grant revocation, and audit records are deferred to issue #433.
 
 ## No orchestration boundary
 
