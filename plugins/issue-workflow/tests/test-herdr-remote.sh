@@ -46,6 +46,7 @@ case "$*" in
   '--session demo pane list') echo '{"id":"cli:pane:list","result":{"panes":[]}}' ;;
   'status --json') printf '{"status":"ok"}\r\n' ;;
   '--session demo pane run w1:p1 echo hello world') echo '{"type":"ok"}' ;;
+  '--session demo pane send-text w1:p1 echo hello world') echo '{"type":"ok"}' ;;
   '--session demo workspace create --label '*)
     label="$6"
     [[ "$5" == --label && "$7" == --no-focus && "$label" == iw-remote-poc-* ]] || exit 1
@@ -106,6 +107,17 @@ run_remote exec --target remote --session demo -- pane run w1:p1 'echo hello wor
 [[ "$rc" -eq 0 ]] || fail 'exec must allow safe echo payloads'
 jq -e '.[6:] == ["remote","herdr","--session","demo","pane","run","w1:p1","echo hello world"]' "$tmp/ssh-calls.jsonl" >/dev/null ||
   fail 'exec must preserve a safe echo payload as one argument'
+
+reset_calls
+run_remote exec --target remote --session demo -- pane send-text w1:p1 'echo hello world'
+[[ "$rc" -eq 0 ]] || fail 'exec must allow safe send-text payloads'
+jq -e '.[-4:] == ["pane","send-text","w1:p1","echo hello world"]' "$tmp/ssh-calls.jsonl" >/dev/null ||
+  fail 'exec must preserve send-text payload as one argument'
+for bad in '&' '|' '<' '>' '%' '^' '"' $'hello\nworld'; do
+  reset_calls
+  run_remote exec --target remote --session demo -- pane send-text w1:p1 "echo $bad"
+  [[ "$rc" -eq 2 && ! -f "$tmp/ssh-calls.jsonl" ]] || fail "unsafe send-text argument must fail before SSH: $bad"
+done
 
 for case_name in auth_failed herdr_missing; do
   reset_calls

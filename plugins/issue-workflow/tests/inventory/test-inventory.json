@@ -233,6 +233,9 @@
         "plugins/issue-workflow/scripts/herdr-gateway.sh",
         "plugins/issue-workflow/herdr-gateway-contract.json",
         "plugins/issue-workflow/herdr-gateway.md",
+        "plugins/issue-workflow/scripts/herdr-stream.sh",
+        "plugins/issue-workflow/herdr-stream-contract.json",
+        "plugins/issue-workflow/herdr-stream.md",
         "plugins/issue-workflow/scripts/herdr-result.sh",
         "plugins/issue-workflow/scripts/role-recovery.sh",
         "plugins/issue-workflow/scripts/material-progress.sh",
@@ -254,6 +257,9 @@
         "plugins/issue-workflow/tests/test-herdr-remote.sh",
         "plugins/issue-workflow/tests/test-herdr-gateway.sh",
         "plugins/issue-workflow/tests/test-herdr-gateway-live.sh",
+        "plugins/issue-workflow/tests/fixtures/herdr-stream",
+        "plugins/issue-workflow/tests/test-herdr-stream.sh",
+        "plugins/issue-workflow/tests/test-herdr-stream-live.sh",
         "plugins/issue-workflow/tests/test-herdr-prompt.sh",
         "plugins/issue-workflow/tests/test-herdr-result.sh",
         "plugins/issue-workflow/tests/test-herdr-resume.sh",
@@ -902,6 +908,28 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-herdr-gateway-live.sh"
+      }
+    },
+    {
+      "id": "iw-herdr-stream",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-herdr-stream.sh"
+      }
+    },
+    {
+      "id": "iw-herdr-stream-live",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-herdr-stream-live.sh"
       }
     },
     {

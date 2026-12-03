@@ -1,0 +1,42 @@
+{
+  "contract": "herdr-stream",
+  "version": 1,
+  "transport": "client-side private key-only SSH through herdr-gateway; poll-only",
+  "frame": {
+    "required": ["contract", "version", "stream_id", "session", "pane", "seq", "ts", "type", "status"],
+    "seq": "starts at 1; strictly increases by 1 for each persisted frame",
+    "status": ["open", "degraded", "resync_required", "closed"],
+    "types": {
+      "opened": ["role"],
+      "output": ["data", "safe", "hash", "truncated"],
+      "input_ack": ["input_id", "duplicate"],
+      "resize": ["direction", "amount", "layout"],
+      "agent": ["pane_id", "agent_status"],
+      "workflow": ["issue", "ledger_seq", "phase", "state"],
+      "error": ["code", "message", "retryable"],
+      "overflow": ["dropped"],
+      "gap": ["after_seq", "oldest_seq"],
+      "closed": []
+    }
+  },
+  "roles": {
+    "controller": "read, replay, poll, input and split resize; gateway action grant still required",
+    "observer": "read, replay and poll only"
+  },
+  "limits": {
+    "buffer_default": 256,
+    "buffer_max": 4096,
+    "output_bytes_max": 65536,
+    "input_journal_ids_max": 1024
+  },
+  "operations": [
+    {"op": "open", "arguments": ["target", "session", "pane", "role", "buffer?"]},
+    {"op": "poll", "arguments": ["stream", "ledger-issue?"]},
+    {"op": "send", "arguments": ["stream", "input-id", "text|keys"]},
+    {"op": "resize", "arguments": ["stream", "input-id", "direction", "amount"]},
+    {"op": "read", "arguments": ["stream", "after-seq?", "ack?", "max?"]},
+    {"op": "close", "arguments": ["stream"]}
+  ],
+  "errors": ["invalid_argument", "observer_read_only", "input_journal_full", "not_found", "gateway_error", "lock_timeout"],
+  "boundary": "R05 (#433) owns any later rendered UI or remote push transport"
+}

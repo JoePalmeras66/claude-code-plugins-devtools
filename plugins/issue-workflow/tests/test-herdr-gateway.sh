@@ -31,6 +31,11 @@ case "$*" in
   '--session demo pane list') echo '{"result":{"panes":[{"id":"p1"}]}}' ;;
   '--session demo agent list') echo '{"result":{"agents":[{"pane_id":"p1"}]}}' ;;
   '--session demo pane read p1 --source recent') printf 'hello\r\n' ;;
+  '--session demo pane read p1 --source recent --format ansi --lines 25') printf '\033[31mred\033[0m\r\n' ;;
+  '--session demo pane layout --pane p1') echo '{"result":{"width":80,"height":24}}' ;;
+  '--session demo pane send-text p1 echo hello') echo '{"type":"ok"}' ;;
+  '--session demo pane send-keys p1 enter ctrl-c') echo '{"type":"ok"}' ;;
+  '--session demo pane resize --pane p1 --direction left --amount 0.25') echo '{"type":"ok"}' ;;
   '--session demo workspace create --label example --no-focus') echo '{"result":{"workspace":{"id":"w1"},"root_pane":{"id":"p1"}}}' ;;
   '--session demo pane run p1 echo hello') echo '{"type":"ok"}' ;;
   '--session demo workspace close w1') echo '{"type":"ok"}' ;;
@@ -66,6 +71,7 @@ bash -n "$gateway"
 run_gateway capabilities
 [[ "$(cat "$tmp/rc")" == 0 ]] || fail 'local capabilities failed'
 jq -e --argjson count "$(jq '.operations|length' "$contract")" '.result.version == 1 and (.result.operations | length) == $count' "$tmp/out" >/dev/null || fail 'capabilities missing operations'
+jq -e '(.result.operations | index("pane.run") and index("pane.layout") and index("pane.send-text") and index("pane.send-keys") and index("pane.resize"))' "$tmp/out" >/dev/null || fail 'new operations missing from capabilities'
 assert_no_ssh
 run_gateway capabilities --target remote
 [[ "$(cat "$tmp/rc")" == 0 ]] || fail 'remote capabilities failed'
@@ -84,7 +90,17 @@ for spec in 'workspaces.list .result.workspaces demo' 'panes.list .result.panes 
 done
 request pane.read --session demo --pane p1
 assert_ok pane.read
-jq -e '.result == {pane_id:"p1",text:"hello"}' "$tmp/out" >/dev/null || fail 'pane text was not wrapped'
+jq -e '.result == {pane_id:"p1",text:"hello",format:"text"}' "$tmp/out" >/dev/null || fail 'pane text was not wrapped'
+reset_calls
+request pane.read --session demo --pane p1 --format ansi --lines 25
+assert_ok pane.read
+jq -e '.result.format == "ansi" and (.result.text | contains("\u001b[31mred"))' "$tmp/out" >/dev/null || fail 'ANSI read missing'
+jq -e '.[-9:] == ["pane","read","p1","--source","recent","--format","ansi","--lines","25"]' "$tmp/ssh-calls.jsonl" >/dev/null || fail 'ANSI read argv incorrect'
+reset_calls
+request pane.layout --session demo --pane p1
+assert_ok pane.layout
+jq -e '.result == {pane_id:"p1",layout:{result:{width:80,height:24}}}' "$tmp/out" >/dev/null || fail 'layout JSON missing'
+jq -e '.[-4:] == ["pane","layout","--pane","p1"]' "$tmp/ssh-calls.jsonl" >/dev/null || fail 'layout argv incorrect'
 request workspace.create --session demo --label example
 assert_ok workspace.create
 jq -e '.result.workspace.id == "w1" and .result.root_pane.id == "p1"' "$tmp/out" >/dev/null || fail 'workspace result was not unwrapped'
@@ -96,6 +112,58 @@ assert_ok workspace.close
 jq -e '.result == {workspace_id:"w1",closed:true}' "$tmp/out" >/dev/null || fail 'workspace close result missing'
 jq -es 'any(.[]; .[-4:] == ["workspace","create","--label","example"] )' "$tmp/ssh-calls.jsonl" >/dev/null 2>&1 && fail 'workspace create omitted --no-focus'
 jq -es 'any(.[]; .[-5:] == ["workspace","create","--label","example","--no-focus"])' "$tmp/ssh-calls.jsonl" >/dev/null || fail 'workspace create must use --no-focus'
+
+printf 'host remote\nworkspace.create demo\npane.run demo\nworkspace.close demo\npane.send-text demo\npane.send-keys demo\npane.resize demo\n' >"$tmp/grants"
+for spec in 'pane.send-text --text' 'pane.send-keys --keys' 'pane.resize --direction'; do
+  read -r op flag <<<"$spec"
+  reset_calls
+  case "$op" in
+    pane.send-text) request "$op" --session demo --pane p1 "$flag" 'echo hello'; expected='["pane","send-text","p1","echo hello"]' ;;
+    pane.send-keys) request "$op" --session demo --pane p1 "$flag" enter,ctrl-c; expected='["pane","send-keys","p1","enter","ctrl-c"]' ;;
+    pane.resize) request "$op" --session demo --pane p1 "$flag" left --amount 0.25; expected='["pane","resize","--pane","p1","--direction","left","--amount","0.25"]' ;;
+  esac
+  assert_ok "$op"
+  jq -e '.result == {pane_id:"p1",accepted:true}' "$tmp/out" >/dev/null || fail "$op result missing"
+  jq -e --argjson expected "$expected" '.[-($expected|length):] == $expected' < <(tail -n 1 "$tmp/ssh-calls.jsonl") >/dev/null || fail "$op SSH argv incorrect"
+done
+
+for op in pane.send-text pane.send-keys pane.resize; do
+  printf 'host remote\n' >"$tmp/grants"
+  reset_calls
+  case "$op" in
+    pane.send-text) request "$op" --session demo --pane p1 --text hello ;;
+    pane.send-keys) request "$op" --session demo --pane p1 --keys enter ;;
+    pane.resize) request "$op" --session demo --pane p1 --direction left --amount 0.25 ;;
+  esac
+  assert_error unauthorized 14; assert_no_ssh
+done
+printf 'host remote\nworkspace.create demo\npane.run demo\nworkspace.close demo\npane.send-text demo\npane.send-keys demo\npane.resize demo\n' >"$tmp/grants"
+for bad in '^' '&' '|' '<' '>' '%' '"' $'hello\nworld'; do
+  reset_calls
+  request pane.send-text --session demo --pane p1 --text "echo $bad"
+  assert_error invalid_argument 12; assert_no_ssh
+done
+for bad in 'delete' 'enter,delete' 'enter,' ',enter' 'enter,,tab'; do
+  reset_calls
+  request pane.send-keys --session demo --pane p1 --keys "$bad"
+  assert_error invalid_argument 12; assert_no_ssh
+done
+for bad in diagonal LEFT; do
+  reset_calls
+  request pane.resize --session demo --pane p1 --direction "$bad" --amount 0.25
+  assert_error invalid_argument 12; assert_no_ssh
+done
+for bad in 0 0.009 0.91 1 1.0 nan; do
+  reset_calls
+  request pane.resize --session demo --pane p1 --direction left --amount "$bad"
+  assert_error invalid_argument 12; assert_no_ssh
+done
+for args in '--format html' '--lines 0' '--lines 2001'; do
+  reset_calls
+  read -r flag value <<<"$args"
+  request pane.read --session demo --pane p1 "$flag" "$value"
+  assert_error invalid_argument 12; assert_no_ssh
+done
 
 reset_calls
 run_gateway request --contract-version 2 --op sessions.list --target remote
