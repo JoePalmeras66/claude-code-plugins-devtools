@@ -1,13 +1,13 @@
 # Herdr stream v1
 
-`herdr-stream.sh` provides a poll-only client-side stream over the existing private, key-only SSH gateway. It opens no listener, HTTP endpoint, or port forward. The gateway contract remains version 1. R05 (#433) owns any future rendered UI or push delivery.
+`herdr-stream.sh` provides a poll-only client-side stream over the existing private, key-only SSH gateway. It opens no listener, HTTP endpoint, or port forward. Without `--session-id` the stream uses gateway contract version 1. With `open --session-id SID` it sends every gateway call as contract version 2 with that gateway session ID (see [Herdr host access](herdr-access.md)). Push delivery and a rendered UI are not provided.
 
 ## Interface
 
 The CLI and sourceable `stream_*` functions share these commands:
 
 ```text
-open --target T --session S --pane P --role controller|observer [--buffer N]
+open --target T --session S --pane P --role controller|observer [--buffer N] [--session-id SID]
 poll --stream ID [--ledger-issue ISSUE]
 send --stream ID --input-id ID (--text TEXT | --keys KEY,...)
 resize --stream ID --input-id ID --direction left|right|up|down --amount FLOAT
@@ -15,7 +15,7 @@ read --stream ID [--after-seq N] [--ack N] [--max K]
 close --stream ID
 ```
 
-`open` prints an `opened` frame containing the stream ID. Other mutating commands print their new frames; `read` prints one JSON frame per line. `stream_sanitize` takes stdin or one argument and emits only printable text, newline, tab, and SGR escapes. `jq` and Perl are required locally. The gateway can be overridden with `CLAUDE_ISSUE_HERDR_STREAM_GATEWAY`; state defaults to `${TMPDIR:-/tmp}/herdr-stream` or `CLAUDE_ISSUE_HERDR_STREAM_DIR`.
+`open` prints an `opened` frame containing the stream ID. `--session-id` takes the gateway session ID returned by `herdr-gateway.sh connect` (safe name, at most 128 characters). The stream stores it in its state, and the `opened` frame includes it. The host then applies the identity's role, grants, approvals and replay rules to every call; the stream's own `controller`/`observer` role does not replace them. Other mutating commands print their new frames; `read` prints one JSON frame per line. `stream_sanitize` takes stdin or one argument and emits only printable text, newline, tab, and SGR escapes. `jq` and Perl are required locally. The gateway can be overridden with `CLAUDE_ISSUE_HERDR_STREAM_GATEWAY`; state defaults to `${TMPDIR:-/tmp}/herdr-stream` or `CLAUDE_ISSUE_HERDR_STREAM_DIR`.
 
 Each frame carries `contract`, `version`, `stream_id`, `session`, `pane`, `seq`, `ts`, `type`, and `status`. `seq` begins at 1 and increases by one for every stored frame. Types are `opened`, `output`, `input_ack`, `resize`, `agent`, `workflow`, `error`, `overflow`, `gap`, and `closed`. The JSON contract lists their fields. Status is `open`, `degraded`, `resync_required`, or `closed`.
 

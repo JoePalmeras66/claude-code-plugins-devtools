@@ -24,6 +24,14 @@ while [[ "${1:-}" == -o ]]; do shift 2; done
 shift 2
 [[ "$(cat "$SSH_FAKE_DIR/mode")" != auth_failed ]] || { echo 'Permission denied (publickey).' >&2; exit 255; }
 [[ "$(cat "$SSH_FAKE_DIR/mode")" != herdr_missing ]] || { echo 'herdr is not recognized' >&2; exit 1; }
+if [[ "${1:-}" == v2 && $# == 2 ]]; then
+  encoded="${2//-/+}"; encoded="${encoded//_/\/}"
+  while (( ${#encoded} % 4 )); do encoded+='='; done
+  printf '%s' "$encoded" | base64 -d >"$SSH_FAKE_DIR/v2-envelope.json"
+  jq -cn --argjson envelope "$(cat "$SSH_FAKE_DIR/v2-envelope.json")" \
+    '{contract:"herdr-remote-gateway",version:2,request_id:$envelope.request_id,op:$envelope.op,ok:true,action_id:$envelope.action_id,result:{accepted:true}}'
+  exit 0
+fi
 case "$*" in
   --version) printf 'herdr 0.9.1\r\n' ;;
   'session list') printf 'name status directory socket\r\ndemo running /work/demo /tmp/herdr-demo.sock\r\n' ;;
@@ -63,6 +71,11 @@ assert_error() {
   jq -e --arg code "$code" '.contract == "herdr-remote-gateway" and .version == 1 and .ok == false and .error.code == $code and (.error.message | type == "string")' "$tmp/out" >/dev/null || fail "wrong error: $(cat "$tmp/out")"
   [[ "$(wc -l <"$tmp/out")" -eq 1 ]] || fail 'error must be one JSON line'
 }
+assert_v2_error() {
+  local code="$1" exit_code="$2"
+  [[ "$(cat "$tmp/rc")" == "$exit_code" ]] || fail "wrong exit for $code"
+  jq -e --arg code "$code" '.contract == "herdr-remote-gateway" and .version == 2 and .ok == false and .error.code == $code' "$tmp/out" >/dev/null || fail "wrong v2 error"
+}
 request() { run_gateway request --contract-version 1 --op "$1" --target remote --request-id req1 "${@:2}"; }
 assert_no_ssh() { [[ ! -s "$tmp/ssh-calls.jsonl" ]] || fail "unexpected SSH: $(cat "$tmp/ssh-calls.jsonl")"; }
 
@@ -70,7 +83,7 @@ assert_no_ssh() { [[ ! -s "$tmp/ssh-calls.jsonl" ]] || fail "unexpected SSH: $(c
 bash -n "$gateway"
 run_gateway capabilities
 [[ "$(cat "$tmp/rc")" == 0 ]] || fail 'local capabilities failed'
-jq -e --argjson count "$(jq '.operations|length' "$contract")" '.result.version == 1 and (.result.operations | length) == $count' "$tmp/out" >/dev/null || fail 'capabilities missing operations'
+jq -e --argjson count "$(jq '.operations|length' "$contract")" '.result.version == 2 and .result.supported_versions == [1,2] and (.result.operations | length) == $count' "$tmp/out" >/dev/null || fail 'capabilities missing operations'
 jq -e '(.result.operations | index("pane.run") and index("pane.layout") and index("pane.send-text") and index("pane.send-keys") and index("pane.resize"))' "$tmp/out" >/dev/null || fail 'new operations missing from capabilities'
 assert_no_ssh
 run_gateway capabilities --target remote
@@ -166,8 +179,19 @@ for args in '--format html' '--lines 0' '--lines 2001'; do
 done
 
 reset_calls
-run_gateway request --contract-version 2 --op sessions.list --target remote
+run_gateway request --contract-version 3 --op sessions.list --target remote
 assert_error unsupported_version 10; assert_no_ssh
+reset_calls
+run_gateway request --contract-version 2 --op pane.read --target remote --session demo --pane p1
+assert_v2_error invalid_argument 12; assert_no_ssh
+run_gateway request --contract-version 2 --op pane.send-text --target remote --session demo --session-id sid1 --pane p1 --text hello
+assert_v2_error invalid_argument 12; assert_no_ssh
+run_gateway request --contract-version 2 --op pane.send-text --target remote --session demo --session-id sid1 --action-id action1 --pane p1 --text 'echo hello' --request-id req2
+[[ "$(cat "$tmp/rc")" == 0 ]] || fail 'v2 relay failed'
+jq -e '.version == 2 and .ok == true and .action_id == "action1"' "$tmp/out" >/dev/null || fail 'v2 relay response missing'
+jq -e '.version == 2 and .op == "pane.send-text" and .session == "demo" and .session_id == "sid1" and .action_id == "action1" and .request_id == "req2" and .args == {pane:"p1",text:"echo hello"}' "$tmp/v2-envelope.json" >/dev/null || fail 'v2 envelope incorrect'
+jq -e '.[-2] == "v2" and (.[-1] | type == "string")' "$tmp/ssh-calls.jsonl" >/dev/null || fail 'v2 relay argv incorrect'
+reset_calls
 run_gateway request --contract-version 1 --op bogus --target remote
 assert_error unknown_operation 11; assert_no_ssh
 for bad in '^' '&' '|' '"' '<' '>' '%'; do

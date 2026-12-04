@@ -22,7 +22,7 @@ run_stream() {
   bash "$stream" "$@" >"$tmp/out" 2>"$tmp/err" || rc=$?
 }
 open_stream() {
-  run_stream open --target remote --session demo --pane p1 --role "$1" --buffer "${2:-64}"
+  run_stream open --target remote --session demo --pane p1 --role "$1" --buffer "${2:-64}" "${@:3}"
   [[ "$rc" -eq 0 ]] || fail "open: $(cat "$tmp/out") $(cat "$tmp/err")"
   stream_id="$(jq -r '.stream_id' "$tmp/out")"
   [[ "$stream_id" == stream.* ]] || fail 'missing stream ID'
@@ -72,6 +72,7 @@ run_stream send --stream "$main_id" --input-id key1 --text 'echo hello'
 cat "$tmp/out" >>"$tmp/all-frames.jsonl"
 check '.type == "input_ack" and .duplicate == false' "$tmp/out" 'send acknowledgment missing'
 [[ "$(count_calls pane.send-text)" == 1 ]] || fail 'send did not reach gateway once'
+jq -se 'all(.[]; .version == "1" and .session_id == "" and .action_id == "")' "$tmp/calls.jsonl" >/dev/null || fail 'v1 gateway arguments changed'
 run_stream send --stream "$main_id" --input-id key1 --text 'echo hello'
 [[ "$rc" -eq 0 ]] || fail 'duplicate send failed'
 cat "$tmp/out" >>"$tmp/all-frames.jsonl"
@@ -96,6 +97,27 @@ cat "$tmp/out" >>"$tmp/all-frames.jsonl"
 check '.type == "resize" and .layout == {width:60,height:24} and .direction == "left" and .amount == 0.25' "$tmp/out" 'resize layout missing'
 [[ "$(count_calls pane.resize)" == 1 ]] || fail 'resize did not reach gateway once'
 jq -se 'all(.[]; .contract == "herdr-stream" and .version == 1 and (.stream_id | type == "string") and (.seq | type == "number") and (.status | IN("open","degraded","resync_required","closed"))) and ([.[].seq] == [range(1; length+1)]) and any(.[]; .type == "output") and any(.[]; .type == "agent") and any(.[]; .type == "workflow")' "$tmp/all-frames.jsonl" >/dev/null || fail 'frames have missing fields or nonconsecutive sequence'
+jq -se 'all(.[]; .version == "1" and .session_id == "" and .action_id == "")' "$tmp/calls.jsonl" >/dev/null || fail 'v1 gateway arguments changed after input and resize'
+check 'has("session_id") | not' "$tmp/state/$main_id.json" 'v1 stream state changed'
+open_stream controller 64 --session-id sid1
+v2_id="$stream_id"
+check '.type == "opened" and .session_id == "sid1"' "$tmp/out" 'v2 opened frame missing session id'
+check '.session_id == "sid1"' "$tmp/state/$v2_id.json" 'v2 session id not stored'
+run_stream poll --stream "$v2_id"
+[[ "$rc" -eq 0 ]] || fail 'v2 poll failed'
+run_stream send --stream "$v2_id" --input-id v2text --text 'echo hello'
+[[ "$rc" -eq 0 ]] || fail 'v2 text send failed'
+run_stream send --stream "$v2_id" --input-id v2text --text 'echo hello'
+check '.duplicate == true' "$tmp/out" 'v2 duplicate acknowledgment missing'
+run_stream send --stream "$v2_id" --input-id v2keys --keys enter,ctrl-c
+[[ "$rc" -eq 0 ]] || fail 'v2 keys send failed'
+run_stream resize --stream "$v2_id" --input-id v2resize --direction left --amount 0.25
+[[ "$rc" -eq 0 ]] || fail 'v2 resize failed'
+jq -se 'all(.[]; .version == "2" and .session_id == "sid1") and ([.[] | select(.op == "pane.send-text" and .action_id == "v2text")] | length) == 1 and any(.[]; .op == "pane.send-keys" and .action_id == "v2keys") and any(.[]; .op == "pane.resize" and .action_id == "v2resize") and all(.[] | select(.op == "pane.read" or .op == "agents.list" or .op == "pane.layout"); .action_id == "")' < <(jq -c 'select(.version == "2")' "$tmp/calls.jsonl") >/dev/null || fail 'v2 gateway arguments incorrect'
+run_stream open --target remote --session demo --pane p1 --role controller --session-id ''
+expect_error invalid_argument 2
+run_stream open --target remote --session demo --pane p1 --role controller --session-id 'bad value'
+expect_error invalid_argument 2
 
 open_stream observer
 observer_id="$stream_id"

@@ -141,6 +141,40 @@ reset_calls
 run_remote exec --target remote --
 [[ "$rc" -eq 2 && ! -f "$tmp/ssh-calls.jsonl" ]] || fail 'exec requires a Herdr command'
 
+# Local transport: --target local executes Herdr directly, never through SSH.
+cat >"$tmp/bin/local-herdr" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+jq -cn '$ARGS.positional' --args -- "$@" | tr -d '\r' >>"$SSH_FAKE_DIR/local-calls.jsonl"
+case "$(cat "$SSH_FAKE_DIR/mode")" in
+  herdr_missing) echo 'herdr failed' >&2; exit 1 ;;
+  *) printf '{"status":"ok"}\r\n' ;;
+esac
+SH
+chmod +x "$tmp/bin/local-herdr"
+reset_calls; rm -f "$tmp/local-calls.jsonl"
+PATH="$tmp/bin:$PATH" CLAUDE_ISSUE_HERDR_REMOTE_BIN=local-herdr run_remote exec --target local -- status --json
+[[ "$rc" -eq 0 && "$(cat "$tmp/out")" == '{"status":"ok"}' ]] ||
+  fail "local exec must pass through stdout without CR (exit $rc, out: $(cat "$tmp/out"), err: $(cat "$tmp/err"))"
+[[ ! -f "$tmp/ssh-calls.jsonl" ]] || fail 'local exec must not call SSH'
+jq -e '. == ["status","--json"]' "$tmp/local-calls.jsonl" >/dev/null || fail 'local exec must preserve Herdr arguments'
+
+rm -f "$tmp/local-calls.jsonl"
+PATH="$tmp/bin:$PATH" CLAUDE_ISSUE_HERDR_REMOTE_BIN=local-herdr run_remote exec --target local --session demo -- pane run w1:p1 'echo hello world'
+[[ "$rc" -eq 0 && ! -f "$tmp/ssh-calls.jsonl" ]] || fail 'local exec with session must succeed without SSH'
+jq -e '. == ["--session","demo","pane","run","w1:p1","echo hello world"]' "$tmp/local-calls.jsonl" >/dev/null ||
+  fail 'local exec must pass the session and a safe payload unchanged'
+
+rm -f "$tmp/local-calls.jsonl"
+echo herdr_missing >"$tmp/mode"
+PATH="$tmp/bin:$PATH" CLAUDE_ISSUE_HERDR_REMOTE_BIN=local-herdr run_remote exec --target local -- status --json
+[[ "$rc" -eq 4 && ! -f "$tmp/ssh-calls.jsonl" ]] || fail "local Herdr failure must map to exit 4 (got $rc)"
+echo pass >"$tmp/mode"
+
+rm -f "$tmp/local-calls.jsonl"
+PATH="$tmp/bin:$PATH" CLAUDE_ISSUE_HERDR_REMOTE_BIN=local-herdr run_remote exec --target local -- pane run 'a&b'
+[[ "$rc" -eq 2 && ! -f "$tmp/local-calls.jsonl" ]] || fail 'unsafe local exec argument must fail before execution'
+
 echo pass >"$tmp/mode"
 run_remote poc --target remote --session demo
 assert_result 0
