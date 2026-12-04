@@ -7,7 +7,7 @@
     "seq": "starts at 1; strictly increases by 1 for each persisted frame",
     "status": ["open", "degraded", "resync_required", "closed"],
     "types": {
-      "opened": ["role"],
+      "opened": ["role", "session_id"],
       "output": ["data", "safe", "hash", "truncated"],
       "input_ack": ["input_id", "duplicate"],
       "resize": ["direction", "amount", "layout"],
@@ -17,7 +17,8 @@
       "overflow": ["dropped"],
       "gap": ["after_seq", "oldest_seq"],
       "closed": []
-    }
+    },
+    "opened_session_id": "present when open receives session-id; omitted for v1 streams"
   },
   "roles": {
     "controller": "read, replay, poll, input and split resize; gateway action grant still required",
@@ -30,7 +31,7 @@
     "input_journal_ids_max": 1024
   },
   "operations": [
-    {"op": "open", "arguments": ["target", "session", "pane", "role", "buffer?"]},
+    {"op": "open", "arguments": ["target", "session", "pane", "role", "buffer?", "session-id?"]},
     {"op": "poll", "arguments": ["stream", "ledger-issue?"]},
     {"op": "send", "arguments": ["stream", "input-id", "text|keys"]},
     {"op": "resize", "arguments": ["stream", "input-id", "direction", "amount"]},

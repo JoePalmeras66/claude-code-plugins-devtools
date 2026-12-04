@@ -115,3 +115,12 @@ The [Herdr remote gateway](herdr-gateway.md) uses that script for the gaps
 listed in its mapping table: structured session discovery, bounded pane reads,
 polling, and explicitly granted actions. It is limited to those gaps and does
 not replace the Herdr CLI or provide a general remote adapter.
+
+Forced-command adapter: for per-identity access, the operator installs an
+`authorized_keys` line from `herdr-access.sh key-line`. The line carries
+`restrict,command="... herdr-host.sh --identity <id>"`, so that key can reach
+only gateway contract v2 and no shell, forward or PTY. The host-side script runs
+`herdr-remote.sh exec --target local` through the gateway; the client still
+uses plain SSH. This adds no listener and changes neither `sshd_config` nor the
+firewall; installing the key line remains a manual operator step. See
+[Herdr host access](herdr-access.md).

@@ -73,8 +73,14 @@ stream_emit() {
 }
 stream_gateway_call() {
   local op="$1" output rc=0
+  local -a gateway_args=(--contract-version 1 --op "$op" --target "$stream_target" --session "$stream_session" --request-id "stream.$RANDOM")
   shift
-  output="$(bash "$stream_gateway" request --contract-version 1 --op "$op" --target "$stream_target" --session "$stream_session" --request-id "stream.$RANDOM" "$@")" || rc=$?
+  if [[ -n "$stream_session_id" ]]; then
+    gateway_args=(--contract-version 2 --op "$op" --target "$stream_target" --session "$stream_session" --session-id "$stream_session_id" --request-id "stream.$RANDOM")
+    [[ -z "${stream_action_id:-}" ]] || gateway_args+=(--action-id "$stream_action_id")
+  fi
+  output="$(bash "$stream_gateway" request "${gateway_args[@]}" "$@")" || rc=$?
+  stream_action_id=''
   output="${output//$'\r'/}"
   if (( rc != 0 )) || ! jq -e '.ok == true' >/dev/null 2>&1 <<<"$output"; then
     stream_gateway_error="$(jq -r '.error.code // "gateway_error"' <<<"$output" 2>/dev/null || echo gateway_error)"
@@ -86,21 +92,25 @@ stream_context() {
   stream_target="$(jq -r '.target' <<<"$stream_state")"
   stream_session="$(jq -r '.session' <<<"$stream_state")"
   stream_pane="$(jq -r '.pane' <<<"$stream_state")"
+  stream_session_id="$(jq -r '.session_id // ""' <<<"$stream_state")"
+  stream_action_id=''
 }
 stream_open() {
-  local target='' session='' pane='' role='' buffer="${CLAUDE_ISSUE_HERDR_STREAM_BUFFER:-256}" id
+  local target='' session='' session_id='' pane='' role='' buffer="${CLAUDE_ISSUE_HERDR_STREAM_BUFFER:-256}" id opened_fields
   while (( $# )); do
     (( $# >= 2 )) || { stream_fail invalid_argument; return 2; }
-    case "$1" in --target) target="$2" ;; --session) session="$2" ;; --pane) pane="$2" ;; --role) role="$2" ;; --buffer) buffer="$2" ;; *) stream_fail invalid_argument; return 2 ;; esac
+    case "$1" in --target) target="$2" ;; --session) session="$2" ;; --session-id) stream_safe_name "$2" || { stream_fail invalid_argument; return 2; }; session_id="$2" ;; --pane) pane="$2" ;; --role) role="$2" ;; --buffer) buffer="$2" ;; *) stream_fail invalid_argument; return 2 ;; esac
     shift 2
   done
   stream_safe_name "$target" && stream_safe_name "$session" && stream_safe_name "$pane" && [[ "$role" == controller || "$role" == observer ]] && stream_number "$buffer" && (( buffer >= 1 && buffer <= 4096 )) || { stream_fail invalid_argument; return 2; }
+  [[ -z "$session_id" ]] || { stream_safe_name "$session_id" && (( ${#session_id} <= 128 )); } || { stream_fail invalid_argument; return 2; }
   mkdir -p "$stream_dir"
   id="stream.$(date +%s%N).$$.$RANDOM"
   stream_path="$stream_dir/$id.json"
   stream_lock || return $?
-  stream_state="$(jq -cn --arg id "$id" --arg target "$target" --arg session "$session" --arg pane "$pane" --arg role "$role" --argjson buffer "$buffer" '{id:$id,target:$target,session:$session,pane:$pane,role:$role,buffer:$buffer,status:"open",seq:0,frames:[],journal:[],output_hash:"",agents:{},ledger_seq:0}')"
-  stream_emit opened "$(jq -cn --arg role "$role" '{role:$role}')"
+  stream_state="$(jq -cn --arg id "$id" --arg target "$target" --arg session "$session" --arg session_id "$session_id" --arg pane "$pane" --arg role "$role" --argjson buffer "$buffer" '{id:$id,target:$target,session:$session,pane:$pane,role:$role,buffer:$buffer,status:"open",seq:0,frames:[],journal:[],output_hash:"",agents:{},ledger_seq:0} + (if $session_id == "" then {} else {session_id:$session_id} end)')"
+  opened_fields="$(jq -cn --arg role "$role" --arg session_id "$session_id" '{role:$role} + (if $session_id == "" then {} else {session_id:$session_id} end)')"
+  stream_emit opened "$opened_fields"
   stream_save
   stream_unlock
 }
@@ -190,6 +200,7 @@ stream_input() {
   # Reserve the ID before transport: an uncertain transport result must never run twice.
   stream_state="$(jq -c --arg id "$input_id" '.journal += [$id]' <<<"$stream_state")"
   stream_save
+  stream_action_id="$input_id"
   if [[ "$kind" == send ]]; then
     if [[ -n "$text" ]]; then stream_gateway_call pane.send-text --pane "$stream_pane" --text "$text" || rc=$?; else stream_gateway_call pane.send-keys --pane "$stream_pane" --keys "$keys" || rc=$?; fi
   else

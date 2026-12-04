@@ -12,7 +12,7 @@ timeout_s="${CLAUDE_ISSUE_HERDR_REMOTE_TIMEOUT_S:-15}"
 usage() {
   echo 'usage: herdr-remote.sh inventory [--target <ssh-target>]' >&2
   echo '       herdr-remote.sh poc --target <ssh-target> --session <name>' >&2
-  echo '       herdr-remote.sh exec --target <ssh-target> [--session <name>] -- <herdr args...>' >&2
+  echo '       herdr-remote.sh exec --target <ssh-target|local> [--session <name>] -- <herdr args...>' >&2
   exit 2
 }
 safe_name() { [[ -n "$1" && "$1" =~ ^[A-Za-z0-9._@-]+$ ]]; }
@@ -62,7 +62,13 @@ ssh_call() {
 remote_exec() {
   local response_file rc=0 result=0
   response_file="$(mktemp)" || exit 4
-  if [[ -n "$session" ]]; then
+  if [[ "$target" == local ]]; then
+    if [[ -n "$session" ]]; then
+      "$remote_bin" --session "$session" "${herdr_args[@]}" >"$response_file" 2>&1 || rc=$?
+    else
+      "$remote_bin" "${herdr_args[@]}" >"$response_file" 2>&1 || rc=$?
+    fi
+  elif [[ -n "$session" ]]; then
     ssh_call --session "$session" "${herdr_args[@]}" >"$response_file" || rc=$?
   else
     ssh_call "${herdr_args[@]}" >"$response_file" || rc=$?

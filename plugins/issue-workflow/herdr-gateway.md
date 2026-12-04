@@ -64,6 +64,17 @@ bash plugins/issue-workflow/scripts/herdr-gateway.sh request --contract-version 
 
 These examples show the shape of the contract, not live evidence. The gateway preserves additional Herdr fields in returned workspace and pane objects.
 
+## Contract v2
+
+The contract file lists `supported_versions:[1,2]`. Version 2 adds per-identity access through the host's forced command [`herdr-host.sh`](herdr-access.md). The SSH key selects the identity; the request cannot.
+
+- `connect --target T --session S [--resume SID]` sends `session.connect` and returns `{session_id, identity, role, resumed}`.
+- `request --contract-version 2 --op OP --target T --session S --session-id SID [--action-id A] [operation options]` sends one operation. Every action operation needs `--action-id`. `--resume` is valid only with `connect`, and `--session-id` and `--action-id` only with `request`. `session.connect` is unknown in version 1.
+- The client encodes the envelope `{version:2, op, session, session_id, action_id, request_id, args}` as one base64url word. It runs `herdr-remote.sh exec --target T -- v2 <word>`, so the host's forced command receives `<bin> v2 <word>`. The host checks identity, session, role, grant, approval and replay, then calls `herdr-gateway.sh request --contract-version 1 --target local` with the validated arguments.
+- Responses carry `version:2`. A replayed action returns the recorded result with `duplicate:true`. When the SSH transport fails without a JSON reply, the client returns `herdr_unavailable` with `retryable:true` and the `action_id`.
+
+Roles, approvals, revocation, the action binding, reconnect and the audit chain are described in [Herdr host access](herdr-access.md).
+
 ## Errors and exit codes
 
 Errors use `{"contract":"herdr-remote-gateway","version":1,"request_id":"...","op":"...","ok":false,"error":{"code":"...","message":"..."}}`. A successful call exits 0. The stable error codes and exits are:
@@ -79,18 +90,24 @@ Errors use `{"contract":"herdr-remote-gateway","version":1,"request_id":"...","o
 | 16 | `herdr_unavailable` | SSH or Herdr could not service the request |
 | 17 | `not_found` | Herdr reports a missing resource |
 | 18 | `herdr_error` | Other Herdr error or malformed response |
+| 19 | `access_revoked` | v2: the identity was revoked |
+| 20 | `access_expired` | v2: the identity's expiry has passed |
+| 21 | `action_binding_mismatch` | v2: a known action ID arrived with different content |
+| 22 | `approval_required` | v2: the action needs a local one-time approval |
+| 23 | `session_mismatch` | v2: the gateway session ID belongs to another identity or Herdr session |
+| 24 | `action_uncertain` | v2: the action ID is still reserved; its outcome is unknown |
 
 The gateway checks the contract version and operation before transport or action. Unknown versions therefore cannot open SSH or create a workspace.
 
 ## Capabilities
 
-`capabilities` returns the supported contract versions, all operation names, and `transport:"ssh-key-private"`. With `--target`, it also probes `herdr --version` through the private transport; the Herdr version is checked for availability but is not a response field. Without a target, capability discovery stays local and does not open SSH. Contract v1 currently supports only version `1`; callers must discover versions and send `--contract-version 1` for requests.
+`capabilities` returns the supported contract versions, all operation names, and `transport:"ssh-key-private"`. With `--target`, it also probes `herdr --version` through the private transport; the Herdr version is checked for availability but is not a response field. Without a target, capability discovery stays local and does not open SSH. The contract supports versions `1` and `2`; callers must discover versions and send `--contract-version 1` or `2` for requests.
 
 ## Security
 
 Transport is SSH with a key-only, batch-mode login to a private target. The gateway and remote script open no listening socket, HTTP endpoint, or SSH port forward. Loopback and private addresses are accepted; a named host requires an exact `host <name>` line in the grants file. Arguments are validated before they reach the Windows remote shell.
 
-Actions are deny by default. Set `CLAUDE_ISSUE_HERDR_GATEWAY_GRANTS` to a readable file containing exact `<operation> <session>` lines, such as `workspace.create SOFTWARE_FACTORY`, `pane.run SOFTWARE_FACTORY`, `workspace.close SOFTWARE_FACTORY`, `pane.send-text SOFTWARE_FACTORY`, `pane.send-keys SOFTWARE_FACTORY`, and `pane.resize SOFTWARE_FACTORY`. Read operations do not require action grants. The gateway authenticates before sending a mutating Herdr command. Text uses the same restricted grammar as `pane.run` and cannot contain a newline. Keys are a comma list from `enter,esc,tab,backspace,up,down,left,right,ctrl-c`; resize amount is decimal from 0.01 through 0.9. Replay protection, grant revocation, and audit records are deferred to issue #433.
+Actions are deny by default. Set `CLAUDE_ISSUE_HERDR_GATEWAY_GRANTS` to a readable file containing exact `<operation> <session>` lines, such as `workspace.create SOFTWARE_FACTORY`, `pane.run SOFTWARE_FACTORY`, `workspace.close SOFTWARE_FACTORY`, `pane.send-text SOFTWARE_FACTORY`, `pane.send-keys SOFTWARE_FACTORY`, and `pane.resize SOFTWARE_FACTORY`. Read operations do not require action grants. The gateway authenticates before sending a mutating Herdr command. Text uses the same restricted grammar as `pane.run` and cannot contain a newline. Keys are a comma list from `enter,esc,tab,backspace,up,down,left,right,ctrl-c`; resize amount is decimal from 0.01 through 0.9. Contract v2 adds per-identity roles, revocation and expiry, local approvals for `pane.run` and `workspace.close`, replay protection through action IDs bound to the request content, and a hash-chained, redacted audit log; see [Herdr host access](herdr-access.md).
 
 ## No orchestration boundary
 
@@ -108,4 +125,4 @@ The live test uses only the gateway, creates a unique `iw-gw-test-<nonce>` works
 
 ## Live evidence
 
-Pending the live run against `SOFTWARE_FACTORY` and the loopback SSH key.
+Pending the live run against `SOFTWARE_FACTORY` and the loopback SSH key. For the host-access transport evidence of contract v2, see [Herdr host access](herdr-access.md#live-evidence).

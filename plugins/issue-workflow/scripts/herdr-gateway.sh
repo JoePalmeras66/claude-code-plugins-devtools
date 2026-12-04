@@ -8,6 +8,7 @@ contract="$script_dir/../herdr-gateway-contract.json"
 grants="${CLAUDE_ISSUE_HERDR_GATEWAY_GRANTS:-}"
 
 request_id='' op='' target='' session='' workspace='' pane='' label='' payload='' version=''
+session_id='' action_id='' resume=''
 format='' lines='' keys='' direction='' amount=''
 fail() {
   local code="$1" exit_code
@@ -16,10 +17,13 @@ fail() {
     invalid_argument) exit_code=12 ;; unauthenticated) exit_code=13 ;;
     unauthorized) exit_code=14 ;; private_transport_required) exit_code=15 ;;
     herdr_unavailable) exit_code=16 ;; not_found) exit_code=17 ;;
+    access_revoked) exit_code=19 ;; access_expired) exit_code=20 ;;
+    action_binding_mismatch) exit_code=21 ;; approval_required) exit_code=22 ;;
+    session_mismatch) exit_code=23 ;; action_uncertain) exit_code=24 ;;
     *) code=herdr_error; exit_code=18 ;;
   esac
-  jq -cn --arg id "$request_id" --arg op "$op" --arg code "$code" \
-    '{contract:"herdr-remote-gateway",version:1,request_id:$id,op:$op,ok:false,error:{code:$code,message:$code}}' | tr -d '\r'
+  jq -cn --arg id "$request_id" --arg op "$op" --arg code "$code" --argjson version "$([[ "$version" == 2 ]] && echo 2 || echo 1)" \
+    '{contract:"herdr-remote-gateway",version:$version,request_id:$id,op:$op,ok:false,error:{code:$code,message:$code}}' | tr -d '\r'
   exit "$exit_code"
 }
 success() {
@@ -33,6 +37,7 @@ safe_text() {
 }
 private_target() {
   local host="$1" a b c d
+  [[ "$host" == local ]] && return 0
   host="${host##*@}"
   [[ "$host" == localhost || "$host" == ::1 ]] && return 0
   if [[ "$host" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]]; then
@@ -68,10 +73,73 @@ remote() {
 }
 remote_version() { local session=''; remote --version; }
 
+v2_unavailable() {
+  jq -cn --arg id "$request_id" --arg op "$op" --arg action_id "$action_id" '
+    {contract:"herdr-remote-gateway",version:2,request_id:$id,op:$op,ok:false,
+     action_id:$action_id,
+     error:({code:"herdr_unavailable",message:"herdr_unavailable",retryable:true}
+       + (if $action_id == "" then {} else {action_id:$action_id} end))}' | tr -d '\r'
+  exit 16
+}
+
+v2_request() {
+  local kind args envelope encoded output rc=0 error_code
+  [[ -n "$target" && -n "$session" ]] || fail invalid_argument
+  safe_name "$target" && safe_name "$session" || fail invalid_argument
+  private_target "$target" || fail private_transport_required
+  for value in "$workspace" "$pane" "$label" "$request_id" "$session_id" "$resume" "$action_id"; do
+    [[ -z "$value" ]] || safe_name "$value" || fail invalid_argument
+  done
+  [[ -z "$action_id" || ${#action_id} -le 128 ]] || fail invalid_argument
+  if [[ "$op" == session.connect ]]; then
+    [[ "$mode" == connect && -z "$session_id$action_id$workspace$pane$label$payload$format$lines$keys$direction$amount" ]] || fail invalid_argument
+  else
+    [[ "$mode" == request && -n "$session_id" && -z "$resume" ]] || fail invalid_argument
+  fi
+  kind="$(jq -r --arg op "$op" '.operations[] | select(.op == $op) | .kind' "$contract")"
+  [[ "$kind" != action || -n "$action_id" ]] || fail invalid_argument
+  args="$(jq -cn --arg workspace "$workspace" --arg pane "$pane" --arg label "$label" \
+    --arg text "$payload" --arg format "$format" --arg lines "$lines" --arg keys "$keys" \
+    --arg direction "$direction" --arg amount "$amount" --arg resume "$resume" '
+    [{workspace:$workspace,pane:$pane,label:$label,text:$text,format:$format,
+      lines:$lines,keys:$keys,direction:$direction,amount:$amount,resume:$resume}
+     | with_entries(select(.value != ""))][0]')" || fail invalid_argument
+  envelope="$(jq -cn --arg op "$op" --arg session "$session" --arg session_id "$session_id" \
+    --arg action_id "$action_id" --arg request_id "$request_id" --argjson args "$args" '
+    {version:2,op:$op,session:$session,session_id:$session_id,action_id:$action_id,
+     request_id:$request_id,args:$args}')" || fail invalid_argument
+  encoded="$(printf '%s' "$envelope" | base64 | tr -d '\r\n' | tr '+/' '-_' | tr -d '=')"
+  output="$(bash "$remote_sh" exec --target "$target" -- v2 "$encoded")" || rc=$?
+  output="${output//$'\r'/}"
+  if (( rc == 3 || rc == 4 )) && ! jq -e 'type == "object" and (.ok | type == "boolean")' <<<"$output" >/dev/null 2>&1; then
+    v2_unavailable
+  fi
+  if ! jq -e 'type == "object" and (.ok | type == "boolean")' <<<"$output" >/dev/null 2>&1; then
+    fail herdr_error
+  fi
+  if (( rc == 0 )); then
+    printf '%s\n' "$output"
+    return 0
+  fi
+  error_code="$(jq -r '.error.code // empty' <<<"$output")"
+  case "$error_code" in
+    unsupported_version|unknown_operation|invalid_argument|unauthenticated|unauthorized|private_transport_required|herdr_unavailable|not_found|herdr_error|access_revoked|access_expired|action_binding_mismatch|approval_required|session_mismatch|action_uncertain)
+      printf '%s\n' "$output"
+      case "$error_code" in
+        unsupported_version) exit 10 ;; unknown_operation) exit 11 ;; invalid_argument) exit 12 ;;
+        unauthenticated) exit 13 ;; unauthorized) exit 14 ;; private_transport_required) exit 15 ;;
+        herdr_unavailable) exit 16 ;; not_found) exit 17 ;; herdr_error) exit 18 ;;
+        access_revoked) exit 19 ;; access_expired) exit 20 ;; action_binding_mismatch) exit 21 ;;
+        approval_required) exit 22 ;; session_mismatch) exit 23 ;; action_uncertain) exit 24 ;;
+      esac ;;
+    *) fail herdr_error ;;
+  esac
+}
+
 mode="${1:-}"; [[ $# -gt 0 ]] && shift
 case "$mode" in
   capabilities) op=capabilities ;;
-  request) ;;
+  request|connect) [[ "$mode" != connect ]] || { op=session.connect; version=2; } ;;
   *) fail invalid_argument ;;
 esac
 while (( $# )); do
@@ -80,7 +148,7 @@ while (( $# )); do
     --contract-version) [[ "$mode" == request && -z "$version" ]] || fail invalid_argument; version="$2" ;;
     --op) [[ "$mode" == request && -z "$op" ]] || fail invalid_argument; op="$2" ;;
     --target) [[ -z "$target" ]] || fail invalid_argument; target="$2" ;;
-    --session) [[ "$mode" == request && -z "$session" ]] || fail invalid_argument; session="$2" ;;
+    --session) [[ ( "$mode" == request || "$mode" == connect ) && -z "$session" ]] || fail invalid_argument; session="$2" ;;
     --workspace) [[ "$mode" == request && -z "$workspace" ]] || fail invalid_argument; workspace="$2" ;;
     --pane) [[ "$mode" == request && -z "$pane" ]] || fail invalid_argument; pane="$2" ;;
     --label) [[ "$mode" == request && -z "$label" ]] || fail invalid_argument; label="$2" ;;
@@ -91,6 +159,9 @@ while (( $# )); do
     --direction) [[ "$mode" == request && -z "$direction" ]] || fail invalid_argument; direction="$2" ;;
     --amount) [[ "$mode" == request && -z "$amount" ]] || fail invalid_argument; amount="$2" ;;
     --request-id) [[ "$mode" == request && -z "$request_id" ]] || fail invalid_argument; request_id="$2" ;;
+    --session-id) [[ "$mode" == request && -z "$session_id" ]] || fail invalid_argument; session_id="$2" ;;
+    --action-id) [[ "$mode" == request && -z "$action_id" ]] || fail invalid_argument; action_id="$2" ;;
+    --resume) [[ "$mode" == connect && -z "$resume" ]] || fail invalid_argument; resume="$2" ;;
     *) fail invalid_argument ;;
   esac
   shift 2
@@ -99,6 +170,11 @@ done
 if [[ "$mode" == request ]]; then
   jq -e --arg v "$version" '.supported_versions | index($v | tonumber?) != null' "$contract" >/dev/null 2>&1 || fail unsupported_version
   jq -e --arg op "$op" '.operations | any(.op == $op)' "$contract" >/dev/null 2>&1 || fail unknown_operation
+  [[ "$version" != 1 || "$op" != session.connect ]] || fail unknown_operation
+fi
+if [[ "$mode" == connect || "$version" == 2 ]]; then
+  v2_request
+  exit 0
 fi
 for value in "$target" "$session" "$workspace" "$pane" "$label" "$payload" "$request_id"; do
   [[ -z "$value" ]] || safe_value "$value" || fail invalid_argument

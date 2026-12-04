@@ -1,7 +1,19 @@
 {
   "contract": "herdr-remote-gateway",
-  "version": 1,
-  "supported_versions": [1],
+  "version": 2,
+  "supported_versions": [1,2],
+  "v2": {
+    "transport": "herdr v2 <base64url-json-envelope>",
+    "envelope": {
+      "version": "integer (2)",
+      "op": "string",
+      "session": "string",
+      "session_id": "string (required except session.connect)",
+      "action_id": "safe_name, at most 128 characters (required for action operations)",
+      "request_id": "string",
+      "args": "object"
+    }
+  },
   "objects": {
     "session": { "id": "string", "name": "string", "status": "string" },
     "workspace": { "id": "string", "label": "string" },
@@ -10,6 +22,15 @@
     "action": { "op": "string", "request_id": "string" }
   },
   "operations": [
+    {
+      "op": "session.connect",
+      "kind": "session",
+      "request": { "version": "integer (2)", "target": "string", "session": "string", "resume": "string (optional)" },
+      "response": { "session_id": "string", "identity": "string", "role": "string", "resumed": "boolean" },
+      "errors": ["invalid_argument", "unauthenticated", "access_revoked", "access_expired", "session_mismatch", "herdr_unavailable"],
+      "herdr": "herdr v2 <base64url-json-envelope>",
+      "gap": null
+    },
     {
       "op": "capabilities",
       "kind": "read",
@@ -137,6 +158,12 @@
     { "code": "private_transport_required", "exit": 15 },
     { "code": "herdr_unavailable", "exit": 16 },
     { "code": "not_found", "exit": 17 },
-    { "code": "herdr_error", "exit": 18 }
+    { "code": "herdr_error", "exit": 18 },
+    { "code": "access_revoked", "exit": 19 },
+    { "code": "access_expired", "exit": 20 },
+    { "code": "action_binding_mismatch", "exit": 21 },
+    { "code": "approval_required", "exit": 22 },
+    { "code": "session_mismatch", "exit": 23 },
+    { "code": "action_uncertain", "exit": 24 }
   ]
 }
