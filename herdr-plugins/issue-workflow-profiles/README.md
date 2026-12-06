@@ -386,7 +386,7 @@ mode      = background
 args      = -m ${model} --profile background
 gates     = hooks        # owner installed adapters/codex/hooks.json and trusted it (ISSUE-018)
 commit    = orchestrator # the Codex sandbox keeps .git read-only; the workflow commits
-exhausted = usage limit|quota|rate limit|no available tokens
+exhausted = hit your usage limit|usage limit reached|exceeded your (current )?quota|rate limit reached|no available tokens
 fallback  = implementer-sonnet
 
 [profile implementer-sonnet]
