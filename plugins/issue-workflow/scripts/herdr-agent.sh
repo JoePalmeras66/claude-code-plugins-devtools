@@ -1008,7 +1008,7 @@ set_prompt_outcome() {
 }
 
 cmd_prompt() {
-  local file="" wait_ms="${CLAUDE_ISSUE_HERDR_PROMPT_WAIT_MS:-20000}" text seq marker last_outcome
+  local file="" wait_ms="${CLAUDE_ISSUE_HERDR_PROMPT_WAIT_MS:-20000}" prompt_text seq marker last_outcome
   local prompt_out prompt_err
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -1036,8 +1036,10 @@ cmd_prompt() {
   [[ -n "$file" ]] || usage
   validate_ms "prompt wait timeout" "$wait_ms" 5001 300000
   [[ -f "$file" ]] || fail 64 "prompt file '$file' does not exist"
-  text="$(tr -d '\r' <"$file")"
-  [[ -n "${text//[[:space:]]/}" ]] || fail 64 "prompt file '$file' is empty"
+  # Not $text: check_exhausted reads the pane into the global $text, which
+  # would replace the prompt with the agent's screen (#434).
+  prompt_text="$(tr -d '\r' <"$file")"
+  [[ -n "${prompt_text//[[:space:]]/}" ]] || fail 64 "prompt file '$file' is empty"
 
   # The duplicate guard reads only the record: an unresolved previous prompt
   # is never resent, and no Herdr call happens before the guard.
@@ -1073,14 +1075,14 @@ cmd_prompt() {
 
   seq="$record_next_seq"
   marker="<!-- iw-delivery $issue/$ctx/$seq -->"
-  text="$text"$'\n'"$marker"
+  prompt_text="$prompt_text"$'\n'"$marker"
   update_record '.lastPrompt = {seq: ($seq | tonumber), marker: $marker, promptFile: $file, sentAt: $now, outcome: "pending"}' \
     --arg seq "$seq" --arg marker "$marker" --arg file "$file" --arg now "$(now)"
 
   # The boundary exit codes other than 0/1 (65 malformed, 70 unexpected exit)
   # leave the delivery unknown: record ambiguous, then pass the code through.
   set +e
-  reply="$(bash "$herdr_sh" call agent prompt "$recorded_name" "$text" --wait --timeout "$wait_ms")"
+  reply="$(bash "$herdr_sh" call agent prompt "$recorded_name" "$prompt_text" --wait --timeout "$wait_ms")"
   rc=$?
   set -e
   case "$rc" in
