@@ -48,6 +48,9 @@
 #     busy      = <ERE>               optional, the pane text that means "the
 #                                     turn ended but a background shell/task
 #                                     of the agent still runs"
+#     prompt    = inline | file      optional, default inline; file sends one
+#                                     line naming the prompt file instead of
+#                                     its multi-line text
 #   [dialog <kind>]    <kind> matches ^[a-z][a-z0-9_-]*$
 #     approve|reject|cancel = <key names, space separated>
 #     safe     = <ERE>               optional with continue; safe pane text
@@ -184,14 +187,14 @@ read_config() {
     case "${section%%/*}" in
       profile)
         case "$key" in
-          kind | model | mode | args | gates | commit | delegate_agent | delegate_mode | delegate_args | fallback | exhausted | busy)
+          kind | model | mode | args | gates | commit | delegate_agent | delegate_mode | delegate_args | fallback | exhausted | busy | prompt)
             profile_values["${section#profile/}|$key"]="$value"
             ;;
           env)
             add_error env_unsupported "line $lineno: '[${section/\// }]' declares 'env'; Herdr 0.9.1 \`agent start\` cannot pass environment variables to an agent, so a profile must not rely on them"
             ;;
           *)
-            add_error invalid_profile "line $lineno: '[${section/\// }]' has no key '$key'; allowed: kind, model, mode, args, gates, commit, delegate_agent, delegate_mode, delegate_args, fallback, exhausted, busy"
+            add_error invalid_profile "line $lineno: '[${section/\// }]' has no key '$key'; allowed: kind, model, mode, args, gates, commit, delegate_agent, delegate_mode, delegate_args, fallback, exhausted, busy, prompt"
             ;;
         esac
         ;;
@@ -255,7 +258,7 @@ split_args() {
 
 # validate_profile <name>: appends every problem of one profile to parse_errors.
 validate_profile() {
-  local name="$1" kind model mode args gates commit fallback exhausted busy target
+  local name="$1" kind model mode args gates commit fallback exhausted busy prompt target
   local delegate_agent delegate_mode delegate_args
   kind="$(profile_value "$name" kind)"
   delegate_agent="$(profile_value "$name" delegate_agent)"
@@ -276,6 +279,10 @@ validate_profile() {
   [[ ! "$mode" =~ [[:space:]] ]] || add_error invalid_profile "[profile $name] mode '$mode' must not contain whitespace"
   if [[ -n "$gates" && "$gates" != hooks ]]; then
     add_error invalid_profile "[profile $name] gates '$gates' is unknown; the only value today is 'hooks'"
+  fi
+  prompt="$(profile_value "$name" prompt)"
+  if [[ -n "$prompt" && "$prompt" != inline && "$prompt" != file ]]; then
+    add_error invalid_profile "[profile $name] prompt '$prompt' is unknown; allowed: inline, file"
   fi
   if [[ -n "$commit" && "$commit" != self && "$commit" != orchestrator ]]; then
     add_error invalid_profile "[profile $name] commit '$commit' is unknown; allowed: self, orchestrator"
@@ -452,11 +459,13 @@ emit_profile() {
     --arg mode "$(profile_value "$name" mode)" --arg gates "$(profile_value "$name" gates)" \
     --arg commit "$(profile_value "$name" commit)" --argjson delegate "$delegate_json" \
     --arg fallback "$(profile_value "$name" fallback)" --arg exhausted "$(profile_value "$name" exhausted)"     --arg busy "$(profile_value "$name" busy)" \
+    --arg prompt "$(profile_value "$name" prompt)" \
     --arg fallbackOf "$fallback_of" --argjson args "$args_json" \
     'def n: if . == "" then null else . end;
      {profile: $profile, kind: $kind, model: ($model | n), mode: ($mode | n), args: $args,
       gates: ($gates | n), commit: (if $commit == "" then "self" else $commit end), delegate: $delegate,
       fallback: ($fallback | n), exhausted: ($exhausted | n), busy: ($busy | n),
+      prompt: (if $prompt == "" then "inline" else $prompt end),
       fallbackOf: ($fallbackOf | n)}' | tr -d '\r'
 }
 

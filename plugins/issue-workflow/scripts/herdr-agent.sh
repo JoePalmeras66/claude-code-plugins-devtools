@@ -228,7 +228,7 @@
 #   role (the logical workflow role of --role, stored apart from agentName,
 #         agentPaneId, agentKind and the context itself),
 #   profile {profile, kind, model, mode, gates, commit, delegate, args,
-#            exhausted, busy, fallback, fallbackOf} as Herdr resolved it (diagnostic: the
+#            exhausted, busy, prompt, fallback, fallbackOf} as Herdr resolved it (diagnostic: the
 #            workflow reports and matches it, it derives no policy from it),
 #   commit (self | orchestrator: the `commit` key of the profile actually
 #           started, the fallback profile's when --fallback was used; default
@@ -454,7 +454,7 @@ resolve_context() {
   load_record_fields
 }
 
-record_fields_filter='[(.paneId // ""), .workspaceId, (.tabId // ""), (.role // ""), (.agentName // ""), (.agentPaneId // ""), (.agentKind // ""), (.statusKey // ""), (.reportPath // ""), .lastPrompt.seq, (.lastPrompt.outcome // ""), (.lastPrompt.marker // ""), (.profile.exhausted // ""), (.profile.busy // ""), (.profile.profile // ""), has("backgroundBusy"), ((.lastPrompt.seq // 0) + 1), (.startedAt // ""), has("delegateLost")] | @sh'
+record_fields_filter='[(.paneId // ""), .workspaceId, (.tabId // ""), (.role // ""), (.agentName // ""), (.agentPaneId // ""), (.agentKind // ""), (.statusKey // ""), (.reportPath // ""), .lastPrompt.seq, (.lastPrompt.outcome // ""), (.lastPrompt.marker // ""), (.profile.exhausted // ""), (.profile.busy // ""), (.profile.profile // ""), has("backgroundBusy"), ((.lastPrompt.seq // 0) + 1), (.startedAt // ""), has("delegateLost"), (.profile.prompt // "inline")] | @sh'
 
 assign_record_fields() {
   local fields="$1"
@@ -468,9 +468,9 @@ assign_record_fields() {
   record_exhausted="${4:-}" record_busy="${5:-}" record_profile_name="${6:-}"
   record_has_busy_state="${7:-false}" record_next_seq="${8:-}" record_started_at="${9:-}"
   shift 9
-  record_has_delegate_lost="${1:-false}"
+  record_has_delegate_lost="${1:-false}" record_prompt_mode="${2:-inline}"
   local field
-  for field in record_pane_id record_workspace_id record_tab_id record_role record_agent_name record_agent_pane_id record_agent_kind record_status_field record_report_path record_last_seq record_last_outcome record_last_marker record_exhausted record_busy record_profile_name record_next_seq record_started_at; do
+  for field in record_pane_id record_workspace_id record_tab_id record_role record_agent_name record_agent_pane_id record_agent_kind record_status_field record_report_path record_last_seq record_last_outcome record_last_marker record_exhausted record_busy record_profile_name record_next_seq record_started_at record_prompt_mode; do
     trim_jq_newlines "$field"
   done
 }
@@ -666,7 +666,7 @@ cmd_start() {
     profile_args+=("$profile_arg")
   done < <(printf '%s' "$profile_json" | jq -j '.args[] + "\u0000"')
   profile_record="$(printf '%s' "$profile_json" \
-    | jq -c '{profile, kind, model, mode, gates, commit: (.commit // "self"), delegate: (.delegate // null), args, exhausted, busy: (.busy // null), fallback, fallbackOf}' | tr -d '\r')"
+    | jq -c '{profile, kind, model, mode, gates, commit: (.commit // "self"), delegate: (.delegate // null), args, exhausted, busy: (.busy // null), prompt: (.prompt // "inline"), fallback, fallbackOf}' | tr -d '\r')"
   # The gates of the role (scripts/roles.sh) are the mechanical checkers its
   # contract relies on. Something must install them in the runtime, and this
   # script starts a gated role only when it can name that something: kind
@@ -1075,7 +1075,13 @@ cmd_prompt() {
 
   seq="$record_next_seq"
   marker="<!-- iw-delivery $issue/$ctx/$seq -->"
-  prompt_text="$prompt_text"$'\n'"$marker"
+  if [[ "$record_prompt_mode" == file ]]; then
+    # Profile key `prompt = file`: some runtimes corrupt a long multi-line first prompt
+    # (typed, not pasted, while their TUI is still starting). Send one line naming the file.
+    prompt_text="Your complete task input is the file $file - read it fully and follow it exactly. $marker"
+  else
+    prompt_text="$prompt_text"$'\n'"$marker"
+  fi
   update_record '.lastPrompt = {seq: ($seq | tonumber), marker: $marker, promptFile: $file, sentAt: $now, outcome: "pending"}' \
     --arg seq "$seq" --arg marker "$marker" --arg file "$file" --arg now "$(now)"
 
