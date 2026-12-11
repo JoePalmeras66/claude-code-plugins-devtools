@@ -4,11 +4,12 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$script_dir/herdr-access.sh"
 gateway="$script_dir/herdr-gateway.sh"
+remote_workflow="$script_dir/remote-workflow.sh"
 contract="$script_dir/../herdr-gateway-contract.json"
 id=''; op=''; request_id=''; session=''; sid=''; action_id=''; binding=''
 code_exit() {
   case "$1" in
-    unsupported_version) echo 10;; unknown_operation) echo 11;; invalid_argument) echo 12;; unauthenticated) echo 13;; unauthorized) echo 14;; private_transport_required) echo 15;; herdr_unavailable) echo 16;; not_found) echo 17;; access_revoked) echo 19;; access_expired) echo 20;; action_binding_mismatch) echo 21;; approval_required) echo 22;; session_mismatch) echo 23;; action_uncertain) echo 24;; *) echo 18;;
+    unsupported_version) echo 10;; unknown_operation) echo 11;; invalid_argument) echo 12;; unauthenticated) echo 13;; unauthorized) echo 14;; private_transport_required) echo 15;; herdr_unavailable) echo 16;; not_found) echo 17;; access_revoked) echo 19;; access_expired) echo 20;; action_binding_mismatch) echo 21;; approval_required) echo 22;; session_mismatch) echo 23;; action_uncertain) echo 24;; workflow_active) echo 25;; workflow_not_active) echo 26;; unsupported_in_mode) echo 27;; orchestrator_busy) echo 28;; workflow_unconfigured) echo 29;; *) echo 18;;
   esac
 }
 audit() {
@@ -60,11 +61,16 @@ case "$op" in
   pane.send-keys) allowed='["pane","keys"]';;
   pane.resize) allowed='["pane","direction","amount"]';;
   workspace.close) allowed='["workspace"]';;
+  workflow.issues) allowed='[]';;
+  workflow.status) allowed='["issue"]';;
+  workflow.log) allowed='["issue","ref","lines"]';;
+  workflow.start) allowed='["issue","mode","pane"]';;
+  workflow.pause|workflow.resume) allowed='["issue","pane"]';;
   *) allowed='[]';;
 esac
 jq -e --argjson allowed "$allowed" '.args | all(to_entries[]; (.key as $k | $allowed | index($k)) != null and (.value|type)=="string")' <<<"$request" >/dev/null 2>&1 || fail invalid_argument
 args=()
-for key in workspace pane label text format lines keys direction amount; do
+for key in workspace pane label text format lines keys direction amount issue mode ref; do
   value="$(jq -r --arg key "$key" '.args[$key] // empty' <<<"$request")"
   [[ -z "$value" ]] && continue
   case "$key" in
@@ -74,6 +80,9 @@ for key in workspace pane label text format lines keys direction amount; do
     keys) [[ "$value" =~ ^(enter|esc|tab|backspace|up|down|left|right|ctrl-c)(,(enter|esc|tab|backspace|up|down|left|right|ctrl-c))*$ ]] || fail invalid_argument;;
     direction) [[ "$value" == left || "$value" == right || "$value" == up || "$value" == down ]] || fail invalid_argument;;
     amount) [[ "$value" =~ ^0\.[0-9]+$ ]] && awk -v a="$value" 'BEGIN {exit !(a>=0.01 && a<=0.9)}' || fail invalid_argument;;
+    issue) [[ "$value" =~ ^[1-9][0-9]{0,8}$ ]] || fail invalid_argument;;
+    mode) [[ "$value" == APPROVE || "$value" == AUTO ]] || fail invalid_argument;;
+    ref) [[ "$value" =~ ^[A-Za-z0-9._/-]{1,200}$ && "$value" != *..* ]] || fail invalid_argument;;
     *) safe_name "$value" || fail invalid_argument;;
   esac
   args+=("--$key" "$value")
@@ -90,6 +99,13 @@ case "$op" in
     [[ -n "$(jq -r '.args.direction // empty' <<<"$request")" && -n "$(jq -r '.args.amount // empty' <<<"$request")" ]] || fail invalid_argument ;;
   workspace.create) [[ -n "$(jq -r '.args.label // empty' <<<"$request")" ]] || fail invalid_argument ;;
   workspace.close) [[ -n "$(jq -r '.args.workspace // empty' <<<"$request")" ]] || fail invalid_argument ;;
+  workflow.status|workflow.log|workflow.start|workflow.pause|workflow.resume)
+    [[ -n "$(jq -r '.args.issue // empty' <<<"$request")" ]] || fail invalid_argument ;;
+esac
+case "$op" in
+  workflow.log) [[ -n "$(jq -r '.args.ref // empty' <<<"$request")" ]] || fail invalid_argument ;;
+  workflow.start) [[ -n "$(jq -r '.args.mode // empty' <<<"$request")" && -n "$(jq -r '.args.pane // empty' <<<"$request")" ]] || fail invalid_argument ;;
+  workflow.pause|workflow.resume) [[ -n "$(jq -r '.args.pane // empty' <<<"$request")" ]] || fail invalid_argument ;;
 esac
 # Identity, session, role, grants, approval, then reserve.
 identity_result="$(access_check_identity "$id")" || fail "$(jq -r '.error' <<<"$identity_result")"
@@ -110,7 +126,7 @@ if [[ "$kind" == action ]]; then
   grants="${CLAUDE_ISSUE_HERDR_GATEWAY_GRANTS:-}"
   [[ -n "$grants" && -r "$grants" ]] && awk -v o="$op" -v s="$session" '$1==o && $2==s && NF==2 {found=1} END {exit !found}' "$grants" || fail unauthorized
   fields="$(jq -c --arg op "$op" '.binding_fields[$op]' "$ACCESS_CONTRACT")"
-  binding_json="$(jq -cS --argjson fields "$fields" '{session:.session,pane_id:(.args.pane // null),workspace_id:(.args.workspace // null),label:(.args.label // null),command:(.args.text // null),text:(.args.text // null),keys:(.args.keys // null),direction:(.args.direction // null),amount:(.args.amount // null)} | with_entries(select(.key as $k | $fields | index($k) != null))' <<<"$request")" || fail invalid_argument
+  binding_json="$(jq -cS --argjson fields "$fields" '{session:.session,pane_id:(.args.pane // null),workspace_id:(.args.workspace // null),label:(.args.label // null),command:(.args.text // null),text:(.args.text // null),keys:(.args.keys // null),direction:(.args.direction // null),amount:(.args.amount // null),issue:(.args.issue // null),mode:(.args.mode // null)} | with_entries(select(.key as $k | $fields | index($k) != null))' <<<"$request")" || fail invalid_argument
   binding="$(printf '%s\n' "$binding_json" | access_hash)" || fail herdr_error
   old="$(access_read actions | jq -c --arg id "$id" --arg action "$action_id" '.[$id][$action] // null')" || fail herdr_error
   if [[ "$old" != null ]]; then
@@ -128,15 +144,30 @@ if [[ "$kind" == action ]]; then
     exit 0
   fi
 fi
-gateway_args=(request --contract-version 1 --op "$op" --target local --request-id "$request_id")
-[[ "$op" == capabilities || "$op" == sessions.list ]] || gateway_args+=(--session "$session")
-out="$(bash "$gateway" "${gateway_args[@]}" "${args[@]}")" && rc=0 || rc=$?
+if [[ "$op" == workflow.* ]]; then
+  workflow_args=("${op#workflow.}")
+  [[ "$op" == workflow.issues ]] || workflow_args+=("$(jq -r '.args.issue' <<<"$request")")
+  case "$op" in
+    workflow.log)
+      workflow_args+=("$(jq -r '.args.ref' <<<"$request")")
+      value="$(jq -r '.args.lines // empty' <<<"$request")"
+      [[ -z "$value" ]] || workflow_args+=(--lines "$value") ;;
+    workflow.start) workflow_args+=(--mode "$(jq -r '.args.mode' <<<"$request")" --pane "$(jq -r '.args.pane' <<<"$request")") ;;
+    workflow.pause|workflow.resume) workflow_args+=(--pane "$(jq -r '.args.pane' <<<"$request")") ;;
+  esac
+  out="$(bash "$remote_workflow" "${workflow_args[@]}" 2>&1)" && rc=0 || rc=$?
+else
+  gateway_args=(request --contract-version 1 --op "$op" --target local --request-id "$request_id")
+  [[ "$op" == capabilities || "$op" == sessions.list ]] || gateway_args+=(--session "$session")
+  out="$(bash "$gateway" "${gateway_args[@]}" "${args[@]}")" && rc=0 || rc=$?
+fi
 out="$(printf '%s' "$out" | access_redact)"
 if (( rc != 0 )); then
-  code="$(jq -r '.error.code // "herdr_error"' <<<"$out" 2>/dev/null)"
+  code="$(jq -r 'if (.error | type) == "object" then .error.code // "herdr_error" else .error // "herdr_error" end' <<<"$out" 2>/dev/null)" || code=herdr_error
   if [[ "$kind" == action ]]; then access_action_finish "$id" "$action_id" failed "$(jq -cn --arg code "$code" '{error:{code:$code}}')" >/dev/null || fail herdr_error; fi
   fail "$code"
 fi
-result="$(jq -c '.result' <<<"$out")" || fail herdr_error
+if [[ "$op" == workflow.* ]]; then result="$(jq -c . <<<"$out")" || fail herdr_error
+else result="$(jq -c '.result' <<<"$out")" || fail herdr_error; fi
 if [[ "$kind" == action ]]; then access_action_finish "$id" "$action_id" done "$result" >/dev/null || fail herdr_error; fi
 succeed "$result"

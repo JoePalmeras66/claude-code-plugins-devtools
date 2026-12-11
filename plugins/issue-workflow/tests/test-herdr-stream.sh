@@ -164,6 +164,55 @@ run_stream send --stream "$journal_id" --input-id beyond-limit --text hello
 expect_error input_journal_full 5
 [[ "$(wc -l <"$tmp/calls.jsonl")" -eq "$before" ]] || fail 'full journal sent input'
 
+# Case workflow_v2_frames: with a session id, poll --ledger-issue reads workflow.status
+# through gateway v2 (no local ledger read) and emits a frame only on a status change.
+cat >"$tmp/wf-gateway.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+args=("$@") issue='' op='' version='' session_id=''
+for ((i=1; i<${#args[@]}; i+=2)); do
+  case "${args[i]}" in --op) op="${args[i+1]}" ;; --issue) issue="${args[i+1]}" ;; --contract-version) version="${args[i+1]}" ;; --session-id) session_id="${args[i+1]}" ;; esac
+done
+[[ "$op" == workflow.status ]] || exec bash "$WF_FAKE_GATEWAY" "$@"
+jq -cn --arg op "$op" --arg version "$version" --arg session_id "$session_id" --arg issue "$issue" '{op:$op,version:$version,session_id:$session_id,issue:$issue}' >>"$STREAM_FIXTURE_DIR/wf-calls.jsonl"
+jq -cn --argjson version "$version" --slurpfile status "$STREAM_FIXTURE_DIR/wf-status.json" '{contract:"herdr-remote-gateway",version:$version,op:"workflow.status",ok:true,result:$status[0]}'
+SH
+chmod +x "$tmp/wf-gateway.sh"
+mkdir -p "$tmp/wf-ledger-bin"
+printf '#!/usr/bin/env bash\necho called >>"$STREAM_FIXTURE_DIR/wf-ledger-called"\n' >"$tmp/wf-ledger-bin/execution-ledger.sh"
+chmod +x "$tmp/wf-ledger-bin/execution-ledger.sh"
+wf_poll() {
+  rc=0
+  ( source "$stream"; stream_script_dir="$tmp/wf-ledger-bin"; stream_gateway="$tmp/wf-gateway.sh"; stream_main poll --stream "$1" --ledger-issue 434 ) >"$tmp/out" 2>"$tmp/err" || rc=$?
+}
+export WF_FAKE_GATEWAY="$fixture/fake-gateway.sh"
+write_status() {
+  jq -cn --arg status "$1" --arg phase "$2" --argjson seq "$3" '{contract:"issue-workflow-status",version:1,issue:434,runId:"run-434",mode:"AUTO",status:$status,phase:$phase,ledgerSeq:$seq}' >"$tmp/wf-status.json"
+}
+open_stream observer 64 --session-id sidwf
+wf_id="$stream_id"
+write_status running implementation 7
+wf_poll "$wf_id"
+[[ "$rc" -eq 0 ]] || fail "workflow_v2_frames: poll failed $(cat "$tmp/out") $(cat "$tmp/err")"
+jq -se '[.[] | select(.type == "workflow")] | length == 1 and (.[0] | .issue == 434 and .run_id == "run-434" and .status == "running" and .state == "running" and .phase == "implementation" and .ledger_seq == 7 and .contract == "herdr-stream" and .stream_id != null)' "$tmp/out" >/dev/null || fail 'workflow_v2_frames: first workflow frame missing run_id/status'
+jq -se 'length == 1 and .[0].version == "2" and .[0].session_id == "sidwf" and .[0].issue == "434"' "$tmp/wf-calls.jsonl" >/dev/null || fail 'workflow_v2_frames: workflow.status not read through gateway v2'
+[[ ! -e "$tmp/wf-ledger-called" ]] || fail 'workflow_v2_frames: v2 stream read the local ledger'
+wf_poll "$wf_id"
+[[ "$rc" -eq 0 ]] || fail 'workflow_v2_frames: unchanged poll failed'
+jq -se '[.[] | select(.type == "workflow")] | length == 0' "$tmp/out" >/dev/null || fail 'workflow_v2_frames: frame emitted on unchanged status'
+write_status running verification 7
+wf_poll "$wf_id"
+jq -se '[.[] | select(.type == "workflow")] | length == 1 and .[0].phase == "verification"' "$tmp/out" >/dev/null || fail 'workflow_v2_frames: phase change not emitted'
+write_status running verification 8
+wf_poll "$wf_id"
+jq -se '[.[] | select(.type == "workflow")] | length == 1 and .[0].ledger_seq == 8' "$tmp/out" >/dev/null || fail 'workflow_v2_frames: ledgerSeq change not emitted'
+write_status failed verification 8
+wf_poll "$wf_id"
+jq -se '[.[] | select(.type == "workflow")] | length == 1 and .[0].status == "failed" and .[0].run_id == "run-434"' "$tmp/out" >/dev/null || fail 'workflow_v2_frames: status change not emitted'
+[[ ! -e "$tmp/wf-ledger-called" ]] || fail 'workflow_v2_frames: v2 stream read the local ledger'
+jq -e '.frame.types.workflow == ["issue","ledger_seq","phase","state","run_id","status"]' "$plugin_root/herdr-stream-contract.json" >/dev/null || fail 'workflow_v2_frames: contract fields missing'
+echo 'workflow_v2_frames: PASS'
+
 # Exercise the real gateway transport with a fake ssh executable on PATH.
 cat >"$tmp/bin/ssh" <<'SH'
 #!/usr/bin/env bash

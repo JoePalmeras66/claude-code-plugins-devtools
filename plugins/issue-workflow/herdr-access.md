@@ -20,11 +20,13 @@ An identity is a name (`[A-Za-z0-9._@-]`, at most 128 characters) with exactly o
 
 | Role | Operations |
 |---|---|
-| `observer` | `capabilities`, `sessions.list`, `workspaces.list`, `panes.list`, `agents.list`, `pane.read`, `pane.layout` |
-| `operator` | observer operations plus `pane.send-text`, `pane.send-keys`, `pane.resize` |
-| `admin` | operator operations plus `workspace.create`, `pane.run`, `workspace.close` |
+| `observer` | `capabilities`, `sessions.list`, `workspaces.list`, `panes.list`, `agents.list`, `pane.read`, `pane.layout`, `workflow.issues`, `workflow.status`, `workflow.log` |
+| `operator` | observer operations plus `pane.send-text`, `pane.send-keys`, `pane.resize`, `workflow.pause`, `workflow.resume` |
+| `admin` | operator operations plus `workspace.create`, `pane.run`, `workspace.close`, `workflow.start` |
 
 A request also needs the gateway's action grant (`CLAUDE_ISSUE_HERDR_GATEWAY_GRANTS`, exact `<operation> <session>` lines on the host). Its Herdr session must match the identity's session. Role, grant and session are all checked before anything reaches Herdr.
+
+For [remote workflow actions](remote-workflow.md), `workflow.start` binds `session`, `issue`, `mode`, and `pane_id` to its action ID; `workflow.pause` and `workflow.resume` bind `session`, `issue`, and `pane_id`. Each needs its own exact action grant. The `approval_required` list stays `pane.run` and `workspace.close`: those approvals are issued locally on the host, while APPROVE workflow questions are answered by the user in the orchestrator pane through the stream controller. There is no `workflow.approve` operation.
 
 ```bash
 bash plugins/issue-workflow/scripts/herdr-access.sh identity add --id phone --role observer --session SOFTWARE_FACTORY [--expires 2026-12-31T00:00:00Z|EPOCH]

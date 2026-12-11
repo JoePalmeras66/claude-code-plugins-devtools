@@ -194,6 +194,16 @@ jq -e '.[-2] == "v2" and (.[-1] | type == "string")' "$tmp/ssh-calls.jsonl" >/de
 reset_calls
 run_gateway request --contract-version 1 --op bogus --target remote
 assert_error unknown_operation 11; assert_no_ssh
+run_gateway request --contract-version 1 --op workflow.status --target remote --session demo --issue 434
+assert_error unknown_operation 11; assert_no_ssh
+run_gateway connect --target remote --session demo --issue 434
+assert_v2_error invalid_argument 12; assert_no_ssh
+run_gateway request --contract-version 2 --op workflow.status --target remote --session demo --session-id sid1 --issue 434 --issue 435
+assert_v2_error invalid_argument 12; assert_no_ssh
+run_gateway request --contract-version 2 --op workflow.status --target remote --session demo --session-id sid1 --issue 434 --request-id req2
+[[ "$(cat "$tmp/rc")" == 0 ]] || fail 'workflow v2 relay failed'
+jq -e '.op == "workflow.status" and .args == {issue:"434"}' "$tmp/v2-envelope.json" >/dev/null || fail 'workflow issue envelope incorrect'
+reset_calls
 for bad in '^' '&' '|' '"' '<' '>' '%'; do
   request pane.run --session demo --pane p1 --text "echo $bad"
   assert_error invalid_argument 12; assert_no_ssh

@@ -295,6 +295,8 @@ Parallel verification tasks: the acceptance-verifier classifies its verification
 
 ## Herdr runtime
 
+Remote clients can inspect and control the existing issue workflow through the [remote workflow interface](remote-workflow.md), subject to gateway v2 roles, grants, and the same slash-command gates.
+
 Every role of `develop-issue` and `close-issue` runs as a [Herdr](https://herdr.dev) agent (the safeguards this keeps are listed in [safeguards.md](safeguards.md)), except the deterministic issue selection: `develop-issue` runs `scripts/select-issue-save.sh` directly, without any agent, and `issue-selector` stays only as a deprecated compatibility contract that `develop-issue` no longer starts. No workflow role is a Claude Code subagent. Which runtime a role gets — agent kind, model, execution mode and the native start arguments — is resolved by the role's Herdr profile alone (see **Profiles** below), so one workflow may mix kinds across its roles and this plugin names no provider and no model anywhere. `issue-implementer` runs one process per package worktree (single mode: one on the main working tree); the other roles run in their own `role-<short>` context on the repository root: `role-plan`, `role-wpp`, `role-merge` (once per wave, closed after each one; a missing or malformed `merge-<wave>.md` stops the workflow instead of continuing a half-merged integration), `role-verify` (opened and closed per attempt, so every re-verification is a fresh context; its verdict is the `VERIFICATION:` line of `verification-<attempt>.md`, and a missing or malformed report or an exited agent is reported as a Herdr/provider failure, never as `FAIL`), `role-fix` (`fix-<attempt>.md`, bounded by `CLAUDE_ISSUE_MAX_FIX_ATTEMPTS`) and `role-close`, which still changes state only through `scripts/close-issue.sh`. Every result is read from the report file the role wrote by `herdr-result.sh role` or, for the implementer, from the report plus the worktree evidence by `herdr-result.sh collect`. The orchestrator never calls the `herdr` binary itself, never sends keys or text to a pane, and never answers a dialog without the user.
 
 Herdr is the runtime dependency of `develop-issue`; its prerequisites are checked by step 0 of the skill (`scripts/herdr.sh probe` must exit 0 and print `"server":true`; "Herdr unavailable" is reported apart from the configuration gate, and there is no fallback to subagent implementers — the superseded orchestration was deleted in ISSUE-010):
@@ -323,6 +325,11 @@ Herdr is the runtime dependency of `develop-issue`; its prerequisites are checke
 | `CLAUDE_ISSUE_HERDR_STREAM_BUFFER` | `256` | frames retained per stream (1–4096); `open --buffer` overrides it |
 | `CLAUDE_ISSUE_HERDR_STREAM_DIR` | `${TMPDIR:-/tmp}/herdr-stream` | per-stream frame store |
 | `CLAUDE_ISSUE_HERDR_STREAM_GATEWAY` | `herdr-gateway.sh` next to `herdr-stream.sh` | gateway client called by the stream |
+| `CLAUDE_ISSUE_REMOTE_WORKFLOW_REPO` | host access directory's `workflow-repo` file, if present | absolute repository root used by the host workflow gateway; an invalid or unavailable root returns `workflow_unconfigured` |
+| `CLAUDE_ISSUE_GH_BIN` | `gh` | GitHub CLI used by `workflow.issues` on the host |
+| `CLAUDE_ISSUE_REMOTE_WORKFLOW_LIVE_TARGET` | – | SSH target for the opt-in remote workflow live test |
+| `CLAUDE_ISSUE_REMOTE_WORKFLOW_LIVE_ISSUE` | – | issue number used by the opt-in live test |
+| `CLAUDE_ISSUE_REMOTE_WORKFLOW_LIVE_START_PANE` | – | orchestrator pane used for the opt-in live start check |
 | `CLAUDE_ISSUE_HERDR_TRUST_REPOSITORY` | – | `1` passes `--trust-repository` to `worktree open` |
 | `CLAUDE_ISSUE_HERDR_PERMISSION_MODE` | `acceptEdits` | claude adapter only: the `--permission-mode` of the started `claude` process; a bypass is never passed. The `acceptance-verifier` additionally gets an allowlist of `Bash(<CLAUDE_ISSUE_VERIFY_CMD>)` and the prefixes of `CLAUDE_ISSUE_VERIFIER_BASH_ALLOW`, plus `--chrome` and exactly the claude-in-chrome tools unless `plan.md` says `BROWSER_REQUIRED: no` |
 | `CLAUDE_ISSUE_HERDR_START_TIMEOUT_MS` | `60000` | startup wait of `agent start` (3001–300000) |

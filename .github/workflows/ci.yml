@@ -203,6 +203,12 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-branch-policy.sh
       - name: Release PR tests (release-pr.sh develop -> master with fake gh/git; no network, jq required)
         run: bash plugins/issue-workflow/tests/test-release-pr.sh
+      - name: Remote workflow tests (remote-workflow.sh status/issues/log/start/pause/resume against fake gh and fake Herdr; jq required)
+        run: bash plugins/issue-workflow/tests/test-remote-workflow.sh
+      - name: Remote workflow end-to-end tests (gateway v2 -> fake ssh -> real host -> fake Herdr; jq required)
+        run: bash plugins/issue-workflow/tests/test-remote-workflow-e2e.sh
+      - name: Remote workflow live evidence (opt-in real gateway target; self-skipping in CI)
+        run: bash plugins/issue-workflow/tests/test-remote-workflow-live.sh
 
   herdr-discover:
     needs: release-guard

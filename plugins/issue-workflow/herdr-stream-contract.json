@@ -12,13 +12,14 @@
       "input_ack": ["input_id", "duplicate"],
       "resize": ["direction", "amount", "layout"],
       "agent": ["pane_id", "agent_status"],
-      "workflow": ["issue", "ledger_seq", "phase", "state"],
+      "workflow": ["issue", "ledger_seq", "phase", "state", "run_id", "status"],
       "error": ["code", "message", "retryable"],
       "overflow": ["dropped"],
       "gap": ["after_seq", "oldest_seq"],
       "closed": []
     },
-    "opened_session_id": "present when open receives session-id; omitted for v1 streams"
+    "opened_session_id": "present when open receives session-id; omitted for v1 streams",
+    "workflow_source": "with session-id, poll --ledger-issue reads workflow.status through gateway v2 and emits a workflow frame only when ledgerSeq, status or phase changes; run_id <- runId, ledger_seq <- ledgerSeq, status is the workflow status, state <- state or status. Without session-id the local execution-ledger log path emits issue, ledger_seq, phase and state"
   },
   "roles": {
     "controller": "read, replay, poll, input and split resize; gateway action grant still required",

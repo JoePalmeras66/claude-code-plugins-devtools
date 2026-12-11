@@ -9,6 +9,8 @@ grants="${CLAUDE_ISSUE_HERDR_GATEWAY_GRANTS:-}"
 
 request_id='' op='' target='' session='' workspace='' pane='' label='' payload='' version=''
 session_id='' action_id='' resume=''
+issue='' workflow_mode='' ref=''
+issue_seen=0 workflow_mode_seen=0 ref_seen=0
 format='' lines='' keys='' direction='' amount=''
 fail() {
   local code="$1" exit_code
@@ -20,6 +22,9 @@ fail() {
     access_revoked) exit_code=19 ;; access_expired) exit_code=20 ;;
     action_binding_mismatch) exit_code=21 ;; approval_required) exit_code=22 ;;
     session_mismatch) exit_code=23 ;; action_uncertain) exit_code=24 ;;
+    workflow_active) exit_code=25 ;; workflow_not_active) exit_code=26 ;;
+    unsupported_in_mode) exit_code=27 ;; orchestrator_busy) exit_code=28 ;;
+    workflow_unconfigured) exit_code=29 ;;
     *) code=herdr_error; exit_code=18 ;;
   esac
   jq -cn --arg id "$request_id" --arg op "$op" --arg code "$code" --argjson version "$([[ "$version" == 2 ]] && echo 2 || echo 1)" \
@@ -90,9 +95,12 @@ v2_request() {
   for value in "$workspace" "$pane" "$label" "$request_id" "$session_id" "$resume" "$action_id"; do
     [[ -z "$value" ]] || safe_name "$value" || fail invalid_argument
   done
+  [[ -z "$issue" || "$issue" =~ ^[1-9][0-9]{0,8}$ ]] || fail invalid_argument
+  [[ -z "$workflow_mode" || "$workflow_mode" == APPROVE || "$workflow_mode" == AUTO ]] || fail invalid_argument
+  [[ -z "$ref" || ( "$ref" =~ ^[A-Za-z0-9._/-]{1,200}$ && "$ref" != *..* ) ]] || fail invalid_argument
   [[ -z "$action_id" || ${#action_id} -le 128 ]] || fail invalid_argument
   if [[ "$op" == session.connect ]]; then
-    [[ "$mode" == connect && -z "$session_id$action_id$workspace$pane$label$payload$format$lines$keys$direction$amount" ]] || fail invalid_argument
+    [[ "$mode" == connect && -z "$session_id$action_id$workspace$pane$label$payload$format$lines$keys$direction$amount$issue$workflow_mode$ref" ]] || fail invalid_argument
   else
     [[ "$mode" == request && -n "$session_id" && -z "$resume" ]] || fail invalid_argument
   fi
@@ -100,9 +108,11 @@ v2_request() {
   [[ "$kind" != action || -n "$action_id" ]] || fail invalid_argument
   args="$(jq -cn --arg workspace "$workspace" --arg pane "$pane" --arg label "$label" \
     --arg text "$payload" --arg format "$format" --arg lines "$lines" --arg keys "$keys" \
-    --arg direction "$direction" --arg amount "$amount" --arg resume "$resume" '
+    --arg direction "$direction" --arg amount "$amount" --arg resume "$resume" \
+    --arg issue "$issue" --arg mode "$workflow_mode" --arg ref "$ref" '
     [{workspace:$workspace,pane:$pane,label:$label,text:$text,format:$format,
-      lines:$lines,keys:$keys,direction:$direction,amount:$amount,resume:$resume}
+      lines:$lines,keys:$keys,direction:$direction,amount:$amount,resume:$resume,
+      issue:$issue,mode:$mode,ref:$ref}
      | with_entries(select(.value != ""))][0]')" || fail invalid_argument
   envelope="$(jq -cn --arg op "$op" --arg session "$session" --arg session_id "$session_id" \
     --arg action_id "$action_id" --arg request_id "$request_id" --argjson args "$args" '
@@ -123,7 +133,7 @@ v2_request() {
   fi
   error_code="$(jq -r '.error.code // empty' <<<"$output")"
   case "$error_code" in
-    unsupported_version|unknown_operation|invalid_argument|unauthenticated|unauthorized|private_transport_required|herdr_unavailable|not_found|herdr_error|access_revoked|access_expired|action_binding_mismatch|approval_required|session_mismatch|action_uncertain)
+    unsupported_version|unknown_operation|invalid_argument|unauthenticated|unauthorized|private_transport_required|herdr_unavailable|not_found|herdr_error|access_revoked|access_expired|action_binding_mismatch|approval_required|session_mismatch|action_uncertain|workflow_active|workflow_not_active|unsupported_in_mode|orchestrator_busy|workflow_unconfigured)
       printf '%s\n' "$output"
       case "$error_code" in
         unsupported_version) exit 10 ;; unknown_operation) exit 11 ;; invalid_argument) exit 12 ;;
@@ -131,6 +141,8 @@ v2_request() {
         herdr_unavailable) exit 16 ;; not_found) exit 17 ;; herdr_error) exit 18 ;;
         access_revoked) exit 19 ;; access_expired) exit 20 ;; action_binding_mismatch) exit 21 ;;
         approval_required) exit 22 ;; session_mismatch) exit 23 ;; action_uncertain) exit 24 ;;
+        workflow_active) exit 25 ;; workflow_not_active) exit 26 ;; unsupported_in_mode) exit 27 ;;
+        orchestrator_busy) exit 28 ;; workflow_unconfigured) exit 29 ;;
       esac ;;
     *) fail herdr_error ;;
   esac
@@ -162,6 +174,9 @@ while (( $# )); do
     --session-id) [[ "$mode" == request && -z "$session_id" ]] || fail invalid_argument; session_id="$2" ;;
     --action-id) [[ "$mode" == request && -z "$action_id" ]] || fail invalid_argument; action_id="$2" ;;
     --resume) [[ "$mode" == connect && -z "$resume" ]] || fail invalid_argument; resume="$2" ;;
+    --issue) [[ "$mode" == request && "$issue_seen" == 0 ]] || fail invalid_argument; issue_seen=1; issue="$2" ;;
+    --workflow-mode) [[ "$mode" == request && "$workflow_mode_seen" == 0 ]] || fail invalid_argument; workflow_mode_seen=1; workflow_mode="$2" ;;
+    --ref) [[ "$mode" == request && "$ref_seen" == 0 ]] || fail invalid_argument; ref_seen=1; ref="$2" ;;
     *) fail invalid_argument ;;
   esac
   shift 2
@@ -169,7 +184,7 @@ done
 
 if [[ "$mode" == request ]]; then
   jq -e --arg v "$version" '.supported_versions | index($v | tonumber?) != null' "$contract" >/dev/null 2>&1 || fail unsupported_version
-  jq -e --arg op "$op" '.operations | any(.op == $op)' "$contract" >/dev/null 2>&1 || fail unknown_operation
+  jq -e --arg op "$op" --argjson version "$version" '.operations | any(.op == $op and ((.versions // [1,2]) | index($version) != null))' "$contract" >/dev/null 2>&1 || fail unknown_operation
   [[ "$version" != 1 || "$op" != session.connect ]] || fail unknown_operation
 fi
 if [[ "$mode" == connect || "$version" == 2 ]]; then
