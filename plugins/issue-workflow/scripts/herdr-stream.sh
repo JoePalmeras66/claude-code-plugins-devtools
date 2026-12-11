@@ -159,7 +159,20 @@ stream_poll() {
     stream_state="$(jq -c '.status="degraded"' <<<"$stream_state")"
     stream_emit error "$(jq -cn --arg code "$stream_gateway_error" '{code:$code,message:$code,retryable:true}')"
   fi
-  if [[ -n "$issue" ]]; then
+  if [[ -n "$issue" && -n "$stream_session_id" ]]; then
+    # v2 streams read the host's workflow status through the gateway, never the local ledger.
+    if stream_gateway_call workflow.status --issue "$issue"; then
+      key="$(jq -r '[(.ledgerSeq // null), (.status // null), (.phase // null)] | tojson' <<<"$stream_result")"
+      if [[ "$key" != "$(jq -r '.workflow_key // ""' <<<"$stream_state")" ]]; then
+        fields="$(jq -c --argjson issue "$issue" '{issue:$issue,ledger_seq:(.ledgerSeq // null),phase:(.phase // null),state:(.state // .status // null),run_id:(.runId // null),status:(.status // null)}' <<<"$stream_result")"
+        stream_emit workflow "$fields"
+        stream_state="$(jq -c --arg key "$key" '.workflow_key=$key' <<<"$stream_state")"
+      fi
+    else
+      stream_state="$(jq -c '.status="degraded"' <<<"$stream_state")"
+      stream_emit error "$(jq -cn --arg code "$stream_gateway_error" '{code:$code,message:$code,retryable:true}')"
+    fi
+  elif [[ -n "$issue" ]]; then
     ledger="$(bash "$stream_script_dir/execution-ledger.sh" log "$issue" 2>/dev/null)" || ledger=''
     while IFS= read -r line; do
       [[ -n "$line" ]] || continue

@@ -7,6 +7,8 @@ disable-model-invocation: true
 
 # Develop one GitHub issue
 
+Remote starts use this command: [remote workflow](../../remote-workflow.md).
+
 Interpret `$ARGUMENTS` as follows:
 
 - empty or `next`: select the open issue with the smallest issue number, mode `APPROVE`;
@@ -18,7 +20,7 @@ Interpret `$ARGUMENTS` as follows:
 
 Keep the selected mode as top-level workflow state and use it for the post-verification path of Completion. `AUTO` also isolates execution in the issue's AUTO worktree and bounds manifest replans and merge repairs; it auto-approves the plan, PR merge and close. `AUTO` follows `${CLAUDE_PLUGIN_ROOT}/auto-contract.md`: it has no interactive prompt except the `ACCEPTANCE_UNFULFILLABLE` handler. Safety gates and failure domains remain in force.
 
-You are the workflow orchestrator. You never orchestrate a workflow role from inside another one. Invoke only one workflow agent at a time and wait for its completed result before continuing, regardless of whether Claude Code displays it as a foreground task or a background/fork task. Every workflow role runs as a Herdr agent: `issue-planner`, `work-package-planner`, `implementation-merger`, `acceptance-verifier`, `implementation-fixer` and `issue-close` each in a `role-<short>` context (section R), the implementers in their own execution context (one agent process per context, started through `scripts/herdr-agent.sh`). Selection is not a role: step 1 runs the deterministic script `plugins/issue-workflow/scripts/select-issue-save.sh` without an agent and without a Herdr context; the deprecated `issue-selector` role is never started. In step 4b the implementers of one work-package batch run concurrently, so wait for every context of the batch to settle before continuing.
+You are the workflow orchestrator. You never orchestrate a workflow role from inside another one. Invoke only one workflow agent at a time and wait for its completed result before continuing, even if Claude Code shows it as a background/fork task. Every workflow role runs as a Herdr agent: `issue-planner`, `work-package-planner`, `implementation-merger`, `acceptance-verifier`, `implementation-fixer` and `issue-close` each in a `role-<short>` context (section R), the implementers in their own execution context (one agent process per context, started through `scripts/herdr-agent.sh`). Selection is not a role: step 1 runs the deterministic script `plugins/issue-workflow/scripts/select-issue-save.sh` without an agent and without a Herdr context; the deprecated `issue-selector` role is never started. In step 4b the implementers of one work-package batch run concurrently, so wait for every context of the batch to settle before continuing.
 
 Keep agent results out of your own context: every agent writes its full report under `.claude/worktrees/workflow/issue-<number>/` and returns at most ten lines. Pass file paths to agents, never file contents, diffs, or test logs. Never read report, spec, or plan files into your own context after they were written; when the user wants details, name the path.
 
@@ -43,7 +45,7 @@ Read when you are about to start the first workflow role, before any `role-<shor
 
 First capture the selection start time with `date -u +%Y-%m-%dT%H:%M:%SZ` and keep it as `<selection-at>` (it is also the end of the preflight).
 
-Selection is deterministic and runs without an agent: it opens no Herdr context, starts no agent and never edits, comments on, labels or closes the issue. Run exactly one Bash call from the repository root: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/select-issue-save.sh" <the normalized selector>` (`next` or the issue number). It validates the selector, selects the issue, saves its data and writes the same status lines to `<repo>/.claude/worktrees/workflow/select/select.md`; read only its exit code and its stdout lines.
+Selection is deterministic and runs without an agent: it opens no Herdr context, starts no agent and never edits, comments on, labels or closes the issue. Run exactly one Bash call from the repository root: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/select-issue-save.sh" <the normalized selector>` (`next` or the issue number). It validates the selector, saves issue data and writes its stdout lines to `<repo>/.claude/worktrees/workflow/select/select.md`; read only its exit code and its stdout lines.
 
 Exit 0 (`ISSUE_SELECTION: READY`): take the issue number from the `ISSUE_NUMBER:` line and the path from the `ISSUE_JSON:` line of its stdout; the path must be exactly `<repo>/.claude/worktrees/workflow/issue-<number>/issue.json` and that file must exist — otherwise stop as blocked naming `.claude/worktrees/workflow/select/select.md`. Exit 7 (`ISSUE_SELECTION: BLOCKED`) stops with its `BLOCKER:` line before the planner. Exit 64 (usage) or any other exit stops with the script's message before the planner. On every stop of step 1 no Herdr context is opened and no summary is recorded. Never read `issue.json` into your own context: every later agent receives the path of `issue.json`, never the JSON itself. Treat the file as immutable requirements data.
 

@@ -240,6 +240,9 @@
         "plugins/issue-workflow/scripts/herdr-stream.sh",
         "plugins/issue-workflow/herdr-stream-contract.json",
         "plugins/issue-workflow/herdr-stream.md",
+        "plugins/issue-workflow/scripts/remote-workflow.sh",
+        "plugins/issue-workflow/remote-workflow-contract.json",
+        "plugins/issue-workflow/remote-workflow.md",
         "plugins/issue-workflow/scripts/herdr-result.sh",
         "plugins/issue-workflow/scripts/role-recovery.sh",
         "plugins/issue-workflow/scripts/material-progress.sh",
@@ -267,6 +270,10 @@
         "plugins/issue-workflow/tests/fixtures/herdr-stream",
         "plugins/issue-workflow/tests/test-herdr-stream.sh",
         "plugins/issue-workflow/tests/test-herdr-stream-live.sh",
+        "plugins/issue-workflow/tests/fixtures/remote-workflow",
+        "plugins/issue-workflow/tests/test-remote-workflow.sh",
+        "plugins/issue-workflow/tests/test-remote-workflow-e2e.sh",
+        "plugins/issue-workflow/tests/test-remote-workflow-live.sh",
         "plugins/issue-workflow/tests/test-herdr-prompt.sh",
         "plugins/issue-workflow/tests/test-herdr-result.sh",
         "plugins/issue-workflow/tests/test-herdr-resume.sh",
@@ -959,6 +966,39 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-herdr-stream-live.sh"
+      }
+    },
+    {
+      "id": "iw-remote-workflow",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-remote-workflow.sh"
+      }
+    },
+    {
+      "id": "iw-remote-workflow-e2e",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-remote-workflow-e2e.sh"
+      }
+    },
+    {
+      "id": "iw-remote-workflow-live",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-remote-workflow-live.sh"
       }
     },
     {

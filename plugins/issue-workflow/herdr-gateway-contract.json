@@ -147,6 +147,66 @@
       "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error"],
       "herdr": "ssh <target> herdr --session <session> pane resize --pane <pane_id> --direction <direction> --amount <amount>",
       "gap": null
+    },
+    {
+      "op": "workflow.issues",
+      "kind": "read",
+      "versions": [2],
+      "request": { "version": "integer (2)", "request_id": "string", "target": "string", "session": "string" },
+      "response": { "issues": "object[]" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "herdr_error", "workflow_unconfigured"],
+      "herdr": "remote-workflow.sh issues",
+      "gap": null
+    },
+    {
+      "op": "workflow.status",
+      "kind": "read",
+      "versions": [2],
+      "request": { "version": "integer (2)", "request_id": "string", "target": "string", "session": "string", "issue": "integer" },
+      "response": { "status": "object" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error", "workflow_unconfigured"],
+      "herdr": "remote-workflow.sh status --issue <issue>",
+      "gap": null
+    },
+    {
+      "op": "workflow.log",
+      "kind": "read",
+      "versions": [2],
+      "request": { "version": "integer (2)", "request_id": "string", "target": "string", "session": "string", "issue": "integer", "ref": "string", "lines": "integer (optional)" },
+      "response": { "log": "string" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error", "workflow_unconfigured"],
+      "herdr": "remote-workflow.sh log --issue <issue> --ref <ref> [--lines <lines>]",
+      "gap": null
+    },
+    {
+      "op": "workflow.start",
+      "kind": "action",
+      "versions": [2],
+      "request": { "version": "integer (2)", "request_id": "string", "target": "string", "session": "string", "issue": "integer", "mode": "AUTO|APPROVE", "pane_id": "string" },
+      "response": { "issue": "integer", "accepted": "boolean" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error", "workflow_active", "orchestrator_busy", "workflow_unconfigured"],
+      "herdr": "remote-workflow.sh start --issue <issue> --mode <mode> --pane <pane_id>",
+      "gap": null
+    },
+    {
+      "op": "workflow.pause",
+      "kind": "action",
+      "versions": [2],
+      "request": { "version": "integer (2)", "request_id": "string", "target": "string", "session": "string", "issue": "integer", "pane_id": "string" },
+      "response": { "issue": "integer", "accepted": "boolean" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error", "workflow_not_active", "unsupported_in_mode", "orchestrator_busy", "workflow_unconfigured"],
+      "herdr": "remote-workflow.sh pause --issue <issue> --pane <pane_id>",
+      "gap": null
+    },
+    {
+      "op": "workflow.resume",
+      "kind": "action",
+      "versions": [2],
+      "request": { "version": "integer (2)", "request_id": "string", "target": "string", "session": "string", "issue": "integer", "pane_id": "string" },
+      "response": { "issue": "integer", "accepted": "boolean" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error", "workflow_not_active", "unsupported_in_mode", "orchestrator_busy", "workflow_unconfigured"],
+      "herdr": "remote-workflow.sh resume --issue <issue> --pane <pane_id>",
+      "gap": null
     }
   ],
   "errors": [
@@ -164,6 +224,11 @@
     { "code": "action_binding_mismatch", "exit": 21 },
     { "code": "approval_required", "exit": 22 },
     { "code": "session_mismatch", "exit": 23 },
-    { "code": "action_uncertain", "exit": 24 }
+    { "code": "action_uncertain", "exit": 24 },
+    { "code": "workflow_active", "exit": 25 },
+    { "code": "workflow_not_active", "exit": 26 },
+    { "code": "unsupported_in_mode", "exit": 27 },
+    { "code": "orchestrator_busy", "exit": 28 },
+    { "code": "workflow_unconfigured", "exit": 29 }
   ]
 }
