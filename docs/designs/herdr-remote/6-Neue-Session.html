@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Herdr Remote Control – Neue Session</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#F4F5F7}
+a{color:#1F5FBF}a:hover{color:#174A96}
+.b{font:600 14px Inter,system-ui,sans-serif;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid #C9CED6;background:#fff;color:#14181F;cursor:pointer}
+.b:hover{background:#F0F2F5}
+.b:focus-visible,input:focus-visible{outline:3px solid #1F5FBF;outline-offset:2px}
+.b:disabled{opacity:.5;cursor:not-allowed}
+.bp{background:#1F5FBF;border-color:#1F5FBF;color:#fff}.bp:hover{background:#174A96}
+.bd{color:#B3261E;border-color:#E3B4B0}.bd:hover{background:#FCEEED}
+.bx{background:#B3261E;border-color:#B3261E;color:#fff}.bx:hover{background:#8F1E18}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:13px}
+.t tbody tr:last-child td{border-bottom:0}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<template id="tpl">
+<div style="font-family: Inter, system-ui, sans-serif; color: #14181F; min-height: 100vh; background: #F4F5F7">
+<div style="max-width: 1240px; margin: 0 auto; padding: 24px 20px 48px; display: flex; flex-direction: column; gap: 20px">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px">
+<div style="display: flex; align-items: center; gap: 12px">
+<div style="width: 44px; height: 44px; border-radius: 12px; background: #14181F; display: flex; align-items: center; justify-content: center">
+<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-5-6-5"></path><path d="M12 19h8"></path></svg>
+</div>
+<div>
+<h1 style="margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em">Herdr Remote Control</h1>
+<div style="font-size: 13px; color: #4A5261">Software Factory · sicherer Zugriff per Tailscale VPN + SSH</div>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+<div role="status" style="display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border-radius: 999px; font-size: 14px; font-weight: 600; background: {{pillBg}}; color: {{pillFg}}">
+<span style="width: 10px; height: 10px; border-radius: 50%; background: {{pillFg}}"></span>
+<span>{{pillText}}</span>
+</div>
+<button type="button" class="{{mainCls}}" onClick="{{ mainAction }}" style="min-width: 168px">{{mainLabel}}</button>
+</div>
+</header>
+
+<sc-if value="{{ isReconnect }}" hint-placeholder-val="{{ false }}">
+<div role="alert" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: 12px; background: #FFF4DF; border: 1px solid #E8C98A; color: #5C3700">
+<div style="flex: 1 1 320px; font-size: 14px; line-height: 1.45"><strong>Verbindung unterbrochen.</strong> Automatische Wiederverbindung läuft. Deine Sessions und Agenten laufen auf dem Server unverändert weiter.</div>
+<button type="button" class="b" onClick="{{ connect }}">Jetzt erneut versuchen</button>
+</div>
+</sc-if>
+
+<sc-if value="{{ showSession }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px; min-width: 0">
+<button type="button" class="b" onClick="{{ leaveOpen }}">← Übersicht</button>
+<div style="min-width: 0">
+<h2 style="margin: 0; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 18px; font-weight: 500; overflow-wrap: anywhere">{{openName}}</h2>
+<div style="font-size: 13px; color: #4A5261; margin-top: 2px">{{openRef}} · läuft auf dem Server weiter, auch wenn du die Ansicht verlässt</div>
+</div>
+</div>
+<button type="button" class="b bd" onClick="{{ openAskKill }}">Session beenden</button>
+</div>
+
+<sc-if value="{{ openConfirming }}" hint-placeholder-val="{{ false }}">
+<div role="alertdialog" aria-label="Session beenden bestätigen" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-radius: 10px; background: #FCEEED; color: #6E1611">
+<div style="flex: 1 1 280px; font-size: 14px; line-height: 1.45"><strong>Session wirklich beenden?</strong> Alle Agenten dieser Session werden gestoppt.</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button type="button" class="b" onClick="{{ openCancelKill }}">Abbrechen</button>
+<button type="button" class="b bx" onClick="{{ openKill }}">Endgültig beenden</button>
+</div>
+</div>
+</sc-if>
+
+<div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
+<nav aria-label="Agenten dieser Session" style="flex: 1 1 250px; min-width: 0; background: #fff; border: 1px solid #DDE1E7; border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 14px">
+<div>
+<div style="font-size: 12px; font-weight: 600; color: #4A5261">Maschine</div>
+<div style="font-size: 15px; font-weight: 700; margin-top: 2px">Software Factory – Windows</div>
+</div>
+<div>
+<div style="font-size: 12px; font-weight: 600; color: #4A5261">Space (Repository)</div>
+<div style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; margin-top: 2px; overflow-wrap: anywhere">claude-code-plugins-devtools</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="font-size: 12px; font-weight: 600; color: #4A5261">Agenten</div>
+<sc-for list="{{ agents }}" as="a" hint-placeholder-count="3">
+<button type="button" class="b" aria-pressed="{{ a.sel }}" onClick="{{ a.pick }}" style="text-align: left; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; border-color: {{a.border}}; background: {{a.bg}}">
+<span style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px">
+<span style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-weight: 500">{{a.tag}}</span>
+<span style="font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: {{a.stBg}}; color: {{a.stFg}}">{{a.status}}</span>
+</span>
+<span style="font-size: 13px; font-weight: 400; color: #4A5261">{{a.tool}}</span>
+</button>
+</sc-for>
+</div>
+<div style="font-size: 12px; line-height: 1.5; color: #4A5261">Status wie in Herdr: arbeitet, braucht dich, fertig, Leerlauf. Ein Klick filtert auf diesen Agenten.</div>
+</nav>
+
+<div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button type="button" class="{{feedTabCls}}" aria-pressed="{{ tabFeed }}" onClick="{{ showFeed }}">Entscheidungen &amp; Probleme · {{openCount}} offen</button>
+<button type="button" class="{{rawTabCls}}" aria-pressed="{{ tabRaw }}" onClick="{{ showRaw }}">Vollständige Ausgabe</button>
+</div>
+
+<sc-if value="{{ tabFeed }}" hint-placeholder-val="{{ true }}">
+<section aria-label="Gefilterte Ausgabe" style="background: #fff; border: 1px solid #DDE1E7; border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<sc-for list="{{ filters }}" as="f" hint-placeholder-count="4">
+<button type="button" class="b" aria-pressed="{{ f.sel }}" onClick="{{ f.pick }}" style="border-radius: 999px; border-color: {{f.border}}; background: {{f.bg}}; color: {{f.fg}}">{{f.label}} · {{f.count}}</button>
+</sc-for>
+</div>
+<div style="font-size: 12px; color: #4A5261">Gefiltert aus der Herdr-CLI-Ausgabe · Beispieldaten</div>
+</div>
+<sc-for list="{{ items }}" as="it" hint-placeholder-count="3">
+<article style="border: 1px solid {{it.border}}; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px; background: {{it.cardBg}}">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px">
+<span style="font-weight: 700; padding: 3px 9px; border-radius: 999px; background: {{it.kBg}}; color: {{it.kFg}}">{{it.kind}}</span>
+<span style="font-family: 'JetBrains Mono', ui-monospace, monospace; color: #4A5261">{{it.agent}}</span>
+<span style="font-weight: 700; color: {{it.stFg}}">{{it.state}}</span>
+</div>
+<h3 style="margin: 0; font-size: 16px; font-weight: 700; line-height: 1.35">{{it.title}}</h3>
+<div style="font-size: 14px; line-height: 1.5; color: #333B47">{{it.text}}</div>
+<sc-if value="{{ it.hasCode }}" hint-placeholder-val="{{ false }}">
+<div style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; line-height: 1.6; padding: 10px 12px; border-radius: 8px; background: #14181F; color: #D7DDE6; overflow-x: auto; white-space: pre-wrap">{{it.code}}</div>
+</sc-if>
+<sc-if value="{{ it.canAct }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button type="button" class="b bp" onClick="{{ it.do1 }}">{{it.a1}}</button>
+<button type="button" class="b" onClick="{{ it.do2 }}">{{it.a2}}</button>
+</div>
+</sc-if>
+<sc-if value="{{ it.answered }}" hint-placeholder-val="{{ false }}">
+<div style="font-size: 14px; font-weight: 600; color: #1A7F4B">Deine Antwort: {{it.answer}}</div>
+</sc-if>
+</article>
+</sc-for>
+<sc-if value="{{ noItems }}" hint-placeholder-val="{{ false }}">
+<div style="padding: 28px 20px; border-radius: 12px; background: #F4F5F7; text-align: center; font-size: 14px; line-height: 1.5; color: #4A5261"><strong style="display: block; color: #14181F; font-size: 15px; margin-bottom: 4px">Nichts zu tun</strong>Keine Entscheidungen, Probleme oder Lösungsvorschläge für diese Auswahl.</div>
+</sc-if>
+</section>
+</sc-if>
+
+<sc-if value="{{ tabRaw }}" hint-placeholder-val="{{ false }}">
+<section aria-label="Vollständige Ausgabe" style="background: #14181F; border-radius: 16px; padding: 18px 20px; display: flex; flex-direction: column; gap: 10px">
+<div style="font-size: 12px; color: #B9C2CF">Ungefilterte Herdr-CLI-Ausgabe · hervorgehobene Zeilen erscheinen auch im Filter · Beispieldaten</div>
+<div style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; line-height: 1.75; min-height: 180px; overflow-x: auto; white-space: pre-wrap">
+<sc-for list="{{ raw }}" as="ln" hint-placeholder-count="4">
+<div style="color: {{ln.fg}}; font-weight: {{ln.w}}">{{ln.t}}</div>
+</sc-for>
+</div>
+</section>
+</sc-if>
+
+<form onSubmit="{{ send }}" style="background: #fff; border: 1px solid #DDE1E7; border-radius: 16px; padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 8px">
+<label for="hc-msg" style="font-size: 13px; font-weight: 600">Nachricht an {{target}}</label>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<input id="hc-msg" type="text" value="{{ msg }}" onChange="{{ onMsg }}" placeholder="z. B. Bitte noch einmal prüfen" style="flex: 1 1 260px; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 10px; border: 1px solid #8A93A1; font: 400 14px Inter, system-ui, sans-serif; color: #14181F">
+<button type="submit" class="b bp">Senden</button>
+</div>
+</form>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ showNew }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px">
+<button type="button" class="b" onClick="{{ cancelNew }}">← Übersicht</button>
+<div>
+<h2 style="margin: 0; font-size: 20px; font-weight: 700">Neue Session</h2>
+<div style="font-size: 13px; color: #4A5261; margin-top: 2px">Startet einen Agenten auf dem Server. Er läuft weiter, auch wenn du die App schließt.</div>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
+<form onSubmit="{{ createSession }}" style="flex: 999 1 520px; min-width: 0; background: #fff; border: 1px solid #DDE1E7; border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 20px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<label for="ns-name" style="font-size: 14px; font-weight: 600">Name der Session</label>
+<input id="ns-name" type="text" value="{{ nName }}" onChange="{{ onName }}" aria-describedby="ns-name-hint" style="min-height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 10px; border: 1px solid {{nameBorder}}; font: 500 15px 'JetBrains Mono', ui-monospace, monospace; color: #14181F">
+<div id="ns-name-hint" style="font-size: 13px; color: #4A5261">Kleinbuchstaben, Ziffern und Bindestriche, zum Beispiel issue-434-workflow.</div>
+<sc-if value="{{ hasErr }}" hint-placeholder-val="{{ false }}">
+<div role="alert" style="font-size: 13px; font-weight: 600; color: #A3211A">{{nErr}}</div>
+</sc-if>
+</div>
+<fieldset style="border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px">
+<legend style="padding: 0; margin-bottom: 8px; font-size: 14px; font-weight: 600">Agent</legend>
+<div style="display: flex; flex-wrap: wrap; gap: 10px">
+<sc-for list="{{ agentChoices }}" as="c" hint-placeholder-count="2">
+<label style="flex: 1 1 200px; display: flex; align-items: flex-start; gap: 12px; padding: 14px; border-radius: 12px; border: 1px solid {{c.border}}; background: {{c.bg}}; cursor: pointer">
+<input type="radio" name="ns-agent" checked="{{ c.sel }}" onChange="{{ c.pick }}" style="width: 20px; height: 20px; margin: 1px 0 0; accent-color: #1F5FBF">
+<span style="display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 15px; font-weight: 600">{{c.label}}</span>
+<span style="font-size: 13px; color: #4A5261">{{c.hint}}</span>
+</span>
+</label>
+</sc-for>
+</div>
+</fieldset>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 14px; font-weight: 600">Space (Repository)</div>
+<div style="min-height: 44px; box-sizing: border-box; display: flex; align-items: center; padding: 0 12px; border-radius: 10px; background: #F4F5F7; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 14px; overflow-wrap: anywhere">claude-code-plugins-devtools</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<label for="ns-ref" style="font-size: 14px; font-weight: 600">Bezug <span style="font-weight: 400; color: #4A5261">(optional)</span></label>
+<input id="ns-ref" type="text" value="{{ nRef }}" onChange="{{ onRef }}" placeholder="z. B. Issue #434" style="min-height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 10px; border: 1px solid #8A93A1; font: 400 15px Inter, system-ui, sans-serif; color: #14181F">
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<label for="ns-task" style="font-size: 14px; font-weight: 600">Aufgabe für den Agenten <span style="font-weight: 400; color: #4A5261">(optional)</span></label>
+<textarea id="ns-task" rows="4" value="{{ nTask }}" onChange="{{ onTask }}" placeholder="Was soll der Agent tun? Ohne Aufgabe startet er und wartet auf deine Eingabe." style="box-sizing: border-box; padding: 10px 12px; border-radius: 10px; border: 1px solid #8A93A1; font: 400 15px/1.5 Inter, system-ui, sans-serif; color: #14181F; resize: vertical"></textarea>
+</div>
+<div style="display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px">
+<button type="button" class="b" onClick="{{ cancelNew }}">Abbrechen</button>
+<button type="submit" class="b bp">Session starten</button>
+</div>
+</form>
+<aside style="flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 20px">
+<section aria-label="Vorschau" style="background: #14181F; border-radius: 16px; padding: 18px 20px; display: flex; flex-direction: column; gap: 10px">
+<h3 style="margin: 0; font-size: 14px; font-weight: 700; color: #fff">Wird auf dem Server ausgeführt</h3>
+<div style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13px; line-height: 1.7; color: #D7DDE6; white-space: pre-wrap; overflow-wrap: anywhere">{{cmd}}</div>
+</section>
+<section aria-label="Ablauf" style="background: #fff; border: 1px solid #DDE1E7; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+<h3 style="margin: 0; font-size: 16px; font-weight: 700">Was danach passiert</h3>
+<ol style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 1.5; color: #333B47">
+<li>Die Session startet im Hintergrund auf Software Factory – Windows.</li>
+<li>Du landest direkt in der Session-Ansicht.</li>
+<li>Braucht der Agent eine Entscheidung, erscheint sie dort als Karte.</li>
+</ol>
+</section>
+</aside>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ showDash }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-direction: column; gap: 20px">
+<section aria-label="Verbindungspfad" style="background: #fff; border: 1px solid #DDE1E7; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px">
+<div>
+<h2 style="margin: 0; font-size: 16px; font-weight: 700">Verbindungspfad</h2>
+<div style="font-size: 13px; color: #4A5261; margin-top: 2px">Jede Ebene wird einzeln geprüft – so siehst du sofort, wo es hakt.</div>
+</div>
+<button type="button" class="b" onClick="{{ recheck }}" disabled="{{ notOn }}">Erneut prüfen</button>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 12px">
+<sc-for list="{{ layers }}" as="l" hint-placeholder-count="4">
+<div style="flex: 1 1 220px; min-width: 0; border-radius: 12px; border: 1px solid #DDE1E7; border-top: 4px solid {{l.fg}}; padding: 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px">
+<div style="font-size: 12px; font-weight: 600; color: #4A5261">Schritt {{l.no}} von 4</div>
+<div style="font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: {{l.bg}}; color: {{l.fg}}">{{l.status}}</div>
+</div>
+<div style="font-size: 16px; font-weight: 700">{{l.name}}</div>
+<div style="font-size: 13px; line-height: 1.45; color: #4A5261">{{l.detail}}</div>
+</div>
+</sc-for>
+</div>
+</section>
+
+<div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
+
+<div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 20px">
+<section aria-label="Herdr Sessions" style="background: #fff; border: 1px solid #DDE1E7; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px">
+<div>
+<h2 style="margin: 0; font-size: 16px; font-weight: 700">Herdr Sessions</h2>
+<div style="font-size: 13px; color: #4A5261; margin-top: 2px">Verlassen lässt die Session weiterlaufen. Beenden stoppt sie endgültig.</div>
+</div>
+<button type="button" class="b bp" onClick="{{ addSession }}" disabled="{{ notOn }}">+ Neue Session</button>
+</div>
+
+<sc-if value="{{ notOn }}" hint-placeholder-val="{{ false }}">
+<div style="padding: 28px 20px; border-radius: 12px; background: #F4F5F7; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px">
+<div style="font-size: 15px; font-weight: 700">{{emptyTitle}}</div>
+<div style="font-size: 14px; line-height: 1.5; color: #4A5261; max-width: 460px">Laufende Sessions bleiben auf dem Server aktiv. Nach dem Verbindungsaufbau erscheinen sie hier wieder.</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ isOn }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-direction: column; gap: 10px">
+<sc-for list="{{ sessions }}" as="s" hint-placeholder-count="3">
+<div style="border: 1px solid {{s.border}}; border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 12px; background: {{s.rowBg}}">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+<div style="flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 4px">
+<div style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 15px; font-weight: 500; overflow-wrap: anywhere">{{s.name}}</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: #4A5261">
+<span style="font-weight: 700; padding: 2px 8px; border-radius: 999px; background: {{s.stBg}}; color: {{s.stFg}}">{{s.status}}</span>
+<span>{{s.agent}}</span>
+<span aria-hidden="true">·</span>
+<span>{{s.ref}}</span>
+</div>
+</div>
+<sc-if value="{{ s.idle }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<sc-if value="{{ s.closed }}" hint-placeholder-val="{{ true }}">
+<button type="button" class="b bp" onClick="{{ s.open }}">Öffnen</button>
+</sc-if>
+<sc-if value="{{ s.isOpen }}" hint-placeholder-val="{{ false }}">
+<button type="button" class="b" onClick="{{ s.leave }}">Verlassen</button>
+</sc-if>
+<button type="button" class="b bd" onClick="{{ s.askKill }}">Beenden</button>
+</div>
+</sc-if>
+</div>
+<sc-if value="{{ s.confirming }}" hint-placeholder-val="{{ false }}">
+<div role="alertdialog" aria-label="Session beenden bestätigen" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-radius: 10px; background: #FCEEED; color: #6E1611">
+<div style="flex: 1 1 280px; font-size: 14px; line-height: 1.45"><strong>Session wirklich beenden?</strong> Laufende Agenten und Workflows in dieser Session werden gestoppt.</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button type="button" class="b" onClick="{{ s.cancelKill }}">Abbrechen</button>
+<button type="button" class="b bx" onClick="{{ s.kill }}">Endgültig beenden</button>
+</div>
+</div>
+</sc-if>
+</div>
+</sc-for>
+<sc-if value="{{ noSessions }}" hint-placeholder-val="{{ false }}">
+<div style="padding: 24px; border-radius: 12px; background: #F4F5F7; text-align: center; font-size: 14px; color: #4A5261">Keine aktiven Sessions. Lege mit „Neue Session“ eine an.</div>
+</sc-if>
+</div>
+</sc-if>
+</section>
+
+</div>
+
+<aside style="flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 20px">
+<section aria-label="Serverprofil" style="background: #fff; border: 1px solid #DDE1E7; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+<div>
+<h2 style="margin: 0; font-size: 16px; font-weight: 700">Serverprofil</h2>
+<div style="font-size: 15px; font-weight: 600; margin-top: 8px">Software Factory – Windows</div>
+</div>
+<dl style="margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; font-size: 13px">
+<dt style="color: #4A5261">System</dt><dd style="margin: 0; font-weight: 500">Windows Server 2022</dd>
+<dt style="color: #4A5261">Adresse</dt><dd style="margin: 0; font-family: 'JetBrains Mono', ui-monospace, monospace; overflow-wrap: anywhere">[MAGICDNS-NAME]</dd>
+<dt style="color: #4A5261">Benutzer</dt><dd style="margin: 0; font-family: 'JetBrains Mono', ui-monospace, monospace; overflow-wrap: anywhere">[SSH-BENUTZER]</dd>
+<dt style="color: #4A5261">Anmeldung</dt><dd style="margin: 0; font-weight: 500">SSH-Schlüssel</dd>
+<dt style="color: #4A5261">Host-Key</dt><dd style="margin: 0; font-weight: 500">Fest hinterlegt</dd>
+</dl>
+<label style="display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 10px; background: #F4F5F7; font-size: 14px; font-weight: 500; cursor: pointer">
+<input type="checkbox" checked="{{ auto }}" onChange="{{ toggleAuto }}" style="width: 20px; height: 20px; accent-color: #1F5FBF; margin: 0">
+<span>Automatisch wiederverbinden</span>
+</label>
+<div style="display: flex; gap: 10px; align-items: flex-start; font-size: 13px; line-height: 1.45; color: #4A5261">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1A7F4B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; margin-top: 1px"><rect x="5" y="11" width="14" height="9" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg>
+<span>Ohne VPN keine Verbindung. Es gibt keinen Wechsel auf einen unverschlüsselten Weg.</span>
+</div>
+</section>
+
+<section aria-label="Aktivität" style="background: #fff; border: 1px solid #DDE1E7; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+<h2 style="margin: 0; font-size: 16px; font-weight: 700">Aktivität</h2>
+<sc-if value="{{ noLogs }}" hint-placeholder-val="{{ false }}">
+<div style="font-size: 13px; color: #4A5261">Noch keine Ereignisse in dieser Sitzung.</div>
+</sc-if>
+<sc-if value="{{ hasLogs }}" hint-placeholder-val="{{ true }}">
+<div style="overflow-x: auto">
+<table class="t">
+<thead>
+<tr>
+<th scope="col" style="width: 28%; text-align: left; padding: 8px 8px 8px 0; font-weight: 600; color: #4A5261; border-bottom: 1px solid #DDE1E7">Zeit</th>
+<th scope="col" style="width: 72%; text-align: left; padding: 8px 0; font-weight: 600; color: #4A5261; border-bottom: 1px solid #DDE1E7">Ereignis</th>
+</tr>
+</thead>
+<tbody>
+<tr data-for="logs" data-as="g">
+<td style="padding: 9px 8px 9px 0; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12px; color: #4A5261; border-bottom: 1px solid #EEF0F3; vertical-align: top">{{g.time}}</td>
+<td style="padding: 9px 0; line-height: 1.4; border-bottom: 1px solid #EEF0F3; overflow-wrap: anywhere">{{g.text}}</td>
+</tr>
+
+</tbody>
+</table>
+</div>
+</sc-if>
+</section>
+</aside>
+
+</div>
+</div>
+</sc-if>
+</div>
+</div>
+</template>
+<script>
+class DCLogic{constructor(){this.props={};this.state=null;}
+ setState(p){this.state=Object.assign({},this.state,p);__render();}
+ forceUpdate(){__render();}}
+function __look(path,scope){path=path.trim();if(path==='true')return true;if(path==='false')return false;
+ if(/^-?\d+(\.\d+)?$/.test(path))return Number(path);var v=scope;var parts=path.split('.');
+ for(var i=0;i<parts.length;i++){if(v==null)return undefined;v=v[parts[i]];}return v;}
+var __W=/^\s*\{\{\s*([^}]+?)\s*\}\}\s*$/;
+function __fill(t,scope){return t.replace(/\{\{\s*([^}]+?)\s*\}\}/g,function(_,p){var v=__look(p,scope);return v==null?'':String(v);});}
+function __kids(node,scope,out){node.childNodes.forEach(function(c){__build(c,scope,out);});}
+function __each(list,as,scope,fn){(list||[]).forEach(function(item,i){var s=Object.create(scope);s[as]=item;s.$index=i;fn(s);});}
+function __build(n,scope,out){
+ if(n.nodeType===3){out.push(document.createTextNode(__fill(n.nodeValue,scope)));return;}
+ if(n.nodeType!==1)return;var tag=n.localName;
+ if(tag==='sc-if'){var m=__W.exec(n.getAttribute('value')||'');if(m&&__look(m[1],scope))__kids(n,scope,out);return;}
+ if(tag==='sc-for'){var m2=__W.exec(n.getAttribute('list')||'');__each(m2?__look(m2[1],scope):[],n.getAttribute('as'),scope,function(s){__kids(n,s,out);});return;}
+ if(n.hasAttribute('data-for')&&!scope.__in){__each(__look(n.getAttribute('data-for'),scope),n.getAttribute('data-as'),scope,function(s){s.__in=true;__build(n,s,out);});return;}
+ if(scope.__in){scope=Object.create(scope);scope.__in=false;}
+ var el=document.createElementNS(n.namespaceURI,tag);
+ Array.prototype.forEach.call(n.attributes,function(a){var name=a.name;if(name.indexOf('hint-')===0||name==='data-for'||name==='data-as')return;
+  var w=__W.exec(a.value);
+  if(w){var v=__look(w[1],scope);
+   if(name.indexOf('on')===0){if(typeof v==='function')el.addEventListener(name==='onchange'?'input':name.slice(2),v);return;}
+   if(name==='checked'||name==='disabled'){el[name]=!!v;if(v)el.setAttribute(name,'');return;}
+   if(name==='value'){el.value=v==null?'':v;return;}
+   if(v!=null)el.setAttribute(name,String(v));return;}
+  el.setAttribute(name,__fill(a.value,scope));});
+ var kids=[];__kids(n,scope,kids);kids.forEach(function(k){el.appendChild(k);});out.push(el);}
+var __c,__busy=false;
+function __render(){if(__busy)return;__busy=true;try{
+ var act=document.activeElement,id=act&&act.id,pos=id&&act.selectionStart;
+ var out=[];__kids(document.getElementById('tpl').content,__c.renderVals(),out);
+ var root=document.getElementById('root');root.replaceChildren.apply(root,out);
+ if(id){var e=document.getElementById(id);if(e){e.focus();try{e.setSelectionRange(pos,pos);}catch(x){}}}
+ }finally{__busy=false;}}
+
+class Component extends DCLogic {
+  base() {
+    var start = this.props.startzustand || 'verbunden';
+    var view = this.props.startansicht || 'neu', stab = this.props.starttab || 'filter';
+    var conn = start === 'getrennt' ? 'off' : start === 'unterbrochen' ? 'reconnect' : 'on';
+    return {
+      conn: conn, step: 0, openId: (conn === 'on' && view === 'session') ? 's1' : null,
+      confirmId: null, auto: true, n: 3, logs: [],
+      creating: conn === 'on' && view === 'neu', nName: 'session-4', nAgent: 'Claude Code', nRef: '', nTask: '', nErr: '',
+      tab: stab === 'ausgabe' ? 'raw' : 'feed', filt: 'alle', agentSel: null, answers: {}, msg: '', sent: [],
+      sessions: [
+        { id: 's1', name: 'issue-434-workflow', agent: 'Claude Code', ref: 'Issue #434', run: true },
+        { id: 's2', name: 'issue-469-machbarkeit', agent: 'Claude Code', ref: 'Issue #469', run: false },
+        { id: 's3', name: 'review-codex', agent: 'Codex', ref: 'Code-Review', run: false }
+      ]
+    };
+  }
+  s() { return Object.assign({}, this.base(), this.state || {}); }
+  up(patch, text) {
+    if (text) {
+      var t = new Date().toLocaleTimeString('de-DE');
+      patch.logs = [{ time: t, text: text }].concat(this.s().logs).slice(0, 6);
+    }
+    this.setState(patch);
+  }
+  stop() { if (this._t) { clearInterval(this._t); this._t = null; } }
+  componentWillUnmount() { this.stop(); }
+  componentDidUpdate(prev) {
+    if (prev && (prev.startzustand !== this.props.startzustand || prev.startansicht !== this.props.startansicht || prev.starttab !== this.props.starttab)) {
+      this.stop();
+      var b = this.base();
+      this.setState({ conn: b.conn, step: 0, openId: b.openId, creating: b.creating, confirmId: null, tab: b.tab, filt: 'alle', agentSel: null });
+    }
+  }
+  connect() {
+    var self = this;
+    this.stop();
+    this.up({ conn: 'connecting', step: 0, openId: null, confirmId: null }, 'Verbindungsaufbau gestartet');
+    this._t = setInterval(function () {
+      var st = self.s();
+      if (st.step >= 3) { self.stop(); self.up({ conn: 'on', step: 4 }, 'Sicher verbunden (VPN + SSH)'); }
+      else { self.setState({ step: st.step + 1 }); }
+    }, 700);
+  }
+  disconnect(text) {
+    this.stop();
+    this.up({ conn: 'off', step: 0, openId: null, creating: false, confirmId: null }, text);
+  }
+  renderVals() {
+    var self = this, st = this.s(), c = st.conn;
+    var isOn = c === 'on';
+    var OK = { fg: '#1A7F4B', bg: '#E8F5EE' }, BUSY = { fg: '#8A5200', bg: '#FFF4DF' }, OFF = { fg: '#5B6472', bg: '#EEF0F3' };
+    var defs = [
+      { name: 'Tailscale VPN', ok: 'WireGuard-Tunnel im privaten Tailnet aktiv.' },
+      { name: 'SSH-Transport', ok: 'OpenSSH verbunden, Host-Key stimmt überein.' },
+      { name: 'Herdr Gateway', ok: 'Erreichbar – nur innerhalb des Tailnets.' },
+      { name: 'Herdr', ok: 'Bereit. ' + st.sessions.length + ' Sessions gefunden.' }
+    ];
+    var layers = defs.map(function (d, i) {
+      var k = 'off';
+      if (isOn) k = 'ok';
+      else if (c === 'connecting') k = i < st.step ? 'ok' : i === st.step ? 'busy' : 'wait';
+      else if (c === 'reconnect') k = i === 0 ? 'busy' : 'wait';
+      var col = k === 'ok' ? OK : k === 'busy' ? BUSY : OFF;
+      return {
+        no: i + 1, name: d.name, fg: col.fg, bg: col.bg,
+        status: k === 'ok' ? 'OK' : k === 'busy' ? 'Wird geprüft …' : k === 'wait' ? 'Wartet' : 'Getrennt',
+        detail: k === 'ok' ? d.ok : k === 'busy' ? 'Verbindung wird aufgebaut.' : k === 'wait' ? 'Wartet auf den vorherigen Schritt.' : 'Nicht verbunden.'
+      };
+    });
+    var sessions = st.sessions.map(function (x) {
+      var isOpen = st.openId === x.id, confirming = st.confirmId === x.id;
+      return {
+        name: x.name, agent: x.agent, ref: x.ref,
+        status: x.run ? 'Läuft' : 'Bereit',
+        stFg: x.run ? '#1A7F4B' : '#4A5261', stBg: x.run ? '#E8F5EE' : '#EEF0F3',
+        isOpen: isOpen, closed: !isOpen, confirming: confirming, idle: !confirming,
+        border: isOpen ? '#1F5FBF' : '#DDE1E7', rowBg: isOpen ? '#F3F7FD' : '#FFFFFF',
+        open: function () { self.up({ openId: x.id, confirmId: null, tab: 'feed', filt: 'alle', agentSel: null }, 'Session geöffnet: ' + x.name); },
+        leave: function () { self.up({ openId: null }, 'Session verlassen: ' + x.name + ' (läuft weiter)'); },
+        askKill: function () { self.setState({ confirmId: x.id }); },
+        cancelKill: function () { self.setState({ confirmId: null }); },
+        kill: function () {
+          self.up({
+            sessions: st.sessions.filter(function (y) { return y.id !== x.id; }),
+            openId: isOpen ? null : st.openId, confirmId: null
+          }, 'Session beendet: ' + x.name);
+        }
+      };
+    });
+    var open = st.sessions.filter(function (x) { return x.id === st.openId; })[0];
+    var BLUE = { fg: '#174A96', bg: '#E6EEFB' }, RED = { fg: '#A3211A', bg: '#FCEEED' };
+    var isS1 = !!open && open.id === 's1';
+    var agentDefs = isS1 ? [
+      { id: 't1', tag: 't1 implementer', tool: 'Claude Code', base: 'Arbeitet' },
+      { id: 't2', tag: 't2 reviewer', tool: 'Codex', base: 'Leerlauf' },
+      { id: 't3', tag: 't3 tests', tool: 'Claude Code', base: 'Fertig' }
+    ] : open ? [{ id: 't1', tag: 't1', tool: open.agent, base: open.task ? 'Arbeitet' : 'Leerlauf' }] : [];
+    var feed = isS1 ? [
+      { id: 'f1', k: 'e', agent: 't1', title: 'Darf der Agent die Tests ausführen?', text: 'Claude Code bittet um Freigabe für einen Shell-Befehl im Repository.', code: '$ npm test', a1: 'Erlauben', a2: 'Ablehnen' },
+      { id: 'f2', k: 'p', agent: 't3', title: 'Zwei Tests sind fehlgeschlagen', text: 'Der Reconnect-Test läuft in ein Zeitlimit, bevor die Session wieder aufgenommen ist.', code: 'FAIL reconnect.test · Zeitlimit überschritten' },
+      { id: 'f3', k: 'l', agent: 't3', title: 'Vorschlag: Wartezeit im Reconnect-Test anheben', text: 'Claude schlägt vor, das Zeitlimit im Test zu erhöhen und die Tests danach erneut auszuführen.', a1: 'Vorschlag übernehmen', a2: 'Ablehnen' },
+      { id: 'f4', k: 'e', agent: 't2', title: 'Welcher Weg für den Zugriff aus der Artifact App?', text: 'Der Reviewer braucht deine Entscheidung zu Issue #469, bevor er weitermacht.', a1: 'Minimale lokale Bridge', a2: 'Native Schnittstelle' }
+    ] : [];
+    var KIND = { e: ['Entscheidung', BLUE], p: ['Problem', RED], l: ['Lösungsvorschlag', OK] };
+    var isOpenItem = function (f) { return f.k !== 'p' && !st.answers[f.id]; };
+    var byAgent = feed.filter(function (f) { return !st.agentSel || f.agent === st.agentSel; });
+    var agents = agentDefs.map(function (a) {
+      var needs = feed.some(function (f) { return f.agent === a.id && isOpenItem(f); });
+      var sel = st.agentSel === a.id;
+      var col = needs ? BUSY : a.base === 'Leerlauf' ? OFF : OK;
+      return {
+        tag: a.tag, tool: a.tool, status: needs ? 'Braucht dich' : a.base, stFg: col.fg, stBg: col.bg,
+        sel: sel, border: sel ? '#1F5FBF' : '#DDE1E7', bg: sel ? '#F3F7FD' : '#FFFFFF',
+        pick: function () { self.setState({ agentSel: sel ? null : a.id }); }
+      };
+    });
+    var filters = [['alle', 'Alle'], ['e', 'Entscheidungen'], ['p', 'Probleme'], ['l', 'Lösungsvorschläge']].map(function (f) {
+      var sel = st.filt === f[0];
+      return {
+        label: f[1], sel: sel, count: byAgent.filter(function (x) { return f[0] === 'alle' || x.k === f[0]; }).length,
+        border: sel ? '#14181F' : '#C9CED6', bg: sel ? '#14181F' : '#FFFFFF', fg: sel ? '#FFFFFF' : '#14181F',
+        pick: function () { self.setState({ filt: f[0] }); }
+      };
+    });
+    var items = byAgent.filter(function (f) { return st.filt === 'alle' || f.k === st.filt; }).map(function (f) {
+      var ans = st.answers[f.id], canAct = f.k !== 'p' && !ans;
+      var answer = function (label) {
+        return function () {
+          var a = Object.assign({}, st.answers); a[f.id] = label;
+          self.up({ answers: a }, f.agent + ': ' + label);
+        };
+      };
+      return {
+        kind: KIND[f.k][0], kFg: KIND[f.k][1].fg, kBg: KIND[f.k][1].bg, agent: f.agent,
+        state: f.k === 'p' ? '' : ans ? 'Erledigt' : 'Wartet auf dich', stFg: ans ? '#1A7F4B' : '#8A5200',
+        title: f.title, text: f.text, code: f.code || '', hasCode: !!f.code,
+        canAct: canAct, answered: !!ans, answer: ans || '', a1: f.a1 || '', a2: f.a2 || '',
+        do1: answer(f.a1), do2: answer(f.a2),
+        border: canAct ? '#C9CED6' : '#DDE1E7', cardBg: ans ? '#F7F8FA' : '#FFFFFF'
+      };
+    });
+    var target = st.agentSel || (agentDefs[0] ? agentDefs[0].id : '');
+    var rawBase = isS1 ? [
+      { t: '$ hc run --bg claude "Issue #434 umsetzen"' },
+      { t: 't1 implementer · working' },
+      { t: 't1 fragt: Shell-Befehl „npm test“ ausführen?', m: 1 },
+      { t: 't3 tests · done' },
+      { t: 'FAIL reconnect.test · Zeitlimit überschritten', m: 1 },
+      { t: 't3 schlägt vor: Zeitlimit im Reconnect-Test anheben', m: 1 },
+      { t: 't2 reviewer · needs you', m: 1 }
+    ] : open ? [{ t: '$ hc run --bg ' + (open.agent === 'Codex' ? 'codex' : 'claude') + (open.task ? ' "' + open.task + '"' : '') }, { t: open.task ? 't1 · working' : 't1 · idle' }] : [];
+    var raw = rawBase.concat(st.sent).map(function (l) {
+      return { t: l.t, fg: l.m ? '#FFD88A' : '#D7DDE6', w: l.m ? 600 : 400 };
+    });
+    var showNew = isOn && !!st.creating, nTask = (st.nTask || '').trim();
+    var pill = isOn ? ['Sicher verbunden', OK] : c === 'connecting' ? ['Verbindung wird aufgebaut …', BUSY]
+      : c === 'reconnect' ? ['Unterbrochen – verbinde neu …', BUSY] : ['Getrennt', OFF];
+    return {
+      isOn: isOn, notOn: !isOn, isReconnect: c === 'reconnect',
+      pillText: pill[0], pillFg: pill[1].fg, pillBg: pill[1].bg,
+      mainLabel: c === 'off' ? 'Sicher verbinden' : isOn ? 'Trennen' : 'Abbrechen',
+      mainCls: c === 'off' ? 'b bp' : 'b',
+      mainAction: function () {
+        if (c === 'off') self.connect();
+        else self.disconnect(isOn ? 'Verbindung getrennt – Sessions laufen weiter' : 'Verbindungsaufbau abgebrochen');
+      },
+      connect: function () { self.connect(); },
+      recheck: function () { self.connect(); },
+      layers: layers, sessions: sessions, noSessions: st.sessions.length === 0,
+      emptyTitle: c === 'off' ? 'Nicht verbunden' : 'Verbindung wird hergestellt …',
+      addSession: function () {
+        self.setState({ creating: true, openId: null, confirmId: null, nName: 'session-' + (st.n + 1), nAgent: 'Claude Code', nRef: '', nTask: '', nErr: '' });
+      },
+      showNew: showNew, nName: st.nName, nRef: st.nRef, nTask: st.nTask, nErr: st.nErr, hasErr: !!st.nErr,
+      nameBorder: st.nErr ? '#A3211A' : '#8A93A1',
+      onName: function (e) { self.setState({ nName: e.target.value, nErr: '' }); },
+      onRef: function (e) { self.setState({ nRef: e.target.value }); },
+      onTask: function (e) { self.setState({ nTask: e.target.value }); },
+      agentChoices: [['Claude Code', 'Für Umsetzung und Tests'], ['Codex', 'Für Reviews und Gegenprüfung']].map(function (c) {
+        var sel = st.nAgent === c[0];
+        return { label: c[0], hint: c[1], sel: sel, border: sel ? '#1F5FBF' : '#C9CED6', bg: sel ? '#F3F7FD' : '#FFFFFF',
+          pick: function () { self.setState({ nAgent: c[0] }); } };
+      }),
+      cmd: '$ hc run --bg ' + (st.nAgent === 'Codex' ? 'codex' : 'claude') + (nTask ? ' "' + nTask + '"' : ''),
+      cancelNew: function () { self.setState({ creating: false, nErr: '' }); },
+      createSession: function (e) {
+        if (e && e.preventDefault) e.preventDefault();
+        var name = (st.nName || '').trim();
+        var err = !name ? 'Bitte gib der Session einen Namen.'
+          : !/^[a-z0-9][a-z0-9-]{1,39}$/.test(name) ? 'Nur Kleinbuchstaben, Ziffern und Bindestriche, 2 bis 40 Zeichen.'
+          : st.sessions.some(function (y) { return y.name === name; }) ? 'Eine Session mit diesem Namen läuft bereits.' : '';
+        if (err) { self.setState({ nErr: err }); return; }
+        var n = st.n + 1, id = 's' + n;
+        self.up({
+          n: n, creating: false, openId: id, confirmId: null, tab: 'feed', filt: 'alle', agentSel: null,
+          sessions: st.sessions.concat([{ id: id, name: name, agent: st.nAgent, ref: (st.nRef || '').trim() || 'Ohne Bezug', run: !!nTask, task: nTask }])
+        }, 'Neue Session gestartet: ' + name);
+      },
+      showSession: isOn && !!open && !showNew, showDash: !(isOn && (!!open || showNew)),
+      openName: open ? open.name : '', openRef: open ? open.ref : '',
+      openConfirming: !!open && st.confirmId === open.id,
+      openAskKill: function () { if (open) self.setState({ confirmId: open.id }); },
+      openCancelKill: function () { self.setState({ confirmId: null }); },
+      openKill: function () {
+        if (!open) return;
+        self.up({ sessions: st.sessions.filter(function (y) { return y.id !== open.id; }), openId: null, confirmId: null }, 'Session beendet: ' + open.name);
+      },
+      agents: agents, filters: filters, items: items, noItems: items.length === 0,
+      openCount: feed.filter(isOpenItem).length,
+      tabFeed: st.tab === 'feed', tabRaw: st.tab === 'raw',
+      feedTabCls: st.tab === 'feed' ? 'b bp' : 'b', rawTabCls: st.tab === 'raw' ? 'b bp' : 'b',
+      showFeed: function () { self.setState({ tab: 'feed' }); },
+      showRaw: function () { self.setState({ tab: 'raw' }); },
+      raw: raw, target: target, msg: st.msg,
+      onMsg: function (e) { self.setState({ msg: e.target.value }); },
+      send: function (e) {
+        if (e && e.preventDefault) e.preventDefault();
+        var m = (st.msg || '').trim();
+        if (!m || !target) return;
+        self.up({ msg: '', sent: st.sent.concat([{ t: '$ hc send ' + target + ' "' + m + '"' }]) }, 'Nachricht an ' + target + ' gesendet');
+      },
+      leaveOpen: function () { if (open) self.up({ openId: null }, 'Session verlassen: ' + open.name + ' (läuft weiter)'); },
+      auto: st.auto,
+      toggleAuto: function () { self.up({ auto: !st.auto }, 'Automatisch wiederverbinden: ' + (!st.auto ? 'an' : 'aus')); },
+      logs: st.logs, hasLogs: st.logs.length > 0, noLogs: st.logs.length === 0
+    };
+  }
+}
+
+__c=new Component();__render();
+</script>
+</body>
+</html>
