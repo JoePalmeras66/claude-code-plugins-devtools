@@ -35,7 +35,7 @@ but makes the workflow refuse to start agents (exit 64 `profile_capability_missi
 | Command | Output (one JSON line) | Exit codes |
 |---|---|---|
 | `bin/profiles.sh capabilities` | `{"plugin","protocol","resolve","respond","config"}` | 0, 64 |
-| `bin/profiles.sh resolve <role>` | `{"profile","kind","model","mode","args","gates","commit","delegate","fallback","exhausted","fallbackOf"}` (`commit` is never null: `self` unless the profile says `orchestrator`; `delegate` is `null` or `{"agent","mode","args":[…]}`) | 0, 3 `unknown_profile`, 4 |
+| `bin/profiles.sh resolve <role>` | `{"profile","kind","model","mode","args","gates","commit","delegate","fallback","exhausted","busy","prompt","fallbackOf"}` (`commit` is never null: `self` unless the profile says `orchestrator`; `delegate` is `null` or `{"agent","mode","args":[…]}`) | 0, 3 `unknown_profile`, 4 |
 | `bin/profiles.sh resolve <role> --fallback` | the same for the role's fallback profile | 0, 3 `no_fallback`/`unknown_profile`, 4 |
 | `bin/profiles.sh respond <kind> approve\|reject\|cancel\|continue` | `{"kind","decision","keys":[…]}`; `continue` also returns `"safe"` | 0, 3 `dialog_unsupported`, 4 `invalid_profile`, 64 |
 | `bin/profiles.sh doctor` | `{"config","profiles","dialogs","errors"}` | 0, 4 |
@@ -73,6 +73,8 @@ exhausted = <ERE>               # optional, the pane text that means "this provi
                                 # usage or tokens left"
 busy      = <ERE>               # optional, the pane text that means "a background shell of this
                                 # agent is still running" (keeps `wait` from settling)
+prompt    = inline | file       # optional, default inline; `file` sends one line naming the
+                                # prompt file instead of its multi-line text
 
 [dialog <kind>]         # <kind> matches ^[a-z][a-z0-9_-]*$
 approve = <key names>           # space separated Herdr key names, e.g. `y enter`
@@ -192,6 +194,19 @@ An idle/done agent whose pane bottom shows `Background agent "…" didn't finish
 session ended` settles with reason code `delegate_lost` regardless of `busy`; a final report still wins.
 
 Without `busy` an idle agent with a running background shell settles exactly as before.
+
+`prompt = file` changes how the workflow delivers a prompt to the agent: instead of typing the whole
+multi-line prompt file into the pane, it sends one line, `Your complete task input is the file <path> -
+read it fully and follow it exactly.`, followed by the delivery marker. Use it for runtimes that corrupt
+a long multi-line first prompt typed while their TUI is still starting (seen with Codex on Windows):
+
+```ini
+[profile issue-implementer]
+kind   = codex
+prompt = file
+```
+
+Without `prompt` (or with `prompt = inline`) the whole prompt file is sent as before.
 
 ### Long test suites
 
@@ -386,7 +401,7 @@ mode      = background
 args      = -m ${model} --profile background
 gates     = hooks        # owner installed adapters/codex/hooks.json and trusted it (ISSUE-018)
 commit    = orchestrator # the Codex sandbox keeps .git read-only; the workflow commits
-exhausted = usage limit|quota|rate limit|no available tokens
+exhausted = hit your usage limit|usage limit reached|exceeded your (current )?quota|rate limit reached|no available tokens
 fallback  = implementer-sonnet
 
 [profile implementer-sonnet]

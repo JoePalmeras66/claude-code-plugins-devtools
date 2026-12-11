@@ -857,6 +857,28 @@ run_agent observe 9 wp-a
 [[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.outcome')" == settled ]] \
   || { echo "observe of a non-exhausted agent must be unchanged, got $rc: $out" >&2; exit 1; }
 jq -e 'has("exhausted") | not' "$records/wp-a.json" >/dev/null || { echo "a non-matching pane must not record an exhaustion" >&2; exit 1; }
+# #434: the exhaustion check's pane read must not replace the prompt with the agent's screen.
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a idle)}\n"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$(printf 'SCREEN-BANNER of the agent\n> Ask anything\n')")"
+scenario 'agent prompt iw9-wp-a *' 0 "{\"type\":\"agent_prompted\",\"agent\":$(agent_json iw9-wp-a pane-a idle)}\n"
+run_agent prompt 9 wp-a --file "$tmp/prompt.md"
+sent="$(jq -r 'select(.[0] == "agent" and .[1] == "prompt") | .[3]' "$fake_dir/calls.jsonl" | tr -d '\r')"
+[[ "$sent" == "Implement package a."$'\n'"<!-- iw-delivery 9/wp-a/"* && "$sent" != *SCREEN-BANNER* ]] \
+  || { echo "prompt must send the prompt file plus marker, not the pane read by the exhaustion check, got $rc: $sent" >&2; exit 1; }
+# A profile with `prompt = file` gets one line naming the prompt file: some runtimes corrupt
+# a long multi-line first prompt that is typed while their TUI is still starting.
+put_record wp-a '.profile.prompt = "file"'
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a idle)}\n"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$(printf 'SCREEN-BANNER of the agent\n> Ask anything\n')")"
+scenario 'agent prompt iw9-wp-a *' 0 "{\"type\":\"agent_prompted\",\"agent\":$(agent_json iw9-wp-a pane-a idle)}\n"
+run_agent prompt 9 wp-a --file "$tmp/prompt.md"
+sent="$(jq -r 'select(.[0] == "agent" and .[1] == "prompt") | .[3]' "$fake_dir/calls.jsonl" | tr -d '\r')"
+[[ $rc -eq 0 && "$sent" == "Your complete task input is the file $tmp/prompt.md - read it fully and follow it exactly. <!-- iw-delivery 9/wp-a/"*" -->" \
+   && "$sent" != *$'\n'* && "$sent" != *"Implement package a."* ]] \
+  || { echo "a profile with prompt = file must get one line naming the prompt file, got $rc: $sent" >&2; exit 1; }
+put_record wp-a 'del(.profile.prompt)'
 # A profile without an `exhausted` pattern reads no extra pane and never reports exhaustion.
 claude_profiles
 live_context
