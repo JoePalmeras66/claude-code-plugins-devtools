@@ -1,0 +1,767 @@
+{
+  "contract": "herdr-artifact",
+  "version": 1,
+  "description": "Spike #469: can a Claude artifact act as a Herdr client over the private tailnet SSH transport (#465/#466)? Matrix, decision, bridge policy, alternatives and evidence.",
+  "platforms": [
+    "claude_web",
+    "claude_desktop_windows",
+    "claude_desktop_macos",
+    "claude_ios",
+    "claude_android"
+  ],
+  "capabilities": [
+    "local_network",
+    "sandbox_csp_cors",
+    "auth",
+    "streaming",
+    "terminal",
+    "lifecycle",
+    "vpn_routes"
+  ],
+  "statuses": [
+    "supported",
+    "unsupported",
+    "unknown",
+    "blocked"
+  ],
+  "matrix": {
+    "claude_web": {
+      "local_network": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://code.claude.com/docs/en/network-config",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "No source names loopback or private addresses; the documented CSP blocks every non-allowlisted fetch, XHR or WebSocket. Only the probe ('browser_probe_claude_web') can settle it.",
+        "prerequisite": "Chrome with the Claude in Chrome extension connected and a signed-in claude.ai session to render the probe-page artifact"
+      },
+      "sandbox_csp_cors": {
+        "status": "unsupported",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://code.claude.com/docs/en/network-config",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Served from a sandboxed *.claudeusercontent.com origin under a strict CSP; scripts only from six public CDN hosts; fetch, XHR or WebSocket calls to your own API fail."
+      },
+      "auth": {
+        "status": "unsupported",
+        "sources": [
+          {
+            "url": "https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "The page never sees credentials and cannot authenticate viewers; Claude and connector calls run through claude.ai with the viewer account, and connectors must be publicly reachable."
+      },
+      "streaming": {
+        "status": "unsupported",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "WebSocket calls to your API fail; connector-backed pages can only refresh on an interval (polling)."
+      },
+      "terminal": {
+        "status": "unsupported",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "An artifact is a static page without terminal or shell."
+      },
+      "lifecycle": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://support.claude.com/en/articles/9547008-share-artifacts",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://support.claude.com/en/articles/16994751-artifacts-admin-guide-for-team-and-enterprise-plans",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Documented: private by default, optional persistent storage, unpublish deletes storage. Lifecycle of a live Herdr view needs the probe run ('browser_probe_claude_web').",
+        "prerequisite": "Chrome with the Claude in Chrome extension connected and a signed-in claude.ai session to render the probe-page artifact"
+      },
+      "vpn_routes": {
+        "status": "unsupported",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://claude.com/docs/connectors/mcp-tunnels/overview",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Connectors are called from Anthropic infrastructure and must be reachable over the public internet; a server behind a VPN fails; published pages cannot call local MCP servers. MCP tunnels are Enterprise-only research preview."
+      }
+    },
+    "claude_desktop_windows": {
+      "local_network": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://code.claude.com/docs/en/network-config",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "No source names loopback or private addresses; the documented CSP blocks every non-allowlisted fetch, XHR or WebSocket. Only the probe ('desktop_probe_windows') can settle it.",
+        "prerequisite": "Sign in to the installed Claude Desktop for Windows (package 1.46388.2.0, no profile yet) and render the probe-page artifact"
+      },
+      "sandbox_csp_cors": {
+        "status": "unsupported",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://code.claude.com/docs/en/network-config",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Served from a sandboxed *.claudeusercontent.com origin under a strict CSP; scripts only from six public CDN hosts; fetch, XHR or WebSocket calls to your own API fail."
+      },
+      "auth": {
+        "status": "unsupported",
+        "sources": [
+          {
+            "url": "https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "The page never sees credentials and cannot authenticate viewers; Claude and connector calls run through claude.ai with the viewer account, and connectors must be publicly reachable."
+      },
+      "streaming": {
+        "status": "unsupported",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "WebSocket calls to your API fail; connector-backed pages can only refresh on an interval (polling)."
+      },
+      "terminal": {
+        "status": "unsupported",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "An artifact is a static page without terminal or shell."
+      },
+      "lifecycle": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://support.claude.com/en/articles/9547008-share-artifacts",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://support.claude.com/en/articles/16994751-artifacts-admin-guide-for-team-and-enterprise-plans",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Documented: private by default, optional persistent storage, unpublish deletes storage. Lifecycle of a live Herdr view needs the probe run ('desktop_probe_windows').",
+        "prerequisite": "Sign in to the installed Claude Desktop for Windows (package 1.46388.2.0, no profile yet) and render the probe-page artifact"
+      },
+      "vpn_routes": {
+        "status": "unsupported",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://claude.com/docs/connectors/mcp-tunnels/overview",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Connectors are called from Anthropic infrastructure and must be reachable over the public internet; a server behind a VPN fails; published pages cannot call local MCP servers. MCP tunnels are Enterprise-only research preview."
+      }
+    },
+    "claude_desktop_macos": {
+      "local_network": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://code.claude.com/docs/en/network-config",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Not reachable from the host; not inferred from docs.",
+        "prerequisite": "A macOS device with Claude Desktop and a signed-in session; none is reachable from the Windows host"
+      },
+      "sandbox_csp_cors": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://code.claude.com/docs/en/network-config",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Docs describe one CSP for all clients; no source states the mobile or macOS runtime.",
+        "prerequisite": "A macOS device with Claude Desktop and a signed-in session; none is reachable from the Windows host"
+      },
+      "auth": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://support.claude.com/en/articles/9547008-share-artifacts",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Docs: no keys in artifacts; not observed on this platform.",
+        "prerequisite": "A macOS device with Claude Desktop and a signed-in session; none is reachable from the Windows host"
+      },
+      "streaming": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Not observed on this platform.",
+        "prerequisite": "A macOS device with Claude Desktop and a signed-in session; none is reachable from the Windows host"
+      },
+      "terminal": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Not observed on this platform.",
+        "prerequisite": "A macOS device with Claude Desktop and a signed-in session; none is reachable from the Windows host"
+      },
+      "lifecycle": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://support.claude.com/en/articles/9547008-share-artifacts",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Mobile apps cannot change sharing settings (B); not observed.",
+        "prerequisite": "A macOS device with Claude Desktop and a signed-in session; none is reachable from the Windows host"
+      },
+      "vpn_routes": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Docs: connectors behind a VPN fail on all clients; not observed on this platform.",
+        "prerequisite": "A macOS device with Claude Desktop and a signed-in session; none is reachable from the Windows host"
+      }
+    },
+    "claude_ios": {
+      "local_network": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://code.claude.com/docs/en/network-config",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Not reachable from the host; not inferred from docs.",
+        "prerequisite": "An iOS device with the Claude app and a signed-in session on the tailnet; none is reachable from the host"
+      },
+      "sandbox_csp_cors": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://code.claude.com/docs/en/network-config",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Docs describe one CSP for all clients; no source states the mobile or macOS runtime.",
+        "prerequisite": "An iOS device with the Claude app and a signed-in session on the tailnet; none is reachable from the host"
+      },
+      "auth": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://support.claude.com/en/articles/9547008-share-artifacts",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Docs: no keys in artifacts; not observed on this platform.",
+        "prerequisite": "An iOS device with the Claude app and a signed-in session on the tailnet; none is reachable from the host"
+      },
+      "streaming": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Not observed on this platform.",
+        "prerequisite": "An iOS device with the Claude app and a signed-in session on the tailnet; none is reachable from the host"
+      },
+      "terminal": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Not observed on this platform.",
+        "prerequisite": "An iOS device with the Claude app and a signed-in session on the tailnet; none is reachable from the host"
+      },
+      "lifecycle": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://support.claude.com/en/articles/9547008-share-artifacts",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Mobile apps cannot change sharing settings (B); not observed.",
+        "prerequisite": "An iOS device with the Claude app and a signed-in session on the tailnet; none is reachable from the host"
+      },
+      "vpn_routes": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Docs: connectors behind a VPN fail on all clients; not observed on this platform.",
+        "prerequisite": "An iOS device with the Claude app and a signed-in session on the tailnet; none is reachable from the host"
+      }
+    },
+    "claude_android": {
+      "local_network": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://code.claude.com/docs/en/network-config",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Not reachable from the host; not inferred from docs.",
+        "prerequisite": "An Android device with the Claude app and a signed-in session on the tailnet; none is reachable from the host"
+      },
+      "sandbox_csp_cors": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://code.claude.com/docs/en/network-config",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Docs describe one CSP for all clients; no source states the mobile or macOS runtime.",
+        "prerequisite": "An Android device with the Claude app and a signed-in session on the tailnet; none is reachable from the host"
+      },
+      "auth": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://support.claude.com/en/articles/9547008-share-artifacts",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Docs: no keys in artifacts; not observed on this platform.",
+        "prerequisite": "An Android device with the Claude app and a signed-in session on the tailnet; none is reachable from the host"
+      },
+      "streaming": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Not observed on this platform.",
+        "prerequisite": "An Android device with the Claude app and a signed-in session on the tailnet; none is reachable from the host"
+      },
+      "terminal": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://code.claude.com/docs/en/artifacts",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Not observed on this platform.",
+        "prerequisite": "An Android device with the Claude app and a signed-in session on the tailnet; none is reachable from the host"
+      },
+      "lifecycle": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them",
+            "retrieved": "2026-12-11"
+          },
+          {
+            "url": "https://support.claude.com/en/articles/9547008-share-artifacts",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Mobile apps cannot change sharing settings (B); not observed.",
+        "prerequisite": "An Android device with the Claude app and a signed-in session on the tailnet; none is reachable from the host"
+      },
+      "vpn_routes": {
+        "status": "blocked",
+        "sources": [
+          {
+            "url": "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp",
+            "retrieved": "2026-12-11"
+          }
+        ],
+        "evidence": null,
+        "note": "Docs: connectors behind a VPN fail on all clients; not observed on this platform.",
+        "prerequisite": "An Android device with the Claude app and a signed-in session on the tailnet; none is reachable from the host"
+      }
+    }
+  },
+  "decision": {
+    "path": "blocked",
+    "reason": "No artifact runtime was proven to reach the tailnet or loopback: current docs state a strict CSP that blocks fetch, XHR and WebSocket to non-allowlisted hosts, connectors must be publicly reachable (forbidden by the no-listener rule), the claude.ai and Claude Desktop probes are BLOCKED on missing signed-in sessions, and the tailnet SSH PoC is BLOCKED on an unknown tailnet host key and, with the host key pinned, on key authorization for the tailnet source address. With no proven gap a loopback bridge could close, the bridge is not built."
+  },
+  "bridge": {
+    "evaluated": false,
+    "bind": "127.0.0.1",
+    "allowed_ops": [
+      "capabilities",
+      "sessions.list",
+      "workspaces.list",
+      "panes.list",
+      "agents.list",
+      "pane.read",
+      "pane.layout",
+      "pane.send-text"
+    ],
+    "origins": [],
+    "auth": "per-launch nonce, short-lived, never embedded in artifact",
+    "forbidden": [
+      "shell",
+      "exec",
+      "pane.run",
+      "port_forward",
+      "public_bind"
+    ],
+    "listener": "none shipped; a PoC listener would be loopback-only, opt-in and outside this repository",
+    "evaluation": "Policy only. A bridge would be justified only if an artifact runtime can reach 127.0.0.1 (probe local_network supported); the docs indicate it cannot, so no listener is built or shipped."
+  },
+  "negative_codes": {
+    "usage": {
+      "exit": 2,
+      "meaning": "invalid arguments"
+    },
+    "origin_forbidden": {
+      "exit": 10,
+      "meaning": "bridge request Origin is not an exact match of bridge.origins"
+    },
+    "auth_missing": {
+      "exit": 11,
+      "meaning": "per-launch nonce missing or malformed"
+    },
+    "unknown_operation": {
+      "exit": 12,
+      "meaning": "operation not in bridge.allowed_ops or listed in bridge.forbidden"
+    },
+    "bridge_unreachable": {
+      "exit": 13,
+      "meaning": "loopback bridge did not accept a connection"
+    },
+    "vpn_unavailable": {
+      "exit": 14,
+      "meaning": "tailscale missing or backend not Running"
+    },
+    "target_not_tailnet": {
+      "exit": 15,
+      "meaning": "SSH target is not a MagicDNS ts.net name or tailnet address"
+    },
+    "contract_invalid": {
+      "exit": 16,
+      "meaning": "contract-check failed"
+    },
+    "bridge_not_loopback": {
+      "exit": 17,
+      "meaning": "bridge url is not http on a loopback address"
+    },
+    "host_key_unverified": {
+      "exit": 18,
+      "meaning": "SSH host key of the tailnet target is not known or changed (missing prerequisite, BLOCKED)"
+    },
+    "ssh_unreachable": {
+      "exit": 19,
+      "meaning": "SSH target did not answer over the tailnet path (missing prerequisite, BLOCKED)"
+    }
+  },
+  "alternatives": [
+    {
+      "id": "desktop_local_mcp",
+      "summary": "Claude Desktop extension (local MCP server) that calls herdr-gateway.sh over the tailnet SSH transport; runs on the user machine, no listener, Desktop only (not web or mobile).",
+      "status": "needs_approval"
+    },
+    {
+      "id": "mcp_tunnel",
+      "summary": "Enterprise MCP tunnel (research preview, outbound-only, no public endpoint) to a gateway-backed MCP server; requires an Enterprise plan and admin setup.",
+      "status": "needs_approval"
+    },
+    {
+      "id": "installed_artifact_app",
+      "summary": "Artifact installed as a desktop app (beta, Mac, Windows, Linux) with the admin-gated full-access tier; network and loopback reach are undocumented and need a probe.",
+      "status": "needs_approval"
+    },
+    {
+      "id": "native_ssh_client",
+      "summary": "A native client on each device (terminal SSH app over the tailnet running the herdr CLI or herdr-gateway.sh); outside Claude apps.",
+      "status": "needs_approval"
+    }
+  ],
+  "evidence": [
+    {
+      "case": "tailnet_poc",
+      "platform": "host",
+      "client_version": "herdr-artifact.sh contract 1; OpenSSH_10.3p1",
+      "host_versions": {
+        "tailscale": "1.104.5-t788384763-gd9218e278",
+        "herdr": "unknown (version step not reached)",
+        "os": "Windows Server 2022 (MINGW64_NT-10.0-20348)"
+      },
+      "head": "17c097360ada6284d4b2002112f1b92779341305",
+      "blobs": {
+        "plugins/issue-workflow/scripts/herdr-artifact.sh": "34815bf1755ba2dc2188f905747de76e57318ae4",
+        "plugins/issue-workflow/scripts/herdr-remote.sh": "5bc9da645d53b3553f3dcc286a4201e4057cf36e"
+      },
+      "result": "BLOCKED",
+      "code": 18,
+      "ts": "2026-12-12T02:52:20Z",
+      "detail": "preflight ok (tailscale Running, ts.net target); negative_auth not reached: the tailnet host key is not known to the client (blocker host_key_unverified, exit 18). Prerequisite: a pinned host key for the tailnet name, which this spike must not add to ~/.ssh."
+    },
+    {
+      "case": "tailnet_poc_pinned_host_key",
+      "platform": "host",
+      "client_version": "herdr-artifact.sh contract 1; OpenSSH_10.3p1 with a temporary known-hosts file holding the local sshd ed25519 public key",
+      "host_versions": {
+        "tailscale": "1.104.5-t788384763-gd9218e278",
+        "herdr": "unknown (version step not reached)",
+        "os": "Windows Server 2022 (MINGW64_NT-10.0-20348)"
+      },
+      "head": "17c097360ada6284d4b2002112f1b92779341305",
+      "blobs": {
+        "plugins/issue-workflow/scripts/herdr-artifact.sh": "34815bf1755ba2dc2188f905747de76e57318ae4",
+        "plugins/issue-workflow/scripts/herdr-remote.sh": "5bc9da645d53b3553f3dcc286a4201e4057cf36e"
+      },
+      "result": "BLOCKED",
+      "code": 3,
+      "ts": "2026-12-12T02:52:54Z",
+      "detail": "preflight ok; negative_auth ok; key authentication refused for the tailnet source address (exit 3). Prerequisite: an authorized key for the tailnet path, which this spike must not configure."
+    },
+    {
+      "case": "live_test",
+      "platform": "host",
+      "client_version": "test-herdr-artifact-live.sh",
+      "host_versions": {
+        "tailscale": "1.104.5-t788384763-gd9218e278",
+        "os": "Windows Server 2022 (MINGW64_NT-10.0-20348)"
+      },
+      "head": "17c097360ada6284d4b2002112f1b92779341305",
+      "blobs": {
+        "plugins/issue-workflow/scripts/herdr-artifact.sh": "34815bf1755ba2dc2188f905747de76e57318ae4",
+        "plugins/issue-workflow/scripts/herdr-remote.sh": "5bc9da645d53b3553f3dcc286a4201e4057cf36e",
+        "plugins/issue-workflow/tests/test-herdr-artifact-live.sh": "3ca311ecbc40d8510f25388a7ddefcbf5a0c630e"
+      },
+      "result": "BLOCKED",
+      "code": 18,
+      "ts": "2026-12-12T02:52:29Z",
+      "detail": "Opt-in live test printed BLOCKED host_key_unverified; never PASS on a missing prerequisite."
+    },
+    {
+      "case": "loopback_poc",
+      "platform": "host",
+      "client_version": "herdr-remote.sh poc; OpenSSH_10.3p1 with the temporary known-hosts file",
+      "host_versions": {
+        "herdr": "0.9.1",
+        "os": "Windows Server 2022 (MINGW64_NT-10.0-20348)"
+      },
+      "head": "17c097360ada6284d4b2002112f1b92779341305",
+      "blobs": {
+        "plugins/issue-workflow/scripts/herdr-artifact.sh": "34815bf1755ba2dc2188f905747de76e57318ae4",
+        "plugins/issue-workflow/scripts/herdr-remote.sh": "5bc9da645d53b3553f3dcc286a4201e4057cf36e"
+      },
+      "result": "PASS",
+      "code": 0,
+      "ts": "2026-12-12T02:52:57Z",
+      "detail": "Same PoC over the loopback SSH target: negative_auth, version, session_list, pane_list, input, output and cleanup ok. Proves the Herdr side; not a tailnet result."
+    },
+    {
+      "case": "browser_probe_claude_web",
+      "platform": "claude_web",
+      "client_version": "Chrome via Claude in Chrome (browser tools not available to the recording run)",
+      "host_versions": {
+        "os": "Windows Server 2022 (MINGW64_NT-10.0-20348)"
+      },
+      "head": "17c097360ada6284d4b2002112f1b92779341305",
+      "blobs": {
+        "plugins/issue-workflow/scripts/herdr-artifact.sh": "34815bf1755ba2dc2188f905747de76e57318ae4"
+      },
+      "result": "BLOCKED",
+      "code": null,
+      "ts": "2026-12-12T02:53:05Z",
+      "detail": "No browser automation was available to the recording run and no signed-in claude.ai session was proven; no artifact rendered."
+    },
+    {
+      "case": "desktop_probe_windows",
+      "platform": "claude_desktop_windows",
+      "client_version": "Claude Desktop 1.46388.2.0 (installed, no profile)",
+      "host_versions": {
+        "os": "Windows Server 2022 (MINGW64_NT-10.0-20348)"
+      },
+      "head": "17c097360ada6284d4b2002112f1b92779341305",
+      "blobs": {
+        "plugins/issue-workflow/scripts/herdr-artifact.sh": "34815bf1755ba2dc2188f905747de76e57318ae4"
+      },
+      "result": "BLOCKED",
+      "code": null,
+      "ts": "2026-12-12T02:53:05Z",
+      "detail": "Appx package Claude 1.46388.2.0 installed, no %APPDATA%/Claude profile: never signed in; rendering the probe needs an interactive sign-in by the user."
+    }
+  ]
+}
