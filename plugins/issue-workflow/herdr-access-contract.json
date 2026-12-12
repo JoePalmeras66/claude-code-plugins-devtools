@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "roles": {
-    "observer": ["capabilities", "sessions.list", "workspaces.list", "panes.list", "agents.list", "pane.read", "pane.layout"],
-    "operator": ["capabilities", "sessions.list", "workspaces.list", "panes.list", "agents.list", "pane.read", "pane.layout", "pane.send-text", "pane.send-keys", "pane.resize"],
-    "admin": ["capabilities", "sessions.list", "workspaces.list", "panes.list", "agents.list", "pane.read", "pane.layout", "pane.send-text", "pane.send-keys", "pane.resize", "workspace.create", "pane.run", "workspace.close"]
+    "observer": ["capabilities", "sessions.list", "workspaces.list", "panes.list", "agents.list", "pane.read", "pane.layout", "workflow.issues", "workflow.status", "workflow.log"],
+    "operator": ["capabilities", "sessions.list", "workspaces.list", "panes.list", "agents.list", "pane.read", "pane.layout", "pane.send-text", "pane.send-keys", "pane.resize", "workflow.issues", "workflow.status", "workflow.log", "workflow.pause", "workflow.resume"],
+    "admin": ["capabilities", "sessions.list", "workspaces.list", "panes.list", "agents.list", "pane.read", "pane.layout", "pane.send-text", "pane.send-keys", "pane.resize", "workspace.create", "pane.run", "workspace.close", "workflow.issues", "workflow.status", "workflow.log", "workflow.pause", "workflow.resume", "workflow.start"]
   },
   "approval_required": ["pane.run", "workspace.close"],
   "binding_fields": {
@@ -12,7 +12,10 @@
     "workspace.close": ["session", "workspace_id"],
     "pane.send-text": ["session", "pane_id", "text"],
     "pane.send-keys": ["session", "pane_id", "keys"],
-    "pane.resize": ["session", "pane_id", "direction", "amount"]
+    "pane.resize": ["session", "pane_id", "direction", "amount"],
+    "workflow.start": ["session", "issue", "mode", "pane_id"],
+    "workflow.pause": ["session", "issue", "pane_id"],
+    "workflow.resume": ["session", "issue", "pane_id"]
   },
   "binding": "SHA-256 of jq -cS canonical JSON containing exactly the listed fields, with a trailing newline; command and text values appear only in the hash input",
   "audit_fields": ["seq", "ts", "identity", "session_id", "herdr_session", "op", "action_id", "binding", "decision", "code", "prevHash", "hash"],

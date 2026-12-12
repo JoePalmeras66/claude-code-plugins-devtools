@@ -70,8 +70,10 @@ The contract file lists `supported_versions:[1,2]`. Version 2 adds per-identity 
 
 - `connect --target T --session S [--resume SID]` sends `session.connect` and returns `{session_id, identity, role, resumed}`.
 - `request --contract-version 2 --op OP --target T --session S --session-id SID [--action-id A] [operation options]` sends one operation. Every action operation needs `--action-id`. `--resume` is valid only with `connect`, and `--session-id` and `--action-id` only with `request`. `session.connect` is unknown in version 1.
-- The client encodes the envelope `{version:2, op, session, session_id, action_id, request_id, args}` as one base64url word. It runs `herdr-remote.sh exec --target T -- v2 <word>`, so the host's forced command receives `<bin> v2 <word>`. The host checks identity, session, role, grant, approval and replay, then calls `herdr-gateway.sh request --contract-version 1 --target local` with the validated arguments.
+- The client encodes the envelope `{version:2, op, session, session_id, action_id, request_id, args}` as one base64url word. It runs `herdr-remote.sh exec --target T -- v2 <word>`, so the host's forced command receives `<bin> v2 <word>`. The host checks identity, session, role, grant, approval and replay, then dispatches validated Herdr operations through `herdr-gateway.sh request --contract-version 1 --target local` and workflow operations through `remote-workflow.sh`.
 - Responses carry `version:2`. A replayed action returns the recorded result with `duplicate:true`. When the SSH transport fails without a JSON reply, the client returns `herdr_unavailable` with `retryable:true` and the `action_id`.
+
+Contract v2 also exposes `workflow.issues`, `workflow.status`, `workflow.log`, `workflow.start`, `workflow.pause`, and `workflow.resume` through the existing [remote issue workflow](remote-workflow.md). Status, log, start, pause and resume use `--issue N`; issues omits it. Start adds `--workflow-mode APPROVE|AUTO`, log adds `--ref REF` and optional `--lines N`, and actions address the orchestrator pane and require `--action-id`. Version 1 rejects `workflow.*` as `unknown_operation` (exit 11). The gateway uses the host's configured workflow repository and delegates workflow control to `/issue-workflow:develop-issue`.
 
 Roles, approvals, revocation, the action binding, reconnect and the audit chain are described in [Herdr host access](herdr-access.md).
 
@@ -96,6 +98,11 @@ Errors use `{"contract":"herdr-remote-gateway","version":1,"request_id":"...","o
 | 22 | `approval_required` | v2: the action needs a local one-time approval |
 | 23 | `session_mismatch` | v2: the gateway session ID belongs to another identity or Herdr session |
 | 24 | `action_uncertain` | v2: the action ID is still reserved; its outcome is unknown |
+| 25 | `workflow_active` | v2: another workflow for this issue is active |
+| 26 | `workflow_not_active` | v2: no applicable workflow is active |
+| 27 | `unsupported_in_mode` | v2: pause or resume requires AUTO mode |
+| 28 | `orchestrator_busy` | v2: the orchestrator pane cannot accept the action |
+| 29 | `workflow_unconfigured` | v2: the workflow repository is unavailable |
 
 The gateway checks the contract version and operation before transport or action. Unknown versions therefore cannot open SSH or create a workspace.
 
@@ -109,9 +116,9 @@ Transport is SSH with a key-only, batch-mode login to a private target. The gate
 
 Actions are deny by default. Set `CLAUDE_ISSUE_HERDR_GATEWAY_GRANTS` to a readable file containing exact `<operation> <session>` lines, such as `workspace.create SOFTWARE_FACTORY`, `pane.run SOFTWARE_FACTORY`, `workspace.close SOFTWARE_FACTORY`, `pane.send-text SOFTWARE_FACTORY`, `pane.send-keys SOFTWARE_FACTORY`, and `pane.resize SOFTWARE_FACTORY`. Read operations do not require action grants. The gateway authenticates before sending a mutating Herdr command. Text uses the same restricted grammar as `pane.run` and cannot contain a newline. Keys are a comma list from `enter,esc,tab,backspace,up,down,left,right,ctrl-c`; resize amount is decimal from 0.01 through 0.9. Contract v2 adds per-identity roles, revocation and expiry, local approvals for `pane.run` and `workspace.close`, replay protection through action IDs bound to the request content, and a hash-chained, redacted audit log; see [Herdr host access](herdr-access.md).
 
-## No orchestration boundary
+## Workflow control
 
-This gateway provides transport and contract translation only. It neither starts agents nor manages issue workflow roles, contexts, results, or work packages. Callers remain responsible for their own polling, deadlines, and action policy.
+The [remote workflow interface](remote-workflow.md) delegates issue workflow control to the existing `/issue-workflow:develop-issue` slash command in the orchestrator pane. That command retains its role, context, work-package, approval, and verification rules.
 
 ## Tests
 

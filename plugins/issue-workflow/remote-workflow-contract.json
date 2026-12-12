@@ -1,0 +1,23 @@
+{
+  "contract": "issue-workflow-remote",
+  "version": 1,
+  "gateway_version": 2,
+  "status_values": ["none", "queued", "running", "awaiting_input", "paused", "failed", "passed", "cancelled"],
+  "runtime_values": ["claude", "codex", "other"],
+  "operations": [
+    {"op":"workflow.issues","kind":"read","request":{},"response":{"issues":"{number,title}[]"},"mechanism":"gh issue list --state open --json number,title --limit 100"},
+    {"op":"workflow.status","kind":"read","request":{"issue":"positive integer"},"response":"status","mechanism":"execution-ledger.sh show, workflow-summary.sh show, Herdr context records and agent list"},
+    {"op":"workflow.log","kind":"read","request":{"issue":"positive integer","ref":"allowed relative path","lines":"integer 1..2000, default 200"},"response":{"issue":"integer","ref":"string","text":"string","truncated":"boolean"},"mechanism":"bounded tail of workflow artifact"},
+    {"op":"workflow.start","kind":"action","request":{"issue":"positive integer","mode":"APPROVE|AUTO","pane":"safe pane id"},"response":{"issue":"integer","mode":"string","pane_id":"string","accepted":"boolean","status":"queued"},"mechanism":"type /issue-workflow:develop-issue <n> mode=<M> into orchestrator pane, then enter"},
+    {"op":"workflow.pause","kind":"action","request":{"issue":"positive integer","pane":"safe pane id"},"response":{"issue":"integer","runId":"string","paused":"boolean"},"mechanism":"AUTO only; send esc to orchestrator pane; ledger remains resumable"},
+    {"op":"workflow.resume","kind":"action","request":{"issue":"positive integer","pane":"safe pane id"},"response":{"issue":"integer","runId":"string","resumed":"boolean"},"mechanism":"AUTO only; type /issue-workflow:develop-issue <n> mode=AUTO and enter; execution-ledger.sh begin reuses runId"}
+  ],
+  "status": {
+    "contract":"issue-workflow-status","version":1,"issue":"integer","runId":"string|null","mode":"APPROVE|AUTO|null","status":"status_values","phase":"string|null","role":"string|null","ctx":"string|null","ledgerSeq":"integer|null","pr":"integer|null","verification":"string|null","verifyFix":{"verifyAttempts":"integer","fixAttempts":"integer","lastVerdict":"string|null"},"failureClass":"string|null","stopReason":"string|null","finalOutcome":"string|null","orchestrator":{"paneId":"string|null","agentStatus":"string"},"packages":"{id,state}[]","agents":"{ctx,role,runtime,profile,paneId,outcome}[]","evidence":"ref[]","logs":"ref[]"
+  },
+  "status_derivation": {
+    "no record":"none","start record without workflow data":"queued","summary running and orchestrator working":"running","orchestrator blocked":"awaiting_input","AUTO ledger running/recovering/stopped with orchestrator idle/done":"paused","summary completed":"passed","stopped with USER_DECISION":"cancelled","other stop":"failed"
+  },
+  "log_refs": ["plan.md", "plan/<name>.md", "verification-<k>.md", "workflow-summary.json", "logs/<safe path>.log"],
+  "errors": {"unsupported_version":10,"unknown_operation":11,"invalid_argument":12,"unauthenticated":13,"unauthorized":14,"private_transport_required":15,"herdr_unavailable":16,"not_found":17,"herdr_error":18,"access_revoked":19,"access_expired":20,"action_binding_mismatch":21,"approval_required":22,"session_mismatch":23,"action_uncertain":24,"workflow_active":25,"workflow_not_active":26,"unsupported_in_mode":27,"orchestrator_busy":28,"workflow_unconfigured":29}
+}
