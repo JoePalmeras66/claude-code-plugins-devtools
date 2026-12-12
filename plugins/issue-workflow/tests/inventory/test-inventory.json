@@ -248,7 +248,10 @@
         "plugins/issue-workflow/scripts/execution-ledger.sh",
         "plugins/issue-workflow/scripts/browser-capability.sh",
         "plugins/issue-workflow/browser-runtime.md",
-        "plugins/issue-workflow/herdr-remote-access.md"
+        "plugins/issue-workflow/herdr-remote-access.md",
+        "plugins/issue-workflow/scripts/herdr-artifact.sh",
+        "plugins/issue-workflow/herdr-artifact-contract.json",
+        "plugins/issue-workflow/herdr-artifact.md"
       ],
       "configPaths": [],
       "testPaths": [
@@ -264,6 +267,9 @@
         "plugins/issue-workflow/tests/fixtures/herdr-access",
         "plugins/issue-workflow/tests/test-herdr-access.sh",
         "plugins/issue-workflow/tests/test-herdr-access-live.sh",
+        "plugins/issue-workflow/tests/fixtures/herdr-artifact",
+        "plugins/issue-workflow/tests/test-herdr-artifact.sh",
+        "plugins/issue-workflow/tests/test-herdr-artifact-live.sh",
         "plugins/issue-workflow/tests/fixtures/herdr-stream",
         "plugins/issue-workflow/tests/test-herdr-stream.sh",
         "plugins/issue-workflow/tests/test-herdr-stream-live.sh",
@@ -937,6 +943,28 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-herdr-access-live.sh"
+      }
+    },
+    {
+      "id": "iw-herdr-artifact",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-herdr-artifact.sh"
+      }
+    },
+    {
+      "id": "iw-herdr-artifact-live",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-herdr-artifact-live.sh"
       }
     },
     {
