@@ -452,6 +452,24 @@
       "consumes": []
     },
     {
+      "id": "queue",
+      "paths": [
+        "plugins/issue-workflow/scripts/issue-queue.sh",
+        "plugins/issue-workflow/issue-queue-contract.md"
+      ],
+      "configPaths": [],
+      "testPaths": [
+        "plugins/issue-workflow/tests/test-issue-queue.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.queue"
+      ],
+      "consumes": [
+        "planning",
+        "herdr"
+      ]
+    },
+    {
       "id": "workflow-contract",
       "paths": [],
       "configPaths": [],
@@ -1097,6 +1115,17 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-herdr-workflow.sh"
+      }
+    },
+    {
+      "id": "iw-issue-queue",
+      "domain": "queue",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-issue-queue.sh"
       }
     },
     {

@@ -1,0 +1,128 @@
+# Issue queue contract
+
+```text
+contractVersion: 1
+format: issue-workflow.issue-queue
+```
+
+This contract describes the issue queue implemented by `scripts/issue-queue.sh`. A change that breaks a reader of version 1 (event fields, job fields, commands, exit codes, admission reasons) requires `contractVersion: 2`.
+
+## Module boundary
+
+The queue is its own bounded context. It owns only **job order** and **dispatch admission**.
+
+| Concern | Owner |
+|---|---|
+| Job order, admission, claims, queue audit | issue queue (`scripts/issue-queue.sh`) |
+| Run state of an issue run | execution ledger (`scripts/execution-ledger.sh`, `issue-<n>/recovery/ledger.jsonl`) |
+| Orchestration of an issue run | `/issue-workflow:develop-issue` |
+
+The queue:
+
+- never writes `recovery/ledger.jsonl` or any other ledger file;
+- never calls `herdr`;
+- never starts a skill or a role;
+- never runs a mutating `gh` command; its only GitHub access is `scripts/select-issue.sh` and `gh api` GET reads;
+- changes no AUTO/APPROVE, security, CI, branch or verification gate.
+
+A claim admits a job; it does not run it. Running it stays a user-started `/issue-workflow:develop-issue <n> mode=<mode>`.
+
+## Storage
+
+The queue directory is `<main repo>/.claude/worktrees/workflow/queue/`, where `<main repo>` is resolved through the git common dir (so every worktree of a repository shares one queue). `CLAUDE_ISSUE_QUEUE_DIR` overrides it.
+
+| File | Role |
+|---|---|
+| `events.jsonl` | Source of truth: one event per line, hash-chained |
+| `events-head.json` | `{schema,seq,hash}` of the last event |
+| `state.json` | Cache derived by folding the events: `{schema,format,revision,jobs:{<jobId>:job}}` |
+| `.queue.lock` | Fence lock; every mutating command holds it for its transaction |
+
+Event line fields: `schema` (`1`), `seq`, `eventId`, `type`, `jobId`, `at`, `payload`, `prevHash`, `hash`. The first event has `prevHash` = `genesis`; every later event has `prevHash` = the `hash` of the previous line. `hash` is the SHA-256 of the line without `hash` (`jq -cS 'del(.hash)'`) plus a newline, mirroring the execution ledger. Writes go to a temp file (`.events.jsonl.*`, `.state.json.*`) followed by `mv -f`; the event is appended before `events-head.json` and `state.json` are updated. `state.json` can always be rebuilt from `events.jsonl`.
+
+## Job record
+
+| Field | Meaning |
+|---|---|
+| `jobId` | Stable id: `q-` + the first 16 hex characters of SHA-256 of `<repoId>#<issue>` |
+| `repo` | Canonical repo id `github.com/<owner>/<repo>`, lower case; accepted inputs are `owner/repo`, `https://github.com/owner/repo` (optionally `.git`) and `git@github.com:owner/repo.git` |
+| `issue` | Issue number |
+| `priority` | `0`..`3`, from the labels `P0`..`P3`; default `2` |
+| `dependsOn` | List of `{repo,issue}`; cross-repo dependencies are allowed |
+| `mode` | `AUTO` or `APPROVE` |
+| `authorization` | `null` or `{mode,by,at}` |
+| `requirementsSnapshot` | `{sha256, title, requirementIds, capturedAt}`; `sha256` is the SHA-256 of `jq -cS '{title,body}'` of the issue |
+| `status` | `queued`, `claimed`, `held`, `done` or `cancelled` |
+| `revision` | Per job; `+1` on every change |
+| `claim` | `null` or `{token,by,at,leaseDeadline}` |
+| `enqueuedAt` | Time the job was enqueued |
+
+## Commands
+
+Besides enqueueing and reading jobs, `scripts/issue-queue.sh` provides the admission and claim lifecycle:
+
+| Command | Effect |
+|---|---|
+| `authorize <jobId> --mode M --by <login>` | Sets `authorization` to `{mode,by,at}` |
+| `hold <jobId>` / `unhold <jobId>` | Sets the job `held` / back to `queued` |
+| `refresh <jobId> [--issue-json p]` | Takes a new requirements snapshot, `revision + 1`, requeues the job |
+| `cancel <jobId>` | Sets the job `cancelled` |
+| `next` | Read-only: the dispatchable job of highest priority, then oldest `enqueuedAt`, then `jobId` |
+| `claim [<jobId>] --by <who> [--expect-revision r] [--lease-seconds s] [--event-id id]` | Admits and claims a job; returns the claim `token` |
+| `release <jobId> --token t [--outcome requeue\|done\|cancelled] [--event-id id]` | Ends a claim with the given outcome |
+| `recover` | Crash recovery (below) |
+| `verify` | Audit: checks the hash chain of `events.jsonl` against `events-head.json`; fails closed |
+| `log` | Audit: prints the event history |
+
+The lease defaults to `CLAUDE_ISSUE_QUEUE_LEASE_SECONDS=3600`.
+
+## Exit codes
+
+| Exit | Meaning |
+|---|---|
+| `0` | ok |
+| `3` | `not_found` or `nothing_dispatchable` |
+| `4` | `invalid_value` |
+| `5` | `conflict`: stale revision, claim token mismatch, `stale_snapshot`, or `eventId` payload mismatch |
+| `6` | `lock_timeout`, `github_transient` or `write_failed`; nothing is recorded |
+| `7` | `queue_corrupt` |
+| `64` | usage |
+
+Queue errors are CLI error codes, not AUTO stop reasons; `failure-taxonomy.json` is not extended.
+
+## Admission
+
+A job is never dispatched (by `next` or `claim`) when any rule below applies; the reason is reported:
+
+| Reason | Rule |
+|---|---|
+| (status) | `status` is not `queued` |
+| `unauthorized` | `authorization == null` or `authorization.mode != mode` |
+| `closed` | The issue is not OPEN per `select-issue.sh` |
+| `locked` | The GitHub conversation is locked (`gh api repos/<owner>/<repo>/issues/<n> --jq .locked`) or the job is `held` |
+| `cycle` | The job is on a dependency cycle in the DAG |
+| `dependency_open` | A dependency is neither a `done` job in the queue nor CLOSED on GitHub |
+| `stale_snapshot` | The current `{title,body}` hash differs from `requirementsSnapshot.sha256`; exit 5 on an explicit claim; `refresh` is required |
+
+GitHub reads happen outside the lock. The transaction then re-checks `revision` under the lock (compare-and-swap), so two concurrent claims yield exactly one winner and one exit 5 `conflict`. A `gh` failure is fail-closed: exit 6 `github_transient`, nothing recorded.
+
+## Idempotency
+
+Mutating commands accept `--event-id <id>`:
+
+- same id + same payload: the stored result is replayed with `idempotent:true` and no new event is written;
+- same id + other payload: exit 5 `conflict`.
+
+## Crash recovery
+
+`recover` (also run at the start of `claim` and `next`):
+
+- requeues every claim whose `leaseDeadline` has passed and records the event `lease_expired`;
+- rebuilds a missing `state.json`, or one whose revision is behind the events, by folding `events.jsonl`;
+- removes orphaned `.events.jsonl.*` and `.state.json.*` temp files.
+
+Because the event is appended before the derived files, a crash leaves either no event (nothing recorded) or an event whose cache `recover` rebuilds.
+
+## Audit
+
+`events.jsonl` is the traceable audit evidence: every change is one `schema:1` event with its `eventId`, `type`, `jobId`, `at` and `payload`, chained by `prevHash`/`hash`. `verify` fails closed with exit 7 `queue_corrupt` on a broken chain or a head mismatch; `log` prints the history.
