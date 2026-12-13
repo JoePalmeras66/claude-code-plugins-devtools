@@ -195,6 +195,7 @@ Alternative clients, all `needs_approval` and none implemented:
   over the tailnet path; today only the loopback key is authorized.
 - #431 (gateway): any artifact or alternative client must use the gateway v2
   operations listed in `bridge.allowed_ops`, never `pane.run` or a shell.
+- #431 decision record (BLOCKED, alternatives await a user decision): [herdr-client.md](herdr-client.md).
 - Env: `CLAUDE_ISSUE_TAILSCALE_BIN`, `CLAUDE_ISSUE_ARTIFACT_REMOTE_SCRIPT`,
   `CLAUDE_ISSUE_SSH_BIN`, `CLAUDE_ISSUE_ARTIFACT_CONTRACT`.
 

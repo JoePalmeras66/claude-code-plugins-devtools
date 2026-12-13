@@ -1,0 +1,75 @@
+{
+  "contract": "herdr-client",
+  "version": 1,
+  "spike": {
+    "source": "plugins/issue-workflow/herdr-artifact-contract.json",
+    "issue": 469,
+    "live_poc_issue": 481
+  },
+  "decision": {
+    "path": "blocked",
+    "reason": "The #469 spike decision is blocked: no artifact runtime was proven to reach the tailnet or loopback (strict CSP, no public listener allowed, live probes and the tailnet SSH PoC are blocked; live PoC descoped to #481). Without a positive feasibility proof no graphical client is implemented, and no alternative client is started without an explicit user decision.",
+    "requires_user_approval": true
+  },
+  "client": {
+    "implemented": false
+  },
+  "platform_matrix": {
+    "source_cells": {
+      "network": ["local_network", "sandbox_csp_cors", "vpn_routes"],
+      "auth": ["auth"],
+      "terminal": ["terminal", "streaming"]
+    },
+    "claude_web": {"network": "no", "auth": "no", "terminal": "no"},
+    "claude_desktop_windows": {"network": "no", "auth": "no", "terminal": "no"},
+    "claude_desktop_macos": {"network": "no", "auth": "no", "terminal": "no"},
+    "claude_ios": {"network": "no", "auth": "no", "terminal": "no"},
+    "claude_android": {"network": "no", "auth": "no", "terminal": "no"}
+  },
+  "criteria": [
+    {"id": "AC-1", "summary": "The client decision is based on the #469 spike result", "status": "met", "gates": []},
+    {"id": "AC-2", "summary": "Graphical client only on a positive #469 proof", "status": "not_triggered", "gates": []},
+    {"id": "AC-3", "summary": "Permissions are enforced server-side by the gateway allowlist and security contract; the client holds no credential", "status": "met", "gates": []},
+    {"id": "AC-4", "summary": "Limitations and alternative clients documented; user decision required before any alternative", "status": "met", "gates": []},
+    {"id": "S-1", "summary": "Compact dashboard with independently determined VPN/SSH/gateway/Herdr status", "status": "blocked", "gates": [469, 481, 466, 468, 470]},
+    {"id": "S-2", "summary": "Secure connect (tailnet target, host key, auth refs, disconnect semantics)", "status": "blocked", "gates": [469, 481, 466, 468, 471]},
+    {"id": "S-3", "summary": "Sessions/workspaces/panes plus agent status, attach/detach/create/terminate", "status": "blocked", "gates": [469, 467, 475]},
+    {"id": "S-4", "summary": "Interactive terminal, input block on connection loss, reconnect to the same session", "status": "blocked", "gates": [469, 468]},
+    {"id": "S-5", "summary": "Clear errors, redacted diagnostics, no public endpoints, unsafe fallback or secret", "status": "blocked", "gates": [469, 470, 471]},
+    {"id": "S-6", "summary": "Negative #469 proof leads to BLOCKED with a documented decision; no alternative without approval", "status": "met", "gates": []},
+    {"id": "D-1", "summary": "Five original design views faithfully implemented", "status": "blocked", "gates": [469, 474]},
+    {"id": "D-2", "summary": "Dashboard with four-layer path, profile, sessions, actions, log and reconnect", "status": "blocked", "gates": [469, 466, 468, 470]},
+    {"id": "D-3", "summary": "Session view: machine/repo/issue, agent cards, filters, tabs, target agent", "status": "blocked", "gates": [469, 475, 476, 477, 478]},
+    {"id": "D-4", "summary": "Real offline/connecting/reconnect/error/empty/stale states, no simulation", "status": "blocked", "gates": [469, 468, 470]},
+    {"id": "D-5", "summary": "Use existing contracts, server ACK for decisions, no blind resend, no secrets", "status": "blocked", "gates": [469, 477, 478]},
+    {"id": "N-1", "summary": "New-session form (name, agent, repo, issue, task)", "status": "blocked", "gates": [469, 474, 479]},
+    {"id": "N-2", "summary": "Agents and repo binding from authoritative server data", "status": "blocked", "gates": [469, 467, 479]},
+    {"id": "N-3", "summary": "Name suggestion, validation and clear errors", "status": "blocked", "gates": [469, 479]},
+    {"id": "N-4", "summary": "Execution preview from the real structured start request", "status": "blocked", "gates": [469, 479]},
+    {"id": "N-5", "summary": "Cancel/back without server-side effects", "status": "blocked", "gates": [469, 479]},
+    {"id": "N-6", "summary": "Start progress, no double trigger", "status": "blocked", "gates": [469, 479]},
+    {"id": "N-7", "summary": "Keep inputs on error; reconcile on unknown outcome", "status": "blocked", "gates": [469, 467, 479]},
+    {"id": "N-8", "summary": "Open the new session view after a confirmed start", "status": "blocked", "gates": [469, 467]},
+    {"id": "N-9", "summary": "Disable start offline or without capability or permission", "status": "blocked", "gates": [469, 471, 479]},
+    {"id": "N-10", "summary": "Binding meta criterion: no invented API PASS; the documented BLOCKED decision path is the result", "status": "met", "gates": []}
+  ],
+  "design_refs": [
+    {"path": "docs/designs/herdr-remote/Herdr Remote Control – Software Factory UI.html", "sha256": "9158ea332b234e3953a3058800808c34ce4d7334e70b46a684d3f88159e788f4"},
+    {"path": "docs/designs/herdr-remote/6-Neue-Session.html", "sha256": "0cf847decbbe86bcf97652958ad84f33599b04aa8bbb373e4a7904c63c0effe0"}
+  ],
+  "server_side_permissions": [
+    {"issue": 430, "path": "plugins/issue-workflow/herdr-gateway-contract.json", "role": "operation allowlist and server-side permission checks of the Herdr gateway; the client holds no credential"},
+    {"issue": 433, "path": null, "role": "security contract for any rendered UI or remote push transport (not merged yet)"}
+  ],
+  "alternatives": [
+    {"id": "desktop_local_mcp", "status": "needs_approval"},
+    {"id": "mcp_tunnel", "status": "needs_approval"},
+    {"id": "installed_artifact_app", "status": "needs_approval"},
+    {"id": "native_ssh_client", "status": "needs_approval"}
+  ],
+  "reentry": [
+    "#481 live PoC proves that an artifact runtime reaches the tailnet or a loopback bridge (spike decision.path becomes native or bridge)",
+    "the connection, session, recovery, diagnostics, hardening, design-conformance, agent and provisioning contracts #466-#479 are merged",
+    "the user explicitly approves the client path or one of the needs_approval alternatives"
+  ]
+}
