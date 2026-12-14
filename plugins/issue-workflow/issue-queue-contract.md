@@ -68,6 +68,7 @@ Besides enqueueing and reading jobs, `scripts/issue-queue.sh` provides the admis
 | `refresh <jobId> [--issue-json p]` | Takes a new requirements snapshot, `revision + 1`, requeues the job |
 | `cancel <jobId>` | Sets the job `cancelled` |
 | `next` | Read-only: the dispatchable job of highest priority, then oldest `enqueuedAt`, then `jobId` |
+| `ready [--repo <repo>]` | Read-only: the whole dispatchable set and the blocked jobs (output below) |
 | `claim [<jobId>] --by <who> [--expect-revision r] [--lease-seconds s] [--event-id id]` | Admits and claims a job; returns the claim `token` |
 | `release <jobId> --token t [--outcome requeue\|done\|cancelled] [--event-id id]` | Ends a claim with the given outcome |
 | `recover` | Crash recovery (below) |
@@ -75,6 +76,21 @@ Besides enqueueing and reading jobs, `scripts/issue-queue.sh` provides the admis
 | `log` | Audit: prints the event history |
 
 The lease defaults to `CLAUDE_ISSUE_QUEUE_LEASE_SECONDS=3600`.
+
+`ready` records no event and runs no recovery; it reads the verified state under the lock and evaluates every
+non-terminal job with the admission rules outside the lock. Exit 0 prints one JSON line:
+
+```json
+{"schema":1,"revision":<seq>,"ready":[{"jobId","repo","issue","priority","mode","enqueuedAt","revision"}],
+ "blocked":[{"jobId","repo","issue","reason"}]}
+```
+
+`revision` is the `seq` of the evaluated state. `ready` is ordered exactly like `next` (priority, `enqueuedAt`,
+`jobId`), so `ready[0]` is the job `next` returns. `blocked` lists the queued jobs that fail admission in the same
+order with the admission reason id (`unauthorized`, `locked`, `closed`, `cycle`, `dependency_open`,
+`stale_snapshot`), then the claimed jobs with `reason:"status"`; `done` and `cancelled` jobs are omitted.
+`--repo` (any accepted repo form) limits both lists to that canonical repo id; dependencies are still evaluated
+against every job. A GitHub failure is exit 6 `github_transient`, an invalid argument exit 64.
 
 ## Exit codes
 

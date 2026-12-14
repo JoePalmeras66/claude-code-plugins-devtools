@@ -197,7 +197,7 @@ fast_import "M $P/scripts/herdr-agent.sh"
 if committed; then
   expect_herdr_selective 'isolated herdr-agent.sh'
   consumers="$(sed -n 's/^DOMAIN \(.*\) consumer$/\1/p' <<< "$output" | tr '\n' ' ')"
-  expected_consumers='audit auto-e2e contract-tests herdr-workflow preflight queue security workflow-contract '
+  expected_consumers='audit auto-e2e contract-tests herdr-workflow preflight queue scheduler security workflow-contract '
   [[ $consumers == "$expected_consumers" ]] && pass "herdr consumers: $consumers" || fail "herdr consumers: $consumers"
   bad=0
   for d in $consumers; do
