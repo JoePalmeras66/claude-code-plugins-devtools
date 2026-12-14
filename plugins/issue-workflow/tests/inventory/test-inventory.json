@@ -470,6 +470,25 @@
       ]
     },
     {
+      "id": "scheduler",
+      "paths": [
+        "plugins/issue-workflow/scripts/factory-scheduler.sh",
+        "plugins/issue-workflow/factory-scheduler-contract.md",
+        "plugins/issue-workflow/factory-scheduler-contract.json"
+      ],
+      "configPaths": [],
+      "testPaths": [
+        "plugins/issue-workflow/tests/test-factory-scheduler.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.scheduler"
+      ],
+      "consumes": [
+        "queue",
+        "herdr"
+      ]
+    },
+    {
       "id": "workflow-contract",
       "paths": [],
       "configPaths": [],
@@ -1126,6 +1145,17 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-issue-queue.sh"
+      }
+    },
+    {
+      "id": "iw-factory-scheduler",
+      "domain": "scheduler",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-factory-scheduler.sh"
       }
     },
     {

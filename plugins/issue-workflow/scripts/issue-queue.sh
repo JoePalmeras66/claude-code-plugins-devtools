@@ -22,6 +22,9 @@
 # hold <jobId> | unhold <jobId> | cancel <jobId> | refresh <jobId> [--issue-json <path>]
 # next                         the dispatchable job: highest priority, oldest
 #                              enqueuedAt, then jobId
+# ready [--repo <repo>]        read-only {schema,revision,ready,blocked}: every
+#                              dispatchable job in next order plus the blocked
+#                              non-terminal jobs with their admission reason
 # claim [<jobId>] --by <who> [--expect-revision <r>] [--lease-seconds <s>] [--event-id <id>]
 # release <jobId> --token <t> [--outcome requeue|done|cancelled] [--event-id <id>]
 # recover                      requeues expired leases (lease_expired), rebuilds a
@@ -83,7 +86,7 @@ QUEUE_GRAPH_DEFS='def qkey: "\(.repo)#\(.issue)";
 queue_jq() { jq "$@" | tr -d '\r'; }
 
 queue_usage() {
-  echo 'usage: issue-queue.sh enqueue <repo> <issue> --mode AUTO|APPROVE [--priority P0..P3] [--depends <repo>#<n>]... [--authorized-by <login>] [--issue-json <path>] [--event-id <id>] | show <jobId> | list | log | verify | authorize <jobId> --mode M --by <login> | hold <jobId> | unhold <jobId> | refresh <jobId> [--issue-json <path>] | cancel <jobId> | next | claim [<jobId>] --by <who> [--expect-revision <r>] [--lease-seconds <s>] [--event-id <id>] | release <jobId> --token <t> [--outcome requeue|done|cancelled] [--event-id <id>] | recover' >&2
+  echo 'usage: issue-queue.sh enqueue <repo> <issue> --mode AUTO|APPROVE [--priority P0..P3] [--depends <repo>#<n>]... [--authorized-by <login>] [--issue-json <path>] [--event-id <id>] | show <jobId> | list | log | verify | authorize <jobId> --mode M --by <login> | hold <jobId> | unhold <jobId> | refresh <jobId> [--issue-json <path>] | cancel <jobId> | next | ready [--repo <repo>] | claim [<jobId>] --by <who> [--expect-revision <r>] [--lease-seconds <s>] [--event-id <id>] | release <jobId> --token <t> [--outcome requeue|done|cancelled] [--event-id <id>] | recover' >&2
   exit 64
 }
 
@@ -515,6 +518,43 @@ queue_cmd_next() {
   fi
 }
 
+# Read-only: the whole dispatchable set and the blocked jobs with their reasons.
+# Records no event and runs no recovery; GitHub reads happen outside the lock.
+queue_cmd_ready() {
+  local repo='' state id rc ready='[]' blocked='[]'
+  while (( $# )); do
+    (( $# >= 2 )) || queue_usage
+    case "$1" in
+      --repo) repo="$(queue_repo_id "$2")" || queue_bad repo ;;
+      *) queue_usage ;;
+    esac
+    shift 2
+  done
+  queue_lock
+  state="$(queue_state)"
+  queue_unlock
+  while IFS= read -r id; do
+    [[ -n "$id" ]] || continue
+    [[ -z "$repo" || "$(queue_jq -r --arg id "$id" '.jobs[$id].repo' <<<"$state")" == "$repo" ]] || continue
+    rc=0
+    queue_admit "$state" "$id" || rc=$?
+    (( rc != 6 )) || queue_die github_transient 6
+    if (( rc == 0 )); then
+      ready="$(queue_jq -c --arg id "$id" '. + [$id]' <<<"$ready")"
+    else
+      blocked="$(queue_jq -c --arg id "$id" --arg r "$QUEUE_REASON" '. + [{jobId:$id, reason:$r}]' <<<"$blocked")"
+    fi
+  done < <(queue_candidates "$state")
+  # Claimed jobs are non-terminal but not queued: blocked by status, no GitHub read.
+  blocked="$(queue_jq -c --arg repo "$repo" --argjson b "$blocked" '$b + ([.jobs[]
+    | select(.status == "claimed" and ($repo == "" or .repo == $repo))]
+    | sort_by(.priority, .enqueuedAt, .jobId) | map({jobId, reason:"status"}))' <<<"$state")"
+  queue_jq -c --argjson ready "$ready" --argjson blocked "$blocked" '.jobs as $jobs
+    | {schema:1, revision:.seq,
+       ready: [$ready[] | $jobs[.] | {jobId, repo, issue, priority, mode, enqueuedAt, revision}],
+       blocked: [$blocked[] | . as $b | $jobs[$b.jobId] | {jobId, repo, issue, reason:$b.reason}]}' <<<"$state"
+}
+
 queue_cmd_claim() {
   local id='' by='' expect='' lease="${CLAUDE_ISSUE_QUEUE_LEASE_SECONDS:-3600}" eid='' state existing request rc token revision status
   [[ "$lease" =~ ^[1-9][0-9]*$ ]] || queue_die invalid_configuration 4
@@ -618,6 +658,7 @@ queue_main() {
     authorize|hold|unhold|cancel) (( $# >= 1 )) || queue_usage; queue_cmd_simple "$cmd" "$@" ;;
     refresh) (( $# >= 1 )) || queue_usage; queue_cmd_refresh "$@" ;;
     next) queue_cmd_next "$@" ;;
+    ready) queue_cmd_ready "$@" ;;
     claim) queue_cmd_claim "$@" ;;
     release) (( $# >= 1 )) || queue_usage; queue_cmd_release "$@" ;;
     show)

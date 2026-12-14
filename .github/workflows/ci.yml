@@ -73,6 +73,8 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-execution-ledger.sh
       - name: Persistent issue queue tests (issue-queue.sh enqueue/claim/release, admission, crash recovery with fake gh in a temp dir; no network, jq required)
         run: bash plugins/issue-workflow/tests/test-issue-queue.sh
+      - name: Factory scheduler tests (factory-scheduler.sh ready set, parallelism, fairness, crash and lease recovery, fencing, AUTO gate with fake gh and executor stubs in a temp dir; no network, jq required)
+        run: bash plugins/issue-workflow/tests/test-factory-scheduler.sh
       - name: Material progress end-to-end tests (real hook and emitters, stall scenario replay against role-recovery.sh check)
         run: bash plugins/issue-workflow/tests/test-material-progress.sh
       - name: Verifier/fixer recovery loop tests (verify-recovery.sh decisions in a temp git repo; jq required)

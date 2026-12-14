@@ -1,0 +1,137 @@
+{
+  "contract": "issue-workflow-factory-scheduler",
+  "version": 1,
+  "prose": "factory-scheduler-contract.md",
+  "script": "scripts/factory-scheduler.sh",
+  "modes": {
+    "values": ["observe", "dispatch"],
+    "default": "observe",
+    "set_by": "event mode_set via `mode set <observe|dispatch> --by <login>`",
+    "observe": "computes the ready set and records the queue cursor; never claims, never starts a run"
+  },
+  "storage": {
+    "dir": "<main repo>/.claude/worktrees/workflow/scheduler/",
+    "dir_override_env": "CLAUDE_ISSUE_SCHEDULER_DIR",
+    "files": {
+      "events.jsonl": "source of truth, one hash-chained event per line",
+      "events-head.json": "{schema,seq,hash} of the last event",
+      "state.json": "cache derived by folding events.jsonl: {schema,format,revision,mode,queueCursor,fence,dispatches:{<dispatchId>:dispatch},lastDispatchAt:{<repo>:at}}",
+      ".scheduler.lock": "fence lock; every mutating command holds it for its transaction",
+      "repos.json": "input, read-only: registered repos {repos:[{repo,path,branch}]}"
+    },
+    "temp_files": [".events.jsonl.*", ".state.json.*"],
+    "write": "temp file then mv -f; event appended before events-head.json and state.json"
+  },
+  "event": {
+    "keys": ["schema", "seq", "eventId", "type", "dispatchId", "at", "payload", "prevHash", "hash"],
+    "schema": 1,
+    "first_prevHash": "genesis",
+    "hash": "sha256 of jq -cS 'del(.hash)' of the line plus a newline",
+    "dispatchId_null_for": ["mode_set", "queue_cursor"],
+    "types": {
+      "mode_set": {"payload": {"mode": "observe|dispatch", "by": "login"}},
+      "queue_cursor": {"payload": {"queueSeq": "integer"}},
+      "dispatch_started": {"state": "dispatching", "payload": {"jobId": "string", "repo": "string", "issue": "integer", "mode": "APPROVE|AUTO", "fence": "integer", "claimToken": "string", "leaseDeadline": "string"}},
+      "dispatch_handed_off": {"state": "started", "payload": {"fence": "integer", "executor": "none|remote-workflow", "command": "string"}},
+      "dispatch_acked": {"state": "acked", "payload": {"fence": "integer", "by": "string"}},
+      "ack_recovered": {"state": "acked", "payload": {"fence": "integer", "probe": "status_value"}},
+      "dispatch_finished": {"state": "finished", "payload": {"fence": "integer", "outcome": "done|requeue|cancelled"}},
+      "dispatch_abandoned": {"state": "abandoned", "payload": {"fence": "integer", "reason": "string"}}
+    },
+    "types_minimum": true
+  },
+  "dispatch": {
+    "keys": ["dispatchId", "jobId", "repo", "issue", "mode", "fence", "claimToken", "leaseDeadline", "state"],
+    "states": ["dispatching", "started", "acked", "finished", "abandoned"],
+    "active_states": ["dispatching", "started", "acked"],
+    "terminal_states": ["finished", "abandoned"],
+    "transitions": {
+      "dispatching": ["started", "abandoned"],
+      "started": ["acked", "abandoned"],
+      "acked": ["finished", "abandoned"],
+      "finished": [],
+      "abandoned": []
+    },
+    "dispatchId": "d-<fence>-<jobId>",
+    "fence": "monotonic scheduler sequence, +1 per dispatch; never reused",
+    "lease": "the queue claim leaseDeadline (CLAUDE_ISSUE_QUEUE_LEASE_SECONDS, default 3600); no second lease authority"
+  },
+  "commands": [
+    {"cmd": "mode show", "mutating": false, "output": {"mode": "observe|dispatch", "by": "string|null", "at": "string|null"}},
+    {"cmd": "mode set <observe|dispatch> --by <login> [--event-id id]", "mutating": true, "event": "mode_set", "output": {"mode": "string", "idempotent": "boolean"}},
+    {"cmd": "show [<dispatchId>]", "mutating": false, "output": "state.json, or one dispatch record"},
+    {"cmd": "log", "mutating": false, "output": "events.jsonl history"},
+    {"cmd": "verify", "mutating": false, "output": {"ok": "boolean", "seq": "integer"}, "fails": 7},
+    {"cmd": "ready", "mutating": false, "output": {"mode": "string", "health": "closed|half_open|open|unavailable", "candidates": "{jobId,repo,issue,mode,priority}[]", "skipped": "{jobId,repo,issue,reason}[]"}},
+    {"cmd": "on-event [--queue-seq n] [--event-id id]", "mutating": true, "events": ["queue_cursor", "dispatch_started", "dispatch_handed_off"], "output": {"mode": "string", "dispatched": "dispatch[]", "skipped": "{jobId,reason}[]", "queueCursor": "integer"}},
+    {"cmd": "tick [--event-id id]", "mutating": true, "same_as": "on-event without a queue sequence; one pass, no loop"},
+    {"cmd": "ack <dispatchId> --fence f --by <who> [--event-id id]", "mutating": true, "event": "dispatch_acked", "output": "dispatch"},
+    {"cmd": "finish <dispatchId> --fence f --outcome done|requeue|cancelled [--event-id id]", "mutating": true, "event": "dispatch_finished", "output": "dispatch", "releases": "issue-queue.sh release <jobId> --token <claimToken> --outcome <outcome>"},
+    {"cmd": "heartbeat <dispatchId> --fence f", "mutating": false, "output": {"dispatchId": "string", "state": "string", "leaseDeadline": "string", "fenceValid": "boolean"}},
+    {"cmd": "recover", "mutating": true, "events": ["ack_recovered", "dispatch_abandoned"], "output": {"recovered": "dispatchId[]", "abandoned": "dispatchId[]", "rebuilt": "boolean"}}
+  ],
+  "exit_codes": {
+    "0": "ok",
+    "3": "not_found or nothing_ready",
+    "5": "conflict: stale fence, claim token mismatch, invalid transition, or eventId payload mismatch",
+    "6": "lock_timeout, queue_unavailable, probe_unavailable or write_failed; nothing is recorded",
+    "7": "scheduler_corrupt",
+    "64": "usage or invalid_argument"
+  },
+  "ready_rules": {
+    "ids": ["repo_busy", "branch_conflict", "repo_unregistered", "unhealthy", "global_capacity", "probe_unavailable"],
+    "repo_busy": "the repo already has an active dispatch or a run present per the probe (capacity 1 per repo in v1)",
+    "branch_conflict": "another active dispatch targets the same repo branch",
+    "repo_unregistered": "the job repo is not listed in repos.json",
+    "unhealthy": "the health port reports state open",
+    "global_capacity": "active dispatches >= CLAUDE_ISSUE_SCHEDULER_MAX_ACTIVE (default 6)",
+    "probe_unavailable": "the probe port failed; fail closed for that repo",
+    "queue_reasons": "passed through unchanged from issue-queue.sh ready: unauthorized, closed, locked, cycle, dependency_open, stale_snapshot"
+  },
+  "capacity": {"per_repo": 1, "global_max_default": 6, "global_max_env": "CLAUDE_ISSUE_SCHEDULER_MAX_ACTIVE"},
+  "fairness": {
+    "candidates_per_repo": 1,
+    "order": ["priority ascending (P0 first)", "least recently dispatched repo", "repoId"]
+  },
+  "trigger": {"command": "on-event", "cursor": "queue events seq (queueCursor)", "polling": false},
+  "lock_order": [
+    "issue-queue.sh ready runs before the scheduler lock",
+    ".scheduler.lock",
+    ".queue.lock (only via issue-queue.sh claim/release)",
+    "executor port is called after .scheduler.lock is released"
+  ],
+  "ports": {
+    "executor": {
+      "env": "CLAUDE_ISSUE_SCHEDULER_EXECUTOR",
+      "values": ["none", "remote-workflow"],
+      "default": "none",
+      "none": "prints the user command /issue-workflow:develop-issue <n> mode=<mode>; starts nothing",
+      "remote-workflow": "scripts/remote-workflow.sh start <n> --mode APPROVE|AUTO --pane <id>",
+      "never_in_mode": "observe"
+    },
+    "health": {
+      "env": "CLAUDE_ISSUE_SCHEDULER_HEALTH_FILE",
+      "optional": true,
+      "shape": {"state": "closed|half_open|open", "at": "string"},
+      "absent": "health:\"unavailable\"; does not block",
+      "blocks": ["open"]
+    },
+    "probe": {
+      "mechanism": "scripts/remote-workflow.sh status <n>",
+      "run_present": "any status other than none (no record)",
+      "failure": "probe_unavailable"
+    }
+  },
+  "consumes": [
+    {"interface": "issue-workflow.queue", "contractVersion": 1, "commands": ["ready", "claim", "release", "verify"], "contract": "issue-queue-contract.md"},
+    {"interface": "issue-workflow-remote", "version": 1, "operations": ["workflow.start", "workflow.status"], "contract": "remote-workflow-contract.json"}
+  ],
+  "never": [
+    "calls herdr directly",
+    "runs a mutating gh command",
+    "writes recovery/ledger.jsonl or any execution ledger file",
+    "starts a run in mode observe",
+    "dispatches AUTO without queue authorization mode AUTO",
+    "changes an AUTO/APPROVE, security, CI, branch or verification gate"
+  ]
+}

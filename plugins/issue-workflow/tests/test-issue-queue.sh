@@ -517,6 +517,64 @@ case_default_dir() {
   git -C "$tmp/repo" worktree remove --force "$tmp/linked" >/dev/null 2>&1 || true
 }
 
+case_ready_set() {
+  local a b locked unauth depopen claimed before
+  ready owner/app 7; a="$job"
+  ready other/app 7; b="$job"
+  [[ "$a" != "$b" ]] || die 'same issue number in two repos shares a jobId'
+  ready owner/app 151; locked="$job"
+  issue owner/app 151 OPEN 'title 151' 'body 151' true
+  issue owner/app 152 OPEN
+  run enqueue owner/app 152 --mode AUTO
+  unauth="$(val .jobId)"
+  issue owner/lib 9 OPEN
+  ready owner/app 153 --depends owner/lib#9; depopen="$job"
+  ready owner/app 154; claimed="$job"
+  run claim "$claimed" --by w1
+  want 0
+  before="$(events)"
+  run ready
+  check 0 '.schema == 1 and .revision == '"$before"' and ([.ready[].jobId] | sort) == (["'"$a"'","'"$b"'"] | sort)'
+  json '[.ready[] | select(.issue == 7) | .repo] | sort == ["other/app","owner/app"]'
+  json '.ready[0] | has("jobId") and has("repo") and has("issue") and has("priority") and has("mode") and has("enqueuedAt") and has("revision")'
+  json '(.blocked | map({key:.jobId, value:.reason}) | from_entries) == {"'"$locked"'":"locked","'"$unauth"'":"unauthorized","'"$depopen"'":"dependency_open","'"$claimed"'":"status"}'
+  json '.blocked[0] | has("jobId") and has("repo") and has("issue") and has("reason")'
+  [[ "$(events)" == "$before" ]] || die 'ready recorded an event'
+  run ready --repo https://github.com/Other/app.git
+  check 0 '[.ready[].jobId] == ["'"$b"'"] and .blocked == []'
+  run ready --repo 'bad repo SECRET-X'
+  check 64 '.error == "invalid_argument" and .field == "repo"'
+  grep -q SECRET-X <<<"$out$err" && die 'refused value echoed'
+  run ready extra
+  want 64
+  [[ "$(events)" == "$before" ]] || die 'ready recorded an event'
+}
+
+case_ready_order() {
+  local low late early first
+  ready owner/app 161 --priority P3; low="$job"
+  CLAUDE_ISSUE_QUEUE_NOW=1800000100 ready owner/app 162 --priority P0; late="$job"
+  ready owner/app 163 --priority P0; early="$job"
+  run ready
+  check 0 '[.ready[].jobId] == ["'"$early"'","'"$late"'","'"$low"'"]'
+  first="$(val '.ready[0].jobId')"
+  run next
+  check 0 '.jobId == "'"$first"'"'
+  run claim --by w1
+  run ready
+  check 0 '[.ready[].jobId] == ["'"$late"'","'"$low"'"] and [.blocked[].jobId] == ["'"$early"'"]'
+  run next
+  check 0 '.jobId == "'"$late"'"'
+}
+
+case_ready_transient() {
+  ready owner/app 171
+  : >"$MOCK_DIR/fail-all"
+  run ready
+  check 6 '.error == "github_transient"'
+  [[ "$(events)" == 1 ]] || die 'transient failure recorded'
+}
+
 case_no_mutation() {
   local all
   all="$(cat "$tmp"/mock-*/calls 2>/dev/null | tr -d '\r')"
@@ -570,6 +628,9 @@ t 'log shows the hash-chained audit' case_log
 t 'github failure is fail-closed exit 6, nothing recorded' case_transient
 t 'invalid arguments name the field, never the value' case_invalid_args
 t 'default queue directory is in the main repository' case_default_dir
+t 'ready lists two repos with the same issue number, blocked reasons, records no event' case_ready_set
+t 'ready orders like next (priority, enqueuedAt, jobId)' case_ready_order
+t 'ready github failure is fail-closed exit 6' case_ready_transient
 t 'no GitHub mutation, no second orchestration' case_no_mutation
 
 if (( failed )); then
