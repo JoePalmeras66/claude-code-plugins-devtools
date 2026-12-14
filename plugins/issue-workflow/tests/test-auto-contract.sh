@@ -244,7 +244,7 @@ for file in "$plugin_root/roles/issue-planner.md" "$plugin_root/agents/issue-pla
     else fail "${file#"$plugin_root/"} lacks $pin"; fi
   done
 done
-for file in "$plugin_root/roles/issue-implementer.md" "$plugin_root/agents/issue-implementer.md" "$plugin_root/roles/implementation-fixer.md" "$plugin_root/agents/implementation-fixer.md"; do
+for file in "$plugin_root/roles/issue-implementer.md" "$plugin_root/agents/issue-implementer.md" "$plugin_root/roles/implementation-fixer.md" "$plugin_root/agents/implementation-fixer.md" "$plugin_root/roles/work-package-planner.md" "$plugin_root/agents/work-package-planner.md"; do
   for pin in 'file-writing tool' '`${VAR:?}`'; do
     if grep -Fq -- "$pin" "$file"; then pass "${file#"$plugin_root/"}: $pin"
     else fail "${file#"$plugin_root/"} lacks $pin"; fi
