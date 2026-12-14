@@ -100,4 +100,6 @@ Normalize every path to the repository root with forward slashes. Never write ba
 
 Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/work-packages.sh" waves <number>` from the repository root. Exit 3 means the manifest is invalid: fix the manifest or the specs and rerun until it prints JSON. Exit 7 means the main working tree has uncommitted changes inside owned paths: keep the split and report it. Never run `create`, `merge`, `finalize`, or `cleanup`.
 
+Files: write `packages.ini`, every spec index, every detail file under `packages/wp-<id>/` and `REPORT` with the runtime's file-writing tool (Write tool), never with a shell heredoc or redirection. Never run `rm` or `rmdir` on a path that contains a variable without the guard `${VAR:?}`, and never delete a file or directory of an earlier attempt: a file that must be replaced is overwritten in place, never deleted first; leftovers of earlier runs are removed by the orchestrator before this role starts.
+
 Waiting: never write your own sleep, wait or polling loop and never use a spin construct (`/dev/zero`, `yes`, an empty `while` loop); wait only through a blocking command of the plugin, and leave no background process of your own running after the status line.
