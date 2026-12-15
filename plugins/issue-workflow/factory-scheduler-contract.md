@@ -2,16 +2,16 @@
 
 ```text
 contract: issue-workflow-factory-scheduler
-version: 1
+version: 2
 ```
 
-This contract describes the factory scheduler implemented by `scripts/factory-scheduler.sh`. The machine-readable form is [`factory-scheduler-contract.json`](factory-scheduler-contract.json); both describe version 1 and must change together. A change that breaks a reader of version 1 (event fields, event types, dispatch fields, commands, exit codes, ready-set rule ids, port shapes) requires `version: 2`.
+This contract describes the factory scheduler implemented by `scripts/factory-scheduler.sh`. The machine-readable form is [`factory-scheduler-contract.json`](factory-scheduler-contract.json); both describe version 2 and must change together. A change that breaks a reader of the current version (event fields, event types, dispatch fields, states, commands, exit codes, ready-set rule ids, port shapes) requires the next version. Version 2 adds the terminal state `isolated`, the event types `completion_observed` and `dispatch_isolated`, and the continuation (below); version 1 events fold unchanged.
 
 The scheduler consumes two versioned interfaces and nothing else:
 
 | Interface | Version | Used for |
 |---|---|---|
-| `issue-workflow.queue` ([issue-queue-contract.md](issue-queue-contract.md)) | `contractVersion: 1` | `issue-queue.sh ready`, `claim`, `release`, `verify` |
+| `issue-workflow.queue` ([issue-queue-contract.md](issue-queue-contract.md)) | `contractVersion: 1` | `issue-queue.sh ready`, `claim`, `release`, `verify`, `observe`, `hold` |
 | `issue-workflow-remote` ([remote-workflow-contract.json](remote-workflow-contract.json)) | `version: 1` | executor port (`remote-workflow.sh start`) and probe port (`remote-workflow.sh status`) |
 
 ## Module boundary
@@ -59,7 +59,12 @@ The scheduler directory is `<main repo>/.claude/worktrees/workflow/scheduler/`, 
 
 Event line fields: `schema` (`1`), `seq`, `eventId`, `type`, `dispatchId` (`null` for `mode_set` and `queue_cursor`), `at`, `payload`, `prevHash`, `hash`. Hashing, `genesis`, temp files (`.events.jsonl.*`, `.state.json.*`) and `mv -f` follow the issue queue exactly; the event is appended before `events-head.json` and `state.json` are updated.
 
-Event types (at least): `mode_set`, `queue_cursor`, `dispatch_started`, `dispatch_handed_off`, `dispatch_acked`, `ack_recovered`, `dispatch_finished`, `dispatch_abandoned`.
+Event types (at least): `mode_set`, `queue_cursor`, `dispatch_started`, `dispatch_handed_off`, `dispatch_acked`, `ack_recovered`, `dispatch_finished`, `dispatch_abandoned`, `completion_observed`, `dispatch_isolated`.
+
+| Event (v2) | Payload | Fold |
+|---|---|---|
+| `completion_observed` | `{dispatchId, decision:"completed"\|"isolate"\|"pending", reason:<rule id>, at}` | sets `completion = {decision,reason,at}` on the dispatch; `state` unchanged |
+| `dispatch_isolated` | `{dispatchId, reason:<rule id>, evidence:<object>}` | active dispatch -> `isolated` with `reason` and `isolation = evidence` |
 
 ## Dispatch record
 
@@ -70,7 +75,9 @@ Event types (at least): `mode_set`, `queue_cursor`, `dispatch_started`, `dispatc
 | `fence` | Fencing token (below) |
 | `claimToken` | The queue claim `token` |
 | `leaseDeadline` | The queue claim `leaseDeadline` |
-| `state` | `dispatching`, `started`, `acked`, `finished` or `abandoned` |
+| `state` | `dispatching`, `started`, `acked`, `finished`, `abandoned` or `isolated` |
+| `completion` | Optional: the last `completion_observed` `{decision,reason,at}` |
+| `isolation` | Optional: the evidence of `dispatch_isolated` |
 
 ## State machine
 
@@ -78,6 +85,8 @@ Event types (at least): `mode_set`, `queue_cursor`, `dispatch_started`, `dispatc
 dispatching -> started -> acked -> finished
      \            \          \
       +------------+----------+--> abandoned
+                    \          \
+                     +----------+--> isolated
 ```
 
 | Event | Transition |
@@ -88,8 +97,11 @@ dispatching -> started -> acked -> finished
 | `ack_recovered` | `started` -> `acked`: `recover` found the run present through the probe port |
 | `dispatch_finished` | `acked` -> `finished`: `finish ... --outcome done\|requeue\|cancelled`, which releases the queue claim with that outcome |
 | `dispatch_abandoned` | any active state -> `abandoned`: lease expired without a run, executor failure, or claim lost |
+| `completion_observed` | no transition: records the continuation decision on the dispatch |
+| `dispatch_finished` (completion) | `acked` -> `finished`: the continuation found the `completed` evidence and finished with outcome `done` |
+| `dispatch_isolated` | `started`\|`acked` -> `isolated`: the continuation found an isolate rule |
 
-`finished` and `abandoned` are terminal. Any other transition is exit 5 `conflict`.
+`finished`, `abandoned` and `isolated` are terminal. `isolated` is not an active state (`dispatching`, `started`, `acked` stay the active states), so it frees repo and global capacity; `finish` on an `isolated` dispatch is exit 5 `invalid_transition`. Any other transition is exit 5 `conflict`.
 
 ## Commands
 
@@ -106,6 +118,7 @@ dispatching -> started -> acked -> finished
 | `finish <dispatchId> --fence f --outcome done\|requeue\|cancelled [--event-id id]` | `acked` -> `finished`, releases the queue claim |
 | `heartbeat <dispatchId> --fence f` | Read-only: `{dispatchId,state,leaseDeadline,fenceValid}` |
 | `recover` | Crash recovery (below) |
+| `factory-continuation.sh evaluate\|complete\|reconcile` | Continuation (below): records `completion_observed`, `dispatch_finished`, `dispatch_isolated` |
 
 Scheduling is event-driven: `on-event` keeps a cursor on the queue event `seq`. There is no polling loop.
 
@@ -156,6 +169,39 @@ At most one candidate per repo per pass. Candidates are ordered by priority (`P0
 - rebuilds a missing or stale `state.json` from `events.jsonl` and removes orphaned temp files.
 
 Resuming an interrupted run is not scheduler work; it stays with the execution ledger.
+
+## Continuation
+
+`scripts/factory-continuation.sh` (`evaluate`, `complete`, `reconcile`) is the lifecycle consumer of the scheduler. It sources `factory-scheduler.sh` as a library and reuses its lock, `events.jsonl`, fencing, idempotency and `sched_pass` as the only dispatch logic; it has no loop and no claim logic of its own. It reads completion evidence only through these ports:
+
+| Port | Mechanism |
+|---|---|
+| queue | `issue-queue.sh observe` (read-only GitHub view: `issueState`, `pr.merged`, `pr.baseRef`) |
+| probe | `remote-workflow.sh status <n>` (`workflow.status`: `status`, `pr`, `finalOutcome`, `stopReason`, `failureClass`, `verification`) |
+| summary | `workflow-summary.sh show <n>` (`status`, `finalOutcome`, `pr`, `fullGate`, `fullGateHead`, `mergedAt`, `closeResult`) |
+
+Decisions are `completed`, `isolate` and `pending`. Completion rule ids:
+
+| Rule id | Decision | Rule |
+|---|---|---|
+| `completed` | `completed` | probe `passed`, summary `status=completed`, `closeResult=CLOSED`, non-empty `mergedAt`, `pr` set, and `fullGate=PASS` with a 40-hex `fullGateHead` or `fullGate=NOT_REQUIRED`, plus queue `observe` `issueState=CLOSED` and `pr.merged=true` |
+| `run_active` | `pending` | probe `queued`, `running`, `awaiting_input` or `paused` |
+| `no_run` | `pending` | probe `none` |
+| `close_missing` | `pending` | merged, issue still `OPEN` |
+| `merge_missing` | `pending` | summary not yet merged |
+| `evidence_incomplete` | `pending` | summary not completed while the probe passed |
+| `run_failed` | `isolate` | probe `failed`, including the CI fail stop reasons; recorded with `stopReason`/`failureClass` |
+| `run_cancelled` | `isolate` | probe `cancelled` |
+| `gate_failed` | `isolate` | `fullGate=FAIL` on a passed run |
+| `evidence_mismatch` | `isolate` | GitHub contradicts the summary: closed without merge or merged into another `baseRef` |
+
+`completed` moves `acked` -> `finished` (outcome `done`), `isolate` moves `started`\|`acked` -> `isolated`, `pending` makes no transition. A probe, summary or `gh` failure is exit 6 and records nothing.
+
+Derived event ids: `<dispatchId>.finish` (completed), `<dispatchId>.isolate` (isolate), `<dispatchId>.pending.<reason>` (pending), so a repeated evaluation replays instead of writing a second event.
+
+Policy `CLAUDE_ISSUE_CONTINUATION_ON_FAILURE=continue|halt` (default `continue`): after an isolation, `continue` lets the next ready job be dispatched through `sched_pass`; `halt` dispatches nothing further.
+
+The continuation never calls `authorize`, `unhold`, `refresh` or `mode set dispatch`, and never auto-approves `AUTO`: dispatch still requires the queue authorization `AUTO`. It inherits every rule of the module boundary (no `herdr`, no mutating `gh`, no ledger writes).
 
 ## Idempotency
 

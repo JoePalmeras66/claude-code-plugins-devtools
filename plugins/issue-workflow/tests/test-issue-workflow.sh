@@ -1915,7 +1915,7 @@ for needle in '--event delegate_blocked' 'delegate codex auth lost' 'delegate ar
     || { echo "skills/develop-issue/references/implementer-results.md must state: $needle (ISSUE-411)" >&2; exit 1; }
 done
 # The released version.
-grep -Fq '"version": "0.17.42"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.17.42" >&2; exit 1; }
+grep -Fq '"version": "0.17.43"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.17.43" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }

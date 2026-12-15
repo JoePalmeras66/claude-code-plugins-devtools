@@ -25,6 +25,9 @@
 # ready [--repo <repo>]        read-only {schema,revision,ready,blocked}: every
 #                              dispatchable job in next order plus the blocked
 #                              non-terminal jobs with their admission reason
+# observe <jobId> [--pr <n>]   read-only {schema,jobId,repo,issue,issueState,
+#                              stateReason,closedAt,pr:null|{number,merged,
+#                              mergedAt,mergeCommitSha,baseRef}} via GET gh api
 # claim [<jobId>] --by <who> [--expect-revision <r>] [--lease-seconds <s>] [--event-id <id>]
 # release <jobId> --token <t> [--outcome requeue|done|cancelled] [--event-id <id>]
 # recover                      requeues expired leases (lease_expired), rebuilds a
@@ -86,7 +89,7 @@ QUEUE_GRAPH_DEFS='def qkey: "\(.repo)#\(.issue)";
 queue_jq() { jq "$@" | tr -d '\r'; }
 
 queue_usage() {
-  echo 'usage: issue-queue.sh enqueue <repo> <issue> --mode AUTO|APPROVE [--priority P0..P3] [--depends <repo>#<n>]... [--authorized-by <login>] [--issue-json <path>] [--event-id <id>] | show <jobId> | list | log | verify | authorize <jobId> --mode M --by <login> | hold <jobId> | unhold <jobId> | refresh <jobId> [--issue-json <path>] | cancel <jobId> | next | ready [--repo <repo>] | claim [<jobId>] --by <who> [--expect-revision <r>] [--lease-seconds <s>] [--event-id <id>] | release <jobId> --token <t> [--outcome requeue|done|cancelled] [--event-id <id>] | recover' >&2
+  echo 'usage: issue-queue.sh enqueue <repo> <issue> --mode AUTO|APPROVE [--priority P0..P3] [--depends <repo>#<n>]... [--authorized-by <login>] [--issue-json <path>] [--event-id <id>] | show <jobId> | list | log | verify | authorize <jobId> --mode M --by <login> | hold <jobId> | unhold <jobId> | refresh <jobId> [--issue-json <path>] | cancel <jobId> | next | ready [--repo <repo>] | observe <jobId> [--pr <n>] | claim [<jobId>] --by <who> [--expect-revision <r>] [--lease-seconds <s>] [--event-id <id>] | release <jobId> --token <t> [--outcome requeue|done|cancelled] [--event-id <id>] | recover' >&2
   exit 64
 }
 
@@ -302,6 +305,16 @@ queue_take_snapshot() {
 queue_gh_field() {
   local out
   out="$(gh api "repos/$1/issues/$2" --jq "$3" 2>/dev/null | tr -d '\r')" || return 6
+  [[ -n "$out" ]] || return 6
+  printf '%s\n' "$out"
+}
+
+# GET of one GitHub resource (<api path> <jq filter>) as a compact JSON object;
+# returns 6 on a failure or a non-object result. Read only, like queue_gh_field.
+queue_gh_doc() {
+  local out
+  out="$(gh api "$1" --jq "$2" 2>/dev/null | tr -d '\r')" || return 6
+  out="$(queue_jq -c 'select(type == "object")' <<<"$out" 2>/dev/null)" || return 6
   [[ -n "$out" ]] || return 6
   printf '%s\n' "$out"
 }
@@ -640,6 +653,41 @@ queue_cmd_release() {
   queue_jq -c --arg id "$id" '.jobs[$id] | {jobId, revision, status, idempotent:false}' "$QUEUE_STATE"
 }
 
+# Read-only: the GitHub issue state of a job and, with --pr, the merge state of a
+# pull request. Records no event and runs no recovery; the job is read under the
+# lock, GitHub (GET only) outside it.
+queue_cmd_observe() {
+  local id="$1" pr='' repo issue doc prdoc='null'
+  queue_valid_job "$id" || queue_bad jobId
+  shift
+  while (( $# )); do
+    (( $# >= 2 )) || queue_usage
+    case "$1" in
+      --pr) queue_valid_issue "$2" || queue_bad pr; pr="$2" ;;
+      *) queue_usage ;;
+    esac
+    shift 2
+  done
+  queue_lock
+  queue_require_job "$(queue_state)" "$id"
+  queue_unlock
+  repo="$(queue_jq -r '.repo' <<<"$QUEUE_JOB")" issue="$(queue_jq -r '.issue' <<<"$QUEUE_JOB")"
+  doc="$(queue_gh_doc "repos/$repo/issues/$issue" \
+    '{state: .state, stateReason: .state_reason, closedAt: .closed_at}')" || queue_die github_transient 6
+  doc="$(queue_jq -c 'select((.state | type) == "string" and ((.state | ascii_upcase) == "OPEN" or (.state | ascii_upcase) == "CLOSED"))
+    | {issueState: (.state | ascii_upcase), stateReason, closedAt}' <<<"$doc" 2>/dev/null)" || queue_die github_transient 6
+  [[ -n "$doc" ]] || queue_die github_transient 6
+  if [[ -n "$pr" ]]; then
+    prdoc="$(queue_gh_doc "repos/$repo/pulls/$pr" \
+      '{merged: .merged, mergedAt: .merged_at, mergeCommitSha: .merge_commit_sha, baseRef: .base.ref}')" || queue_die github_transient 6
+    prdoc="$(queue_jq -c --argjson n "$pr" 'select((.merged | type) == "boolean" and (.baseRef | type) == "string")
+      | {number: $n, merged, mergedAt, mergeCommitSha, baseRef}' <<<"$prdoc" 2>/dev/null)" || queue_die github_transient 6
+    [[ -n "$prdoc" ]] || queue_die github_transient 6
+  fi
+  queue_jq -c --argjson d "$doc" --argjson pr "$prdoc" \
+    '{schema: 1, jobId, repo, issue} + $d + {pr: $pr}' <<<"$QUEUE_JOB"
+}
+
 queue_main() {
   local cmd="${1:-}" state
   command -v jq >/dev/null 2>&1 || queue_usage
@@ -659,6 +707,7 @@ queue_main() {
     refresh) (( $# >= 1 )) || queue_usage; queue_cmd_refresh "$@" ;;
     next) queue_cmd_next "$@" ;;
     ready) queue_cmd_ready "$@" ;;
+    observe) (( $# >= 1 )) || queue_usage; queue_cmd_observe "$@" ;;
     claim) queue_cmd_claim "$@" ;;
     release) (( $# >= 1 )) || queue_usage; queue_cmd_release "$@" ;;
     show)

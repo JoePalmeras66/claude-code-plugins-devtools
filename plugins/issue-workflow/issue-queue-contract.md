@@ -69,6 +69,7 @@ Besides enqueueing and reading jobs, `scripts/issue-queue.sh` provides the admis
 | `cancel <jobId>` | Sets the job `cancelled` |
 | `next` | Read-only: the dispatchable job of highest priority, then oldest `enqueuedAt`, then `jobId` |
 | `ready [--repo <repo>]` | Read-only: the whole dispatchable set and the blocked jobs (output below) |
+| `observe <jobId> [--pr <n>]` | Read-only: the GitHub issue state of the job and, with `--pr`, the merge state of a pull request (output below) |
 | `claim [<jobId>] --by <who> [--expect-revision r] [--lease-seconds s] [--event-id id]` | Admits and claims a job; returns the claim `token` |
 | `release <jobId> --token t [--outcome requeue\|done\|cancelled] [--event-id id]` | Ends a claim with the given outcome |
 | `recover` | Crash recovery (below) |
@@ -91,6 +92,23 @@ order with the admission reason id (`unauthorized`, `locked`, `closed`, `cycle`,
 `stale_snapshot`), then the claimed jobs with `reason:"status"`; `done` and `cancelled` jobs are omitted.
 `--repo` (any accepted repo form) limits both lists to that canonical repo id; dependencies are still evaluated
 against every job. A GitHub failure is exit 6 `github_transient`, an invalid argument exit 64.
+
+`observe` is read only and additive to version 1: it records no event and runs no recovery. It reads the job from
+the verified state under the lock, then outside the lock does a GET of `gh api repos/<owner>/<repo>/issues/<n>`
+(`.state`, `.state_reason`, `.closed_at`) and, with `--pr <n>`, of `gh api repos/<owner>/<repo>/pulls/<n>`
+(`.merged`, `.merged_at`, `.merge_commit_sha`, `.base.ref`); it never calls a mutating `gh` command. Exit 0 prints
+one JSON line:
+
+```json
+{"schema":1,"jobId":"q-…","repo":"<owner>/<repo>","issue":<n>,"issueState":"OPEN"|"CLOSED",
+ "stateReason":<string|null>,"closedAt":<string|null>,
+ "pr":null|{"number":<n>,"merged":<bool>,"mergedAt":<string|null>,"mergeCommitSha":<string|null>,"baseRef":"<branch>"}}
+```
+
+`stateReason`, `closedAt`, `mergedAt` and `mergeCommitSha` are passed through from GitHub unchanged (GitHub may
+report a `mergeCommitSha` for an unmerged pull request; `merged` is authoritative). An unknown job is exit 3
+`job_not_found`; a GitHub failure or an unexpected GitHub response is exit 6 `github_transient` (fail closed,
+`events.jsonl` unchanged); an invalid `jobId` or `--pr` is exit 64.
 
 ## Exit codes
 

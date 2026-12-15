@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Factory scheduler, contract issue-workflow-factory-scheduler version 1
+# Factory scheduler, contract issue-workflow-factory-scheduler version 2
 # (../factory-scheduler-contract.md and .json). CLI and library: sourcing defines
 # only sched_* functions and SCHED_* variables and runs nothing.
 #
@@ -15,6 +15,11 @@
 #   .scheduler.lock   the attempt-fence.sh lock; every transaction holds it
 #   repos.json        input, read only: {repos:[{repo,path,branch,pane}]} (contract form)
 #                     or {repos:{<repoId>:{path,branch,pane,capacity}}}; capacity is 1 in v1
+#
+# Event types: mode_set, queue_cursor, dispatch_started, dispatch_handed_off,
+# dispatch_acked, ack_recovered, dispatch_finished, dispatch_abandoned and (v2)
+# completion_observed (sets .completion={decision,reason,at}, state unchanged) and
+# dispatch_isolated (active -> terminal isolated, frees capacity; finish is exit 5).
 #
 # Commands (JSON on stdout):
 #   mode show | mode set <observe|dispatch> --by <login> [--event-id id]
@@ -84,6 +89,10 @@ SCHED_FOLD='reduce .[] as $e ({schema:1, format:"factory-scheduler-state", revis
     elif $e.type == "ack_recovered" then .state = "acked" | .ackedBy = "recover" | .probe = $p.probe
     elif $e.type == "dispatch_finished" then .state = "finished" | .outcome = $p.outcome
     elif $e.type == "dispatch_abandoned" then .state = "abandoned" | .reason = $p.reason
+    elif $e.type == "completion_observed" then .completion = {decision:$p.decision, reason:$p.reason, at:($p.at // $e.at)}
+    elif $e.type == "dispatch_isolated" then
+      if (.state == "dispatching" or .state == "started" or .state == "acked")
+      then .state = "isolated" | .reason = $p.reason | .isolation = $p.evidence else . end
     else . end)
   end)'
 
@@ -668,6 +677,7 @@ sched_cmd_finish() {
     sched_jq -c '. + {idempotent:true}' <<<"$SCHED_RECORD"
     exit 0
   fi
+  [[ "$st" == isolated ]] && sched_conflict invalid_transition
   [[ "$st" == acked ]] || sched_conflict invalid_transition
   sched_queue release "$(sched_jq -r .jobId <<<"$SCHED_RECORD")" --token "$(sched_jq -r .claimToken <<<"$SCHED_RECORD")" \
     --outcome "$outcome" --event-id "$id.finish"

@@ -43,12 +43,18 @@ case "$1 ${2:-}" in
     file="$MOCK_DIR/issues/${repo//\//__}__$3.json"
     [[ -f "$file" ]] || { echo 'Could not resolve to an Issue' >&2; exit 1; }
     jq -c '{number,title,body,url,state,createdAt,labels,assignees}' "$file" | jq -c "$filter" ;;
+  api\ repos/*/pulls/*)
+    path="${2#repos/}"
+    name="${path%%/pulls/*}"
+    file="$MOCK_DIR/pulls/${name//\//__}__${path##*/pulls/}.json"
+    [[ -f "$file" ]] || { echo 'HTTP 404: Not Found' >&2; exit 1; }
+    jq -r "$filter" "$file" ;;
   api\ repos/*)
     path="${2#repos/}"
     name="${path%%/issues/*}"
     file="$MOCK_DIR/issues/${name//\//__}__${path##*/issues/}.json"
     [[ -f "$file" ]] || { echo 'HTTP 404: Not Found' >&2; exit 1; }
-    jq -c '{number,title,body,state:(.state | ascii_downcase),locked}' "$file" | jq -r "$filter" ;;
+    jq -c '{number,title,body,state:(.state | ascii_downcase),state_reason,closed_at,locked}' "$file" | jq -r "$filter" ;;
   *) echo 'unexpected gh call' >&2; exit 1 ;;
 esac
 EOF
@@ -575,11 +581,88 @@ case_ready_transient() {
   [[ "$(events)" == 1 ]] || die 'transient failure recorded'
 }
 
+# closed_issue <repo> <n> <reason>: rewrites the fixture as CLOSED with state_reason and closed_at.
+closed_issue() {
+  local file="$MOCK_DIR/issues/${1//\//__}__$2.json"
+  jq -c --arg r "$3" '.state = "CLOSED" | .state_reason = $r | .closed_at = "2026-12-01T10:00:00Z"' "$file" >"$file.tmp"
+  mv -f "$file.tmp" "$file"
+}
+
+# pull <repo> <n> <merged:true|false> [base]
+pull() {
+  mkdir -p "$MOCK_DIR/pulls"
+  jq -cn --argjson n "$2" --argjson merged "$3" --arg base "${4:-develop}" \
+    '{number:$n, merged:$merged, merged_at:(if $merged then "2026-12-01T09:00:00Z" else null end),
+      merge_commit_sha:(if $merged then "abc123" else null end), base:{ref:$base}, state:"closed"}' \
+    >"$MOCK_DIR/pulls/${1//\//__}__$2.json"
+}
+
+case_observe() {
+  local before
+  ready owner/app 181
+  pull owner/app 501 true
+  closed_issue owner/app 181 completed
+  before="$(cat "$CLAUDE_ISSUE_QUEUE_DIR/events.jsonl")"
+  : >"$MOCK_DIR/calls"
+  # CLOSED issue with a merged PR.
+  run observe "$job" --pr 501
+  want 0
+  json '.schema == 1 and .repo == "owner/app" and .issue == 181 and .issueState == "CLOSED"
+    and .stateReason == "completed" and .closedAt == "2026-12-01T10:00:00Z"'
+  json '.pr == {number:501, merged:true, mergedAt:"2026-12-01T09:00:00Z", mergeCommitSha:"abc123", baseRef:"develop"}'
+  [[ "$(val .jobId)" == "$job" ]] || die 'observe jobId mismatch'
+  # OPEN issue with a merged PR.
+  issue owner/app 181 OPEN
+  run observe "$job" --pr 501
+  check 0 '.issueState == "OPEN" and .stateReason == null and .closedAt == null and .pr.merged == true'
+  # Unmerged PR.
+  pull owner/app 502 false main
+  run observe "$job" --pr 502
+  check 0 '.pr == {number:502, merged:false, mergedAt:null, mergeCommitSha:null, baseRef:"main"}'
+  # Without --pr.
+  run observe "$job"
+  check 0 '.pr == null and .issueState == "OPEN"'
+  # Unknown job, bad arguments.
+  run observe q-0000000000000000
+  check 3 '.error == "job_not_found"'
+  run observe not-a-job
+  check 64 '.error == "invalid_argument" and .field == "jobId"'
+  run observe "$job" --pr abc
+  check 64 '.error == "invalid_argument" and .field == "pr"'
+  run observe "$job" --bogus 1
+  want 64
+  # Only GET gh api calls.
+  grep -vqE '^api repos/owner/app/(issues|pulls)/[0-9]+ --jq .+$' "$MOCK_DIR/calls" && die "unexpected gh call: $(cat "$MOCK_DIR/calls")"
+  grep -qE -- '(-X|--method|-f|-F|--field|--raw-field|--input) ' "$MOCK_DIR/calls" && die 'non-GET api call'
+  grep -q '/pulls/501 ' "$MOCK_DIR/calls" || die 'pulls GET missing'
+  # Nothing recorded.
+  [[ "$(cat "$CLAUDE_ISSUE_QUEUE_DIR/events.jsonl")" == "$before" ]] || die 'observe recorded an event'
+  [[ "$(events)" == 1 ]] || die 'observe changed the event count'
+}
+
+case_observe_transient() {
+  local log
+  ready owner/app 182
+  pull owner/app 503 true
+  log="$CLAUDE_ISSUE_QUEUE_DIR/events.jsonl"
+  cp "$log" "$MOCK_DIR/before.jsonl"
+  : >"$MOCK_DIR/fail-all"
+  run observe "$job"
+  check 6 '.error == "github_transient"'
+  run observe "$job" --pr 503
+  check 6 '.error == "github_transient"'
+  rm -f "${MOCK_DIR:?}/fail-all"
+  # Missing PR (404) fails closed too.
+  run observe "$job" --pr 999
+  check 6 '.error == "github_transient"'
+  cmp -s "$MOCK_DIR/before.jsonl" "$log" || die 'events.jsonl changed on a gh failure'
+}
+
 case_no_mutation() {
   local all
   all="$(cat "$tmp"/mock-*/calls 2>/dev/null | tr -d '\r')"
   [[ -n "$all" ]] || die 'no gh calls recorded'
-  if grep -vE '^(issue view [0-9]+ --repo [^ ]+ --json [^ ]+ --jq .*|api repos/[^ ]+/issues/[0-9]+ --jq \.[a-z]+)$' <<<"$all"; then
+  if grep -vE '^(issue view [0-9]+ --repo [^ ]+ --json [^ ]+ --jq .*|api repos/[^ ]+/issues/[0-9]+ --jq \.[a-z]+|api repos/[^ ]+/issues/[0-9]+ --jq \{state: .*|api repos/[^ ]+/pulls/[0-9]+ --jq \{merged: .*)$' <<<"$all"; then
     die 'unexpected gh call'
   fi
   if grep -nE -- '(-X|--method|-f|-F|--field|--raw-field|--input) ' <<<"$all"; then die 'non-GET api call'; fi
@@ -631,6 +714,8 @@ t 'default queue directory is in the main repository' case_default_dir
 t 'ready lists two repos with the same issue number, blocked reasons, records no event' case_ready_set
 t 'ready orders like next (priority, enqueuedAt, jobId)' case_ready_order
 t 'ready github failure is fail-closed exit 6' case_ready_transient
+t 'observe: closed/open issue, merged/unmerged PR, unknown job, GET only, records no event' case_observe
+t 'observe github failure is fail-closed exit 6, events.jsonl byte-identical' case_observe_transient
 t 'no GitHub mutation, no second orchestration' case_no_mutation
 
 if (( failed )); then
