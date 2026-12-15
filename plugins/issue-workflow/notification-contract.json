@@ -1,0 +1,168 @@
+{
+  "contract": "issue-workflow-notification",
+  "version": 1,
+  "prose": "notification-contract.md",
+  "script": "scripts/notification-service.sh",
+  "libraries": ["scripts/notification-sources.sh", "scripts/notification-delivery.sh", "scripts/notification-hook.sh"],
+  "compatibility": "additive optional fields keep the version; a changed or removed field, type or exit code needs version 2",
+  "notification": {
+    "fields": ["contract", "version", "id", "type", "seq", "repo", "issue", "jobId", "runId", "attempt", "source", "occurredAt", "recordedAt", "reason", "mode", "pr"],
+    "attempt_fields": ["ctx", "generation", "attemptId"],
+    "source_fields": ["name", "stream", "seq", "ref"],
+    "attempt": "object with attempt_fields, or null",
+    "missing": "a field the source does not have is null, never invented",
+    "seq": "strictly increasing outbox number",
+    "id": "n- plus the first 32 hex characters of sha256 of <type>|<source name>|<stream>|<source ref>",
+    "ref": {
+      "queue": "hash of the source event",
+      "ledger": "hash of the source event",
+      "decision": "event id",
+      "summary": "fingerprint"
+    }
+  },
+  "types": ["DECISION_REQUIRED", "APPROVAL_REQUIRED", "WORKFLOW_BLOCKED", "USAGE_LIMIT_REACHED", "WORKFLOW_RESUMED", "ISSUE_COMPLETED", "QUEUE_EMPTY"],
+  "mapping": {
+    "DECISION_REQUIRED": {"decision": "event of type decision with status open"},
+    "APPROVAL_REQUIRED": {
+      "queue": "a job becomes queued without an authorization matching its mode",
+      "summary": "mode APPROVE: stop awaiting_manual_pr or awaiting_manual_merge"
+    },
+    "WORKFLOW_BLOCKED": {
+      "ledger": "event finish with state stopped",
+      "summary": "mode APPROVE: any other stop except user_cancelled, plan_rejected and provider_exhausted"
+    },
+    "USAGE_LIMIT_REACHED": {
+      "ledger": "state changes to paused (#418)",
+      "summary": "either mode: stop provider_exhausted"
+    },
+    "WORKFLOW_RESUMED": {"ledger": "event reopen, or state paused to running (#418)"},
+    "ISSUE_COMPLETED": {
+      "ledger": "event finish with state completed",
+      "summary": "mode APPROVE: status completed"
+    },
+    "QUEUE_EMPTY": {"queue": "the number of jobs that are neither done nor cancelled changes from above zero to zero"}
+  },
+  "sources": {
+    "queue": {"port": "issue-queue.sh events [--after-seq <n>]", "cursor": ["seq", "hash"], "cursor_scope": "queue"},
+    "ledger": {"port": "execution-ledger.sh events <issue>", "cursor": ["runId", "seq", "hash"], "cursor_scope": "issue"},
+    "summary": {
+      "port": "workflow-summary.sh show <issue>",
+      "cursor": ["epoch", "status", "fingerprint"],
+      "cursor_scope": "issue",
+      "fingerprint": "sha256 over issue, mode, status, stop reason, PR, timings.total.startedAt, timings.total.finishedAt and epoch",
+      "epoch": "rises when a stopped or completed summary is seen running again",
+      "mode_AUTO": "contributes only provider_exhausted; the ledger owns completed, blocked and resumed"
+    },
+    "decision": {
+      "port": "notification-service.sh publish (one event on stdin)",
+      "schema": "iw.decision-event",
+      "version": 1,
+      "fields": ["schema", "version", "eventId", "repo", "issue", "sessionId", "runId", "attempt", "seq", "at", "type", "status", "decisionId"],
+      "event_types": ["decision", "problem", "solution"],
+      "notifies": ["decision"],
+      "refused": "unknown version or type, or a field that fails its pattern",
+      "dropped": ["description", "excerpt"],
+      "duplicate": "each eventId is recorded once; the same eventId with other content is exit 5",
+      "out_of_order": "an open event older than a recorded resolved event of the same decisionId is recorded as superseded and not delivered"
+    }
+  },
+  "diverged": "a cursor whose hash no longer matches the source is source_diverged: exit 7, nothing recorded",
+  "storage": {
+    "dir": "<main repo>/.claude/worktrees/workflow/notifications/",
+    "dir_override_env": "CLAUDE_ISSUE_NOTIFICATIONS_DIR",
+    "files": {
+      "config.json": "configuration written by init; the hook is a no-op without it",
+      "events.jsonl": "source of truth, one hash-chained event per line",
+      "events-head.json": "head of the hash chain",
+      "state.json": "cache derived by folding events.jsonl",
+      ".notifications.lock": "fence lock; held for every append"
+    }
+  },
+  "outbox_event_types": ["initialized", "ingested", "delivery_started", "delivery_succeeded", "delivery_failed", "delivery_dead", "delivery_requeued", "adapter_set"],
+  "ingested": "source, stream, old cursor, new cursor and notifications in one record",
+  "delivery": {
+    "states": ["pending", "in_flight", "delivered", "dead"],
+    "scope": "per (notification, adapter)",
+    "transitions": {
+      "pending": ["in_flight", "delivered"],
+      "in_flight": ["delivered", "pending", "dead"],
+      "delivered": [],
+      "dead": ["pending"]
+    },
+    "guarantee": "one notification record per logical fact; at least once delivery with the stable id as idempotency key",
+    "crash": "a crash between adapter success and its record repeats the same id, never a new one",
+    "lease": "in_flight holds a lease; an expired lease is due again; a result is accepted only for the same attempt number",
+    "retry": {"base_seconds_default": 30, "factor": 2, "cap_seconds": 3600, "max_attempts_default": 5},
+    "pass": {"order": "seq", "max_items": 20, "budget_seconds": 30, "adapter_timeout_seconds_default": 10, "stops": "for an adapter after its first failure; no sleep and no loop over time"}
+  },
+  "adapters": {
+    "pull": "notifications stay pending until the consumer acknowledges them; never expires, never enters the DLQ",
+    "command": {
+      "run": "bash <configured absolute script path>",
+      "stdin": "one notification as JSON",
+      "argv": "no payload",
+      "output": "discarded; only the exit code is recorded",
+      "exit_codes": {"0": "delivered", "65": "permanent failure, dead at once", "other": "retryable, as is a timeout"}
+    }
+  },
+  "commands": [
+    {"name": "init", "cmd": "init [--repo <owner/repo>] [--from-start]", "mutating": true},
+    {"name": "on-event", "cmd": "on-event --source queue|ledger|summary [--issue <n>]", "mutating": true},
+    {"name": "publish", "cmd": "publish", "mutating": true, "stdin": "one iw.decision-event"},
+    {"name": "reconcile", "cmd": "reconcile", "mutating": true},
+    {"name": "deliver", "cmd": "deliver [--adapter <id>]", "mutating": true},
+    {"name": "pull", "cmd": "pull --adapter <id> [--max <n>]", "mutating": false},
+    {"name": "ack", "cmd": "ack --adapter <id> --id <id>", "mutating": true},
+    {"name": "dlq", "cmd": "dlq list|requeue", "mutating": "requeue"},
+    {"name": "adapter", "cmd": "adapter set|disable", "mutating": true},
+    {"name": "list", "cmd": "list [--after-seq <n>]", "mutating": false},
+    {"name": "status", "cmd": "status", "mutating": false},
+    {"name": "log", "cmd": "log", "mutating": false},
+    {"name": "verify", "cmd": "verify", "mutating": false},
+    {"name": "recover", "cmd": "recover", "mutating": true}
+  ],
+  "source_status": ["ok", "unavailable", "diverged"],
+  "exit_codes": {
+    "0": "ok",
+    "3": "not found",
+    "4": "invalid value, including unsafe_payload and an unresolvable repo id",
+    "5": "conflict",
+    "6": "lock, write or source unavailable",
+    "7": "outbox corrupt or source diverged",
+    "64": "usage",
+    "99": "crash hook (tests only)"
+  },
+  "knobs": {
+    "CLAUDE_ISSUE_NOTIFICATIONS": {"values": ["off"], "default": null, "effect": "off disables the hook"},
+    "CLAUDE_ISSUE_NOTIFICATIONS_DIR": {"default": "<main repo>/.claude/worktrees/workflow/notifications"},
+    "CLAUDE_ISSUE_NOTIFICATIONS_QUEUE": {"default": "issue-queue.sh", "effect": "queue port override"},
+    "CLAUDE_ISSUE_NOTIFICATIONS_LEDGER": {"default": "execution-ledger.sh", "effect": "ledger port override"},
+    "CLAUDE_ISSUE_NOTIFICATIONS_SUMMARY": {"default": "workflow-summary.sh", "effect": "summary port override"},
+    "CLAUDE_ISSUE_NOTIFICATIONS_RETRY_SECONDS": {"default": 30},
+    "CLAUDE_ISSUE_NOTIFICATIONS_MAX_ATTEMPTS": {"default": 5},
+    "CLAUDE_ISSUE_NOTIFICATIONS_TIMEOUT_SECONDS": {"default": 10},
+    "CLAUDE_ISSUE_NOTIFICATIONS_NOW": {"default": null, "test_only": true},
+    "CLAUDE_ISSUE_NOTIFICATIONS_CRASH_AFTER": {"values": ["ingested", "delivery_started", "adapter_succeeded"], "default": null, "test_only": true}
+  },
+  "hook": {
+    "script": "scripts/notification-hook.sh",
+    "function": "notify_hook <workflow dir> <source> [issue]",
+    "sources": ["queue", "ledger", "summary"],
+    "exit": "always 0, nothing on stdout; a failure is one stderr line",
+    "disabled_when": ["config.json is missing in the notifications directory", "CLAUDE_ISSUE_NOTIFICATIONS=off"]
+  },
+  "privacy": {
+    "allowed": ["enums", "ids", "numbers", "timestamps"],
+    "forbidden": ["title", "body", "free text", "path", "evidence reference", "login", "claim token", "terminal text", "environment value"],
+    "redaction_patterns": "herdr-access-contract.json redaction_patterns",
+    "violation": "exit 4 unsafe_payload; nothing recorded, the value is never echoed"
+  },
+  "never": [
+    "accepts a notification, an ack or an adapter result as approval, authorization or instruction",
+    "decides a run, a gate or an approval",
+    "changes the result of a source module",
+    "writes the queue, the execution ledger or workflow-summary.json",
+    "evaluates a payload in a shell or passes it in argv",
+    "sleeps, polls or loops over time"
+  ]
+}

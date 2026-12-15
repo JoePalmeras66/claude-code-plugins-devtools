@@ -658,6 +658,123 @@ case_observe_transient() {
   cmp -s "$MOCK_DIR/before.jsonl" "$log" || die 'events.jsonl changed on a gh failure'
 }
 
+# Runs `events` and dies unless the log, head and state stay byte-identical.
+run_events() {
+  local file
+  rm -rf "${MOCK_DIR:?}/before"
+  mkdir -p "$MOCK_DIR/before"
+  for file in events.jsonl events-head.json state.json; do
+    cp "$CLAUDE_ISSUE_QUEUE_DIR/$file" "$MOCK_DIR/before/$file"
+  done
+  run events "$@"
+  for file in events.jsonl events-head.json state.json; do
+    cmp -s "$MOCK_DIR/before/$file" "$CLAUDE_ISSUE_QUEUE_DIR/$file" || die "events changed $file"
+  done
+}
+# Asserts a jq filter over all printed lines.
+lines() { jq -se "$1" <<<"$out" >/dev/null || die "events mismatch $1: $out"; }
+
+case_events_fields() {
+  local first second token value
+  run events
+  want 0
+  [[ -z "$out" && "$(events)" == 0 ]] || die 'events of an empty queue'
+  issue owner/app 191 OPEN 'SECRET-TITLE' 'SECRET-BODY'
+  run enqueue owner/app 191 --mode AUTO --authorized-by secret-login
+  want 0
+  first="$(val .jobId)"
+  issue owner/lib 192 OPEN
+  run enqueue owner/lib 192 --mode APPROVE --authorized-by secret-login
+  want 0
+  second="$(val .jobId)"
+  run claim "$first" --by secret-worker
+  want 0
+  token="$(val .token)"
+  run release "$first" --token "$token" --outcome done
+  want 0
+  run cancel "$second"
+  want 0
+  : >"$MOCK_DIR/calls"
+  run_events
+  want 0
+  lines 'length == 5 and all(.[]; keys == (["schema","seq","at","type","jobId","repo","issue","mode","status","authorized","openJobs","hash"] | sort)
+    and .schema == 1 and .at == "2027-01-15T08:00:00Z" and .authorized == true)'
+  lines '[.[].seq] == [1,2,3,4,5] and [.[].type] == ["enqueued","enqueued","claimed","released","cancelled"]'
+  lines '[.[].status] == ["queued","queued","claimed","done","cancelled"]'
+  lines '[.[].openJobs] == [1,2,2,1,0]'
+  lines '[.[].jobId] == ["'"$first"'","'"$second"'","'"$first"'","'"$first"'","'"$second"'"]'
+  lines '.[0].repo == "owner/app" and .[0].issue == 191 and .[0].mode == "AUTO"
+    and .[1].repo == "owner/lib" and .[1].issue == 192 and .[1].mode == "APPROVE"'
+  [[ "$(jq -r .hash <<<"$out" | tr -d '\r')" == "$(jq -r .hash "$CLAUDE_ISSUE_QUEUE_DIR/events.jsonl" | tr -d '\r')" ]] \
+    || die 'hashes differ from the log'
+  [[ -n "$token" ]] || die 'no claim token'
+  for value in "$token" SECRET-TITLE SECRET-BODY secret-login secret-worker; do
+    grep -qF -- "$value" "$CLAUDE_ISSUE_QUEUE_DIR/events.jsonl" || die "fixture value missing from the log: $value"
+    ! grep -qF -- "$value" <<<"$out$err" || die "events leaked $value"
+  done
+  [[ ! -s "$MOCK_DIR/calls" ]] || die 'events called gh'
+}
+
+case_events_after_seq() {
+  local value
+  ready owner/app 193
+  run hold "$job"
+  run unhold "$job"
+  want 0
+  run_events --after-seq 0
+  want 0
+  lines '[.[].seq] == [1,2,3]'
+  # The projection folds the skipped events too.
+  run_events --after-seq 1
+  want 0
+  lines '[.[].seq] == [2,3] and all(.[]; .repo == "owner/app" and .status == "queued" and .authorized and .openJobs == 1)'
+  run_events --after-seq 3
+  want 0
+  [[ -z "$out" ]] || die 'events at the head printed lines'
+  run_events --after-seq 4
+  check 5 '.error == "conflict"'
+  for value in -1 01 x-refused 1.5; do
+    run_events --after-seq "$value"
+    check 64 '. == {"error":"invalid_argument","field":"after-seq"}'
+  done
+  run_events --after-seq
+  want 64
+  run_events --other 1
+  want 64
+}
+
+case_events_authorization() {
+  issue owner/app 194 OPEN
+  run enqueue owner/app 194 --mode AUTO
+  want 0
+  job="$(val .jobId)"
+  run authorize "$job" --mode APPROVE --by bob
+  want 0
+  run authorize "$job" --mode AUTO --by bob
+  want 0
+  run_events
+  want 0
+  # Missing, then for another mode, then matching the job mode.
+  lines '[.[].authorized] == [false,false,true] and all(.[]; .mode == "AUTO" and .status == "queued")'
+}
+
+case_events_corrupt() {
+  local log="$CLAUDE_ISSUE_QUEUE_DIR/events.jsonl"
+  ready owner/app 195
+  run hold "$job"
+  want 0
+  cp "$log" "$MOCK_DIR/good.jsonl"
+  sed -i 's/title 195/EVIL-VALUE/' "$log"
+  run_events
+  check 7 '. == {"error":"queue_corrupt","reason":"hash_mismatch"}'
+  ! grep -q EVIL-VALUE <<<"$out$err" || die 'refused value echoed'
+  run_events --after-seq 1
+  check 7 '.error == "queue_corrupt"'
+  head -n 1 "$MOCK_DIR/good.jsonl" >"$log"
+  run_events
+  check 7 '. == {"error":"queue_corrupt","reason":"head_mismatch"}'
+}
+
 case_no_mutation() {
   local all
   all="$(cat "$tmp"/mock-*/calls 2>/dev/null | tr -d '\r')"
@@ -716,6 +833,10 @@ t 'ready orders like next (priority, enqueuedAt, jobId)' case_ready_order
 t 'ready github failure is fail-closed exit 6' case_ready_transient
 t 'observe: closed/open issue, merged/unmerged PR, unknown job, GET only, records no event' case_observe
 t 'observe github failure is fail-closed exit 6, events.jsonl byte-identical' case_observe_transient
+t 'events: projected fields, openJobs reaches zero, no token/title/body/login, files byte-identical' case_events_fields
+t 'events --after-seq: later events only, above the head is a conflict, invalid values refused' case_events_after_seq
+t 'events: missing and mismatching authorization is not authorized' case_events_authorization
+t 'events: corrupt chain exits 7, nothing written' case_events_corrupt
 t 'no GitHub mutation, no second orchestration' case_no_mutation
 
 if (( failed )); then
