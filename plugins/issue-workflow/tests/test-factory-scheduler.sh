@@ -166,8 +166,13 @@ case_source_inert() {
 }
 
 case_contract() {
-  jq -e '.contract == "issue-workflow-factory-scheduler" and .version == 1' "$contract" >/dev/null \
-    || die 'contract name or version'
+  local md_rules json_rules
+  jq -e '.contract == "issue-workflow-factory-scheduler" and .version == 2 and (.states | index("isolated") != null)' \
+    "$contract" >/dev/null || die 'contract name, version or isolated state'
+  md_rules="$(awk '/^## Continuation/{on=1; next} /^## /{on=0} on' "${contract%.json}.md" \
+    | sed -nE 's/^\| `([a-z_]+)` \| `(completed|pending|isolate)` \|.*/\1/p')"
+  json_rules="$(jq -r '.continuation.rules[]' "$contract" | tr -d '\r')"
+  [[ -n "$md_rules" && "$md_rules" == "$json_rules" ]] || die "continuation rule ids differ: $md_rules / $json_rules"
 }
 
 case_mode_observe() {
@@ -638,6 +643,39 @@ case_executor_failure() {
   [[ "$(starts_of a 1)" == 2 ]] || die 'executor retry'
 }
 
+# v2 fold: dispatch_isolated (written by the continuation) frees capacity and a
+# finish on an isolated dispatch is exit 5.
+case_isolated_fold() {
+  local id fence
+  register a
+  mkdir -p "$tmp/repos/a" "$MOCK_DIR/probe"
+  printf '#!/usr/bin/env bash\nexit 3\n' >"$MOCK_DIR/summary.sh"
+  enq a 1
+  dispatch_mode
+  s tick
+  id="$(val '.dispatched[0].dispatchId')" fence="$(val '.dispatched[0].fence')"
+  s ack "$id" --fence "$fence" --run-id "run-$fence"
+  check 0 '.state == "acked"'
+  printf 'failed' >"$MOCK_DIR/probe/a-1"
+  rc=0
+  (cd "$tmp/repo" && CLAUDE_ISSUE_SCHEDULER_NOW="$NOW" CLAUDE_ISSUE_QUEUE_NOW="$NOW" \
+    CLAUDE_ISSUE_CONTINUATION_SUMMARY="$MOCK_DIR/summary.sh" bash "$plugin_root/scripts/factory-continuation.sh" \
+    complete "$id" --fence "$fence") >"$MOCK_DIR/out" 2>"$MOCK_DIR/err" || rc=$?
+  out="$(tr -d '\r' <"$MOCK_DIR/out")"
+  check 0 '.state == "isolated" and .reason == "run_failed"'
+  [[ "$(stype dispatch_isolated)" == 1 ]] || die 'no dispatch_isolated event'
+  s show "$id"
+  check 0 '.state == "isolated" and .reason == "run_failed"'
+  s finish "$id" --fence "$fence" --outcome done
+  check 5 '.error == "conflict" and .reason == "invalid_transition"'
+  enq a 2
+  s tick
+  check 0 '(.dispatched | length) == 1 and .dispatched[0].issue == 2'
+  [[ "$(starts_of a 1)" == 1 && "$(starts_of a 2)" == 1 ]] || die "exec log: $(cat "$MOCK_DIR/exec")"
+  s verify
+  check 0 '.ok == true'
+}
+
 failed=0
 case_index=0
 case_body() {
@@ -667,7 +705,7 @@ t() {
 
 t 'bash -n and executable' case_syntax
 t 'sourcing runs nothing' case_source_inert
-t 'contract JSON valid and version 1' case_contract
+t 'contract JSON valid and version 2, isolated state, continuation rules match the md' case_contract
 t 'mode default observe starts nothing' case_mode_observe
 t 'ready-set reasons (unregistered, dependency, unauthorized, busy, branch conflict, probe unavailable), read only' case_ready_reasons
 t 'one active run per repo with two queued jobs in the same repo' case_one_per_repo
@@ -687,6 +725,7 @@ t 'verify detects a tampered event, log prints the history' case_tamper
 t 'no mutating gh call, no polling loop' case_no_mutation
 t 'AUTO never dispatched without AUTO authorization' case_auto_authorization
 t 'executor failure abandons and requeues' case_executor_failure
+t 'dispatch_isolated frees capacity, finish on isolated is exit 5' case_isolated_fold
 
 if (( failed )); then
   echo 'test-factory-scheduler: failed' >&2
