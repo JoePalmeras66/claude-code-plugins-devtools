@@ -94,8 +94,17 @@ git -C "$repo_root" ls-files plugins herdr-plugins | tr -d '\r' | while IFS= rea
   for s in "${shared[@]}"; do [[ $path == "$s" || $path == "$s"/* ]] && continue 2; done
   printf 'M %s\n' "$path"
 done > "$tmp/owned.chg"
-out="$(bash "$resolver" resolve "$inventory" --changes "$tmp/owned.chg" 2>&1 || true)"
-if [[ -s $tmp/owned.chg ]] && ! grep -Eq '^DIAG (unmapped_path|ambiguous_owner)' <<< "$out" && has "$out" 'SELECTION=selective'; then
+# The resolver passes the change list to jq as one argument; batches keep it below the
+# Windows command-line limit (32767 characters). Ownership is decided per path, and every
+# batch must resolve on its own.
+split -l 100 -- "$tmp/owned.chg" "$tmp/owned-batch."
+out='' owned_bad=0
+for batch in "$tmp"/owned-batch.*; do
+  batch_out="$(bash "$resolver" resolve "$inventory" --changes "$batch" 2>&1 || true)"
+  has "$batch_out" 'SELECTION=selective' || owned_bad=1
+  out+="$batch_out"$'\n'
+done
+if [[ -s $tmp/owned.chg ]] && ((owned_bad == 0)) && ! grep -Eq '^DIAG (unmapped_path|ambiguous_owner)' <<< "$out"; then
   pass "ownership: $(wc -l < "$tmp/owned.chg" | tr -d ' ') tracked files owned without unmapped_path/ambiguous_owner"
 else fail "ownership: $(grep '^DIAG' <<< "$out" | sed -n 1,5p | tr '\n' ' ')"; fi
 if jq -e '(.sharedPaths | all(.reason | type == "string" and length > 0))
@@ -197,7 +206,7 @@ fast_import "M $P/scripts/herdr-agent.sh"
 if committed; then
   expect_herdr_selective 'isolated herdr-agent.sh'
   consumers="$(sed -n 's/^DOMAIN \(.*\) consumer$/\1/p' <<< "$output" | tr '\n' ' ')"
-  expected_consumers='audit auto-e2e contract-tests herdr-workflow preflight queue scheduler security workflow-contract '
+  expected_consumers='audit auto-e2e contract-tests herdr-workflow notification preflight queue scheduler security workflow-contract '
   [[ $consumers == "$expected_consumers" ]] && pass "herdr consumers: $consumers" || fail "herdr consumers: $consumers"
   bad=0
   for d in $consumers; do

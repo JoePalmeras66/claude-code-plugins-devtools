@@ -36,6 +36,10 @@
 # the summary bytes, the exit code and stdout alone; a hook failure is one stderr
 # line. Without a ledger they cost two file tests and spawn nothing.
 #
+# Notifications: start, ensure, stop, unfulfillable and complete call the hook of
+# notification-hook.sh last, after the write and the ledger. It is best effort under
+# the same rule and does nothing without a configured outbox.
+#
 # Timings: absent until the first timing call, then appended after
 # closeResult as {"schema":1,"abortedPhase":null|<phase>,<phase>:{...},...}
 # with the phases preflight selection planning packagePlanning implementation
@@ -316,6 +320,16 @@ feed_ledger() {
   ledger_hook "$issue" "$@"
 }
 
+# One best-effort notification hook; the outbox lives in the main repository.
+notify_summary() {
+  local base
+  [[ -f "$script_dir/notification-hook.sh" ]] || return 0
+  base="$(fence_paths "$issue" && printf '%s' "${FENCE_WORKFLOW%/*}")" || return 0
+  # shellcheck source=notification-hook.sh
+  source "$script_dir/notification-hook.sh" || return 0
+  notify_hook "$base" summary "$issue" || return 0
+}
+
 case "$command_name" in
   start|ensure)
     mode="$3"
@@ -326,6 +340,7 @@ case "$command_name" in
       require_summary
       write '.mode = $mode' --arg mode "$mode"
     fi
+    notify_summary
     ;;
   set)
     shift 2
@@ -402,6 +417,7 @@ case "$command_name" in
       final_outcome="$(jq -r '.finalOutcome // empty' "$summary" | tr -d '')" || final_outcome=""
       [[ -z "$final_outcome" ]] || feed_ledger finish "$final_outcome"
     fi
+    notify_summary
     ;;
   recover)
     recovery_class="$3"
@@ -461,6 +477,7 @@ case "$command_name" in
       | .failureClass = "ACCEPTANCE_UNFULFILLABLE" | .finalOutcome = "acceptance-unfulfillable"
       | if .timings then .timings |= tstop(nowiso) else . end' \
       --arg criterion "$criterion" --arg reason "$reason" --arg evidence "$evidence" --arg detectedBy "$detected_by" --argjson attempts "$attempts"
+    notify_summary
     ;;
   classify)
     code="$3"
@@ -478,6 +495,7 @@ case "$command_name" in
     jq -e "$defs"' .timings == null or (.timings | running_phases | length) == 0' "$summary" >/dev/null || error 7 not_complete
     write '.status = "completed" | .stopReason = null | .failureClass = null | .finalOutcome = "completed" | if .timings then .timings |= tcomplete(nowiso) else . end'
     feed_ledger finish completed
+    notify_summary
     ;;
   timing)
     action="$3" phase="$4" attempt="" at=""

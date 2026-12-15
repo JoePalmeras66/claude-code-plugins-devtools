@@ -20,6 +20,9 @@
 # stalled <issue> --ctx c --attempt-id a --generation n   once per attemptId
 # finish <issue> <outcome>
 # show <issue>, log <issue>, verify <issue>     read-only
+# events <issue>   read-only: one projected line per record with prevState, the
+#   completed runs ledger-<runId>.jsonl oldest first, then the current run; all
+#   chains are checked before the first line, quarantined files are never read
 # guard <issue> <prepare|merge|close>           before an irreversible step
 # quarantine <issue>                            moves an invalid ledger aside
 # resume <issue> [--pr n]                       reconciles and derives next
@@ -31,6 +34,8 @@
 # invalid_configuration, 5 stale_attempt, 6 lock_timeout, github_transient or
 # write_failed (nothing recorded), 7 ledger_corrupt, 64 usage.
 # A refused value is never echoed; only the field is named.
+# begin, transition and finish call the best-effort hook of notification-hook.sh
+# after the write and the unlock; it changes neither stdout nor the exit code.
 
 LEDGER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LEDGER_SCRIPT="$LEDGER_DIR/execution-ledger.sh"
@@ -158,7 +163,7 @@ def resume_next($cs):
 ledger_jq() { jq "$@" | tr -d '\r'; }
 
 ledger_usage() {
-  echo 'usage: execution-ledger.sh begin <issue> --mode AUTO --input-head <sha> --branch <branch> | transition <issue> [--phase p] [--role r] [--ctx c] [--state s] [--attempt-id a] [--generation n] [--stall-deadline t] [--profile-stage s] [--use-fallback [true|false]] [--add-recovery] | checkpoint <issue> <name> [--key k] [--pr n] [--head sha] [--commit sha] [--evidence ref...] | heartbeat <issue> --ctx c --attempt-id a --generation n --kind k --stall-deadline t | stalled <issue> --ctx c --attempt-id a --generation n | finish <issue> <outcome> | show|log|verify|quarantine <issue> | guard <issue> <prepare|merge|close> | resume <issue> [--pr n]' >&2
+  echo 'usage: execution-ledger.sh begin <issue> --mode AUTO --input-head <sha> --branch <branch> | transition <issue> [--phase p] [--role r] [--ctx c] [--state s] [--attempt-id a] [--generation n] [--stall-deadline t] [--profile-stage s] [--use-fallback [true|false]] [--add-recovery] | checkpoint <issue> <name> [--key k] [--pr n] [--head sha] [--commit sha] [--evidence ref...] | heartbeat <issue> --ctx c --attempt-id a --generation n --kind k --stall-deadline t | stalled <issue> --ctx c --attempt-id a --generation n | finish <issue> <outcome> | show|log|events|verify|quarantine <issue> | guard <issue> <prepare|merge|close> | resume <issue> [--pr n]' >&2
   exit 64
 }
 
@@ -545,6 +550,52 @@ ledger_cmd_verify() {
   printf '%s\n' "$LEDGER_VERDICT"
 }
 
+# Prints the archived runs, oldest first: by the start second in the runId, then
+# by file time for runs of the same second.
+ledger_archives() {
+  [[ -d "$FENCE_RECOVERY" ]] || return 0
+  # shellcheck disable=SC2010  # the names are filtered to one safe pattern
+  (cd "$FENCE_RECOVERY" && ls -tr) | { grep -E '^ledger-[0-9]+-[0-9a-f]+\.jsonl$' || true; } | sort -s -t- -k2,2n
+}
+
+# Checks one archived run like ledger_verify. begin removes the head of an archived
+# run, so its last line stands in; only a completed run is ever archived.
+ledger_verify_archive() {
+  local LEDGER_LOG="$FENCE_RECOVERY/$1" LEDGER_HEAD tmp rc=0 run="${1#ledger-}" end
+  LEDGER_REASON=''
+  tmp="$(mktemp -d)"
+  LEDGER_HEAD="$tmp/head"
+  end="$(tail -n 1 "$LEDGER_LOG" | ledger_jq -c '{seq,hash,runId,state}' 2>/dev/null)" || end=''
+  printf '%s\n' "$end" >"$LEDGER_HEAD"
+  ledger_verify_files "$tmp" || rc=$?
+  rm -rf "${tmp:?}"
+  (( rc == 0 )) || return "$rc"
+  [[ "$end" == *"\"runId\":\"${run%.jsonl}\""* ]] || { LEDGER_REASON=run_mismatch; return 7; }
+  [[ "$end" == *'"state":"completed"'* ]] || { LEDGER_REASON=truncated; return 7; }
+}
+
+ledger_cmd_events() {
+  local rc=0 name names files=()
+  [[ -f "$LEDGER_LOG" || -f "$LEDGER_HEAD" || -n "$(ledger_archives)" ]] || ledger_die no_ledger 3
+  ledger_lock
+  names="$(ledger_archives)"
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    ledger_verify_archive "$name" || ledger_corrupt "$LEDGER_REASON"
+    files+=("$FENCE_RECOVERY/$name")
+  done <<<"$names"
+  ledger_verify || rc=$?
+  (( rc != 7 )) || ledger_corrupt "$LEDGER_REASON"
+  (( rc != 0 )) || files+=("$LEDGER_LOG")
+  (( ${#files[@]} > 0 )) || ledger_die no_ledger 3
+  # A run starts with its only begin record, which has no previous state.
+  ledger_jq -cn 'foreach inputs as $r ({state:null,prev:null};
+      {state:$r.state,prev:(if $r.event == "begin" then null else .state end)};
+      {schema:1,seq:$r.seq,at:$r.at,event:$r.event,runId:$r.runId,issue:$r.issue,pr:$r.pr,ctx:$r.ctx,
+       attemptId:$r.attemptId,generation:$r.generation,state:$r.state,prevState:.prev,
+       finalOutcome:$r.finalOutcome,hash:$r.hash})' "${files[@]}"
+}
+
 ledger_cmd_guard() {
   local step="${1:-}" rc=0 fold
   (( $# == 1 )) || ledger_usage
@@ -676,16 +727,26 @@ ledger_cmd_resume() {
     + (if $next == "stop" then {stopReason:"merge_failed"} else {} end)' <<<"$fold"
 }
 
+# Best-effort notification after the record is durable. The lock is released first:
+# the service reads `events`, which takes the same lock. Never fails.
+ledger_notify() {
+  fence_lock_release
+  [[ -f "$LEDGER_DIR/notification-hook.sh" ]] || return 0
+  # shellcheck source=notification-hook.sh
+  . "$LEDGER_DIR/notification-hook.sh" || return 0
+  notify_hook "${FENCE_WORKFLOW%/*}" ledger "$1" || return 0
+}
+
 ledger_main() {
   local cmd="${1:-}" issue="${2:-}"
   case "$cmd" in
-    begin|transition|checkpoint|heartbeat|stalled|finish|show|log|verify|guard|quarantine|resume) ;;
+    begin|transition|checkpoint|heartbeat|stalled|finish|show|log|events|verify|guard|quarantine|resume) ;;
     *) ledger_usage ;;
   esac
   [[ "$issue" =~ ^[1-9][0-9]{0,8}$ ]] || ledger_usage
   command -v jq >/dev/null 2>&1 || ledger_usage
   case "$cmd" in
-    show|log|verify|quarantine) (( $# == 2 )) || ledger_usage ;;
+    show|log|events|verify|quarantine) (( $# == 2 )) || ledger_usage ;;
   esac
   fence_lock_seconds_valid || ledger_die invalid_configuration 4
   fence_paths "$issue" || ledger_usage
@@ -712,10 +773,14 @@ ledger_main() {
       [[ -f "$LEDGER_LOG" ]] || ledger_die no_ledger 3
       tr -d '\r' <"$LEDGER_LOG"
       ;;
+    events) ledger_cmd_events ;;
     verify) ledger_cmd_verify ;;
     guard) ledger_cmd_guard "$@" ;;
     quarantine) ledger_cmd_quarantine "$issue" ;;
     resume) ledger_cmd_resume "$issue" "$@" ;;
+  esac
+  case "$cmd" in
+    begin|transition|finish) ledger_notify "$issue" ;;
   esac
 }
 

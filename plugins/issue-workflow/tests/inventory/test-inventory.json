@@ -491,6 +491,31 @@
       ]
     },
     {
+      "id": "notification",
+      "paths": [
+        "plugins/issue-workflow/scripts/notification-hook.sh",
+        "plugins/issue-workflow/scripts/notification-sources.sh",
+        "plugins/issue-workflow/scripts/notification-service.sh",
+        "plugins/issue-workflow/scripts/notification-delivery.sh",
+        "plugins/issue-workflow/notification-contract.md",
+        "plugins/issue-workflow/notification-contract.json"
+      ],
+      "configPaths": [],
+      "testPaths": [
+        "plugins/issue-workflow/tests/test-notification-sources.sh",
+        "plugins/issue-workflow/tests/test-notification-service.sh",
+        "plugins/issue-workflow/tests/test-notification-e2e.sh"
+      ],
+      "interfaces": [
+        "issue-workflow.notification"
+      ],
+      "consumes": [
+        "queue",
+        "herdr",
+        "summary"
+      ]
+    },
+    {
       "id": "workflow-contract",
       "paths": [],
       "configPaths": [],
@@ -1169,6 +1194,39 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-factory-continuation.sh"
+      }
+    },
+    {
+      "id": "iw-notification-sources",
+      "domain": "notification",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-notification-sources.sh"
+      }
+    },
+    {
+      "id": "iw-notification-service",
+      "domain": "notification",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-notification-service.sh"
+      }
+    },
+    {
+      "id": "iw-notification-e2e",
+      "domain": "notification",
+      "class": "e2e",
+      "cost": "high",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-notification-e2e.sh"
       }
     },
     {
