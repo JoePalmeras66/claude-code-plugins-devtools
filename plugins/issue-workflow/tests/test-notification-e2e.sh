@@ -158,14 +158,13 @@ case_manual_merge() {
   settled
 }
 
-# In AUTO the stop is two facts: the summary knows the usage limit, the ledger the stop.
-case_provider_exhausted() {
+# In AUTO the ledger owns the stop: the stopped summary adds no second notification.
+case_auto_stop() {
   init
   begin_run
   call 0 "$summary" start 7 AUTO
-  call 0 "$summary" stop 7 provider_exhausted
-  recorded 'length == 2 and (map([.type, .source.name]) | sort) == [["USAGE_LIMIT_REACHED","summary"],["WORKFLOW_BLOCKED","ledger"]]
-    and (map(select(.source.name == "summary")) | .[0].reason) == "provider_exhausted"'
+  call 0 "$summary" stop 7 verification_blocked
+  recorded 'map([.type, .source.name]) == [["WORKFLOW_BLOCKED","ledger"]]'
   settled
 }
 
@@ -269,7 +268,7 @@ ledger_pauses() {
 
 run_case auto_run
 run_case manual_merge
-run_case provider_exhausted
+run_case auto_stop
 run_case lost_finish
 run_case adapter_isolation
 run_case not_configured

@@ -154,7 +154,7 @@ nsrc_sha256() {
 }
 
 # The summary has no sequence: source.seq is null and the fingerprint is the ref. In
-# mode AUTO the ledger owns completed, blocked and resumed.
+# mode AUTO the ledger owns completed, blocked, paused and resumed.
 nsrc_summary() {
   local issue="${1:-}" cursor="${2:-null}" facts canon fingerprint
   nsrc_issue "$issue" || return 4
@@ -179,8 +179,7 @@ nsrc_summary() {
   # shellcheck disable=SC2016
   nsrc_jq '
     def type_of:
-      if .status == "stopped" and .stopReason == "provider_exhausted" then "USAGE_LIMIT_REACHED"
-      elif .mode == "AUTO" then null
+      if .mode == "AUTO" then null
       elif .status == "completed" then "ISSUE_COMPLETED"
       elif .status != "stopped" then null
       elif .stopReason == "awaiting_manual_pr" or .stopReason == "awaiting_manual_merge"
