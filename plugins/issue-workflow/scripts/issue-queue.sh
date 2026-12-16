@@ -18,6 +18,9 @@
 # enqueue <repo> <issue> --mode AUTO|APPROVE [--priority P0..P3] [--depends <repo>#<n>]...
 #         [--authorized-by <login>] [--issue-json <path>] [--event-id <id>]
 # show <jobId> | list | log | verify
+# events [--after-seq <n>]     read-only: one projected line per event with the job
+#                              status, authorized and openJobs after that event;
+#                              no token, login, title or body
 # authorize <jobId> --mode AUTO|APPROVE --by <login>
 # hold <jobId> | unhold <jobId> | cancel <jobId> | refresh <jobId> [--issue-json <path>]
 # next                         the dispatchable job: highest priority, oldest
@@ -25,6 +28,9 @@
 # ready [--repo <repo>]        read-only {schema,revision,ready,blocked}: every
 #                              dispatchable job in next order plus the blocked
 #                              non-terminal jobs with their admission reason
+# observe <jobId> [--pr <n>]   read-only {schema,jobId,repo,issue,issueState,
+#                              stateReason,closedAt,pr:null|{number,merged,
+#                              mergedAt,mergeCommitSha,baseRef}} via GET gh api
 # claim [<jobId>] --by <who> [--expect-revision <r>] [--lease-seconds <s>] [--event-id <id>]
 # release <jobId> --token <t> [--outcome requeue|done|cancelled] [--event-id <id>]
 # recover                      requeues expired leases (lease_expired), rebuilds a
@@ -43,6 +49,9 @@
 # event_id_conflict|not_claimed|token_mismatch}; 6 {error:github_transient|
 # lock_timeout} (nothing recorded); 7 {error:queue_corrupt,reason}; 64 usage or
 # {error:invalid_argument,field}. Error lines name fields, never refused values.
+# enqueue, authorize, refresh, cancel and release call the best-effort hook of
+# notification-hook.sh after the write and the unlock; it changes neither stdout
+# nor the exit code.
 # Knobs: CLAUDE_ISSUE_QUEUE_LEASE_SECONDS=3600, CLAUDE_ISSUE_FENCE_LOCK_SECONDS=30,
 # CLAUDE_ISSUE_QUEUE_NOW (epoch seconds; clock override for tests).
 
@@ -50,8 +59,9 @@ QUEUE_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 QUEUE_FENCE_SCRIPT="$QUEUE_SCRIPT_DIR/attempt-fence.sh"
 QUEUE_SELECT_SCRIPT="$QUEUE_SCRIPT_DIR/select-issue.sh"
 
-# The pure fold of the event list into the state.
-QUEUE_FOLD='reduce .[] as $e ({schema:1, seq:0, hash:"genesis", jobs:{}};
+# The pure fold of the event list into the state: start value and one step.
+QUEUE_FOLD_DEFS='def queue_start: {schema:1, seq:0, hash:"genesis", jobs:{}};
+def queue_step($e):
   .seq = $e.seq | .hash = $e.hash | $e.jobId as $id |
   if $e.type == "enqueued" then
     .jobs[$id] = {jobId:$id, repo:$e.repo, issue:$e.issue, key:$e.key, mode:$e.mode,
@@ -72,7 +82,8 @@ QUEUE_FOLD='reduce .[] as $e ({schema:1, seq:0, hash:"genesis", jobs:{}};
         .status = (if $e.outcome == "requeue" then "queued" else $e.outcome end) | .claim = null
       elif $e.type == "lease_expired" then .status = "queued" | .claim = null
       else . end)
-  end)'
+  end;'
+QUEUE_FOLD="$QUEUE_FOLD_DEFS"' reduce .[] as $e (queue_start; queue_step($e))'
 
 # Graph helpers: the dependency graph over all non-cancelled jobs.
 QUEUE_GRAPH_DEFS='def qkey: "\(.repo)#\(.issue)";
@@ -86,7 +97,7 @@ QUEUE_GRAPH_DEFS='def qkey: "\(.repo)#\(.issue)";
 queue_jq() { jq "$@" | tr -d '\r'; }
 
 queue_usage() {
-  echo 'usage: issue-queue.sh enqueue <repo> <issue> --mode AUTO|APPROVE [--priority P0..P3] [--depends <repo>#<n>]... [--authorized-by <login>] [--issue-json <path>] [--event-id <id>] | show <jobId> | list | log | verify | authorize <jobId> --mode M --by <login> | hold <jobId> | unhold <jobId> | refresh <jobId> [--issue-json <path>] | cancel <jobId> | next | ready [--repo <repo>] | claim [<jobId>] --by <who> [--expect-revision <r>] [--lease-seconds <s>] [--event-id <id>] | release <jobId> --token <t> [--outcome requeue|done|cancelled] [--event-id <id>] | recover' >&2
+  echo 'usage: issue-queue.sh enqueue <repo> <issue> --mode AUTO|APPROVE [--priority P0..P3] [--depends <repo>#<n>]... [--authorized-by <login>] [--issue-json <path>] [--event-id <id>] | show <jobId> | list | log | verify | authorize <jobId> --mode M --by <login> | hold <jobId> | unhold <jobId> | refresh <jobId> [--issue-json <path>] | cancel <jobId> | next | ready [--repo <repo>] | observe <jobId> [--pr <n>] | claim [<jobId>] --by <who> [--expect-revision <r>] [--lease-seconds <s>] [--event-id <id>] | release <jobId> --token <t> [--outcome requeue|done|cancelled] [--event-id <id>] | recover' >&2
   exit 64
 }
 
@@ -302,6 +313,16 @@ queue_take_snapshot() {
 queue_gh_field() {
   local out
   out="$(gh api "repos/$1/issues/$2" --jq "$3" 2>/dev/null | tr -d '\r')" || return 6
+  [[ -n "$out" ]] || return 6
+  printf '%s\n' "$out"
+}
+
+# GET of one GitHub resource (<api path> <jq filter>) as a compact JSON object;
+# returns 6 on a failure or a non-object result. Read only, like queue_gh_field.
+queue_gh_doc() {
+  local out
+  out="$(gh api "$1" --jq "$2" 2>/dev/null | tr -d '\r')" || return 6
+  out="$(queue_jq -c 'select(type == "object")' <<<"$out" 2>/dev/null)" || return 6
   [[ -n "$out" ]] || return 6
   printf '%s\n' "$out"
 }
@@ -640,6 +661,81 @@ queue_cmd_release() {
   queue_jq -c --arg id "$id" '.jobs[$id] | {jobId, revision, status, idempotent:false}' "$QUEUE_STATE"
 }
 
+# Read-only: the GitHub issue state of a job and, with --pr, the merge state of a
+# pull request. Records no event and runs no recovery; the job is read under the
+# lock, GitHub (GET only) outside it.
+queue_cmd_observe() {
+  local id="$1" pr='' repo issue doc prdoc='null'
+  queue_valid_job "$id" || queue_bad jobId
+  shift
+  while (( $# )); do
+    (( $# >= 2 )) || queue_usage
+    case "$1" in
+      --pr) queue_valid_issue "$2" || queue_bad pr; pr="$2" ;;
+      *) queue_usage ;;
+    esac
+    shift 2
+  done
+  queue_lock
+  queue_require_job "$(queue_state)" "$id"
+  queue_unlock
+  repo="$(queue_jq -r '.repo' <<<"$QUEUE_JOB")" issue="$(queue_jq -r '.issue' <<<"$QUEUE_JOB")"
+  doc="$(queue_gh_doc "repos/$repo/issues/$issue" \
+    '{state: .state, stateReason: .state_reason, closedAt: .closed_at}')" || queue_die github_transient 6
+  doc="$(queue_jq -c 'select((.state | type) == "string" and ((.state | ascii_upcase) == "OPEN" or (.state | ascii_upcase) == "CLOSED"))
+    | {issueState: (.state | ascii_upcase), stateReason, closedAt}' <<<"$doc" 2>/dev/null)" || queue_die github_transient 6
+  [[ -n "$doc" ]] || queue_die github_transient 6
+  if [[ -n "$pr" ]]; then
+    prdoc="$(queue_gh_doc "repos/$repo/pulls/$pr" \
+      '{merged: .merged, mergedAt: .merged_at, mergeCommitSha: .merge_commit_sha, baseRef: .base.ref}')" || queue_die github_transient 6
+    prdoc="$(queue_jq -c --argjson n "$pr" 'select((.merged | type) == "boolean" and (.baseRef | type) == "string")
+      | {number: $n, merged, mergedAt, mergeCommitSha, baseRef}' <<<"$prdoc" 2>/dev/null)" || queue_die github_transient 6
+    [[ -n "$prdoc" ]] || queue_die github_transient 6
+  fi
+  queue_jq -c --argjson d "$doc" --argjson pr "$prdoc" \
+    '{schema: 1, jobId, repo, issue} + $d + {pr: $pr}' <<<"$QUEUE_JOB"
+}
+
+# Read-only: the verified events above --after-seq, projected with the values
+# after each event. Records nothing and runs no recovery.
+queue_cmd_events() {
+  local after=0
+  while (( $# )); do
+    (( $# >= 2 )) || queue_usage
+    case "$1" in
+      --after-seq) [[ "$2" =~ ^(0|[1-9][0-9]{0,8})$ ]] || queue_bad after-seq; after="$2" ;;
+      *) queue_usage ;;
+    esac
+    shift 2
+  done
+  queue_lock
+  (( after <= QUEUE_HEAD_SEQ )) || queue_die conflict 5
+  [[ -f "$QUEUE_LOG" ]] || return 0
+  queue_jq -cn --argjson after "$after" "$QUEUE_FOLD_DEFS"'
+    foreach inputs as $e (queue_start; queue_step($e);
+      select($e.seq > $after) | .jobs[$e.jobId] as $job
+      | {schema:1, seq:$e.seq, at:$e.at, type:$e.type, jobId:$e.jobId,
+         repo:$job.repo, issue:$job.issue, mode:$job.mode, status:$job.status,
+         authorized:($job.authorization != null and $job.authorization.mode == $job.mode),
+         openJobs:([.jobs[] | select(.status != "done" and .status != "cancelled")] | length),
+         hash:$e.hash})' "$QUEUE_LOG"
+}
+
+# Best-effort notification after the event is durable. The lock is released first:
+# the service reads `events`, which takes the same lock. Never fails.
+queue_notify() {
+  local common root=''
+  fence_lock_release
+  [[ -f "$QUEUE_SCRIPT_DIR/notification-hook.sh" ]] || return 0
+  if common="$(git rev-parse --git-common-dir 2>/dev/null)"; then
+    root="$(cd "$common/.." 2>/dev/null && pwd -P)" || root=''
+  fi
+  [[ -n "$root" || -n "${CLAUDE_ISSUE_NOTIFICATIONS_DIR:-}" ]] || return 0
+  # shellcheck source=notification-hook.sh
+  . "$QUEUE_SCRIPT_DIR/notification-hook.sh" || return 0
+  notify_hook "$root/.claude/worktrees/workflow" queue || return 0
+}
+
 queue_main() {
   local cmd="${1:-}" state
   command -v jq >/dev/null 2>&1 || queue_usage
@@ -659,6 +755,7 @@ queue_main() {
     refresh) (( $# >= 1 )) || queue_usage; queue_cmd_refresh "$@" ;;
     next) queue_cmd_next "$@" ;;
     ready) queue_cmd_ready "$@" ;;
+    observe) (( $# >= 1 )) || queue_usage; queue_cmd_observe "$@" ;;
     claim) queue_cmd_claim "$@" ;;
     release) (( $# >= 1 )) || queue_usage; queue_cmd_release "$@" ;;
     show)
@@ -676,6 +773,7 @@ queue_main() {
       (( $# == 0 )) || queue_usage
       queue_lock
       [[ ! -f "$QUEUE_LOG" ]] || queue_jq -c '{seq, at, type, jobId, prevHash, hash}' "$QUEUE_LOG" ;;
+    events) queue_cmd_events "$@" ;;
     verify)
       (( $# == 0 )) || queue_usage
       queue_lock
@@ -686,6 +784,9 @@ queue_main() {
       queue_recover_locked
       printf '%s\n' "$QUEUE_RECOVER_SUMMARY" ;;
     *) queue_usage ;;
+  esac
+  case "$cmd" in
+    enqueue|authorize|refresh|cancel|release) queue_notify ;;
   esac
 }
 

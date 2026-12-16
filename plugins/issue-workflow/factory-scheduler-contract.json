@@ -1,8 +1,9 @@
 {
   "contract": "issue-workflow-factory-scheduler",
-  "version": 1,
+  "version": 2,
   "prose": "factory-scheduler-contract.md",
   "script": "scripts/factory-scheduler.sh",
+  "states": ["dispatching", "started", "acked", "finished", "abandoned", "isolated"],
   "modes": {
     "values": ["observe", "dispatch"],
     "default": "observe",
@@ -36,22 +37,27 @@
       "dispatch_acked": {"state": "acked", "payload": {"fence": "integer", "by": "string"}},
       "ack_recovered": {"state": "acked", "payload": {"fence": "integer", "probe": "status_value"}},
       "dispatch_finished": {"state": "finished", "payload": {"fence": "integer", "outcome": "done|requeue|cancelled"}},
-      "dispatch_abandoned": {"state": "abandoned", "payload": {"fence": "integer", "reason": "string"}}
+      "dispatch_abandoned": {"state": "abandoned", "payload": {"fence": "integer", "reason": "string"}},
+      "completion_observed": {"state": "unchanged", "payload": {"dispatchId": "string", "decision": "completed|isolate|pending", "reason": "continuation rule id", "at": "string"}, "sets": "dispatch.completion = {decision,reason,at}"},
+      "dispatch_isolated": {"state": "isolated", "payload": {"dispatchId": "string", "reason": "continuation isolate rule id", "evidence": "object"}, "sets": "dispatch.reason, dispatch.isolation = evidence"}
     },
     "types_minimum": true
   },
   "dispatch": {
     "keys": ["dispatchId", "jobId", "repo", "issue", "mode", "fence", "claimToken", "leaseDeadline", "state"],
-    "states": ["dispatching", "started", "acked", "finished", "abandoned"],
+    "states": ["dispatching", "started", "acked", "finished", "abandoned", "isolated"],
     "active_states": ["dispatching", "started", "acked"],
-    "terminal_states": ["finished", "abandoned"],
+    "terminal_states": ["finished", "abandoned", "isolated"],
     "transitions": {
       "dispatching": ["started", "abandoned"],
-      "started": ["acked", "abandoned"],
-      "acked": ["finished", "abandoned"],
+      "started": ["acked", "abandoned", "isolated"],
+      "acked": ["finished", "abandoned", "isolated"],
       "finished": [],
-      "abandoned": []
+      "abandoned": [],
+      "isolated": []
     },
+    "completion": "acked -> finished through the continuation (finish with outcome done); completion_observed alone never changes state",
+    "isolated": "terminal and not active, so it frees repo and global capacity; finish on an isolated dispatch is exit 5 invalid_transition",
     "dispatchId": "d-<fence>-<jobId>",
     "fence": "monotonic scheduler sequence, +1 per dispatch; never reused",
     "lease": "the queue claim leaseDeadline (CLAUDE_ISSUE_QUEUE_LEASE_SECONDS, default 3600); no second lease authority"
@@ -68,7 +74,8 @@
     {"cmd": "ack <dispatchId> --fence f --by <who> [--event-id id]", "mutating": true, "event": "dispatch_acked", "output": "dispatch"},
     {"cmd": "finish <dispatchId> --fence f --outcome done|requeue|cancelled [--event-id id]", "mutating": true, "event": "dispatch_finished", "output": "dispatch", "releases": "issue-queue.sh release <jobId> --token <claimToken> --outcome <outcome>"},
     {"cmd": "heartbeat <dispatchId> --fence f", "mutating": false, "output": {"dispatchId": "string", "state": "string", "leaseDeadline": "string", "fenceValid": "boolean"}},
-    {"cmd": "recover", "mutating": true, "events": ["ack_recovered", "dispatch_abandoned"], "output": {"recovered": "dispatchId[]", "abandoned": "dispatchId[]", "rebuilt": "boolean"}}
+    {"cmd": "recover", "mutating": true, "events": ["ack_recovered", "dispatch_abandoned"], "output": {"recovered": "dispatchId[]", "abandoned": "dispatchId[]", "rebuilt": "boolean"}},
+    {"cmd": "factory-continuation.sh evaluate|complete|reconcile", "script": "scripts/factory-continuation.sh", "mutating": "complete and reconcile", "events": ["completion_observed", "dispatch_finished", "dispatch_isolated"], "see": "continuation"}
   ],
   "exit_codes": {
     "0": "ok",
@@ -123,9 +130,45 @@
     }
   },
   "consumes": [
-    {"interface": "issue-workflow.queue", "contractVersion": 1, "commands": ["ready", "claim", "release", "verify"], "contract": "issue-queue-contract.md"},
+    {"interface": "issue-workflow.queue", "contractVersion": 1, "commands": ["ready", "claim", "release", "verify", "observe", "hold"], "contract": "issue-queue-contract.md"},
     {"interface": "issue-workflow-remote", "version": 1, "operations": ["workflow.start", "workflow.status"], "contract": "remote-workflow-contract.json"}
   ],
+  "continuation": {
+    "section": "## Continuation",
+    "script": "scripts/factory-continuation.sh",
+    "commands": ["evaluate", "complete", "reconcile"],
+    "library": "sources scripts/factory-scheduler.sh; reuses its lock, events.jsonl, fencing, idempotency and sched_pass as the only dispatch logic; no loop and no claim logic of its own",
+    "evidence_ports": {
+      "queue": "issue-queue.sh observe (read-only GitHub view: issueState, pr.merged, pr.baseRef)",
+      "probe": "remote-workflow.sh status <n> (workflow.status: status, pr, finalOutcome, stopReason, failureClass, verification)",
+      "summary": "workflow-summary.sh show <n> (status, finalOutcome, pr, fullGate, fullGateHead, mergedAt, closeResult)"
+    },
+    "decisions": ["completed", "isolate", "pending"],
+    "rules": ["completed", "run_active", "no_run", "close_missing", "merge_missing", "evidence_incomplete", "run_failed", "run_cancelled", "gate_failed", "evidence_mismatch"],
+    "rules_by_decision": {
+      "completed": ["completed"],
+      "pending": ["run_active", "no_run", "close_missing", "merge_missing", "evidence_incomplete"],
+      "isolate": ["run_failed", "run_cancelled", "gate_failed", "evidence_mismatch"]
+    },
+    "rule_text": {
+      "completed": "probe passed, summary status=completed, closeResult=CLOSED, non-empty mergedAt, pr set, fullGate=PASS with a 40-hex fullGateHead or fullGate=NOT_REQUIRED, and queue observe issueState=CLOSED with pr.merged=true",
+      "run_active": "probe queued|running|awaiting_input|paused",
+      "no_run": "probe none",
+      "close_missing": "merged, issue still OPEN",
+      "merge_missing": "summary not yet merged",
+      "evidence_incomplete": "summary not completed while the probe passed",
+      "run_failed": "probe failed, including the CI fail stop reasons; recorded with stopReason/failureClass",
+      "run_cancelled": "probe cancelled",
+      "gate_failed": "fullGate=FAIL on a passed run",
+      "evidence_mismatch": "GitHub contradicts the summary: closed without merge or merged into another baseRef"
+    },
+    "transitions": {"completed": "acked -> finished (outcome done)", "isolate": "started|acked -> isolated", "pending": "no transition"},
+    "policy": {"env": "CLAUDE_ISSUE_CONTINUATION_ON_FAILURE", "values": ["continue", "halt"], "default": "continue", "continue": "after an isolation the next ready job may be dispatched through sched_pass", "halt": "after an isolation nothing further is dispatched"},
+    "event_ids": {"completed": "<dispatchId>.finish", "isolate": "<dispatchId>.isolate", "pending": "<dispatchId>.pending.<reason>"},
+    "failure": "a probe, summary or gh failure is exit 6 and records nothing",
+    "never_calls": ["authorize", "unhold", "refresh", "mode set dispatch"],
+    "never_auto_approves": "AUTO is never approved automatically; dispatch still requires queue authorization mode AUTO"
+  },
   "never": [
     "calls herdr directly",
     "runs a mutating gh command",

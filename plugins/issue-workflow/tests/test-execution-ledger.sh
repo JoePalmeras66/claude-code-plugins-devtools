@@ -800,6 +800,129 @@ case_summary_feed() {
   check 0 '.action == "done"'
 }
 
+case_events() {
+  run "$ledger" events "$issue"
+  check 3 '.error == "no_ledger"'
+  fixture_run
+  run "$ledger" transition "$issue" --phase fix --state recovering --ctx fix-1 --attempt-id a1 --generation 2
+  want 0
+  run "$ledger" finish "$issue" technical-failed
+  want 0
+  restart
+  freeze
+  local head_before files_before
+  head_before="$(cat "$head_file")"
+  files_before="$(ls -A "$recovery")"
+  run "$ledger" events "$issue"
+  want 0
+  jq -se --slurpfile raw "$log" --argjson issue "$issue" '
+    (map(keys_unsorted) | unique) == [["schema","seq","at","event","runId","issue","pr","ctx","attemptId","generation","state","prevState","finalOutcome","hash"]]
+    and map(.event) == ["begin","checkpoint","checkpoint","transition","finish","reopen"]
+    and map(.state) == ["running","running","running","recovering","stopped","running"]
+    and map(.prevState) == [null,"running","running","running","recovering","stopped"]
+    and map([.seq,.hash,.runId,.at]) == ($raw | map([.seq,.hash,.runId,.at]))
+    and all(.[]; .schema == 1 and .issue == $issue)
+    and .[3].ctx == "fix-1" and .[3].attemptId == "a1" and .[3].generation == 2
+    and .[4].finalOutcome == "technical-failed"' <<<"$out" >/dev/null || die "projection: $out"
+  [[ "$out" != *"$branch"* ]] || die 'events printed the branch'
+  frozen events
+  [[ "$(cat "$head_file")" == "$head_before" && "$(ls -A "$recovery")" == "$files_before" ]] || die 'events changed the recovery files'
+  run "$ledger" events "$issue" extra
+  want 64
+}
+
+case_events_archived() {
+  local ids=() archive i
+  for i in 1 2; do
+    start_run
+    ids+=("$run_id")
+    run "$ledger" finish "$issue" completed
+    want 0
+  done
+  start_run
+  ids+=("$run_id")
+  # A quarantined file is never read.
+  printf 'broken\n' >"$recovery/ledger-corrupt-1.jsonl"
+  run "$ledger" events "$issue"
+  want 0
+  jq -se --arg a "${ids[0]}" --arg b "${ids[1]}" --arg c "${ids[2]}" '
+    map([.runId,.seq,.event,.prevState]) == [[$a,1,"begin",null],[$a,2,"finish","running"],
+      [$b,1,"begin",null],[$b,2,"finish","running"],[$c,1,"begin",null]]' <<<"$out" >/dev/null || die "archived: $out"
+  # A corrupt archived run stops the command before the first line.
+  archive="$recovery/ledger-${ids[0]}.jsonl"
+  cp "$archive" "$MOCK_DIR/archive"
+  jq -c 'if .seq == 1 then .key = "other" else . end' "$MOCK_DIR/archive" | tr -d '\r' >"$archive"
+  run "$ledger" events "$issue"
+  check 7 '.error == "ledger_corrupt" and .reason == "hash_mismatch"'
+  [[ "$(wc -l <<<"$out")" -eq 1 ]] || die "events before the corrupt archive: $out"
+  head -n 1 "$MOCK_DIR/archive" >"$archive"
+  run "$ledger" events "$issue"
+  check 7 '.error == "ledger_corrupt" and .reason == "truncated"'
+  cp "$MOCK_DIR/archive" "$archive"
+  run "$ledger" events "$issue"
+  want 0
+}
+
+case_events_corrupt() {
+  fixture_run
+  flip_hash 2
+  freeze
+  run "$ledger" events "$issue"
+  check 7 '.error == "ledger_corrupt" and .reason == "hash_mismatch"'
+  [[ "$(wc -l <<<"$out")" -eq 1 ]] || die "events of a corrupt ledger: $out"
+  frozen 'events of a corrupt ledger'
+}
+
+# A copy of the scripts with a stub service: the hook runs after the write and the
+# unlock (the stub reads events, which takes the lock) and changes no result.
+case_notification_hook() {
+  local copy="$MOCK_DIR/plugin" hooks="$MOCK_DIR/hooks" plain
+  mkdir -p "$copy/scripts" "$MOCK_DIR/notifications"
+  cp "$plugin_root"/scripts/*.sh "$copy/scripts/"
+  cp "$plugin_root"/*.json "$copy/"
+  cat >"$copy/scripts/notification-service.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$MOCK_DIR/hooks"
+if [[ "$3" == ledger ]]; then
+  CLAUDE_ISSUE_FENCE_LOCK_SECONDS=1 bash "${BASH_SOURCE[0]%/*}/execution-ledger.sh" events "$5" | tail -n 1 | jq -r .event >>"$MOCK_DIR/hooks"
+fi
+echo noise
+exit 9
+EOF
+  export CLAUDE_ISSUE_NOTIFICATIONS_DIR="$MOCK_DIR/notifications"
+  ledger="$copy/scripts/execution-ledger.sh"
+  summary="$copy/scripts/workflow-summary.sh"
+  start_run
+  [[ ! -e "$hooks" ]] || die 'the hook ran without a configuration'
+  echo '{}' >"$MOCK_DIR/notifications/config.json"
+  run "$ledger" transition "$issue" --phase fix
+  check 0 '. == {"recorded":true,"seq":2}'
+  [[ "$(wc -l <<<"$out")" -eq 1 && "$err" == *notification-hook* ]] || die "hook output: $out $err"
+  mark plan_accepted
+  run "$ledger" finish "$issue" completed
+  check 0 '. == {"recorded":true,"seq":4}'
+  run "$ledger" finish "$issue" no-such-outcome
+  want 4
+  [[ "$(tr -d '\r' <"$hooks")" == "on-event --source ledger --issue $issue
+transition
+on-event --source ledger --issue $issue
+finish" ]] || die "ledger hooks: $(cat "$hooks")"
+  # The summary has the same bytes, stdout and exit code with and without the hook.
+  rm -f "$hooks"
+  CLAUDE_ISSUE_NOTIFICATIONS=off run "$summary" start "$issue" APPROVE
+  want 0
+  plain="$out$(cat "$workflow/workflow-summary.json")"
+  [[ ! -e "$hooks" ]] || die 'the disabled hook ran'
+  run "$summary" start "$issue" APPROVE
+  want 0
+  [[ "$out$(cat "$workflow/workflow-summary.json")" == "$plain" ]] || die "summary changed by the hook: $out"
+  run "$summary" set "$issue" route=SINGLE_FAST_PATH
+  want 0
+  run "$summary" stop "$issue" awaiting_manual_pr
+  want 0
+  [[ "$(grep -c '^on-event --source summary' "$hooks")" -eq 2 ]] || die "summary hooks: $(cat "$hooks")"
+}
+
 summary_stdout() { # the APPROVE path; the issue number is the only difference
   local class
   class="$(jq -r '.recoverClasses[0]' "$taxonomy" | tr -d '\r')"
@@ -1129,6 +1252,11 @@ run_batch \
   'old ledger stays valid' case_old_ledger_valid \
   'resume ignores liveness events' case_resume_ignores_liveness \
   'hook writes liveness events' case_liveness_hook
+run_batch \
+  'events projection' case_events \
+  'events archived runs' case_events_archived \
+  'events corrupt ledger' case_events_corrupt \
+  'notification hook changes no result' case_notification_hook
 run_batch 'summary feeds ledger' case_summary_feed
 run_case 'prepare refused after merge' case_prepare_after_merge
 run_case 'prepare reuses PR after restart' case_prepare_reuses_pr

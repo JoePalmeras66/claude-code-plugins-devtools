@@ -69,11 +69,13 @@ Besides enqueueing and reading jobs, `scripts/issue-queue.sh` provides the admis
 | `cancel <jobId>` | Sets the job `cancelled` |
 | `next` | Read-only: the dispatchable job of highest priority, then oldest `enqueuedAt`, then `jobId` |
 | `ready [--repo <repo>]` | Read-only: the whole dispatchable set and the blocked jobs (output below) |
+| `observe <jobId> [--pr <n>]` | Read-only: the GitHub issue state of the job and, with `--pr`, the merge state of a pull request (output below) |
 | `claim [<jobId>] --by <who> [--expect-revision r] [--lease-seconds s] [--event-id id]` | Admits and claims a job; returns the claim `token` |
 | `release <jobId> --token t [--outcome requeue\|done\|cancelled] [--event-id id]` | Ends a claim with the given outcome |
 | `recover` | Crash recovery (below) |
 | `verify` | Audit: checks the hash chain of `events.jsonl` against `events-head.json`; fails closed |
 | `log` | Audit: prints the event history |
+| `events [--after-seq <n>]` | Read-only: one projected line per event (output below) |
 
 The lease defaults to `CLAUDE_ISSUE_QUEUE_LEASE_SECONDS=3600`.
 
@@ -91,6 +93,44 @@ order with the admission reason id (`unauthorized`, `locked`, `closed`, `cycle`,
 `stale_snapshot`), then the claimed jobs with `reason:"status"`; `done` and `cancelled` jobs are omitted.
 `--repo` (any accepted repo form) limits both lists to that canonical repo id; dependencies are still evaluated
 against every job. A GitHub failure is exit 6 `github_transient`, an invalid argument exit 64.
+
+`observe` is read only and additive to version 1: it records no event and runs no recovery. It reads the job from
+the verified state under the lock, then outside the lock does a GET of `gh api repos/<owner>/<repo>/issues/<n>`
+(`.state`, `.state_reason`, `.closed_at`) and, with `--pr <n>`, of `gh api repos/<owner>/<repo>/pulls/<n>`
+(`.merged`, `.merged_at`, `.merge_commit_sha`, `.base.ref`); it never calls a mutating `gh` command. Exit 0 prints
+one JSON line:
+
+```json
+{"schema":1,"jobId":"q-…","repo":"<owner>/<repo>","issue":<n>,"issueState":"OPEN"|"CLOSED",
+ "stateReason":<string|null>,"closedAt":<string|null>,
+ "pr":null|{"number":<n>,"merged":<bool>,"mergedAt":<string|null>,"mergeCommitSha":<string|null>,"baseRef":"<branch>"}}
+```
+
+`stateReason`, `closedAt`, `mergedAt` and `mergeCommitSha` are passed through from GitHub unchanged (GitHub may
+report a `mergeCommitSha` for an unmerged pull request; `merged` is authoritative). An unknown job is exit 3
+`job_not_found`; a GitHub failure or an unexpected GitHub response is exit 6 `github_transient` (fail closed,
+`events.jsonl` unchanged); an invalid `jobId` or `--pr` is exit 64.
+
+`events` is read only and additive to version 1: it records no event, runs no recovery and reads no GitHub state.
+Under the lock and after the chain check it prints one JSON line per event with `seq` above `--after-seq`
+(default `0`), in `seq` order:
+
+```json
+{"schema":1,"seq":<n>,"at":"<ISO UTC>","type":"<event type>","jobId":"q-…","repo":"<owner>/<repo>","issue":<n>,
+ "mode":"AUTO"|"APPROVE","status":"<job status>","authorized":<bool>,"openJobs":<n>,"hash":"<event hash>"}
+```
+
+`status`, `authorized` (an authorization exists and its mode matches the job mode) and `openJobs` (the number of
+jobs that are neither `done` nor `cancelled`) are the values after that event. The output never holds a claim
+token, login, title or body. `--after-seq` equal to the head prints nothing; above the head it is exit 5
+`conflict`; an invalid value is exit 64; a broken chain is exit 7 `queue_corrupt`.
+
+## Notification hook
+
+After `enqueue`, `authorize`, `refresh`, `cancel` and `release` the queue calls the best-effort hook of
+`scripts/notification-hook.sh` ([`notification-contract.md`](notification-contract.md)). It runs after the event is
+durable and the lock is released, does nothing without a configured outbox, and changes neither stdout, the exit
+code nor the queue files. The queue never reads a notification; a missed hook is caught up from `events`.
 
 ## Exit codes
 
