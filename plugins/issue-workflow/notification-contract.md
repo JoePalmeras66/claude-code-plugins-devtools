@@ -51,8 +51,8 @@ A field the source does not have is `null`, never invented.
 |---|---|
 | `DECISION_REQUIRED` | decision event (#476 port) of type `decision` with status `open` |
 | `APPROVAL_REQUIRED` | queue: a job becomes queued without an authorization matching its mode; summary in APPROVE: stop `awaiting_manual_pr` or `awaiting_manual_merge` |
-| `WORKFLOW_BLOCKED` | ledger: event `finish` with state `stopped`; summary in APPROVE: any other stop except `user_cancelled`, `plan_rejected` and `provider_exhausted` |
-| `USAGE_LIMIT_REACHED` | ledger: state changes to `paused` (#418); summary in either mode: stop `provider_exhausted` |
+| `WORKFLOW_BLOCKED` | ledger: event `finish` with state `stopped`; summary in APPROVE: any other stop except `user_cancelled` and `plan_rejected` |
+| `USAGE_LIMIT_REACHED` | ledger: state changes to `paused` (#418). Only `AUTO` runs have a ledger, so a usage pause in `APPROVE` gives no notification yet |
 | `WORKFLOW_RESUMED` | ledger: event `reopen`, or state `paused` to `running` (#418) |
 | `ISSUE_COMPLETED` | ledger: `finish` with state `completed`; summary in APPROVE: status `completed` |
 | `QUEUE_EMPTY` | queue: the number of jobs that are neither `done` nor `cancelled` changes from above zero to zero |
@@ -68,7 +68,7 @@ A field the source does not have is `null`, never invented.
 
 A cursor whose hash no longer matches the source is `source_diverged`: exit 7, nothing recorded.
 
-The summary fingerprint is the SHA-256 over issue, mode, status, stop reason, PR, `timings.total.startedAt`/`finishedAt` and `epoch`; `epoch` rises when a stopped or completed summary is seen running again. In mode AUTO the ledger owns completed, blocked and resumed, so the summary contributes only `provider_exhausted`.
+The summary fingerprint is the SHA-256 over issue, mode, status, stop reason, PR, `timings.total.startedAt`/`finishedAt` and `epoch`; `epoch` rises when a stopped or completed summary is seen running again. In mode AUTO the ledger owns completed, blocked, paused and resumed, so the summary contributes nothing.
 
 A decision event is `{schema:"iw.decision-event",version:1,eventId,repo,issue,sessionId,runId,attempt,seq,at,type,status,decisionId}`. Unknown versions, unknown types and fields that fail their pattern are refused; a description or excerpt is dropped. `problem` and `solution` events give no notification. The same `eventId` with other content is exit 5. An `open` event older than a recorded `resolved` event of the same `decisionId` is recorded as superseded and not delivered.
 

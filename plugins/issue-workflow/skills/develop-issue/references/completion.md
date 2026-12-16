@@ -4,7 +4,7 @@ For `AUTO`, show the diff, status and branch of `<auto>` and confirm the issue b
 
 Only after `VERIFICATION: PASS` (`local` mode) or `VERIFICATION: READY_FOR_CI` (`ci` mode). `READY_FOR_CI` is no `PASS`: the full gate is still `FULL_GATE: CI_PENDING` until `atomic-pr.sh wait-ci` reports the required PR-CI check green on the exact pushed PR head, and a CI result is never reused for another head.
 
-1. Show the issue number, selected workflow mode, `git diff HEAD --stat`, the verifier's summary lines, the paths of `plan.md` and the final verification report, and in parallel mode `packages.ini`, the number of packages and waves, and the merge report paths. Name every context that ran on a fallback profile after an `exhausted` outcome, e.g. "`issue-implementer` ran on the fallback profile `<name>` because `<primary>` reported exhaustion".
+1. Show the issue number, selected workflow mode, `git diff HEAD --stat`, the verifier's summary lines, the paths of `plan.md` and the final verification report, and in parallel mode `packages.ini`, the number of packages and waves, and the merge report paths. Report usage pause and resume cycles for each affected context using `usage-pause.sh status <number> [<ctx>]`.
 2. Show `git status --short`, the current branch, and confirm `git worktree list` shows only the main working tree and `.claude/worktrees/workflow/issue-<number>/herdr/` holds no context record (run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/herdr-context.sh" cleanup <number>` when it does; it is idempotent and touches no git state).
 3. In `APPROVE` mode, preserve the existing behavior: do not close the issue, push, commit, or create/merge a pull request unless the user explicitly invokes `/issue-workflow:atomic-commits-and-open-pr <number> [mode=APPROVE]` (or otherwise explicitly asks). Do not invoke `close-issue` automatically. Then record the hand-off: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summary.sh" stop <number> awaiting_manual_pr`. In `ci` mode also show `FULL_GATE: CI_PENDING` and state `WORKFLOW_RESULT: READY_FOR_CI`: the full gate runs in the required PR-CI check once the user invokes the atomic PR skill, which waits for it before it reports the PR ready to merge.
 4. In `AUTO` mode, run the completion yourself, in this order and without invoking any other skill (the full contract is `${CLAUDE_PLUGIN_ROOT}/auto-completion.md`). After a process restart, start completion with its `## Restart` section (`completion-state.sh`):
@@ -34,8 +34,7 @@ For `AUTO`, the specific acceptance, replan and repair rows below take precedenc
 | `AUTO` stall budget or role runtime deadline exhausted through `role-recovery.sh check` (step 4e.3) | `stalled` |
 | `WORK PACKAGES: BLOCKED`, `waves` exit 3 (step 3) | `work_packages_blocked` |
 | `AUTO` manifest still invalid after bounded replans (step 3) | `replan_budget_exhausted` |
-| `IMPLEMENTATION_STATUS: BLOCKED`, turn or wait budget exhausted (step 4; APPROVE also uses this for second `exhausted`) | `implementation_blocked` |
-| `AUTO` provider exhausted after the fallback (step 4e.5) | `provider_exhausted` |
+| `IMPLEMENTATION_STATUS: BLOCKED`, turn or wait budget exhausted (step 4) | `implementation_blocked` |
 | `AUTO` profile/gate refusal or role mismatch (section R.3, role-recovery invariant) | `runtime_invariant` |
 | `MERGE_STATUS: BLOCKED` or a missing/malformed merge report (step 4b.6) | `merger_blocked` |
 | `AUTO` merge still blocked or without verdict after bounded rebuilds (step 4b.6) | `merge_repair_exhausted` |

@@ -60,8 +60,8 @@
 #
 # --fallback starts the role on the fallback profile its primary profile names
 # (`profile resolve <role> --fallback`, 3 no_fallback when it names none). It
-# is explicit, never automatic: the orchestrator passes it only after an
-# `exhausted` outcome (exit 11) or a `fallback` decision of role-recovery.sh,
+# is explicit, never automatic: the orchestrator passes it only after a
+# `fallback` decision of role-recovery.sh (stall or blocked delegate),
 # at most once per recovery chain, and the record keeps
 # `fallbackUsed: true` and `profile.fallbackOf` so the run can be reported.
 # The adapter and gate rules apply to the fallback's kind exactly as to a
@@ -217,12 +217,15 @@
 # Provider exhaustion (a runtime state, never a verdict on the work): when the
 # profile of the record declares `exhausted` — an ERE that Herdr's configuration
 # owns, e.g. a usage-limit message — `start` (after a startup failure), `prompt`,
-# `wait` and `observe` match it against the pane tail they read. A match is the
+# `wait` and `observe` match it against the pane tail they read. After a usage
+# resume, the limit lines known at the pause (usageResume.known) never match:
+# the kept pane still shows them. Text after the first prompt sent since the
+# resume, or after the last usageResume marker, is always new. A match is the
 # outcome `exhausted` with exit 11, its own failure domain next to blocked (7),
-# ambiguous (8) and exited (10); nothing is sent to the pane and no fallback is
-# chosen here. After `exhausted` or a `fallback` decision of role-recovery.sh,
-# the orchestrator may reopen the context and start with --fallback once per
-# recovery chain.
+# ambiguous (8) and exited (10); nothing is sent to the pane. The orchestrator
+# must pause the job (usage-pause.sh pause); never start another profile for
+# exhaustion. --fallback is reserved for a `fallback` decision of
+# role-recovery.sh (stall or blocked delegate).
 #
 # Record fields added to .claude/worktrees/workflow/issue-<n>/herdr/<ctx>.json:
 #   role (the logical workflow role of --role, stored apart from agentName,
@@ -296,7 +299,8 @@
 # no_dialog_profile;
 # 3 unknown_profile/no_fallback and 4 invalid_profile/config_missing from the
 # profile resolver (passed through with the resolver's code in the message);
-# 11 exhausted (the provider of the resolved profile reported no usage left);
+# 11 exhausted (the provider of the resolved profile reported no usage left;
+# pause the job with usage-pause.sh pause, never start another profile);
 # 2 precondition (not the main working tree, no context record, record
 # without an agent); 4 agent_name_taken (the name lives in another pane);
 # 5 stale context, no_pane, startup_blocked (agent_not_ready: the agent
@@ -319,6 +323,8 @@ context_sh="$script_dir/herdr-context.sh"
 source "$script_dir/roles.sh"
 # load_settings_env: the verifier allowlist reads the project's CLAUDE_ISSUE_* keys.
 source "$script_dir/config.sh"
+# shellcheck source=usage-adapters.sh
+source "$script_dir/usage-adapters.sh"
 
 usage() {
   cat >&2 <<'USAGE'
@@ -338,8 +344,8 @@ selection role that runs before an issue number exists.
 <role> is one of the logical workflow roles (roles.sh list); it is required for
 start and says nothing about the provider, model or execution mode: Herdr
 resolves those from the role (herdr.sh profile resolve <role>). --fallback
-starts the role on the fallback profile its profile names, only after an
-`exhausted` outcome (exit 11) or a `fallback` decision of role-recovery.sh,
+starts the role on the fallback profile its profile names, only after a
+`fallback` decision of role-recovery.sh (stall or blocked delegate),
 and at most once per recovery chain. resume uses the profile's safe continue
 policy and takes no --decision.
 USAGE
@@ -762,7 +768,7 @@ cmd_start() {
     reply_extract '[if .type == "agent_started" and (.agent.pane_id | type == "string") then "ok" else "bad" end, (.agent | tojson)]' \
       || fail 65 "unexpected reply to \`agent start\`: $reply"
     [[ ${reply_fields[0]} == ok ]] || fail 65 "unexpected reply to \`agent start\`: $reply"
-    update_record '. + {role: $role, agentName: $name, agentPaneId: $agent.pane_id, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: ($agent.agent_status // "unknown")} | del(.startupError, .delegateLost) | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
+    update_record '. + {role: $role, agentName: $name, agentPaneId: $agent.pane_id, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: ($agent.agent_status // "unknown")} | del(.startupError, .delegateLost, .usageResume, .exhausted) | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
       --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       --argjson agent "${reply_fields[1]}" "${record_args[@]}" --args -- "${argv[@]}"
     jq -cn --argjson agent "${reply_fields[1]}" --argjson record "$record" \
@@ -771,7 +777,7 @@ cmd_start() {
   fi
   case "$reply_error_code" in
     agent_not_ready)
-      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "blocked", startupError: "agent_not_ready"} | del(.delegateLost) | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
+      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "blocked", startupError: "agent_not_ready"} | del(.delegateLost, .usageResume, .exhausted) | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
         --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${record_args[@]}" --args -- "${argv[@]}"
       recorded_name="$agent_name"
       agent_status=blocked
@@ -779,7 +785,7 @@ cmd_start() {
       fail 5 "startup_blocked: $agent_name is waiting at a dialog during startup in pane $pane ($reply_error_message); inspect it with \`herdr agent read $agent_name\` and ask the user before answering"
       ;;
     timeout)
-      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "unknown", startupError: "timeout"} | del(.delegateLost) | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
+      update_record '. + {role: $role, agentName: $name, agentPaneId: $pane, agentKind: $kind, adapter: $adapter, gates: $gates, profile: $profile, commit: ($profile.commit // "self"), delegate: $profile.delegate, resolvedBy: $resolvedBy, fallbackUsed: $fallbackUsed, gatesEnforcedBy: $gatesEnforcedBy, argv: $ARGS.positional, startedAt: $now, agentStatus: "unknown", startupError: "timeout"} | del(.delegateLost, .usageResume, .exhausted) | (if $reportPath != "" and $statusKey != "" then .reportPath = $reportPath | .statusKey = $statusKey else del(.reportPath, .statusKey) end)' \
         --arg role "$role" --arg adapter "$adapter" --argjson gates "$gates_json" --arg name "$agent_name" --arg pane "$pane" --arg kind "$kind" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${record_args[@]}" --args -- "${argv[@]}"
       recorded_name="$agent_name"
       agent_status=unknown
@@ -884,21 +890,46 @@ read_pane_soft() {
 pane_read_done=0
 pane_read_failed=0
 
-# check_exhausted <where> [pane-already-read]: exits 11 when the pane tail
-# matches the profile's exhaustion pattern. The caller passes a second argument
-# when $tail already holds a fresh read (or pane_read_done says so).
+# check_exhausted <where> [pane-already-read]: exits 11 when the pane tail, or
+# after a usage resume the text that is new since then, matches the pattern.
+# The caller passes a second argument when $tail already holds a fresh read.
 check_exhausted() {
-  local pattern where="$1" reuse="${2:-}"
+  local pattern marker prompt_marker known match_tail where="$1" reuse="${2:-}"
   pattern="$(exhaustion_pattern)"
   [[ -n "$pattern" ]] || return 0
   if [[ -z "$reuse" && "$pane_read_done" != 1 ]]; then
     read_pane_soft 200 || return 0
   fi
-  grep -Eq -- "$pattern" <<<"$tail" || return 0
+  match_tail="$tail"
+  marker="$(printf '%s' "$record" | jq -r '.usageResume.marker // empty' | tr -d '\r')"
+  if [[ -n "$marker" ]]; then
+    # A missing marker has scrolled out: the complete read is newer.
+    match_tail="$text"
+    if [[ "$text" == *"$marker"* ]]; then
+      # ## removes through the last literal marker, including older limit text.
+      match_tail="${text##*"$marker"}"
+    else
+      known="$(printf '%s' "$record" | jq -c '.usageResume.known // []' | tr -d '\r')"
+      # A prompt sent since the resume separates old from new text as well.
+      prompt_marker="$(printf '%s' "$record" | jq -r 'if .usageResume.lastSeq != null and (.lastPrompt.seq // 0) > .usageResume.lastSeq then .lastPrompt.marker // empty else empty end' | tr -d '\r')"
+      if [[ -n "$prompt_marker" && "$text" == *"$prompt_marker"* ]]; then
+        match_tail="${text##*"$prompt_marker"}"
+      elif [[ "$known" != '[]' ]]; then
+        match_tail="$(usage_strip_known "$text" "$pattern" "$known")"
+      fi
+    fi
+  fi
+  if ! grep -Eq -- "$pattern" <<<"$match_tail"; then
+    # Known lines that scrolled out must not hide an equal message after this prompt.
+    if [[ "$where" == prompt && -n "${known:-}" && "$known" != '[]' ]]; then
+      update_record '.usageResume.known = $known' --argjson known "$(usage_known_limits "$text" "$pattern")"
+    fi
+    return 0
+  fi
   update_record '.agentStatus = $status | .exhausted = {at: $now, where: $where, pattern: $pattern, outputFile: $file}' \
     --arg status "${agent_status:-unknown}" --arg now "$(now)" --arg where "$where" --arg pattern "$pattern" --arg file "$output_file"
   emit_outcome exhausted "${agent_status:-unknown}" \
-    "the pane of $recorded_name matches the exhaustion pattern of its profile ($where): the provider reports no usage left; nothing was sent — close the context, reopen it and start once with --fallback" \
+    "the pane of $recorded_name matches the exhaustion pattern of its profile ($where): the provider reports no usage left; nothing was sent — pause the job (usage-pause.sh pause); never start another profile" \
     "$(jq -cn --arg file "$output_file" --arg tail "$tail" --arg profile "$record_profile_name" \
       '{outputFile: $file, tail: $tail, profile: $profile}' | tr -d '\r')"
   exit 11

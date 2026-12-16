@@ -204,8 +204,7 @@ t_ledger_cursor() {
 t_summary_approve() {
   local row reason type
   for row in 'awaiting_manual_pr APPROVAL_REQUIRED' 'awaiting_manual_merge APPROVAL_REQUIRED' \
-      'verification_blocked WORKFLOW_BLOCKED' 'stalled WORKFLOW_BLOCKED' \
-      'provider_exhausted USAGE_LIMIT_REACHED'; do
+      'verification_blocked WORKFLOW_BLOCKED' 'stalled WORKFLOW_BLOCKED'; do
     read -r reason type <<<"$row"
     summary_is APPROVE stopped "$reason"
     call 0 nsrc_summary 7 null
@@ -236,10 +235,6 @@ t_summary_auto() {
     call 0 nsrc_summary 7 null
     types '[]'
   done
-  summary_is AUTO stopped provider_exhausted
-  call 0 nsrc_summary 7 null
-  types '["USAGE_LIMIT_REACHED"]'
-  check '.candidates[0].mode == "AUTO"'
 }
 t_summary_cursor() {
   local first cursor
@@ -414,7 +409,7 @@ run_case 'ledger: paused and paused to running (#418 fixture)' t_ledger_paused
 run_case 'ledger: other events give nothing' t_ledger_quiet
 run_case 'ledger: cursor across archived runs, diverged cursor is 7' t_ledger_cursor
 run_case 'summary APPROVE: every mapping row' t_summary_approve
-run_case 'summary AUTO: only provider_exhausted' t_summary_auto
+run_case 'summary AUTO: no notification' t_summary_auto
 run_case 'summary: fingerprint dedupe and epoch' t_summary_cursor
 run_case 'summary: fingerprint covers every listed field' t_summary_fingerprint
 run_case 'summary: invalid is 7, missing is 3' t_summary_corrupt

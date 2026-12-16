@@ -245,6 +245,11 @@
         "plugins/issue-workflow/remote-workflow.md",
         "plugins/issue-workflow/scripts/herdr-result.sh",
         "plugins/issue-workflow/scripts/role-recovery.sh",
+        "plugins/issue-workflow/scripts/usage-adapters.sh",
+        "plugins/issue-workflow/scripts/usage-adapters/claude.sh",
+        "plugins/issue-workflow/scripts/usage-adapters/codex.sh",
+        "plugins/issue-workflow/scripts/usage-pause.sh",
+        "plugins/issue-workflow/usage-pause-contract.md",
         "plugins/issue-workflow/scripts/material-progress.sh",
         "plugins/issue-workflow/scripts/hooks/record-tool-progress.sh",
         "plugins/issue-workflow/scripts/attempt-fence.sh",
@@ -289,6 +294,9 @@
         "plugins/issue-workflow/tests/test-herdr-resume.sh",
         "plugins/issue-workflow/tests/test-herdr-smoke.sh",
         "plugins/issue-workflow/tests/test-role-recovery.sh",
+        "plugins/issue-workflow/tests/test-usage-adapters.sh",
+        "plugins/issue-workflow/tests/test-usage-pause.sh",
+        "plugins/issue-workflow/tests/test-usage-pause-e2e.sh",
         "plugins/issue-workflow/tests/test-material-progress.sh",
         "plugins/issue-workflow/tests/fixtures/stall",
         "plugins/issue-workflow/tests/test-attempt-fence.sh",
@@ -1392,6 +1400,39 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-role-recovery.sh"
+      }
+    },
+    {
+      "id": "iw-usage-adapters",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-usage-adapters.sh"
+      }
+    },
+    {
+      "id": "iw-usage-pause",
+      "domain": "herdr",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-usage-pause.sh"
+      }
+    },
+    {
+      "id": "iw-usage-pause-e2e",
+      "domain": "herdr",
+      "class": "integration",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-usage-pause-e2e.sh"
       }
     },
     {

@@ -29,12 +29,9 @@
     },
     "WORKFLOW_BLOCKED": {
       "ledger": "event finish with state stopped",
-      "summary": "mode APPROVE: any other stop except user_cancelled, plan_rejected and provider_exhausted"
+      "summary": "mode APPROVE: any other stop except user_cancelled and plan_rejected"
     },
-    "USAGE_LIMIT_REACHED": {
-      "ledger": "state changes to paused (#418)",
-      "summary": "either mode: stop provider_exhausted"
-    },
+    "USAGE_LIMIT_REACHED": {"ledger": "state changes to paused (#418)"},
     "WORKFLOW_RESUMED": {"ledger": "event reopen, or state paused to running (#418)"},
     "ISSUE_COMPLETED": {
       "ledger": "event finish with state completed",
@@ -51,7 +48,7 @@
       "cursor_scope": "issue",
       "fingerprint": "sha256 over issue, mode, status, stop reason, PR, timings.total.startedAt, timings.total.finishedAt and epoch",
       "epoch": "rises when a stopped or completed summary is seen running again",
-      "mode_AUTO": "contributes only provider_exhausted; the ledger owns completed, blocked and resumed"
+      "mode_AUTO": "contributes nothing; the ledger owns completed, blocked, paused and resumed"
     },
     "decision": {
       "port": "notification-service.sh publish (one event on stdin)",

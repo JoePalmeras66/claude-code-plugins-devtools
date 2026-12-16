@@ -6,4 +6,6 @@ Phase timings: only through `bash "${CLAUDE_PLUGIN_ROOT}/scripts/workflow-summar
 
 A summary or timing call that exits non-zero is reported (command and exit code) in the final summary and changes nothing else: never a gate, a verdict, the mode, a retry or the next step.
 
+In the final summary, print the result of `bash "${CLAUDE_PLUGIN_ROOT}/scripts/usage-pause.sh" status <number>` so each context's usage pause and resume cycles are visible. This status is for reporting only and never decides a gate or the next step.
+
 In `AUTO`, before the first summary call of a run and on resume, follow Ledger start and Resume in the Execution ledger section of `${CLAUDE_PLUGIN_ROOT}/auto-contract.md`. `APPROVE` makes no ledger call.

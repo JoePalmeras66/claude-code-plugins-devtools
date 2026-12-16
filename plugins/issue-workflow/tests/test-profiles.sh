@@ -297,6 +297,17 @@ check_documented_busy 'profile README' 6 "$repo_root/herdr-plugins/issue-workflo
 check_documented_busy 'workflow README' 1 "$plugin_root/README.md" suggestion
 check_documented_busy 'setup skill' 1 "$tmp/setup-SKILL.md" suggestion
 
+# README guidance must keep exhaustion on the active profile; resolver behavior below is unchanged.
+profiles_readme="$repo_root/herdr-plugins/issue-workflow-profiles/README.md"
+for pin in 'pauses that context and resumes the same role and profile' 'does not choose `fallback` for exhaustion' 'recovery after a stall or blocked delegate'; do
+  grep -Fq -- "$pin" "$profiles_readme" || { echo "profile README must state: $pin" >&2; exit 1; }
+done
+for obsolete in provider_exhausted CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES; do
+  if grep -Fq -- "$obsolete" "$profiles_readme"; then
+    echo "profile README must not contain $obsolete" >&2; exit 1
+  fi
+done
+
 # --- the documented kind = codex alternative ---------------------------------
 # Not the recommendation, but still a valid configuration: ${model} is expanded
 # in args, a trailing comment is stripped, exhausted and fallback pass through.

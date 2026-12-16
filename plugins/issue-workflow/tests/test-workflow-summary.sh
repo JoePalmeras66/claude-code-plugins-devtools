@@ -1020,8 +1020,8 @@ assert_durations 45
 
 # --------------------------------------------------------- metric contract
 
-metric_keys='["schema","waitRounds","devServerStarts","fullGateRuns","fullGateFailures","diagnosticFullGateRuns","roleFullGateRuns","focusedTestRuns","criteriaPassed","criteriaTotal"]'
-blank_metrics='{"schema":1,"waitRounds":0,"devServerStarts":0,"fullGateRuns":0,"fullGateFailures":0,"diagnosticFullGateRuns":0,"roleFullGateRuns":0,"focusedTestRuns":0,"criteriaPassed":0,"criteriaTotal":0}'
+metric_keys='["schema","waitRounds","devServerStarts","fullGateRuns","fullGateFailures","diagnosticFullGateRuns","roleFullGateRuns","focusedTestRuns","usageLimitPauses","usageLimitResumes","criteriaPassed","criteriaTotal"]'
+blank_metrics='{"schema":1,"waitRounds":0,"devServerStarts":0,"fullGateRuns":0,"fullGateFailures":0,"diagnosticFullGateRuns":0,"roleFullGateRuns":0,"focusedTestRuns":0,"usageLimitPauses":0,"usageLimitResumes":0,"criteriaPassed":0,"criteriaTotal":0}'
 
 expect 3 metric 63 add waitRounds
 [[ "$out" == '{"error":"no_summary"}' && ! -e "$(file_of 63)" ]] || fail "metric without summary must match set"
@@ -1043,7 +1043,7 @@ expect 0 metric 60 add waitRounds 4
 [[ "$(tj 60 .metrics.waitRounds)" == 5 ]] || fail "add n must increment"
 expect 0 metric 60 add waitRounds 0
 [[ "$(tj 60 .metrics.waitRounds)" == 5 ]] || fail "add zero must keep the value"
-for counter in devServerStarts fullGateRuns fullGateFailures roleFullGateRuns focusedTestRuns; do
+for counter in devServerStarts fullGateRuns fullGateFailures roleFullGateRuns focusedTestRuns usageLimitPauses usageLimitResumes; do
   expect 0 metric 60 add "$counter" 2
   [[ "$(tj 60 ".metrics.$counter")" == 2 ]] || fail "$counter add failed"
 done
@@ -1055,6 +1055,7 @@ expect 0 metric 60 set criteriaPassed 3
 expect 0 metric 60 set criteriaPassed 1
 expect 0 metric 60 set criteriaTotal 5
 [[ "$(tj 60 '[.metrics.criteriaPassed,.metrics.criteriaTotal]')" == '[1,5]' ]] || fail "set must overwrite criteria counters"
+[[ "$(tj 60 '[.metrics.usageLimitPauses,.metrics.usageLimitResumes]')" == '[2,2]' ]] || fail "usage limit counters must be independent and additive"
 cp "$(file_of 60)" "$tmp/valid-metrics"
 for bad in 'add unknown 1' 'set unknown 1' 'set waitRounds 1' 'add criteriaPassed 1' \
   'increment waitRounds 1' 'add waitRounds -1' 'add waitRounds 1.5' 'add waitRounds x' \
@@ -1091,6 +1092,19 @@ expect 0 metric 62 set criteriaTotal 4
 [[ "$(tj 62 .metrics)" == "${blank_metrics/\"criteriaTotal\":0/\"criteriaTotal\":4}" ]] || fail "set as first metric must initialize zero counters"
 expect 0 stop 62 gate_failed
 [[ "$(tj 62 .metrics.criteriaTotal)" == 4 ]] || fail "stop must retain metrics"
+
+# A pre-upgrade metrics object remains readable. show is byte preserving; the
+# next metric write fills both new keys with zero in the pinned order.
+expect 0 start 64 AUTO
+expect 0 metric 64 add waitRounds 3
+jq -c 'del(.metrics.usageLimitPauses,.metrics.usageLimitResumes)' "$(file_of 64)" >"$tmp/old-summary"
+cp "$tmp/old-summary" "$(file_of 64)"
+expect 0 show 64
+same_bytes "$(file_of 64)" "$tmp/old-summary" || fail "show must not migrate old metrics"
+[[ "$out" == "$(cat "$tmp/old-summary")" ]] || fail "show must print existing summary without validation"
+expect 0 metric 64 add usageLimitPauses
+[[ "$(tj 64 '.metrics | keys_unsorted')" == "$metric_keys" ]] || fail "metric write must migrate old metric keys in order"
+[[ "$(tj 64 '[.metrics.waitRounds,.metrics.usageLimitPauses,.metrics.usageLimitResumes]')" == '[3,1,0]' ]] || fail "metric write must treat absent counters as zero"
 
 # ------------------------------------------- set rejection rules (issue 320)
 # expect_set_rejection <issue> <jq field test> <pairs...>: exit 3, error first,

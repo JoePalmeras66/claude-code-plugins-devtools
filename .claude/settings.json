@@ -16,7 +16,9 @@
     "CLAUDE_ISSUE_SELECTIVE_MODE": "active",
     "CLAUDE_ISSUE_INTEGRATION_BRANCH": "develop",
     "CLAUDE_ISSUE_RELEASE_BRANCH": "master",
-    "CLAUDE_ISSUE_RELEASE_CI_CHECK": "required"
+    "CLAUDE_ISSUE_RELEASE_CI_CHECK": "required",
+    "CLAUDE_ISSUE_DEV_SERVER_CMD": "python -m http.server 8765 --bind 127.0.0.1",
+    "CLAUDE_ISSUE_DEV_SERVER_URL": "http://127.0.0.1:8765/"
   },
   "enabledPlugins": {
     "issue-workflow@devtools": true

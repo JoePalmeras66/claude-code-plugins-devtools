@@ -23,8 +23,10 @@ if [[ ( "$1" == resolve || "$1" == trace ) && ! -r "$changes_file" ]]; then
   printf 'SELECTION=all\nDIAG invalid_change changes\n'
   exit 3
 fi
-changes=''
-[[ "$1" != resolve && "$1" != trace ]] || changes="$(cat -- "$changes_file")"
+# The change list goes to jq as a file, not as an argument: a long list
+# exceeds the Windows command-line limit ("Argument list too long").
+changes_args=(--arg changes '')
+[[ "$1" != resolve && "$1" != trace ]] || changes_args=(--rawfile changes "$changes_file")
 
 filter=$(cat <<'JQ'
 def arr: if type == "array" then . else [] end;
@@ -187,7 +189,7 @@ JQ
 )
 
 output=''
-if ! output="$(jq -nr --arg mode "$1" --arg changes "$changes" --slurpfile inv "$2" --slurpfile caps "$contract" "$filter" 2>/dev/null | tr -d '\r')"; then
+if ! output="$(jq -nr --arg mode "$1" "${changes_args[@]}" --slurpfile inv "$2" --slurpfile caps "$contract" "$filter" 2>/dev/null | tr -d '\r')"; then
   if [[ "$1" == resolve || "$1" == trace ]]; then printf 'SELECTION=all\n'; fi
   printf 'DIAG format inventory\n'
   exit 3

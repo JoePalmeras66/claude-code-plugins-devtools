@@ -104,7 +104,6 @@
     "close_blocked": "AUTO_TECHNICAL_FAILED",
     "close_no_verdict": "AUTO_TECHNICAL_FAILED",
     "runtime_dialog": "AUTO_TECHNICAL_FAILED",
-    "provider_exhausted": "AUTO_TECHNICAL_FAILED",
     "runtime_invariant": "AUTO_TECHNICAL_FAILED",
     "ci_recovery_exhausted": "AUTO_TECHNICAL_FAILED",
     "implementation_blocked": "IMPLEMENTATION_DEFECT",
@@ -133,7 +132,6 @@
   },
   "technicalSignals": {
     "stale_attempt": "AUTO_RECOVERABLE",
-    "circuit_open": "AUTO_RECOVERABLE",
     "runtime_missing": "RUNTIME_TRANSIENT",
     "provider_outage": "RUNTIME_TRANSIENT",
     "github_transient": "RUNTIME_TRANSIENT",
