@@ -81,10 +81,12 @@ orphan_tag="$$$RANDOM"
 orphan_marker="iw-e2e-orphan-marker-$orphan_tag"
 orphan_sleep="3600.$orphan_tag"
 # Keep the marked shell alive until the harness's orphan guard kills it. A
-# finite sleep can finish before the guard takes its ps snapshot under load.
+# short sleep can finish before the guard takes its ps snapshot under load. No
+# loop: the guard kills in any order, and a shell that outlives its sleep would
+# start a new one that the snapshot does not know.
 {
   printf '%s\n' "$hdr"
-  printf '| AC-1 | AC-1 | command | bash -c '"'"'while :; do sleep %s & echo $! >>"$2"; touch "$1"; wait $!; done'"'"' "$TMPDIR/%s" "$TMPDIR/orphan.ready" "%s" >/dev/null 2>&1 & echo $! >>"%s"; for i in $(seq 1200); do test -f "$TMPDIR/orphan.ready" && break; sleep 0.1; done; test -f "$TMPDIR/orphan.ready"; echo PASS a | - | no |\n' \
+  printf '| AC-1 | AC-1 | command | bash -c '"'"'sleep %s & echo $! >>"$2"; touch "$1"; wait $!; :'"'"' "$TMPDIR/%s" "$TMPDIR/orphan.ready" "%s" >/dev/null 2>&1 & echo $! >>"%s"; for i in $(seq 1200); do test -f "$TMPDIR/orphan.ready" && break; sleep 0.1; done; test -f "$TMPDIR/orphan.ready"; echo PASS a | - | no |\n' \
     "$orphan_sleep" "$orphan_marker" "$tmp/orphan.sleep-pids" "$tmp/orphan.pids"
 } >"$tmp/tasks-orphan.md"
 
