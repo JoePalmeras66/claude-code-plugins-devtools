@@ -243,6 +243,54 @@ case_auditable() {
   last '.event == "reopen" and .state == "running" and .finalOutcome == null and .recoveryCount == 1'
 }
 
+case_paused_resume() {
+  fixture_run
+  run "$ledger" transition "$issue" --phase implementation --ctx wp-a --state paused
+  check 0 '.recorded == true'
+  last '.state == "paused" and .ctx == "wp-a"'
+  freeze
+  restart
+  frozen 'begin on a paused run'
+  last '.state == "paused" and .ctx == "wp-a"'
+  run "$ledger" resume "$issue"
+  check 0 '.action == "resume" and .next == "implement" and .next != "plan"
+    and .paused == ["wp-a"] and .lastSafeCheckpoint == "package_complete"
+    and .completed == ["plan_accepted","package_complete"] and .completedPackages == ["a"]'
+  frozen 'resume on a paused run'
+  run "$ledger" verify "$issue"
+  check 0 '.valid == true and .records == 4'
+}
+
+case_paused_without_checkpoint() {
+  start_run
+  run "$ledger" transition "$issue" --phase implementation --ctx wp-a --state paused
+  check 0 '.recorded == true'
+  run "$ledger" resume "$issue"
+  check 0 '.action == "resume" and .next == "implement" and .paused == ["wp-a"]
+    and .completed == [] and .lastSafeCheckpoint == null'
+}
+
+case_paused_transitions() {
+  start_run
+  run "$ledger" transition "$issue" --state paused; check 0 '.recorded == true'
+  run "$ledger" transition "$issue" --state running; check 0 '.recorded == true'
+  run "$ledger" transition "$issue" --state recovering; check 0 '.recorded == true'
+  run "$ledger" transition "$issue" --state paused; check 0 '.recorded == true'
+  freeze
+  run "$ledger" transition "$issue" --state completed
+  check 4 '.error == "invalid_value" and .field == "state"'
+  frozen 'paused to completed refused'
+  run "$ledger" transition "$issue" --state stopped; check 0 '.recorded == true'
+  run "$ledger" transition "$issue" --state running; check 0 '.recorded == true'
+  run "$ledger" transition "$issue" --state completed; check 0 '.recorded == true'
+  freeze
+  run "$ledger" transition "$issue" --state paused
+  check 4 '.error == "invalid_value" and .field == "state"'
+  frozen 'completed to paused refused'
+  run "$ledger" verify "$issue"
+  check 0 '.valid == true and .records == 8'
+}
+
 case_tampered() {
   fixture_run
   freeze
@@ -1042,6 +1090,10 @@ run_batch \
   'state transitions auditable' case_auditable \
   'tampered record detected' case_tampered \
   'duplicate checkpoint not appended' case_duplicate
+run_batch \
+  'paused resume preserves checkpoints' case_paused_resume \
+  'paused resume does not return to plan' case_paused_without_checkpoint \
+  'paused state transitions' case_paused_transitions
 run_batch \
   'restart after verifier PASS' case_restart_verifier \
   'restart after PR create' case_restart_pr \

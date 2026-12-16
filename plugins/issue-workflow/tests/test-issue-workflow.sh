@@ -141,7 +141,11 @@ fi
 
 skill=$skills/develop-issue/SKILL.md
 for agent in "${required_agents[@]}"; do
-  grep -Fq "\`$agent\`" "$skill" || { echo "workflow does not reference $agent" >&2; exit 1; }
+  if [[ "$agent" == issue-implementer ]]; then
+    grep -Fq 'ROLE: issue-implementer' "$skill" || { echo "workflow does not reference $agent" >&2; exit 1; }
+  else
+    grep -Fq "\`$agent\`" "$skill" || { echo "workflow does not reference $agent" >&2; exit 1; }
+  fi
 done
 grep -q 'CLAUDE_ISSUE_MAX_FIX_ATTEMPTS' "$skill"
 grep -q 'VERIFICATION: PASS' "$skill"
@@ -1029,8 +1033,8 @@ grep -Fq 'roles/issue-implementer.md' "$workflow_test" || { echo "$workflow_test
 # and the execution mode of a workflow role come from the Herdr plugin issue-workflow.profiles and
 # from nowhere else. A missing capability, an unknown profile or an invalid configuration stops the
 # run before any `agent start`; there is no default kind, no hard-coded fallback and no mapping table
-# in the plugin. A fallback is started only after an `exhausted` outcome (exit 11), only on the
-# profile the Herdr configuration names, and is reported to the user.
+# in the plugin. Exhaustion (exit 11) pauses the context; only a stall or blocked
+# delegate can select the configured fallback profile.
 profiles_plugin=../../herdr-plugins/issue-workflow-profiles
 [[ -f "$profiles_plugin/herdr-plugin.toml" ]] || { echo "missing $profiles_plugin/herdr-plugin.toml (ISSUE-014)" >&2; exit 1; }
 [[ -x "$profiles_plugin/bin/profiles.sh" ]] || { echo "missing or non-executable $profiles_plugin/bin/profiles.sh (ISSUE-014)" >&2; exit 1; }
@@ -1097,26 +1101,46 @@ jq -e --argjson roles "$(bash "$roles_sh" list | jq -Rsc 'split("\n") | map(sele
   || { echo "roles.sh profiles must report {kind,model,mode,gates,commit,fallback,delegate} per role (ISSUE-024), got: $pf_out" >&2; exit 1; }
 rm -rf "$pf_dir"
 # Step 0 resolves every role before the first agent, as its own failure domain; the lifecycle
-# handles an exhausted provider with exactly one fallback start.
+# handles an exhausted provider by pausing and later resuming the same profile.
 skill_step0="$(sed -n '/^## 0\. Configuration gate/,/^## 1\. Select/p' "$skill")"
 grep -Fq 'roles.sh" profiles' <<<"$skill_step0" || { echo "the skill must run roles.sh profiles as the step-0 preflight (ISSUE-014)" >&2; exit 1; }
 grep -Fq 'Herdr profile capability missing' <<<"$skill_step0" || { echo "the skill must name the failure domain 'Herdr profile capability missing' in step 0 (ISSUE-014)" >&2; exit 1; }
 grep -Fq 'herdr plugin link' <<<"$skill_step0" || { echo "step 0 must print the herdr plugin link hint (ISSUE-014)" >&2; exit 1; }
 grep -Fq 'never fall back to a default agent kind or model' "$skill" || { echo "the skill must never fall back to a default kind or model (ISSUE-014)" >&2; exit 1; }
-grep -Fq 'Provider exhausted, exit 11' "$skill" || { echo "the skill must handle the exhausted outcome as exit 11 (ISSUE-014)" >&2; exit 1; }
+grep -Fq 'On exit 11 (`exhausted`)' "$skill" || { echo "the skill must handle the exhausted outcome as exit 11 (ISSUE-014)" >&2; exit 1; }
 grep -Fq 'start <number> <ctx> --role <role> --fallback' "$skill" || { echo "the skill must start the fallback profile with --fallback (ISSUE-014)" >&2; exit 1; }
-grep -Fq 'never counts as a continuation of `max_continuations`' "$skill" || { echo "an exhausted provider must not consume a continuation (ISSUE-014)" >&2; exit 1; }
-grep -Fq 'ran on the fallback profile' "$skill" || { echo "the skill must report a used fallback profile to the user (ISSUE-014)" >&2; exit 1; }
-# --fallback is never a general retry: each use follows exhaustion or an explicit role-recovery.sh fallback decision.
+for pause_pin in '--event exhausted' 'decides `pause`' 'usage-pause.sh" pause <number> <ctx>' 'usage-pause.sh" await <number>' 'usage-pause.sh" wake <number> <ctx> --event <id>' 'usage-pause.sh" resume <number> <ctx>' 'A usage pause consumes no continuation, fix, stall or wait budget.' 'Do not add `--fallback` because of this pause.'; do
+  grep -Fq -- "$pause_pin" "$skill" || { echo "the skill must state the usage pause rule: $pause_pin" >&2; exit 1; }
+done
+grep -Fq 'usage-pause.sh status <number>' "$skill" || { echo "the skill must report pause and resume cycles" >&2; exit 1; }
+for pause_doc in README.md safeguards.md workflow-architecture.md auto-contract.md; do
+  grep -Fq 'usage-pause-contract.md' "$pause_doc" || { echo "$pause_doc must link the usage pause contract" >&2; exit 1; }
+done
+pin_pause_text() {
+  grep -Fq -- "$2" "$1" || { echo "$1 must state: $2" >&2; exit 1; }
+}
+pin_pause_text skills/develop-issue/references/implementer-results.md 'follow [usage-pause.md](usage-pause.md) in both modes'
+pin_pause_text skills/develop-issue/references/fix-exceptions.md 'follows [usage-pause.md](usage-pause.md) in both modes'
+pin_pause_text skills/develop-issue/references/role-lifecycle.md 'exit 11 `exhausted` follows [usage-pause.md](usage-pause.md)'
+pin_pause_text skills/develop-issue/references/completion.md 'Report usage pause and resume cycles'
+pin_pause_text skills/develop-issue/references/run-summary.md 'usage-pause.sh" status <number>'
+pin_pause_text skills/setup/references/herdr-runtime-check.md 'the workflow pauses that context until capacity returns'
+pin_pause_text README.md 'Provider exhaustion pauses that context and resumes the same role and profile after capacity returns'
+pin_pause_text safeguards.md 'A matched `exhausted` outcome (exit 11) pauses the same context and profile until capacity returns'
+pin_pause_text workflow-architecture.md 'pause the context with `usage-pause.sh`; await a one-shot wake, recheck capacity, then resume the same role and profile'
+pin_pause_text auto-contract.md '`role-recovery.sh` uses decisions `pause` and `capacity_restored`; neither selects a fallback'
+grep -Fq 'PAUSED_USAGE_LIMIT' auto-contract.md || { echo "AUTO contract must name PAUSED_USAGE_LIMIT" >&2; exit 1; }
+grep -Fq 'PAUSED_USAGE_LIMIT' workflow-architecture.md || { echo "architecture must name PAUSED_USAGE_LIMIT" >&2; exit 1; }
+grep -Fq 'PAUSED_USAGE_LIMIT' usage-pause-contract.md || { echo "usage pause contract must name PAUSED_USAGE_LIMIT" >&2; exit 1; }
+[[ -f "$scripts/usage-pause.sh" ]] || { echo "usage-pause.sh must ship" >&2; exit 1; }
+# --fallback remains a recovery decision for a stall or blocked delegate.
 fallback_line_permitted() {
   local line="$1"
-  if grep -Eq 'exhausted|exit 11' <<<"$line"; then
-    return 0
-  fi
   [[ "$line" == *role-recovery.sh* && "$line" == *'For `fallback`'* ]]
 }
 while IFS= read -r fallback_line; do
-  fallback_line_permitted "$fallback_line" || { echo "the skill may name --fallback only for an exhausted outcome or a role-recovery.sh fallback decision (ISSUE-014, ISSUE-045): $fallback_line" >&2; exit 1; }
+  if [[ "$fallback_line" == *'Do not'* || "$fallback_line" == *'do not'* ]]; then continue; fi
+  fallback_line_permitted "$fallback_line" || { echo "the skill may name --fallback only for a role-recovery.sh fallback decision (ISSUE-014, ISSUE-045): $fallback_line" >&2; exit 1; }
 done < <(grep -F -- '--fallback' "$skill")
 if fallback_line_permitted 'On any failure, run herdr-agent.sh start <number> <ctx> --role <role> --fallback.'; then
   echo "a general retry must not permit --fallback (ISSUE-014, ISSUE-045)" >&2
@@ -1126,10 +1150,20 @@ if fallback_line_permitted 'Run role-recovery.sh, then start <number> <ctx> --ro
   echo "role-recovery.sh without an explicit fallback decision must not permit --fallback (ISSUE-045)" >&2
   exit 1
 fi
-fallback_line_permitted 'Provider exhausted, exit 11: start <number> <ctx> --role <role> --fallback.' || { echo "an exhausted outcome must permit --fallback (ISSUE-014)" >&2; exit 1; }
+if fallback_line_permitted 'Provider exhausted, exit 11: start <number> <ctx> --role <role> --fallback.'; then
+  echo "an exhausted outcome must not permit --fallback (ISSUE-014)" >&2; exit 1
+fi
 fallback_line_permitted 'Run role-recovery.sh next; For `fallback`, start <number> <ctx> --role <role> --fallback.' || { echo "a role-recovery.sh fallback decision must permit --fallback (ISSUE-045)" >&2; exit 1; }
 stalled_line="$(grep -F -- '--event stalled' "$skill" || true)"
 [[ -n "$stalled_line" && "$stalled_line" == *'For `fallback`'* && "$stalled_line" == *--fallback* ]] || { echo "the skill's --event stalled line must include the role-recovery.sh fallback decision and --fallback (ISSUE-045)" >&2; exit 1; }
+for shipped in skills/develop-issue/SKILL.md skills/develop-issue/references/*.md README.md safeguards.md workflow-architecture.md auto-contract.md usage-pause-contract.md ../../herdr-plugins/issue-workflow-profiles/README.md; do
+  for obsolete in provider_exhausted CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES; do
+    if grep -Fq -- "$obsolete" "$shipped"; then echo "$shipped must not contain $obsolete" >&2; exit 1; fi
+  done
+  if grep -Ei '(exhausted|exit 11).*start .*--fallback' "$shipped" | grep -Eiv 'do not|never|without|no --fallback' >/dev/null; then
+    echo "$shipped must not tell the orchestrator to start --fallback after exhaustion" >&2; exit 1
+  fi
+done
 # The removed knob is documented nowhere any more.
 for doc in "$skill" "$skills/setup/SKILL.md" README.md; do
   kind_hits="$(grep -c 'AGENT_KIND' "$doc" || true)"
@@ -1193,7 +1227,8 @@ for needle in \
   'herdr-result.sh" role <number> role-<short> --report <report path> --status-key <KEY>' \
   'role <number> role-plan --report <plan path> --status-key PLAN_STATUS --accept' \
   "--status-key 'WORK PACKAGES' --accept 'single|[0-9]+ packages in [0-9]+ waves'" \
-  'Close the context, always' \
+  'Close the context after a success and on every terminal failure path' \
+  'A usage pause is not terminal; keep its context' \
   ; do
   grep -Fq -- "$needle" <<<"$skill_text" || { echo "the skill must carry the role lifecycle string '$needle' (ISSUE-017)" >&2; exit 1; }
 done
@@ -1915,7 +1950,7 @@ for needle in '--event delegate_blocked' 'delegate codex auth lost' 'delegate ar
     || { echo "skills/develop-issue/references/implementer-results.md must state: $needle (ISSUE-411)" >&2; exit 1; }
 done
 # The released version.
-grep -Fq '"version": "0.17.42"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.17.42" >&2; exit 1; }
+grep -Fq '"version": "0.18.0"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.18.0" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }

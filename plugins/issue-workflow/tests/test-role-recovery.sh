@@ -34,7 +34,7 @@ run() {
 }
 assert() { [[ "$1" == "$2" ]] || { echo "expected $2, got $1 (line ${BASH_LINENO[0]}, call: $last_call): ${3:-$out} $err" >&2; exit 1; }; }
 field() { jq -r "$1" "$file" | tr -d '\r'; }
-begin() { rm -f "$circuits"; run "$chain" begin 9 role-test --role issue-implementer; assert "$rc" 0; }
+begin() { run "$chain" begin 9 role-test --role issue-implementer; assert "$rc" 0; }
 next() { run "$chain" next 9 role-test --event "$1"; }
 expect() {
   local event="$1" code="$2" action="$3" stage="$4" class="$5" stop="$6" signal="$7"
@@ -69,14 +69,8 @@ for bad in 0 -1 abc 1.5; do
   assert "$rc" 4; assert "$out" '{"error":"invalid_configuration"}'
 done
 unset CLAUDE_ISSUE_AUTO_DENY_GRACE_SECONDS
-for bad in 0 abc; do
-  export "CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES=$bad"
-  run "$chain" begin 9 role-test --role issue-implementer
-  assert "$rc" 4; assert "$out" '{"error":"invalid_configuration"}'
-done
-unset CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES
 begin
-jq -e '.circuit=="CLOSED" and .useFallback==false' <<<"$out" >/dev/null
+jq -e '.stage=="primary" and .useFallback==false and (has("circuit")|not)' <<<"$out" >/dev/null
 cp "$file" "$tmp/chain-before-fence"
 run "$chain" fence 9 role-test --attempt 1; assert "$rc" 0
 assert "$out" '{"fence":"current","attempt":1}'
@@ -101,22 +95,28 @@ assert "$(field .fallbackUsed)" true
 assert "$(field .attempt)" 3
 expect stalled 7 fail fallback STALLED stalled stall_budget_exceeded
 assert "$(field '.events | length')" 3
-begin; expect exhausted 0 fallback fallback AUTO_RECOVERABLE '' ''
-jq -e '.schema==1 and .roles["issue-implementer"].state=="OPEN" and
-  (.roles["issue-implementer"].openedAt | type)=="number" and
-  (.roles["issue-implementer"].until - .roles["issue-implementer"].openedAt)==1800' "$circuits" >/dev/null
-run "$chain" begin 9 role-test --role issue-implementer; assert "$rc" 0
-jq -e '.stage=="fallback" and .fallbackUsed==true and .circuit=="OPEN" and .useFallback==true' <<<"$out" >/dev/null
+begin; expect exhausted 0 pause primary AUTO_RECOVERABLE '' ''
+[[ ! -e "$circuits" ]] || exit 1
 assert "$(field .attempt)" 1
-run "$chain" begin 9 other-role --role acceptance-verifier; assert "$rc" 0
-jq -e '.stage=="primary" and .fallbackUsed==false and .circuit=="CLOSED" and .useFallback==false' <<<"$out" >/dev/null
-temp="$(mktemp "$(dirname "$circuits")/.expired.XXXXXX")"
-jq -c '.roles["issue-implementer"].until=0' "$circuits" | tr -d '\r' >"$temp"
-mv "$temp" "$circuits"
-run "$chain" begin 9 role-test --role issue-implementer; assert "$rc" 0
-jq -e '.stage=="primary" and .fallbackUsed==false and .circuit=="CLOSED" and .useFallback==false' <<<"$out" >/dev/null
-begin; expect exhausted 0 fallback fallback AUTO_RECOVERABLE '' ''
-expect exhausted 7 fail fallback AUTO_TECHNICAL_FAILED provider_exhausted ''
+assert "$(field .pauseCycles)" 1
+jq -e '.paused.at | type=="number"' "$file" >/dev/null
+cp "$file" "$tmp/paused-before"
+expect exhausted 0 pause primary AUTO_RECOVERABLE '' ''
+jq -e '.replayed==true' <<<"$out" >/dev/null
+cmp -s "$tmp/paused-before" "$file"
+for event in stalled transient dialog auto_deny invariant no_fallback delegate_blocked unknown_state; do
+  next "$event"; assert "$rc" 5; assert "$out" '{"error":"paused"}'
+done
+run "$chain" next 9 role-test --event capacity_restored; assert "$rc" 0
+jq -e '.action=="resume" and .class=="AUTO_RECOVERABLE"' <<<"$out" >/dev/null
+assert "$(field .attempt)" 1
+assert "$(field .pauseCycles)" 1
+run "$chain" next 9 role-test --event capacity_restored; assert "$rc" 5
+assert "$out" '{"error":"not_paused"}'
+printf 'stale circuit\n' >"$circuits"
+begin
+jq -e '.stage=="primary" and .fallbackUsed==false and (has("circuit")|not)' <<<"$out" >/dev/null
+assert "$(cat "$circuits")" 'stale circuit'
 begin; expect transient 0 restart primary AUTO_RECOVERABLE '' ''
 expect transient 0 restart primary AUTO_RECOVERABLE '' ''
 expect transient 7 fail primary RUNTIME_TRANSIENT runtime_failure transient_retries_exhausted
@@ -127,8 +127,7 @@ begin; expect unknown_state 7 fail primary AUTO_TECHNICAL_FAILED runtime_dialog 
 begin; expect invariant 7 fail primary AUTO_TECHNICAL_FAILED runtime_invariant ''
 begin; expect stalled 0 restart primary STALLED '' ''
 expect no_fallback 7 fail primary STALLED stalled stall_budget_exceeded
-begin; expect exhausted 0 fallback fallback AUTO_RECOVERABLE '' ''
-expect no_fallback 7 fail fallback AUTO_TECHNICAL_FAILED provider_exhausted ''
+begin; expect no_fallback 7 fail primary AUTO_TECHNICAL_FAILED runtime_invariant ''
 begin; assert "$(field .delegateRetries)" 0
 expect delegate_blocked 0 restart primary AUTO_RECOVERABLE '' ''
 assert "$(field .delegateRetries)" 1
@@ -288,19 +287,21 @@ if [[ -f "$HERDR_FAKE_DIR/calls.jsonl" ]]; then
     and all(.[]; .[1] != "wait")' "$HERDR_FAKE_DIR/calls.jsonl" >/dev/null
 fi
 close_context ws-new
-# (b) Primary exhaustion moves to a configured fallback.
+# (b) Primary exhaustion pauses without replacing the agent or stopping the summary.
 begin; summary_start; open_context ws-primary pane-primary; start_agent ws-primary pane-primary
 exhaust_agent pane-primary
-expect exhausted 0 fallback fallback AUTO_RECOVERABLE '' ''; summary_recover AUTO_RECOVERABLE
-close_context ws-primary; open_context ws-fallback pane-fallback; start_agent ws-fallback pane-fallback true
-assert "$(field .fallbackUsed)" true
-summary_success; close_context ws-fallback
-# (c) Exhaustion on the fallback is a technical failure.
-begin; summary_start; expect exhausted 0 fallback fallback AUTO_RECOVERABLE '' ''; summary_recover AUTO_RECOVERABLE
+expect exhausted 0 pause primary AUTO_RECOVERABLE '' ''
+assert "$(field .fallbackUsed)" false
+jq -e '.status=="running" and .stopReason==null' "$repo/.claude/worktrees/workflow/issue-9/workflow-summary.json" >/dev/null
+summary_success; close_context ws-primary
+# (c) Exhaustion on an existing fallback stage also pauses.
+begin; summary_start; expect stalled 0 restart primary STALLED '' ''
+expect stalled 0 fallback fallback STALLED '' ''
 open_context ws-exhausted pane-exhausted; start_agent ws-exhausted pane-exhausted true
 exhaust_agent pane-exhausted
-expect exhausted 7 fail fallback AUTO_TECHNICAL_FAILED provider_exhausted ''
-summary_stop provider_exhausted
+expect exhausted 0 pause fallback AUTO_RECOVERABLE '' ''
+assert "$(field .fallbackUsed)" true
+summary_success
 close_context ws-exhausted
 # (d) Second stall uses fallback and third stall terminates.
 begin; summary_start; expect stalled 0 restart primary STALLED '' ''; summary_recover STALLED
@@ -519,6 +520,61 @@ assert "$(field '[.events[] | select(.event=="stalled")] | length')" 1
 assert "$(field .attempt)" 2
 assert "$(ledger_events stalled)" "$((before_stalled + 1))"
 run "$ledger" verify 9; assert "$rc" 0
+
+# Pauses spend neither the role deadline nor a retry budget. A checkpoint
+# resume mints once; a session resume preserves the fence identity.
+tick 1000; begin
+before_attempt_id="$(field .attemptId)"; before_generation="$(field .generation)"
+before_deadline="$(field .deadlineAt)"; before_counters="$(field '[.stallRestarts,.transientRetries,.safeContinues,.delegateRetries]')"
+expect exhausted 0 pause primary AUTO_RECOVERABLE '' ''
+assert "$(field .attemptId)" "$before_attempt_id"
+assert "$(field .generation)" "$before_generation"
+assert "$(field .pauseCycles)" 1
+pause_at="$(field .paused.at)"
+rewrite_deadline 0
+tick 9000; check; assert "$rc" 0; assert "$out" ''
+assert "$(field '.progress.lastMaterialMono')" 1000
+rewrite_deadline "$before_deadline"
+temp="$(mktemp "$(dirname "$file")/.pause.XXXXXX")"
+jq -c --argjson at "$((pause_at - 120))" '.paused.at=$at' "$file" | tr -d '\r' >"$temp"; mv "$temp" "$file"
+tick 9100; run "$chain" next 9 role-test --event capacity_restored; assert "$rc" 0
+jq -e '.action=="resume" and .stage=="primary" and .class=="AUTO_RECOVERABLE"' <<<"$out" >/dev/null
+assert "$(field .deadlineAt)" "$((before_deadline + $(field .lastResume.at) - pause_at + 120))"
+assert "$(field .attempt)" 1
+assert "$(field .attemptId)" "$before_attempt_id"
+assert "$(field .generation)" "$before_generation"
+assert "$(field '.progress.lastMaterialMono')" 9100
+assert "$(field '[.stallRestarts,.transientRetries,.safeContinues,.delegateRetries]')" "$before_counters"
+jq -e '.paused==null and (.lastResume.at|type)=="number" and .pauseCycles==1' "$file" >/dev/null
+run "$chain" next 9 role-test --event capacity_restored --fresh; assert "$rc" 5
+assert "$out" '{"error":"not_paused"}'
+expect exhausted 0 pause primary AUTO_RECOVERABLE '' ''
+assert "$(field .pauseCycles)" 2
+old_deadline="$(field .deadlineAt)"
+second_pause_at="$(field .paused.at)"
+temp="$(mktemp "$(dirname "$file")/.pause.XXXXXX")"
+jq -c '.paused.at-=60' "$file" | tr -d '\r' >"$temp"; mv "$temp" "$file"
+tick 9200; run "$chain" next 9 role-test --event capacity_restored --fresh; assert "$rc" 0
+jq -e '.action=="restart" and .class=="AUTO_RECOVERABLE" and .useFallback==false' <<<"$out" >/dev/null
+assert "$(field .deadlineAt)" "$((old_deadline + $(field .lastResume.at) - second_pause_at + 60))"
+assert "$(field .attempt)" 2
+assert "$(field .generation)" "$((before_generation + 1))"
+[[ "$(field .attemptId)" != "$before_attempt_id" ]] || exit 1
+assert "$(field '.progress.lastMaterialMono')" 9200
+assert "$(field '[.stallRestarts,.transientRetries,.safeContinues,.delegateRetries]')" "$before_counters"
+run "$chain" fence 9 role-test --attempt 1; assert "$rc" 5
+assert "$(field .pauseCycles)" 2
+
+# A fallback chain from an in-flight run keeps its profile after pause/resume.
+begin; expect stalled 0 restart primary STALLED '' ''
+expect stalled 0 fallback fallback STALLED '' ''
+fallback_attempt="$(field .attempt)"; fallback_generation="$(field .generation)"
+expect exhausted 0 pause fallback AUTO_RECOVERABLE '' ''
+run "$chain" next 9 role-test --event capacity_restored; assert "$rc" 0
+jq -e '.action=="resume" and .stage=="fallback" and .useFallback==true' <<<"$out" >/dev/null
+assert "$(field .attempt)" "$fallback_attempt"
+assert "$(field .generation)" "$fallback_generation"
+assert "$(field .fallbackUsed)" true
 
 # Material sources: one heartbeat per check, of the first changed kind, and the
 # ledger deadline is wall-clock now + budget, not the role deadline.

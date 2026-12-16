@@ -56,8 +56,9 @@
 # Metrics: absent until the first metric call, then appended after timings
 # (or closeResult) as {"schema":1,"waitRounds":0,"devServerStarts":0,
 # "fullGateRuns":0,"fullGateFailures":0,"diagnosticFullGateRuns":0,"roleFullGateRuns":0,
-# "focusedTestRuns":0,"criteriaPassed":0,"criteriaTotal":0}. add increments
-# the first seven counters; set overwrites the last two. Diagnostic runs never
+# "focusedTestRuns":0,"usageLimitPauses":0,"usageLimitResumes":0,
+# "criteriaPassed":0,"criteriaTotal":0}. add increments the first nine counters;
+# set overwrites the last two. Diagnostic runs never
 # increment fullGateRuns or fullGateFailures.
 #
 # Settable keys (set): planApproval manual|auto-approved;
@@ -128,7 +129,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: workflow-summary.sh start|ensure <issue> <APPROVE|AUTO> | set <issue> <key>=<value>... | stop <issue> <reason> | recover <issue> <class> | unfulfillable <issue> AC-<k> reason=<code> evidence=<ref> detectedBy=<role> attempts=<n> | classify <issue> <code> | complete|show <issue> | timing <issue> <start|finish|skip> <phase> [<attempt>] [at=<YYYY-MM-DDTHH:MM:SSZ>] | metric <issue> add <waitRounds|devServerStarts|fullGateRuns|fullGateFailures|diagnosticFullGateRuns|roleFullGateRuns|focusedTestRuns> [<n>] | metric <issue> set <criteriaPassed|criteriaTotal> <n>" >&2
+  echo "usage: workflow-summary.sh start|ensure <issue> <APPROVE|AUTO> | set <issue> <key>=<value>... | stop <issue> <reason> | recover <issue> <class> | unfulfillable <issue> AC-<k> reason=<code> evidence=<ref> detectedBy=<role> attempts=<n> | classify <issue> <code> | complete|show <issue> | timing <issue> <start|finish|skip> <phase> [<attempt>] [at=<YYYY-MM-DDTHH:MM:SSZ>] | metric <issue> add <waitRounds|devServerStarts|fullGateRuns|fullGateFailures|diagnosticFullGateRuns|roleFullGateRuns|focusedTestRuns|usageLimitPauses|usageLimitResumes> [<n>] | metric <issue> set <criteriaPassed|criteriaTotal> <n>" >&2
   exit 64
 }
 
@@ -213,7 +214,7 @@ def migrate($tax):
 
 # The schema in its fixed key order; missing keys become null. timings is
 # appended after closeResult only when present, followed by metrics if present.
-order='. as $s | {schema:2,issue,mode,status,stopReason,failureClass,finalOutcome,recoveryCount,acceptanceUnfulfillable,planApproval,route,worktree,replans,mergeRepairs,routeReasons,inventory,verification,evidenceReused,evidenceReverified,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,fullGateSource,coreGate,diagnosticFullGate,mergeStrategy,mergedAt,closeResult} + (if $s.branchTarget then {branchTarget: $s.branchTarget} else {} end) + (if $s.timings then {timings: ($s.timings | tord)} else {} end) + (if $s.metrics then {metrics: ($s.metrics | {schema:1,waitRounds,devServerStarts,fullGateRuns,fullGateFailures,diagnosticFullGateRuns,roleFullGateRuns,focusedTestRuns,criteriaPassed,criteriaTotal})} else {} end)'
+order='. as $s | {schema:2,issue,mode,status,stopReason,failureClass,finalOutcome,recoveryCount,acceptanceUnfulfillable,planApproval,route,worktree,replans,mergeRepairs,routeReasons,inventory,verification,evidenceReused,evidenceReverified,commit,commitCreated,pr,prUrl,gateResult,fullGate,fullGateHead,fullGateSource,coreGate,diagnosticFullGate,mergeStrategy,mergedAt,closeResult} + (if $s.branchTarget then {branchTarget: $s.branchTarget} else {} end) + (if $s.timings then {timings: ($s.timings | tord)} else {} end) + (if $s.metrics then {metrics: ($s.metrics | {schema:1,waitRounds,devServerStarts,fullGateRuns,fullGateFailures,diagnosticFullGateRuns,roleFullGateRuns,focusedTestRuns,usageLimitPauses:(.usageLimitPauses // 0),usageLimitResumes:(.usageLimitResumes // 0),criteriaPassed,criteriaTotal})} else {} end)'
 
 error() { printf '{"error":"%s"}\n' "$2"; exit "$1"; }
 # reject_set rule|key <id>: a set rejection naming the violated rule or the
@@ -367,7 +368,7 @@ case "$command_name" in
     case "$action" in
       add)
         [[ $# -eq 4 || $# -eq 5 ]] || usage
-        [[ "$counter" =~ ^(waitRounds|devServerStarts|fullGateRuns|fullGateFailures|diagnosticFullGateRuns|roleFullGateRuns|focusedTestRuns)$ ]] || usage
+        [[ "$counter" =~ ^(waitRounds|devServerStarts|fullGateRuns|fullGateFailures|diagnosticFullGateRuns|roleFullGateRuns|focusedTestRuns|usageLimitPauses|usageLimitResumes)$ ]] || usage
         ;;
       set)
         [[ $# -eq 5 ]] || usage
@@ -377,7 +378,7 @@ case "$command_name" in
     esac
     [[ "$n" =~ ^[0-9]+$ ]] || usage
     require_summary
-    blank_metrics='{schema:1,waitRounds:0,devServerStarts:0,fullGateRuns:0,fullGateFailures:0,diagnosticFullGateRuns:0,roleFullGateRuns:0,focusedTestRuns:0,criteriaPassed:0,criteriaTotal:0}'
+    blank_metrics='{schema:1,waitRounds:0,devServerStarts:0,fullGateRuns:0,fullGateFailures:0,diagnosticFullGateRuns:0,roleFullGateRuns:0,focusedTestRuns:0,usageLimitPauses:0,usageLimitResumes:0,criteriaPassed:0,criteriaTotal:0}'
     if [[ "$action" == add ]]; then
       write '.metrics = ((.metrics // '$blank_metrics') | .[$counter] += ($n | tonumber))' --arg counter "$counter" --arg n "$n"
     else

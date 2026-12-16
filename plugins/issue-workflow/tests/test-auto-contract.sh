@@ -88,7 +88,7 @@ done
 # Keep each public AUTO overview aligned with the single contract source.
 doc_contract_pins() {
   local file="$1" pin
-  for pin in 'auto-contract.md' 'ACCEPTANCE_UNFULFILLABLE' 'AUTO_TECHNICAL_FAILED' 'STALLED' 'attempt fenc' 'Execution Ledger' 'circuit breaker' 'CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES'; do
+  for pin in 'auto-contract.md' 'ACCEPTANCE_UNFULFILLABLE' 'AUTO_TECHNICAL_FAILED' 'STALLED' 'attempt fenc' 'Execution Ledger' 'usage-pause-contract.md'; do
     grep -Fq -- "$pin" "$file" || return 1
   done
 }
@@ -196,7 +196,7 @@ for source in skill completion; do
   if [[ -z "$unknown" ]]; then pass "$source stop codes belong to taxonomy"
   else fail "$source stop codes absent from taxonomy: $unknown"; fi
 done
-for code in invalid_configuration preflight_failed runtime_dialog stalled provider_exhausted runtime_invariant; do
+for code in invalid_configuration preflight_failed runtime_dialog stalled runtime_invariant; do
   if grep -Fxq "$code" "$tmp/skill-codes"; then pass "SKILL stop row: $code"
   else fail "SKILL stop row missing: $code"; fi
 done
@@ -215,12 +215,12 @@ sort "$tmp/taxonomy-rows" >"$tmp/taxonomy-sorted"
 duplicates="$(cut -f1 "$tmp/contract-rows" | sort | uniq -d)"
 if [[ -z "$duplicates" ]]; then pass 'contract stop codes are unique'
 else fail "contract duplicate stop codes: $duplicates"; fi
-if [[ "$(wc -l <"$tmp/contract-rows")" -eq 38 ]] &&
-   [[ "$(wc -l <"$tmp/taxonomy-rows")" -eq 38 ]] &&
+if [[ "$(wc -l <"$tmp/contract-rows")" -eq 37 ]] &&
+   [[ "$(wc -l <"$tmp/taxonomy-rows")" -eq 37 ]] &&
    cmp -s "$tmp/contract-sorted" "$tmp/taxonomy-sorted"; then
-  pass 'contract has exactly the 38 taxonomy codes and classes'
+  pass 'contract has exactly the 37 taxonomy codes and classes'
 else
-  fail 'contract stop codes or classes differ from the 38 taxonomy entries'
+  fail 'contract stop codes or classes differ from the 37 taxonomy entries'
 fi
 
 contract_body="$(tr -d '\r' <"$contract")"
@@ -228,7 +228,7 @@ for pin in 'preflight_failed' '| `preflight_failed` | `AUTO_PRECONDITION_FAILED`
   if [[ "$contract_body" == *"$pin"* ]]; then pass "contract pin: $pin"
   else fail "contract lacks: $pin"; fi
 done
-for pin in 'role-recovery.sh next' '--event stalled' 'herdr-agent.sh resume' 'provider_exhausted' 'runtime_invariant' 'CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES' 'verify-recovery.sh' 'verificationBlockerTypes' 'detectedBy=acceptance-verifier' 'acceptance_integrity_violation' 'CLAUDE_ISSUE_MAX_FIX_REPLANS'; do
+for pin in 'role-recovery.sh next' '--event stalled' 'herdr-agent.sh resume' '`exhausted` | `pause`' 'PAUSED_USAGE_LIMIT' 'usage-pause.sh pause|await|wake|resume' 'capacity_restored' 'runtime_invariant' 'CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES' 'verify-recovery.sh' 'verificationBlockerTypes' 'detectedBy=acceptance-verifier' 'acceptance_integrity_violation' 'CLAUDE_ISSUE_MAX_FIX_REPLANS'; do
   if [[ "$contract_body" == *"$pin"* ]]; then pass "contract pin: $pin"
   else fail "contract lacks: $pin"; fi
 done
@@ -259,7 +259,7 @@ for pin in \
   '--event stalled' \
   '--event exhausted' \
   'herdr-agent.sh" resume' \
-  'provider_exhausted' \
+  'usage-pause.sh" pause <number> <ctx>' \
   'runtime_invariant' \
   'CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES' \
   '--event auto_deny' \
@@ -279,6 +279,21 @@ for pin in \
   'In `APPROVE` mode, obtain explicit user approval exactly as before.'; do
   if [[ "$skill_body" == *"$pin"* ]]; then pass "SKILL pin: $pin"
   else fail "SKILL lacks: $pin"; fi
+done
+
+if [[ -f "$plugin_root/scripts/usage-pause.sh" ]]; then pass 'usage-pause.sh shipped'
+else fail 'usage-pause.sh missing'; fi
+
+# Exhaustion pauses the active context; the stall and delegate fallback paths stay separate.
+for pin in '--event exhausted' 'decides `pause`' 'usage-pause.sh" await <number>' 'usage-pause.sh" wake <number> <ctx> --event <id>' 'usage-pause.sh" resume <number> <ctx>'; do
+  if [[ "$skill_body" == *"$pin"* ]]; then pass "SKILL usage pause: $pin"
+  else fail "SKILL lacks usage pause: $pin"; fi
+done
+for file in "$contract" "$readme" "$architecture" "$safeguards" "$plugin_root/usage-pause-contract.md" "$plugin_root/skills/develop-issue/SKILL.md" "$plugin_root"/skills/develop-issue/references/*.md "$plugin_root/../../herdr-plugins/issue-workflow-profiles/README.md"; do
+  for obsolete in provider_exhausted CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES; do
+    if grep -Fq -- "$obsolete" "$file"; then fail "obsolete $obsolete in ${file#"$plugin_root/"}"
+    else pass "no $obsolete in ${file#"$plugin_root/"}"; fi
+  done
 done
 
 for context in 'first `herdr-agent.sh start` for that chain' 'to that first `herdr-agent.sh start`'; do

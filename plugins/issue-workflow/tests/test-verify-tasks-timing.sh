@@ -2,7 +2,7 @@
 # Fixture-only timing test for tests/timing/verify-tasks-timing.sh.
 # Run from anywhere:
 #   bash plugins/issue-workflow/tests/test-verify-tasks-timing.sh
-# issue-workflow: serial-only (wall-clock saving assertion; parallel-gate load skews it)
+# issue-workflow: serial-only (the fixture uses a parallel start barrier)
 set -euo pipefail
 
 plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -17,11 +17,25 @@ tmp="$(fixture_tmpdir claude-verify-tasks-timing-test)"
 trap 'rm -rf "${tmp:?}" || true' EXIT
 export CLAUDE_ISSUE_VERIFY_TASK_JOBS=4
 
+cat >"$tmp/sleeper.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ ${CLAUDE_ISSUE_VERIFY_TASK_PARALLEL:-off} == on ]]; then
+  : >"$1/ready-$2"
+  deadline=$((SECONDS + 120))
+  until [[ $(find "$1" -maxdepth 1 -name 'ready-*' | wc -l) -eq 4 ]]; do
+    (( SECONDS < deadline )) || exit 1
+    sleep 0.1
+  done
+fi
+sleep 3
+EOF
+
 {
   printf '| Id | Criterion | Kind | Command | Depends | Mutates |\n'
   printf '|---|---|---|---|---|---|\n'
   for i in 1 2 3 4; do
-    printf '| sleep%s | sleep%s | command | sleep 3 | - | no |\n' "$i" "$i"
+    printf '| sleep%s | sleep%s | command | bash %s/sleeper.sh %s %s | - | no |\n' "$i" "$i" "$tmp" "$tmp" "$i"
   done
 } >"$tmp/tasks.md"
 
@@ -48,9 +62,26 @@ after_ms="$(printf '%s\n' "$line" | sed -nE 's/.*"after":\{"ms":([0-9]+),.*/\1/p
 after_exit="$(printf '%s\n' "$line" | sed -nE 's/.*"after":\{"ms":[0-9]+,"exit":([0-9]+),.*/\1/p')"
 after_jobs="$(printf '%s\n' "$line" | sed -nE 's/.*"jobs":([0-9]+)\}\}$/\1/p')"
 [[ $before_exit == 0 && $after_exit == 0 ]] && pass 'both runner exits 0' || fail "runner exits $before_exit/$after_exit"
+[[ $before_ms =~ ^[1-9][0-9]*$ && $after_ms =~ ^[1-9][0-9]*$ ]] && pass 'both reported durations are positive integers' || fail "reported durations before.ms=$before_ms after.ms=$after_ms"
 [[ $before_ms =~ ^[0-9]+$ && $before_ms -ge 3500 ]] && pass 'serial run at least 3500 ms' || fail "before.ms=$before_ms"
-[[ $after_ms =~ ^[0-9]+$ && $before_ms =~ ^[0-9]+$ && $after_ms -lt $before_ms ]] && pass 'parallel run faster' || fail "after.ms=$after_ms before.ms=$before_ms"
-[[ $before_ms =~ ^[0-9]+$ && $after_ms =~ ^[0-9]+$ && $((before_ms - after_ms)) -ge 2000 ]] && pass 'parallel run saves at least 2000 ms' || fail "before.ms=$before_ms after.ms=$after_ms saving=$((before_ms - after_ms)) ms"
+timing_work="$(sed -n 's/^verify-tasks-timing: logs in //p' "$tmp/stderr" | tail -n 1)"
+if [[ -f $timing_work/after/timing.json ]] && jq -e '
+  [.tasks[] | select(.status == "PASS" and (.start_ms | type) == "number" and (.end_ms | type) == "number")] as $tasks
+  | ($tasks | length) == 4 and (($tasks | map(.start_ms) | max) < ($tasks | map(.end_ms) | min))
+' "$timing_work/after/timing.json" >/dev/null; then
+  pass 'parallel tasks overlap'
+else
+  fail 'parallel tasks did not overlap'
+fi
+if [[ -f $timing_work/after/timing.json ]] && jq -e '
+  [.tasks[] | select(.status == "PASS" and (.active_ms | type) == "number")] as $tasks
+  | ($tasks | length) == 4 and
+    (($tasks | map(.active_ms) | add) - (($tasks | map(.end_ms) | max) - ($tasks | map(.start_ms) | min)) >= 2000)
+' "$timing_work/after/timing.json" >/dev/null; then
+  pass 'parallel task overlap saves at least 2000 ms of work span'
+else
+  fail 'parallel task overlap saved less than 2000 ms of work span'
+fi
 [[ $after_jobs == 4 ]] && pass 'effective jobs 4' || fail "after.jobs=$after_jobs"
 [[ -f $tmp/result.json && $(cat "$tmp/result.json") == "$line" ]] && pass '--json matches stdout' || fail '--json differs from stdout'
 

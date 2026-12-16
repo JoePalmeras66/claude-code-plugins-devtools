@@ -777,9 +777,9 @@ run_agent resolve 9 wp-a
 run_agent resolve 9 wp-b
 [[ $rc -eq 2 && "$err" == *"no context record"* && "$(ncalls)" -eq 0 ]] || { echo "resolve without a record must exit 2, got $rc: $err" >&2; exit 1; }
 
-# Fallback profiles and provider exhaustion (ISSUE-014): a fallback is configured in Herdr, asked for
-# explicitly with --fallback and recorded; exhaustion is detected from the pane text against the
-# pattern of the record's profile and never answers, prompts or sends anything.
+# Fallback profiles and provider exhaustion (ISSUE-014): role recovery can request
+# --fallback for a stall or blocked delegate. Exhaustion pauses the job and never
+# answers, prompts or sends anything to the pane.
 # read_reply <text>: a pane_read reply carrying <text>; backslashes doubled so the fake's %b keeps them.
 read_reply() { jq -cn --arg text "$1" '{type: "pane_read", read: {pane_id: "pane-a", workspace_id: "ws-a", tab_id: "tab-a", source: "recent_unwrapped", format: "text", text: $text, revision: 7, truncated: false}}' | tr -d '\r' | sed 's/\\/\\\\/g'; printf '\n'; }
 fallback_profiles() {
@@ -789,10 +789,13 @@ fallback_profiles() {
 }
 fallback_profiles
 live_context
+put_record wp-a '.usageResume = {at: "2026-01-01T00:00:00Z", marker: "<!-- prior resume -->"} | .exhausted = {at: "2026-01-01T00:00:00Z", where: "wait", pattern: "usage limit", outputFile: "old"}'
 scenario 'agent list' 0 "$empty_list\n"
 scenario 'agent start *' 0 "$started_a\n"
 run_agent start 9 wp-a --role issue-implementer
 [[ $rc -eq 0 ]] || { echo "a profile with a fallback must start on its primary: $err" >&2; exit 1; }
+jq -e '(has("usageResume") | not) and (has("exhausted") | not)' "$records/wp-a.json" >/dev/null \
+  || { echo "a fresh start must clear the prior usage resume and exhaustion: $(cat "$records/wp-a.json")" >&2; exit 1; }
 [[ "$(start_call)" == *'"primary-model"'* && "$(start_call)" != *fallback-model* ]] \
   || { echo "the primary start must use the primary model and never the fallback's: $(start_call)" >&2; exit 1; }
 jq -e '.fallbackUsed == false and .profile.fallbackOf == null and .profile.fallback == "implementer-fallback"
@@ -840,12 +843,54 @@ for verb in wait observe prompt; do
   [[ $rc -eq 11 ]] || { echo "$verb must exit 11 when the pane matches the profile's exhaustion pattern, got $rc: $err $out" >&2; exit 1; }
   printf '%s' "$out" | jq -e '.outcome == "exhausted" and (.outputFile | type == "string")' >/dev/null \
     || { echo "$verb must report the outcome exhausted with the pane path: $out" >&2; exit 1; }
+  printf '%s' "$out" | jq -e '.reason | contains("pause the job (usage-pause.sh pause); never start another profile") and (contains("--fallback") | not)' >/dev/null \
+    || { echo "$verb must direct the orchestrator to pause without fallback: $out" >&2; exit 1; }
   [[ "$(calls_joined)" != *"send-keys"* && "$(calls_joined)" != *"agent prompt"* ]] \
     || { echo "$verb must send nothing to an exhausted agent: $(calls_joined)" >&2; exit 1; }
   jq -e '.exhausted.pattern == "usage limit|no available tokens"' "$records/wp-a.json" >/dev/null \
     || { echo "$verb must record the exhaustion: $(cat "$records/wp-a.json")" >&2; exit 1; }
   put_record wp-a 'del(.exhausted)'
 done
+# A kept pane can retain old usage text. Only text after the last resume marker
+# is eligible; a later limit still produces exit 11 on the same agent.
+resume_marker='<!-- usage-resume 9/wp-a/1 -->'
+put_record wp-a ".usageResume = {at: \"2026-01-01T00:00:00Z\", marker: \"$resume_marker\"}"
+old_limit_text="$(printf 'Error: usage limit reached\n%s\ncontinuing work\n' "$resume_marker")"
+for verb in wait observe; do
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a idle)}\n"
+  scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$old_limit_text")"
+  run_agent "$verb" 9 wp-a
+  [[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.outcome')" == settled ]] \
+    || { echo "$verb must ignore the old limit before the resume marker, got $rc: $out $err" >&2; exit 1; }
+  jq -e 'has("exhausted") | not' "$records/wp-a.json" >/dev/null \
+    || { echo "$verb must not record an old exhaustion" >&2; exit 1; }
+done
+for pane_text in \
+  "$(printf 'Error: usage limit reached\n%s\ncontinuing\nError: no available tokens\n' "$resume_marker")" \
+  "$(printf '%s\nError: usage limit reached\n%s\ncontinuing\n' "$resume_marker" "$resume_marker")"; do
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a idle)}\n"
+  scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$pane_text")"
+  run_agent wait 9 wp-a
+  if [[ "$pane_text" == *'no available tokens'* ]]; then
+    [[ $rc -eq 11 ]] || { echo "a new limit after the resume marker must exit 11: $rc $out $err" >&2; exit 1; }
+    [[ "$(calls_joined)" != *'agent prompt'* && "$(calls_joined)" != *'send-keys'* ]] \
+      || { echo "a new limit must send nothing to the pane" >&2; exit 1; }
+    put_record wp-a 'del(.exhausted)'
+  else
+    [[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.outcome')" == settled ]] \
+      || { echo "only text after the last marker may match: $rc $out $err" >&2; exit 1; }
+  fi
+done
+# When the marker is older than the 200-line read, all visible text is new.
+reset_fake
+scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a idle)}\n"
+scrolled_text="$(printf 'Error: usage limit reached\n'; printf 'continuing\n%.0s' {1..25})"
+scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$scrolled_text")"
+run_agent wait 9 wp-a
+[[ $rc -eq 11 ]] || { echo "the full read after a scrolled-out marker must detect a limit: $rc $out $err" >&2; exit 1; }
+put_record wp-a 'del(.usageResume, .exhausted)'
 # Text that does not match the pattern leaves the outcomes unchanged.
 reset_fake
 scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a idle)}\n"

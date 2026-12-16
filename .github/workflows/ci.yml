@@ -213,6 +213,12 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-remote-workflow-e2e.sh
       - name: Remote workflow live evidence (opt-in real gateway target; self-skipping in CI)
         run: bash plugins/issue-workflow/tests/test-remote-workflow-live.sh
+      - name: Usage adapter tests (provider usage adapters for claude and codex)
+        run: bash plugins/issue-workflow/tests/test-usage-adapters.sh
+      - name: Usage pause tests (usage-pause.sh pause/await/wake/resume)
+        run: bash plugins/issue-workflow/tests/test-usage-pause.sh
+      - name: Usage pause E2E tests (usage pause/resume integration)
+        run: bash plugins/issue-workflow/tests/test-usage-pause-e2e.sh
 
   herdr-discover:
     needs: release-guard

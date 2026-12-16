@@ -1,0 +1,312 @@
+#!/usr/bin/env bash
+# Persistent one-shot usage recovery. All files are below the main repository's
+# .claude/worktrees/workflow/issue-<n>/recovery/usage-pause/:
+# <ctx>.json (schema 1, one current wake), events.jsonl (consumed ids).
+# Commands: pause <issue> <ctx>; await <issue> [--timeout seconds];
+# wake <issue> <ctx> --event id [--source timer|native]; resume <issue> <ctx>;
+# status <issue> [ctx]; pending <issue>. --now epoch is a test clock override.
+# Exits: 0 success/replay, 3 no_record|no_pending_event|unknown_provider,
+# 4 invalid_configuration, 5 not_exhausted|not_paused, 6 lock_timeout,
+# 9 timeout, 64 usage. Backoff knobs are positive minute counts, default 5/60.
+set -euo pipefail
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=attempt-fence.sh
+source "$script_dir/attempt-fence.sh"
+# shellcheck source=execution-ledger.sh
+source "$script_dir/execution-ledger.sh"
+# shellcheck source=usage-adapters.sh
+source "$script_dir/usage-adapters.sh"
+
+fail() { printf '{"error":"%s"}\n' "$1"; exit "$2"; }
+usage() { fail usage 64; }
+jq_c() { jq -c "$@" | tr -d '\r'; }
+jq_r() { jq -r "$@" | tr -d '\r'; }
+valid_number() { [[ "$1" =~ ^(0|[1-9][0-9]*)$ && ${#1} -le 12 ]]; }
+atomic_write() {
+  local target="$1" body="$2" temp
+  temp="$(mktemp "$(dirname "$target")/.tmp.XXXXXX")" || fail invalid_configuration 4
+  if ! printf '%s\n' "$body" >"$temp" || ! mv -f "$temp" "$target"; then
+    rm -f "$temp"
+    fail invalid_configuration 4
+  fi
+}
+lock() {
+  fence_lock_acquire || fail lock_timeout 6
+  mkdir -p "$pause_dir"
+}
+read_record() {
+  [[ -f "$record_file" ]] || fail no_record 3
+  record="$(jq_c -e 'select(.schema == 1 and .ctx == $ctx)' --arg ctx "$ctx" "$record_file")" || fail invalid_configuration 4
+}
+new_event() {
+  local due="$1" source="$2" id
+  id="$ctx-$now-$RANDOM-$RANDOM"
+  jq_c -cn --arg id "$id" --argjson due "$due" --arg source "$source" --argjson now "$now" \
+    '{id:$id,dueAt:$due,source:$source,armedAt:$now,consumedAt:null}'
+}
+schedule() {
+  local pane_file="${1:-}" step="$2" future_only="${3:-false}" reset result due source delay base cap
+  if [[ -n "$pane_file" && -r "$pane_file" ]]; then
+    result="$(bash "$script_dir/usage-adapters.sh" reset-at "$provider" --pane-file "$pane_file" --now "$now")" || fail unknown_provider 3
+  else
+    result="$(bash "$script_dir/usage-adapters.sh" reset-at "$provider" --now "$now")" || fail unknown_provider 3
+  fi
+  reset="$(jq_r '.resetAt' <<<"$result")"
+  source="$(jq_r '.resetSource' <<<"$result")"
+  if [[ "$future_only" == true && "$reset" != null && "$reset" -le "$now" ]]; then reset=null; fi
+  if [[ "$reset" != null ]]; then
+    valid_number "$reset" || fail invalid_configuration 4
+    due="$reset"
+    if [[ "$source" == retry_after ]]; then source=retry_after; else source=reset_timestamp; fi
+  else
+    base="$CLAUDE_ISSUE_USAGE_BACKOFF_MINUTES" cap="$CLAUDE_ISSUE_USAGE_BACKOFF_MAX_MINUTES"
+    delay="$base"
+    for ((i=0; i<step && delay<cap; i++)); do delay=$((delay * 2)); done
+    (( delay > cap )) && delay="$cap"
+    due=$((now + delay * 60))
+    source=adaptive_backoff
+  fi
+  reset_at="$reset" reset_source="$source" wake="$(new_event "$due" "$source")"
+}
+append_consumed() {
+  local id="$1" doc='' entry
+  [[ ! -f "$events_file" ]] || doc="$(cat "$events_file")"
+  entry="$(jq_c -cn --arg id "$id" --arg ctx "$ctx" --argjson at "$now" '{id:$id,ctx:$ctx,consumedAt:$at}')"
+  if [[ -n "$doc" ]]; then doc="$doc"$'\n'"$entry"; else doc="$entry"; fi
+  atomic_write "$events_file" "$doc"
+}
+hook_after_pause() {
+  if [[ -f "$FENCE_RECOVERY/$ctx.json" ]]; then
+    bash "$script_dir/role-recovery.sh" next "$issue" "$ctx" --event exhausted >/dev/null
+  else
+    CLAUDE_ISSUE_ATTEMPT_FENCE='' ledger_hook "$issue" transition --ctx "$ctx" --state paused
+  fi
+  bash "$script_dir/workflow-summary.sh" metric "$issue" add usageLimitPauses >/dev/null 2>&1 || true
+}
+hook_after_resume() {
+  if [[ -f "$FENCE_RECOVERY/$ctx.json" ]]; then
+    local -a args=(next "$issue" "$ctx" --event capacity_restored)
+    [[ "$resume_mode" != checkpoint ]] || args+=(--fresh)
+    bash "$script_dir/role-recovery.sh" "${args[@]}" >/dev/null
+  else
+    CLAUDE_ISSUE_ATTEMPT_FENCE='' ledger_hook "$issue" transition --ctx "$ctx" --state running
+  fi
+  bash "$script_dir/workflow-summary.sh" metric "$issue" add usageLimitResumes >/dev/null 2>&1 || true
+}
+pause() {
+  local herdr_file="$FENCE_WORKFLOW/herdr/$ctx.json" herdr pane_file='' identity='{}' job_id='' record='{}'
+  lock
+  if [[ -f "$record_file" ]]; then
+    read_record
+    if [[ "$(jq_r '.state' <<<"$record")" == PAUSED_USAGE_LIMIT ]]; then
+      jq_c '. + {replayed:true}' <<<"$record"
+      return
+    fi
+  fi
+  [[ -f "$herdr_file" ]] || fail no_record 3
+  herdr="$(jq_c -e 'select(.exhausted | type == "object")' "$herdr_file")" || fail not_exhausted 5
+  provider="$(jq_r '.profile.kind // .agentKind // empty' <<<"$herdr")"
+  case "$provider" in claude|codex) ;; *) fail unknown_provider 3 ;; esac
+  pane_file="$(jq_r '.exhausted.outputFile // empty' <<<"$herdr")"
+  # The capability query is deliberately read-only and sends no prompt.
+  bash "$script_dir/usage-adapters.sh" native-events "$provider" >/dev/null || fail unknown_provider 3
+  local cycles=0 step=0
+  if [[ -f "$record_file" ]]; then
+    cycles="$(jq_r '.cycles' <<<"$record")"
+  fi
+  schedule "$pane_file" "$step"
+  if [[ -f "$FENCE_RECOVERY/ledger.jsonl" ]]; then
+    job_id="$(bash "$script_dir/execution-ledger.sh" show "$issue" 2>/dev/null | jq_r '.runId // empty')" || true
+  fi
+  if [[ -f "$FENCE_GENERATIONS" ]]; then
+    identity="$(fence_entry "$ctx" 2>/dev/null)" || identity='{}'
+  fi
+  if [[ -f "$FENCE_RECOVERY/$ctx.json" ]]; then
+    identity="$(jq_c --argjson fence "$identity" '. + $fence' "$FENCE_RECOVERY/$ctx.json")" || fail invalid_configuration 4
+  fi
+  [[ -n "$job_id" ]] || job_id="$(jq_r '.runId // empty' <<<"$identity")"
+  [[ -n "$job_id" ]] || job_id="$(jq_r '.jobId // empty' <<<"$record")"
+  record="$(jq_c -cn --argjson old "$record" --argjson herdr "$herdr" --argjson identity "$identity" \
+    --argjson wake "$wake" --argjson now "$now" --argjson reset "$reset_at" --arg source "$reset_source" \
+    --arg job "$job_id" --argjson cycles "$((cycles+1))" --argjson step "$step" --argjson issue "$issue" --arg ctx "$ctx" \
+    '{schema:1,jobId:$job,issue:$issue,ctx:$ctx,role:($herdr.role // $identity.role // null),state:"PAUSED_USAGE_LIMIT",
+      provider:($herdr.profile.kind // $herdr.agentKind),model:($herdr.profile.model // null),profile:($herdr.profile.profile // null),
+      fallbackUsed:($herdr.fallbackUsed // false),worktree:($herdr.worktree // null),agentName:($herdr.agentName // null),
+      agentPaneId:($herdr.agentPaneId // null),attempt:($identity.attempt // null),generation:($identity.generation // null),
+      attemptId:($identity.attemptId // null),reason:"usage_limit",pausedAt:$now,resetAt:$reset,
+      resetSource:$source,wake:$wake,resumedAt:null,resumeMode:null,cycles:$cycles,
+      backoffStep:(if $source == "adaptive_backoff" then $step+1 else 0 end),history:($old.history // [])}')"
+  atomic_write "$record_file" "$record"
+  fence_lock_release
+  hook_after_pause
+  printf '%s\n' "$record"
+}
+pending_records() {
+  local -a files=("$pause_dir"/*.json)
+  [[ -f "${files[0]}" ]] || return 0
+  jq_c -s '.[] | select(.schema == 1 and .state == "PAUSED_USAGE_LIMIT" and .wake.consumedAt == null)
+    | {event:.wake.id,ctx,dueAt:.wake.dueAt}' "${files[@]}"
+}
+await_event() {
+  local first remaining wait_seconds
+  first="$(pending_records | jq_c -s 'sort_by(.dueAt) | .[0] // empty')"
+  [[ -n "$first" ]] || fail no_pending_event 3
+  remaining=$(( $(jq_r '.dueAt' <<<"$first") - now ))
+  (( remaining > 0 )) || { printf '%s\n' "$first"; return; }
+  wait_seconds="$remaining"
+  if [[ -n "$timeout" && "$timeout" -lt "$remaining" ]]; then wait_seconds="$timeout"; fi
+  if (( wait_seconds > 0 )); then sleep "$wait_seconds"; fi
+  if [[ -n "$timeout" && "$timeout" -lt "$remaining" ]]; then
+    jq_c '{outcome:"timeout",dueAt}' <<<"$first"
+    exit 9
+  fi
+  printf '%s\n' "$first"
+}
+read_capacity() {
+  local name="$1" response pane temp result
+  capacity=unknown fresh_pane=''
+  [[ -n "$name" ]] || return 0
+  response="$(bash "$script_dir/herdr.sh" call agent read "$name" --source recent-unwrapped --lines 80 2>/dev/null)" || return 0
+  pane="$(jq_r '.read.text // empty' <<<"$response" 2>/dev/null)" || return 0
+  [[ -n "$pane" ]] || return 0
+  temp="$(mktemp "$pause_dir/.pane.XXXXXX")"
+  printf '%s\n' "$pane" >"$temp"
+  fresh_pane="$temp"
+  result="$(USAGE_EXHAUSTED_ERE="$exhausted_ere" bash "$script_dir/usage-adapters.sh" capacity "$provider" --pane-file "$temp")" || return 0
+  capacity="$(jq_r '.capacity' <<<"$result")"
+}
+wake_event() {
+  local old_id due pane_file='' old_wake
+  lock
+  if [[ ! -f "$record_file" ]]; then printf '{"action":"none","replayed":true}\n'; return; fi
+  read_record
+  old_id="$(jq_r '.wake.id // empty' <<<"$record")"
+  if [[ "$(jq_r '.state' <<<"$record")" != PAUSED_USAGE_LIMIT \
+    || "$(jq_r '.wake.consumedAt' <<<"$record")" != null ]]; then
+    printf '{"action":"none","replayed":true}\n'; return
+  fi
+  if [[ "$event_source" == timer && "$event_id" != "$old_id" ]] \
+    || { [[ -f "$events_file" ]] && jq -e --arg id "$event_id" 'select(.id == $id)' "$events_file" >/dev/null; }; then
+    printf '{"action":"none","replayed":true}\n'; return
+  fi
+  due="$(jq_r '.wake.dueAt' <<<"$record")"
+  if [[ "$event_source" == timer && "$now" -lt "$due" ]]; then
+    jq_c -cn --argjson due "$due" '{action:"wait",dueAt:$due}'
+    return
+  fi
+  provider="$(jq_r '.provider' <<<"$record")"
+  case "$provider" in claude|codex) ;; *) fail unknown_provider 3 ;; esac
+  old_wake="$(jq_c --argjson now "$now" '.wake.consumedAt=$now' <<<"$record")"
+  record="$old_wake"
+  append_consumed "$old_id"
+  if [[ "$event_source" == native && "$event_id" != "$old_id" ]]; then append_consumed "$event_id"; fi
+  exhausted_ere="$(jq_r '.profile.exhausted // empty' "$FENCE_WORKFLOW/herdr/$ctx.json" 2>/dev/null)" || exhausted_ere=''
+  read_capacity "$(jq_r '.agentName // empty' <<<"$record")"
+  if [[ "$capacity" == available || ( "$capacity" == unknown && "$(jq_r '.resetAt' <<<"$record")" != null && "$now" -ge "$(jq_r '.resetAt' <<<"$record")" ) ]]; then
+    record="$(jq_c '.wakeDecision="resume"' <<<"$record")"
+    atomic_write "$record_file" "$record"
+    [[ -z "$fresh_pane" ]] || rm -f "$fresh_pane"
+    printf '{"action":"resume"}\n'
+    return
+  fi
+  pane_file="$fresh_pane"
+  schedule "$pane_file" "$(jq_r '.backoffStep' <<<"$record")" true
+  record="$(jq_c --argjson wake "$wake" --argjson reset "$reset_at" --arg source "$reset_source" \
+    '.wake=$wake | .resetAt=$reset | .resetSource=$source | .backoffStep=(if $source == "adaptive_backoff" then .backoffStep+1 else 0 end)' <<<"$record")"
+  atomic_write "$record_file" "$record"
+  [[ -z "$fresh_pane" ]] || rm -f "$fresh_pane"
+  jq_c -cn --argjson due "$(jq_r '.wake.dueAt' <<<"$record")" '{action:"rescheduled",dueAt:$due}'
+}
+resume_job() {
+  local herdr_file="$FENCE_WORKFLOW/herdr/$ctx.json" marker result pane_present=false
+  lock
+  read_record
+  if [[ "$(jq_r '.state' <<<"$record")" == RUNNING ]]; then
+    jq_c '.resumeDecision + {replayed:true}' <<<"$record"
+    return
+  fi
+  [[ "$(jq_r '.state' <<<"$record")" == PAUSED_USAGE_LIMIT && "$(jq_r '.wakeDecision // empty' <<<"$record")" == resume ]] || fail not_paused 5
+  resume_mode=checkpoint
+  if [[ -f "$herdr_file" ]]; then
+    local agent_name pane_name reply
+    agent_name="$(jq_r '.agentName // empty' <<<"$record")"
+    pane_name="$(jq_r '.agentPaneId // empty' <<<"$record")"
+    if [[ -n "$agent_name" && -n "$pane_name" ]]; then
+      reply="$(bash "$script_dir/herdr.sh" call agent get "$agent_name" 2>/dev/null)" || reply=''
+      [[ "$(jq_r '.agent.pane_id // empty' <<<"$reply" 2>/dev/null)" != "$pane_name" ]] || pane_present=true
+    fi
+  fi
+  [[ "$pane_present" != true ]] || resume_mode=session
+  marker="usage-resume:$ctx:$now:$(jq_r '.cycles' <<<"$record")"
+  if [[ -f "$herdr_file" ]]; then
+    local herdr
+    herdr="$(jq_c --argjson now "$now" --arg marker "$marker" --arg mode "$resume_mode" \
+      '.usageResume={at:$now,marker:$marker} | if $mode == "session" then del(.exhausted) else . end' "$herdr_file")"
+    atomic_write "$herdr_file" "$herdr"
+  fi
+  result="$(jq_c --arg mode "$resume_mode" --arg marker "$marker" \
+    '{resumeMode:$mode,role,profile,provider,model,fallbackUsed,marker:$marker}' <<<"$record")"
+  record="$(jq_c --argjson now "$now" --arg mode "$resume_mode" --argjson result "$result" \
+    '.state="RUNNING" | .resumedAt=$now | .resumeMode=$mode | .resumeDecision=$result
+     | .history += [{pausedAt:.pausedAt,resumedAt:$now,resumeMode:$mode,cycle:.cycles}]' <<<"$record")"
+  atomic_write "$record_file" "$record"
+  fence_lock_release
+  hook_after_resume
+  printf '%s\n' "$result"
+}
+show_status() {
+  local file
+  if [[ -n "$ctx" ]]; then
+    read_record
+    jq_c '{jobId,state,provider,model,profile,reason,pausedAt,resetAt,nextWakeAt:(if .wake.consumedAt == null then .wake.dueAt else null end),resumedAt,cycles}' <<<"$record"
+  else
+    for file in "$pause_dir"/*.json; do
+      [[ -f "$file" ]] || continue
+      jq_c '{ctx,jobId,state,provider,model,profile,reason,pausedAt,resetAt,nextWakeAt:(if .wake.consumedAt == null then .wake.dueAt else null end),resumedAt,cycles}' "$file"
+    done
+  fi
+}
+
+cmd="${1:-}" issue="${2:-}" ctx='' event_id='' event_source=timer timeout='' now=''
+[[ "$issue" =~ ^[1-9][0-9]{0,8}$ ]] || usage
+case "$cmd" in
+  pause|resume) [[ $# -ge 3 ]] || usage; ctx="$3"; shift 3 ;;
+  wake) [[ $# -ge 5 ]] || usage; ctx="$3"; shift 3 ;;
+  status) shift 2; if (( $# )) && [[ "$1" != --* ]]; then ctx="$1"; shift; fi ;;
+  await|pending) shift 2 ;;
+  *) usage ;;
+esac
+[[ -z "$ctx" || "$ctx" =~ ^[a-z][a-z0-9-]*$ ]] || usage
+while (( $# )); do
+  (( $# >= 2 )) || usage
+  case "$1" in
+    --event) [[ "$cmd" == wake && -z "$event_id" && "$2" =~ ^[a-zA-Z0-9][a-zA-Z0-9._:-]*$ ]] || usage; event_id="$2" ;;
+    --source) [[ "$cmd" == wake && "$2" =~ ^(timer|native)$ ]] || usage; event_source="$2" ;;
+    --timeout) [[ "$cmd" == await && -z "$timeout" ]] && valid_number "$2" || usage; timeout="$2" ;;
+    --now) [[ -z "$now" ]] && valid_number "$2" || usage; now="$2" ;;
+    *) usage ;;
+  esac
+  shift 2
+done
+[[ "$cmd" != wake || -n "$event_id" ]] || usage
+for value in "${CLAUDE_ISSUE_USAGE_BACKOFF_MINUTES:-5}" "${CLAUDE_ISSUE_USAGE_BACKOFF_MAX_MINUTES:-60}"; do
+  [[ "$value" =~ ^[1-9][0-9]*$ && ${#value} -le 6 ]] || fail invalid_configuration 4
+done
+CLAUDE_ISSUE_USAGE_BACKOFF_MINUTES="${CLAUDE_ISSUE_USAGE_BACKOFF_MINUTES:-5}"
+CLAUDE_ISSUE_USAGE_BACKOFF_MAX_MINUTES="${CLAUDE_ISSUE_USAGE_BACKOFF_MAX_MINUTES:-60}"
+(( CLAUDE_ISSUE_USAGE_BACKOFF_MINUTES <= CLAUDE_ISSUE_USAGE_BACKOFF_MAX_MINUTES )) || fail invalid_configuration 4
+fence_lock_seconds_valid || fail invalid_configuration 4
+fence_paths "$issue" || usage
+pause_dir="$FENCE_RECOVERY/usage-pause"
+events_file="$pause_dir/events.jsonl"
+record_file="$pause_dir/$ctx.json"
+[[ -n "$now" ]] || now="$(date -u +%s)"
+trap fence_lock_release EXIT
+case "$cmd" in
+  pause) pause ;;
+  await) await_event ;;
+  wake) wake_event ;;
+  resume) resume_job ;;
+  status) show_status ;;
+  pending) pending_records | jq_c -s 'sort_by(.dueAt)' ;;
+esac

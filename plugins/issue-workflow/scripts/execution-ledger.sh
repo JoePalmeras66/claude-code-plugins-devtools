@@ -77,7 +77,7 @@ def invalid_field($outcomes):
      ["updatedAt", ($r.updatedAt | iso)],
      ["lastMaterialProgressAt", ($r.lastMaterialProgressAt | iso)],
      ["stallDeadline", ($r.stallDeadline | nullor(iso))],
-     ["state", ($r.state | oneof(["running","recovering","stopped","completed"]))],
+     ["state", ($r.state | oneof(["running","recovering","paused","stopped","completed"]))],
      ["inputHeadSha", ($r.inputHeadSha | nullor(sha))],
      ["outputCommitSha", ($r.outputCommitSha | nullor(sha))],
      ["evidenceRefs", ($r.evidenceRefs | type == "array" and length <= 16 and all(.[]; safe and (startswith("/") | not)))],
@@ -87,7 +87,7 @@ def invalid_field($outcomes):
      ["prevHash", ($r.prevHash | . == "genesis" or (sha and length == 64))]]
   | map(select(.[1] | not)) | .[0][0] // null;
 def legal($from; $to):
-  $from == $to or ([$from, $to] | oneof([["running","recovering"],["recovering","running"],["running","stopped"],["running","completed"],["recovering","stopped"],["recovering","completed"],["stopped","running"]]));
+  $from == $to or ([$from, $to] | oneof([["running","recovering"],["recovering","running"],["running","paused"],["running","stopped"],["running","completed"],["recovering","paused"],["recovering","stopped"],["recovering","completed"],["paused","running"],["paused","stopped"],["stopped","running"]]));
 def head_reason($head; $seq; $last; $penult):
   (try ($head | fromjson) catch null) as $h
   | if $head == "" then (if $seq == 1 then null else "truncated" end)
@@ -152,7 +152,7 @@ def resume_next($cs):
     elif $latest != null then (if $latest.checkpoint == "fixer_handoff" then "verify" else "fix" end)
     elif any(.held[]; (.checkpoint == "merge_complete" and .key == "final") or (.checkpoint == "package_complete" and .key == "single")) then "verify"
     elif held("package_complete") or held("merge_complete") or held("plan_accepted") then "implement"
-    else "plan" end;
+    else (if .state == "paused" then "implement" else "plan" end) end;
 '
 
 ledger_jq() { jq "$@" | tr -d '\r'; }
@@ -344,7 +344,7 @@ ledger_cmd_begin() {
   if (( rc == 0 )); then
     state="$(tail -n 1 "$LEDGER_LOG" | ledger_jq -r '.state')"
     case "$state" in
-      running|recovering|stopped)
+      running|recovering|paused|stopped)
         ledger_tail
         run="$(ledger_jq -r '.runId' <<<"$LEDGER_LAST")"
         resumed=true
@@ -673,6 +673,7 @@ ledger_cmd_resume() {
               if held("merged") then "merge" else empty end,
               if held("issue_closed") then "close" else empty end]),
        class:"AUTO_RECOVERABLE"}
+    + (if .state == "paused" then {paused:(if .ctx == null then [] else [.ctx] end)} else {} end)
     + (if $next == "stop" then {stopReason:"merge_failed"} else {} end)' <<<"$fold"
 }
 

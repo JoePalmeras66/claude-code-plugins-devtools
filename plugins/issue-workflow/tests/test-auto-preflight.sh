@@ -85,18 +85,18 @@ trust() {
   printf '[projects."%s"]\ntrust_level = "trusted"\n' "$repo" >"$CODEX_HOME/config.toml"
 }
 snapshot() {
-  git status --porcelain --ignored
-  git worktree list --porcelain
-  find . -type f -print | LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done
+  git -C "$repo" status --porcelain --ignored || return
+  git -C "$repo" worktree list --porcelain || return
+  find "$repo" -type f -print | LC_ALL=C sort | while IFS= read -r f; do cksum "$f"; done
 }
 run_case() {
   local name=$1 stage=$2 expected_rc=$3 expected_code=$4 before after rc
   [[ -z ${PREFLIGHT_ONLY_CASE:-} || $name == "$PREFLIGHT_ONLY_CASE" ]] || return 0
-  before="$(snapshot)"
+  before="$(snapshot)" || { echo "$name snapshot before preflight failed" >&2; exit 1; }
   set +e
-  output="$(bash "$plugin_root/scripts/auto-preflight.sh" $stage 2>"$tmp/err")"; rc=$?
+  output="$(cd "$repo" && bash "$plugin_root/scripts/auto-preflight.sh" $stage 2>"$tmp/err")"; rc=$?
   set -e
-  after="$(snapshot)"
+  after="$(snapshot)" || { echo "$name snapshot after preflight failed" >&2; exit 1; }
   [[ $before == "$after" ]] || { echo "$name changed repository" >&2; exit 1; }
   if [[ $stage == global && -e .claude/worktrees ]]; then echo "$name created worktrees" >&2; exit 1; fi
   [[ $rc == "$expected_rc" ]] || { echo "$name exit $rc expected $expected_rc: $output $(cat "$tmp/err")" >&2; exit 1; }

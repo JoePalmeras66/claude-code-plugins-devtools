@@ -23,6 +23,15 @@ trap 'rm -rf -- "$E2E_TMP"' EXIT
 e2e_fake_gh
 e2e_fake_herdr
 e2e_fake_sleep
+cat >"$E2E_TMP/bin/date" <<'E2E_DATE'
+#!/usr/bin/env bash
+if [[ -n ${E2E_USAGE_NOW:-} && $* == '-u +%s' ]]; then
+  printf '%s\n' "$E2E_USAGE_NOW"
+else
+  /usr/bin/date "$@"
+fi
+E2E_DATE
+chmod +x "$E2E_TMP/bin/date"
 printf '%s\n' \
   '[profile issue-implementer]' 'kind = claude' 'fallback = implementation-fallback' '' \
   '[profile implementation-fallback]' 'kind = claude' '' \
@@ -43,6 +52,7 @@ expect_json() {
 chain_file() { printf '%s/.claude/worktrees/workflow/issue-%s/recovery/role-impl.json' "$E2E_REPO" "$1"; }
 summary_file() { printf '%s/.claude/worktrees/workflow/issue-%s/workflow-summary.json' "$E2E_REPO" "$1"; }
 herdr_file() { printf '%s/.claude/worktrees/workflow/issue-%s/herdr/role-impl.json' "$E2E_REPO" "$1"; }
+usage_file() { printf '%s/.claude/worktrees/workflow/issue-%s/recovery/usage-pause/role-impl.json' "$E2E_REPO" "$1"; }
 scenario() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >>"$HERDR_FAKE_DIR/scenario"; }
 reset_scenario() { : >"$HERDR_FAKE_DIR/scenario"; }
 profile_scenario() {
@@ -74,6 +84,38 @@ close_runtime() {
   scenario "workspace close $ws" 0 '{"type":"ok"}\n'
   run_script "$context" close "$id" role-impl
   expect_rc "$id" 0
+}
+e2e_usage_prepare() {
+  local id="$1" cycle="$2" now="$3" pane="pane-${id}-primary" name marker output="$E2E_TMP/usage-${id}-${cycle}.txt"
+  if (( cycle == 1 )); then
+    open_runtime "$id" "$pane" "ws-${id}-primary" issue-implementer
+  fi
+  name="$(jq -r '.agentName' "$(herdr_file "$id")")"
+  if (( cycle == 1 )); then
+    printf 'quota gone\n' >"$output"
+    jq --arg output "$output" --argjson now "$now" \
+      '.profile.exhausted="quota gone" | .exhausted={at:$now,where:"pane",pattern:"quota gone",outputFile:$output}' \
+      "$(herdr_file "$id")" >"$E2E_TMP/usage-record.json"
+    mv "$E2E_TMP/usage-record.json" "$(herdr_file "$id")"
+  else
+    marker="$(jq -r '.usageResume.marker' "$(herdr_file "$id")")"
+    [[ -n $marker && $marker != null ]] || fail "$id" 'first resume marker missing'
+    reset_scenario
+    scenario "agent get $name" 0 "$(jq -cn --arg name "$name" --arg pane "$pane" '{type:"agent_info",agent:{name:$name,pane_id:$pane,agent_status:"idle"}}')\n"
+    scenario "agent read $name *" 0 "$(jq -cn --arg marker "$marker" '{type:"pane_read",read:{text:("quota gone\n"+$marker+"\nready")}}')\n"
+    run_script "$agent" observe "$id" role-impl
+    expect_rc "$id" 0
+    jq -e '.exhausted==null' "$(herdr_file "$id")" >/dev/null || fail "$id" 'old exhaustion re-detected after marker'
+    reset_scenario
+    scenario "agent get $name" 0 "$(jq -cn --arg name "$name" --arg pane "$pane" '{type:"agent_info",agent:{name:$name,pane_id:$pane,agent_status:"idle"}}')\n"
+    scenario "agent read $name *" 0 "$(jq -cn --arg marker "$marker" '{type:"pane_read",read:{text:("quota gone\n"+$marker+"\nquota gone")}}')\n"
+    run_script "$agent" observe "$id" role-impl
+    expect_rc "$id" 11
+    expect_json "$id" '.outcome=="exhausted"'
+  fi
+  reset_scenario
+  scenario "agent read $name *" 0 '{"type":"pane_read","read":{"text":"ready"}}\n'
+  scenario "agent get $name" 0 "$(jq -cn --arg name "$name" --arg pane "$pane" '{type:"agent_info",agent:{name:$name,pane_id:$pane,agent_status:"idle"}}')\n"
 }
 assert_restart_runtime() {
   local id="$1" role="$2" old new recorded_name
@@ -119,7 +161,12 @@ for id in 2 3 4 5 6 13 24 26 27 28; do
     # auto-e2e-case: 3
     3) assert_stalled "$id"; jq -e '.attempt==2 and .stallRestarts==1 and .stage=="primary"' "$(chain_file "$id")" >/dev/null || fail "$id" 'stall did not restart'; assert_restart_runtime "$id" issue-implementer ;;
     # auto-e2e-case: 4
-    4) jq -e '.stage=="fallback" and .fallbackUsed==true and .lastEvent.decision.action=="fallback"' "$(chain_file "$id")" >/dev/null || fail "$id" 'exhausted provider did not fall back'; open_runtime "$id" pane-4-fallback ws-4-fallback issue-implementer true; close_runtime "$id" ws-4-fallback ;;
+    4)
+      jq -e '.stage=="primary" and .fallbackUsed==false and .pauseCycles==1 and .paused==null and .lastEvent.decision.action=="resume"' "$(chain_file "$id")" >/dev/null || fail "$id" 'usage pause did not resume the primary role'
+      jq -e '.state=="RUNNING" and .cycles==1 and .resumeMode=="session" and .fallbackUsed==false and (.history|length)==1' "$(usage_file "$id")" >/dev/null || fail "$id" 'usage pause record did not complete one cycle'
+      jq -e '.exhausted==null and .usageResume.marker!=null and .fallbackUsed==false' "$(herdr_file "$id")" >/dev/null || fail "$id" 'same profile was not ready after resume'
+      close_runtime "$id" "ws-${id}-primary"
+      ;;
     # auto-e2e-case: 5
     5) jq -e '.attempt==1 and .safeContinues==1 and .lastEvent.decision.action=="resume"' "$(chain_file "$id")" >/dev/null || fail "$id" 'known safe dialog was not resumed' ;;
     # auto-e2e-case: 6
@@ -182,11 +229,10 @@ for id in 2 3 4 5 6 13 24 26 27 28; do
     27) jq -e '.transientRetries==2 and .lastEvent.decision.action=="fail" and .lastEvent.decision.signal=="transient_retries_exhausted"' "$(chain_file "$id")" >/dev/null || fail "$id" 'transient budget did not terminate'; jq -e '.status=="stopped" and .finalOutcome=="technical-failed"' "$(summary_file "$id")" >/dev/null || fail "$id" 'technical failure not summarized' ;;
     # auto-e2e-case: 28
     28)
-      circuits="$E2E_REPO/.claude/worktrees/workflow/issue-$id/recovery/circuits.json"
-      jq -e --argjson minutes "${CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES:-30}" '.roles["implementation-worker"] | .state=="OPEN" and (.until-.openedAt)==($minutes*60)' "$circuits" >/dev/null || fail "$id" 'primary circuit was not open'
-      jq -e '.circuit=="OPEN" and .stage=="fallback" and .fallbackUsed==true and .attempt==1 and (.events|length)==0' "$(chain_file "$id")" >/dev/null || fail "$id" 'open circuit did not skip primary'
-      open_runtime "$id" pane-28-fallback ws-28-fallback issue-implementer true
-      close_runtime "$id" ws-28-fallback
+      jq -e '.stage=="primary" and .fallbackUsed==false and .pauseCycles==2 and .paused==null and ([.events[].event]==["exhausted","capacity_restored","exhausted","capacity_restored"])' "$(chain_file "$id")" >/dev/null || fail "$id" 'second exhaustion did not resume the primary role'
+      jq -e '.state=="RUNNING" and .cycles==2 and .resumeMode=="session" and .fallbackUsed==false and (.history|length)==2 and (.history[0].cycle==1) and (.history[1].cycle==2)' "$(usage_file "$id")" >/dev/null || fail "$id" 'usage pause record did not complete two cycles'
+      jq -e '.exhausted==null and .usageResume.marker!=null and .fallbackUsed==false' "$(herdr_file "$id")" >/dev/null || fail "$id" 'second resume changed the profile'
+      close_runtime "$id" "ws-${id}-primary"
       ;;
   esac
   printf 'ok - auto e2e role case %s\n' "$id"

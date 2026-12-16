@@ -43,7 +43,7 @@ cat > "$tmp/fx/term.sh" <<'EOF'
 sleep 0.5
 printf '%s\n' "$BASHPID" > "$1"
 # Stay started until the test has sent TERM and releases the task (bounded).
-for _ in $(seq 300); do [[ -e $1.release ]] && break; sleep 0.1; done
+for _ in $(seq 3000); do [[ -e $1.release ]] && break; sleep 0.1; done
 EOF
 pass_cmd="bash $tmp/fx/pass.sh"
 fail_cmd="bash $tmp/fx/fail.sh"
@@ -134,18 +134,18 @@ done
 check 'F10 second run replaced evidence' test "$(result "$tmp/f2/tasks/SEL-SKIP.md")" = PASS
 
 # F9: TERM after a trigger ends a started parallel task and writes no aggregate.
-mkfifo "$tmp/f9.pipe"
 table "$tmp/f9.md" \
   "$(row SEL-FAIL test "$fail_cmd 5" - no)" \
-  "$(row AC-SLOW test "bash $tmp/fx/term.sh $tmp/f9.pipe" - no)" \
+  "$(row AC-SLOW test "bash $tmp/fx/term.sh $tmp/f9.pid" - no)" \
   "$(row SEL-SKIP test "$pass_cmd skip" - no)"
 CLAUDE_ISSUE_VERIFY_TASK_FAIL_FAST=on bash "$runner" run --tasks "$tmp/f9.md" --out-dir "$tmp/f9" --jobs 2 >"$tmp/f9.out" 2>&1 </dev/null &
 runner_pid=$!
-read -r -t 15 f9_child_pid < "$tmp/f9.pipe"
-# Wait (bounded) for the fail-fast trigger instead of a fixed sleep: under gate
-# load SEL-FAIL may not have ended one second after AC-SLOW started.
-f9_deadline=$((SECONDS + 20))
-until grep -q '^Reason: not_run_due_to_fail_fast ' "$tmp/f9/tasks/SEL-SKIP.md" 2>/dev/null || (( SECONDS >= f9_deadline )); do
+until [[ -s $tmp/f9.pid ]] || ! kill -0 "$runner_pid" 2>/dev/null; do sleep 0.1; done
+f9_child_pid=''
+[[ ! -s $tmp/f9.pid ]] || read -r f9_child_pid < "$tmp/f9.pid"
+check 'F9 started task launched' test -n "$f9_child_pid"
+# The slow task has a bounded lifetime; wait for skip evidence or runner exit.
+until grep -q '^Reason: not_run_due_to_fail_fast ' "$tmp/f9/tasks/SEL-SKIP.md" 2>/dev/null || ! kill -0 "$runner_pid" 2>/dev/null; do
   sleep 0.1
 done
 kill -TERM "$runner_pid" 2>/dev/null || true
@@ -155,8 +155,9 @@ check 'F9 no aggregate' test ! -f "$tmp/f9/aggregate.md"
 check 'F9 trigger skipped pending task' grep -q '^Reason: not_run_due_to_fail_fast ' "$tmp/f9/tasks/SEL-SKIP.md"
 events=$(run_dir "$tmp/f9")
 check 'F9 started task TERM' jq -e 'select(.event == "END" and .status == "TERM")' "$events/AC-SLOW.jsonl" >/dev/null
-: > "$tmp/f9.pipe.release"
-sleep 2
+: > "$tmp/f9.pid.release"
+f9_deadline=$((SECONDS + 30))
+while kill -0 "$f9_child_pid" 2>/dev/null && (( SECONDS < f9_deadline )); do sleep 0.1; done
 check 'F9 child gone' bash -c '! kill -0 "$1" 2>/dev/null' _ "$f9_child_pid"
 
 # A valid precheck prioritizes the late failing row; ignored prechecks keep table order.

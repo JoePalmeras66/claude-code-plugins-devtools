@@ -178,6 +178,24 @@ _e2e_decide() {
   [[ $action != fail ]] || return 7
 }
 
+_e2e_usage_cycle() {
+  local id="$1" issue="$2" cycle="$3" now due event out
+  now=$((1700000000 + (cycle - 1) * 600))
+  export E2E_USAGE_NOW="$now"
+  e2e_usage_prepare "$id" "$cycle" "$now" || return
+  out="$(_e2e_run usage-pause pause "$issue" role-impl --now "$now")" || return
+  jq -e --argjson cycle "$cycle" '.state=="PAUSED_USAGE_LIMIT" and .cycles==$cycle and .provider=="claude" and .fallbackUsed==false' <<<"$out" >/dev/null || return 1
+  due="$(jq -r '.wake.dueAt' <<<"$out")"
+  event="$(jq -r '.wake.id' <<<"$out")"
+  out="$(_e2e_run usage-pause await "$issue" --now "$now")" || return
+  jq -e --arg event "$event" --argjson due "$due" '.event==$event and .dueAt==$due' <<<"$out" >/dev/null || return 1
+  export E2E_USAGE_NOW="$due"
+  out="$(_e2e_run usage-pause wake "$issue" role-impl --event "$event" --now "$due")" || { printf 'usage wake failed: %s\n' "$out" >&2; return 1; }
+  jq -e '.action=="resume"' <<<"$out" >/dev/null || { printf 'usage wake decision: %s\n' "$out" >&2; return 1; }
+  out="$(_e2e_run usage-pause resume "$issue" role-impl --now "$due")" || return
+  jq -e '.resumeMode=="session" and .provider=="claude" and .fallbackUsed==false and (.marker|startswith("usage-resume:"))' <<<"$out" >/dev/null || return 1
+}
+
 e2e_drive_role() {
   (( $# >= 1 && $# <= 2 )) && [[ -n ${E2E_REPO:-} ]] || return 64
   local id="$1" issue="${2:-105}" role=implementation-worker event='' out='' action='' round=0
@@ -192,10 +210,12 @@ e2e_drive_role() {
     27) event=transient ;;
     *) return 64 ;;
   esac
-  if [[ $id == 28 ]]; then
-    _e2e_run role-recovery next "$issue" role-impl --event exhausted >/dev/null || :
-    out="$(_e2e_run role-recovery begin "$issue" role-impl --role "$role")" || { _e2e_result AUTO_TECHNICAL_FAILED; return; }
-    [[ $(jq -r '.circuit' <<<"$out") == OPEN && $(jq -r '.useFallback' <<<"$out") == true ]] || { _e2e_result AUTO_TECHNICAL_FAILED; return; }
+  if [[ $id == 4 || $id == 28 ]]; then
+    _e2e_usage_cycle "$id" "$issue" 1 || { _e2e_result AUTO_TECHNICAL_FAILED; return; }
+    if [[ $id == 28 ]]; then
+      _e2e_usage_cycle "$id" "$issue" 2 || { _e2e_result AUTO_TECHNICAL_FAILED; return; }
+    fi
+    unset E2E_USAGE_NOW
     _e2e_result SUCCESS; return
   fi
   for ((round=1; round<=8; round++)); do

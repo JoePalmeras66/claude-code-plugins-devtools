@@ -48,7 +48,6 @@ Every stop code has exactly one class. The producer column identifies the workfl
 | `planner_budget_exhausted` | `AUTO_TECHNICAL_FAILED` | develop-issue step 2 |
 | `preflight_failed` | `AUTO_PRECONDITION_FAILED` | develop-issue steps 0 and 3, via `auto-preflight.sh` |
 | `prepare_failed` | `AUTO_TECHNICAL_FAILED` | auto-completion step A1 |
-| `provider_exhausted` | `AUTO_TECHNICAL_FAILED` | develop-issue step 4e.5 via `role-recovery.sh` |
 | `replan_budget_exhausted` | `AUTO_TECHNICAL_FAILED` | develop-issue step 3 |
 | `runtime_dialog` | `AUTO_TECHNICAL_FAILED` | develop-issue step 4c |
 | `runtime_failure` | `RUNTIME_TRANSIENT` | develop-issue lifecycle or auto-completion step A4 |
@@ -89,7 +88,12 @@ An attempt stalls once: a budget overrun moves it to `STALLED` exactly once per 
 
 The chain first starts a fresh agent for the same role, then tries the fallback profile, then records `stop <n> stalled` when recovery is exhausted. Planner and implementer continuations carry `CONTINUE: yes`; a stalled merger uses the AUTO rebuild repair path. A wait budget never becomes an acceptance blocker.
 
-In AUTO, provider exhaustion moves to the fallback profile, then records `stop <n> provider_exhausted` if no profile remains. APPROVE retains `stop <n> implementation_blocked`. An implementer `BLOCKED` with a `delegate ` blocker (except `delegate codex auth lost` and `delegate args`) goes through `role-recovery.sh next <n> <ctx> --event delegate_blocked`: one fresh attempt, then the fallback profile, then `stop <n> implementation_blocked`; APPROVE is unchanged. A transient runtime failure gets a bounded fresh retry, then records `stop <n> runtime_failure` with signal `transient_retries_exhausted`. A runtime invariant violation or unknown runtime state records `stop <n> runtime_invariant`; the latter carries signal `unknown_runtime_state`.
+In AUTO, provider exhaustion returns the `pause` decision and suspends the affected context under the [usage-limit pause contract](usage-pause-contract.md). After capacity returns, `capacity_restored` continues the same role and profile; it does not consume the stall or fallback chain. APPROVE also pauses on exit 11. An implementer `BLOCKED` with a `delegate ` blocker (except `delegate codex auth lost` and `delegate args`) goes through `role-recovery.sh next <n> <ctx> --event delegate_blocked`: one fresh attempt, then the fallback profile, then `stop <n> implementation_blocked`; APPROVE is unchanged. A transient runtime failure gets a bounded fresh retry, then records `stop <n> runtime_failure` with signal `transient_retries_exhausted`. A runtime invariant violation or unknown runtime state records `stop <n> runtime_invariant`; the latter carries signal `unknown_runtime_state`.
+
+| Role recovery event | Decision | Effect |
+|---|---|---|
+| `exhausted` | `pause` | Persist `PAUSED_USAGE_LIMIT` and await capacity without changing the profile or attempt budget |
+| `capacity_restored` | resume | Continue the kept session, or start the same role from its checkpoint if the pane is gone |
 
 When `herdr-agent.sh wait` returns a blocked outcome with `reasonCode: auto_deny_pending` and `autoDenySeconds`, run `role-recovery.sh next <n> <ctx> --event auto_deny --countdown <autoDenySeconds>`. Decision `wait` starts the next `herdr-agent.sh wait` round, never a key or `resume`; decision `fail` records `stop <n> runtime_dialog`. The auto-deny budget is the countdown plus `CLAUDE_ISSUE_AUTO_DENY_GRACE_SECONDS`, bounded by `CLAUDE_ISSUE_MAX_ROLE_RUNTIME_MINUTES`. A runtime dialog without a countdown can use `herdr-agent.sh resume` only when the active profile's dialog policy is `safe` and the safe-continue budget permits it. Permission and trust prompts are never safe. Otherwise record `stop <n> runtime_dialog`.
 
@@ -139,7 +143,7 @@ In this `next` table, numbered steps and Completion steps (A0–A4) mean the dev
 
 Develop-issue step 4d, in `AUTO`, after an accepted implementer result (exit 0; for `READY_FOR_COMMIT` only after `work-packages.sh commit` succeeded) run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/execution-ledger.sh" checkpoint <number> package_complete --key <ctx> --commit <commit>`. `<commit>` is `git rev-parse issue/<number>-wp-<id>` in the main repository for a package and `git -C <auto> rev-parse HEAD` for `single`. A repeat appends nothing. A non-zero exit is reported in the final summary like a summary call and never changes the result or the next step; a corrupt ledger is refused by the next `guard`.
 
-`recovery/ledger.jsonl` is the resume authority of an AUTO run. `execution-ledger.sh` is its only writer; `recovery/ledger-head.json` (`{schema,seq,hash}`) is written after the log. The supporting records are the `recovery/*.json` role and verification chains, `recovery/circuits.json`, `recovery/generations.json` (generation, attempt and `publishedGeneration` per context), `recovery/fence-rejects.jsonl` (append-only, one record per reject with time, ctx, role, operation, requested and current generation), the CI recovery state, and merge and close readback. They keep their own rules; on resume none of them overrides the ledger, and the workflow summary stays an audit index.
+`recovery/ledger.jsonl` is the resume authority of an AUTO run. `execution-ledger.sh` is its only writer; `recovery/ledger-head.json` (`{schema,seq,hash}`) is written after the log. The supporting records are the `recovery/*.json` role and verification chains, `recovery/usage-pause/<ctx>.json`, `recovery/generations.json` (generation, attempt and `publishedGeneration` per context), `recovery/fence-rejects.jsonl` (append-only, one record per reject with time, ctx, role, operation, requested and current generation), the CI recovery state, and merge and close readback. They keep their own rules; on resume none of them overrides the ledger, and the workflow summary stays an audit index.
 
 Each line is one full snapshot with the fixed key order `schema`, `seq`, `at`, `event`, `checkpoint`, `key`, `source`, `runId`, `issue`, `pr`, `phase`, `role`, `ctx`, `attemptId`, `generation`, `startedAt`, `updatedAt`, `lastMaterialProgressAt`, `stallDeadline`, `state`, `inputHeadSha`, `outputCommitSha`, `evidenceRefs`, `recoveryCount`, `profile` (`stage`, `useFallback`), `finalOutcome`, `prevHash`, `hash`. `event` is `begin`, `transition`, `checkpoint`, `reconcile`, `revoke`, `reopen`, `finish`, `heartbeat` or `stalled`; `state` is `running`, `recovering`, `stopped` or `completed`; `source` is `local` or `github`. The legal state moves are `running` to and from `recovering`, `running` or `recovering` to `stopped` or `completed`, and `stopped` to `running`.
 
@@ -180,9 +184,9 @@ A ledger hook failure never changes a gate. The library call `ledger_hook` retur
 
 Exit codes of `execution-ledger.sh`: 0 success, 3 `no_ledger` (or `not_corrupt`), 4 `invalid_value` or `invalid_configuration`, 5 `stale_attempt`, 6 `lock_timeout` or `github_transient`, 7 `ledger_corrupt`, 64 usage.
 
-## Circuit breaker
+## Usage-limit pause
 
-`CLAUDE_ISSUE_CIRCUIT_OPEN_MINUTES` is a positive integer (default `30`). A provider exhaustion event opens the role's circuit in `recovery/circuits.json` until the recorded UTC epoch time. While that OPEN window remains, `role-recovery.sh begin` starts the chain at `stage:"fallback"` and returns `useFallback:true`; start the agent with `herdr-agent.sh start --fallback`. An expired window is CLOSED and starts at the primary profile. A second exhaustion on the fallback still fails with `provider_exhausted`.
+Exit 11 records `PAUSED_USAGE_LIMIT` per context under `recovery/usage-pause/<ctx>.json`. `usage-pause.sh pause|await|wake|resume` keeps the same role and profile, uses a one-shot wake event, checks capacity, and resumes only when it is available. `role-recovery.sh` uses decisions `pause` and `capacity_restored`; neither selects a fallback. See [usage-pause-contract.md](usage-pause-contract.md) for the schema, source order, adapter evidence, and bounded last-resort backoff.
 
 ## AUTO E2E matrix
 
@@ -190,8 +194,8 @@ The harness is `plugins/issue-workflow/tests/test-auto-e2e-roles.sh`. It covers 
 
 | Cases | Coverage | `userQuestions` |
 |---|---|---|
-| 1-7 | Role start, success, stale result, restart, fallback, open circuit, expired circuit | 0 |
-| 8-14 | Stall, deadline, transient, dialog, auto-deny, invariant, provider exhaustion | 0 |
+| 1-7 | Role start, success, stale result, restart, stall fallback, usage pause, capacity restored | 0 |
+| 8-14 | Stall, deadline, transient, dialog, auto-deny, invariant, repeated usage pause | 0 |
 | 15-21 | Verifier, fixer, environment, replan, CI wait, CI fix, review repair | 0 |
 | 22 | Merge readback after resume | 0 |
 | 23 | Validated acceptance unfulfillable | 1 `ACCEPTANCE_UNFULFILLABLE` |
@@ -261,7 +265,6 @@ Signals are diagnostic classifications, never `ACCEPTANCE_UNFULFILLABLE`. They c
 | Signal | Class |
 |---|---|
 | `stale_attempt` | `AUTO_RECOVERABLE` |
-| `circuit_open` | `AUTO_RECOVERABLE` |
 | `runtime_missing` | `RUNTIME_TRANSIENT` |
 | `provider_outage` | `RUNTIME_TRANSIENT` |
 | `github_transient` | `RUNTIME_TRANSIENT` |

@@ -29,6 +29,9 @@ References: the detail of each step lives in one flat file under `references/`, 
 Run summary and phase timings go only through `workflow-summary.sh`, an audit index that never decides a gate, a verdict or the next step; in `AUTO` the Execution Ledger of `auto-contract.md` is the resume authority.
 Read when you are about to make the first `workflow-summary.sh` call of this run, or resume an `AUTO` run: [references/run-summary.md](references/run-summary.md)
 
+On a new orchestrator session, check pending usage pauses before other actions for the issue; exit 11 pauses the affected context in both modes.
+Read when starting a session for an issue or a Herdr-run agent exits 11: [references/usage-pause.md](references/usage-pause.md)
+
 ## 0. Configuration gate
 
 Before selection: `AUTO` preflight, configuration (exit 64: `/issue-workflow:setup`; no guessing), `.gitignore`, Herdr, role profiles, Codex auth. Failure: no context opens or agent starts; no subagent/default runtime fallback.

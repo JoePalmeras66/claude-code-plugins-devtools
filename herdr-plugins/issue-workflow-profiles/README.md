@@ -169,10 +169,8 @@ documentation for the human and `args = -m ${model} --profile background` is wha
 background profile (`codex -p <name>` layers `$CODEX_HOME/<name>.config.toml` on the base config).
 Nothing in the workflow reads `mode`; it is recorded and reported only.
 
-`fallback` and `exhausted` belong together: the workflow starts the fallback profile only after it
-saw `exhausted` in the agent's pane, only once per attempt, and it records and reports that it did.
-An exhaustion message this pattern does not match looks like an ordinary exit or block and is
-handled by those paths — the workflow never guesses a fallback.
+`exhausted` detects a provider usage limit from the agent pane. The workflow pauses that context and resumes the same role and profile when capacity returns. It does not choose `fallback` for exhaustion. A configured `fallback` is available for a stalled role or blocked delegate after the recovery chain selects it. An exhaustion message the pattern does not match looks like an ordinary exit or block; the workflow never guesses a usage limit.
+
 
 `busy` keeps `wait` from settling while the bottom of the agent's pane shows a running background
 shell. Herdr reports an agent `idle` as soon as its prompt is back, even when a long test suite still
@@ -335,9 +333,7 @@ Rules for `delegate_agent = codex:codex-rescue` (the resolver enforces the first
   `.codex/config.toml`, so the role choice never depends on a global Codex default.
 - No API key or access token is ever configured; authentication comes only from the ChatGPT Codex
   login the ISSUE-025 preflight checked.
-- `fallback` only covers the outer Claude agent running out of usage (exit 11). A missing or failed
-  delegate, or a Codex login lost mid-run, makes the role `BLOCKED` — never a fallback, never a
-  re-login, never the outer role implementing the change itself.
+- `fallback` covers recovery after a stall or blocked delegate. An outer agent that runs out of usage (exit 11) pauses and later resumes the same profile. A missing or failed delegate, or a Codex login lost mid-run, makes the role `BLOCKED`; the blocked-delegate recovery rule decides whether a configured fallback applies, excluding a lost Codex login and invalid delegate arguments. The outer role never re-logs in or implements the change itself.
 - `commit` only matters for the implementer; it has no effect on `implementation-fixer`.
 
 A `kind = codex` role, a Codex fallback profile and a `codex:` delegate (for example
@@ -356,7 +352,7 @@ parallel. Pick "Skip" in the pane by hand (the workflow's `inspect`) and fix the
 ## Example `profiles.ini`
 
 The recommended ISSUE-026 setup: Codex through `codex:codex-rescue`, a plain Claude implementer as
-the fallback for an exhausted outer Claude agent.
+the configured fallback for a stalled outer role or blocked delegate; usage exhaustion pauses the role.
 
 ```ini
 [profile issue-implementer]
@@ -401,7 +397,9 @@ mode      = background
 args      = -m ${model} --profile background
 gates     = hooks        # owner installed adapters/codex/hooks.json and trusted it (ISSUE-018)
 commit    = orchestrator # the Codex sandbox keeps .git read-only; the workflow commits
+# Usage exhaustion pauses this role until capacity returns.
 exhausted = hit your usage limit|usage limit reached|exceeded your (current )?quota|rate limit reached|no available tokens
+# The fallback is used for a stall or blocked delegate.
 fallback  = implementer-sonnet
 
 [profile implementer-sonnet]

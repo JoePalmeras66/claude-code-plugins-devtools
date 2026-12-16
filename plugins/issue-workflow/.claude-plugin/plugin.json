@@ -1,7 +1,7 @@
 {
   "name": "issue-workflow",
   "description": "Guarded end-to-end workflow for one GitHub issue: select, plan, split into work packages, implement, verify independently, fix, and close after merge. Every role runs as a Herdr agent whose provider, model and execution mode come from its Herdr profile (issue-workflow.profiles), so the workflow is provider-neutral; parallel work packages run in their own git worktrees. Tech-stack agnostic; every project is configured explicitly with /issue-workflow:setup; needs Herdr and jq at runtime.",
-  "version": "0.17.42",
+  "version": "0.18.0",
   "author": {
     "name": "Joe Palmeras",
     "email": "joelack343@gmail.com"

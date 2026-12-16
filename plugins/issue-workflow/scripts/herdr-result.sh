@@ -86,7 +86,8 @@
 # "herdrError", "exhausted" (true when the
 # saved pane text matches the `exhausted` pattern of the record's profile,
 # false when it does not, null when the profile declares none — it never
-# changes the status), "outputFile"}, "reasons": [...]},
+# changes the status), "usagePause" (null or the six diagnostic pause fields),
+# "outputFile"}, "reasons": [...]},
 # also written to .claude/worktrees/workflow/issue-<n>/herdr/<ctx>.result.json.
 #
 # Exit codes: 0 READY_FOR_MERGE or READY_FOR_VERIFICATION (hand over to the
@@ -677,9 +678,7 @@ reason "agent state '$agent_status' proves nothing about the work; only the repo
 # The profile of the record may carry an `exhausted` pattern (Herdr's
 # configuration, see herdr-agent.sh): when the saved pane text matches it, the
 # provider of that profile reported no usage left. That is reported here and
-# changes nothing — the status still comes from the report and the worktree,
-# and the decision to restart the role on its fallback profile stays with the
-# orchestrator.
+# changes nothing — the status still comes from the report and the worktree.
 exhausted_evidence=null
 exhausted_pattern="$(printf '%s' "$record" | jq -r '.profile.exhausted // empty')"
 if [[ -n "$exhausted_pattern" ]]; then
@@ -695,6 +694,15 @@ if [[ -n "$exhausted_pattern" ]]; then
   fi
   [[ "$exhausted_evidence" == false ]] \
     || reason "the pane of $ctx matches the exhaustion pattern of its profile; the provider reports no usage left (a runtime state, not a verdict on the work)"
+fi
+
+# The pause record is diagnostic evidence. Only the six named fields leave it;
+# a wake is pending only while its armed event has not been consumed.
+usage_pause_evidence=null
+usage_pause_file=".claude/worktrees/workflow/issue-$issue/recovery/usage-pause/$ctx.json"
+if [[ -f "$usage_pause_file" ]]; then
+  usage_pause_evidence="$(jq -c '{state,cycles,pausedAt,resetAt,nextWakeAt:(if .wake.armedAt != null and .wake.consumedAt == null then .wake.dueAt else null end),resumedAt}' "$usage_pause_file" 2>/dev/null || true)"
+  [[ -n "$usage_pause_evidence" ]] || usage_pause_evidence=null
 fi
 
 # --- decision (evidence only) ---------------------------------------------
@@ -772,7 +780,7 @@ result="$(jq -cn \
   --argjson base "$base_used" --arg branch "$current_branch" --argjson branchMismatch "$branch_mismatch" \
   --arg agentStatus "$agent_status" --argjson herdrError "$herdr_error" --argjson outputFile "$output_file" \
   --argjson reportStale "$report_stale" --arg reportMtime "$report_mtime" --arg startedAt "$started_at" \
-  --argjson role "$role_value" --argjson exhausted "$exhausted_evidence" --arg commitMode "$commit_mode" \
+  --argjson role "$role_value" --argjson exhausted "$exhausted_evidence" --argjson usagePause "$usage_pause_evidence" --arg commitMode "$commit_mode" \
   --argjson fields "$report_fields_json" \
   --args '{status: $status, reportStatus: $reportStatus, reportFile: $reportFile, canonicalReport: $canonicalReport, mode: $mode, role: $role,
     fields: $fields,
@@ -780,7 +788,7 @@ result="$(jq -cn \
       branch: $branch, branchMismatch: $branchMismatch, agentStatus: $agentStatus, herdrError: $herdrError,
       reportStale: $reportStale, reportMtime: (if $reportMtime == "" then null else $reportMtime end),
       startedAt: (if $startedAt == "" then null else $startedAt end),
-      exhausted: $exhausted, outputFile: $outputFile},
+      exhausted: $exhausted, usagePause: $usagePause, outputFile: $outputFile},
     reasons: $ARGS.positional}' -- "${reasons[@]}" | tr -d '\r')"
 result_file=".claude/worktrees/workflow/issue-$issue/herdr/$ctx.result.json"
 printf '%s\n' "$result" >"$result_file.tmp"

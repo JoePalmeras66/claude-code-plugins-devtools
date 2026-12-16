@@ -42,9 +42,10 @@
 #                                     codex:codex-rescue they must contain
 #                                     --fresh and none of --resume,
 #                                     --resume-last, --background, --wait
-#     fallback  = <other profile>     optional, depth 1, no cycles
-#     exhausted = <ERE>               optional, the pane text that means "this
-#                                     provider has no usage left"
+#     fallback  = <other profile>     optional, depth 1, no cycles; recovery
+#                                     after a stall or blocked delegate
+#     exhausted = <ERE>               optional, pane text meaning this provider
+#                                     has no usage left; pause the same profile
 #     busy      = <ERE>               optional, the pane text that means "the
 #                                     turn ended but a background shell/task
 #                                     of the agent still runs"

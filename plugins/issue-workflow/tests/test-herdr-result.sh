@@ -84,6 +84,7 @@ record="$records/wp-a.json"
 result_file="$records/wp-a.result.json"
 reports="$repo/.claude/worktrees/workflow/issue-9/reports"
 report="$reports/wp-a.md"
+pause_record="$repo/.claude/worktrees/workflow/issue-9/recovery/usage-pause/wp-a.json"
 log_file="$repo/.claude/worktrees/workflow/issue-9/logs/wp-a/herdr-agent.txt"
 mkdir -p "$reports"
 
@@ -199,6 +200,7 @@ out_check '.evidence.outputFile == ".claude/worktrees/workflow/issue-9/logs/wp-a
 [[ "$(calls_joined)" == "agent get iw9-wp-a|agent read iw9-wp-a --source recent-unwrapped --lines 200|" ]] || { echo "collect must only get and read the agent, got $(calls_joined)" >&2; exit 1; }
 out_check '.reasons | any(test("does not exist"))' "MISSING must name the missing report"
 out_check '.fields == {}' "collect must emit an empty fields object for a missing report"
+out_check '.evidence.usagePause == null' "a missing pause record must yield null evidence"
 # `done` is not a result either.
 idle_agent done
 collect; expect_status MISSING 3
@@ -354,6 +356,19 @@ collect; expect_status BLOCKED 7
 out_check '.status == "BLOCKED" and .fields.BLOCKER == "delegate codex:codex-rescue failed" and .fields.COMMITS == "none"' "collect must expose the delegate blocker as fields.BLOCKER"
 out_check 'has("reportStatus") and has("reportFile") and has("canonicalReport") and has("mode") and has("role") and has("evidence") and has("reasons")' "fields must be additive"
 
+# Pause evidence contains only fixed diagnostic fields, never record free text.
+mkdir -p "$(dirname "$pause_record")"
+jq -cn '{state:"PAUSED_USAGE_LIMIT",cycles:2,pausedAt:"2026-01-02T00:00:00Z",resetAt:"2026-01-03T00:00:00Z",resumedAt:null,wake:{id:"wake-1",dueAt:"2026-01-03T00:00:00Z",armedAt:"2026-01-02T00:00:00Z",consumedAt:null},history:["SECRET_RECORD_TEXT"]}' >"$pause_record"
+idle_agent
+collect; expect_status BLOCKED 7
+out_check '.evidence.usagePause == {state:"PAUSED_USAGE_LIMIT",cycles:2,pausedAt:"2026-01-02T00:00:00Z",resetAt:"2026-01-03T00:00:00Z",nextWakeAt:"2026-01-03T00:00:00Z",resumedAt:null}' "armed pause evidence must expose the pending wake"
+[[ "$out" != *SECRET_RECORD_TEXT* ]] || { echo "pause record free text escaped into result" >&2; exit 1; }
+jq -c '.state="RUNNING" | .resumedAt="2026-01-03T00:01:00Z" | .wake.consumedAt="2026-01-03T00:00:00Z"' "$pause_record" >"$pause_record.tmp"
+mv "$pause_record.tmp" "$pause_record"
+idle_agent
+collect; expect_status BLOCKED 7
+out_check '.evidence.usagePause == {state:"RUNNING",cycles:2,pausedAt:"2026-01-02T00:00:00Z",resetAt:"2026-01-03T00:00:00Z",nextWakeAt:null,resumedAt:"2026-01-03T00:01:00Z"}' "resumed pause evidence must clear a consumed wake"
+
 # A report from before the current agent start cannot block or complete this attempt.
 write_report 'IMPLEMENTATION_STATUS: BLOCKED'
 touch -t 200001010000 "$report"
@@ -361,6 +376,12 @@ idle_agent
 collect; expect_status MISSING 3
 out_check '.reportStatus == null and .evidence.reportStale == true and .evidence.reportMtime != null and .evidence.startedAt != null and (.reasons | any(test("previous attempt")))' "a stale BLOCKED report must be ignored"
 out_check '.fields == {}' "collect must emit an empty fields object for a stale report"
+# Checkpoint resume starts a new attempt; the previous report remains stale.
+put_record '.startedAt = "2026-01-04T00:00:00Z"'
+idle_agent
+collect; expect_status MISSING 3
+out_check '.evidence.reportStale == true and .reportStatus == null' "checkpoint resume must ignore a previous attempt report"
+reset_record
 write_report 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
 touch -t 200001010000 "$report"
 idle_agent
@@ -379,6 +400,12 @@ write_report 'IMPLEMENTATION_STATUS: READY_FOR_MERGE'
 idle_agent
 collect; expect_status READY_FOR_MERGE 0
 out_check '.evidence.reportStale == false' "a fresh READY report must still complete"
+# Session resume keeps the attempt start; its report remains current.
+put_record '.startedAt = "2000-01-01T00:00:00Z"'
+idle_agent
+collect; expect_status READY_FOR_MERGE 0
+out_check '.reportStatus == "READY_FOR_MERGE" and .evidence.reportStale == false' "session resume must accept the same attempt report"
+reset_record
 put_record 'del(.startedAt)'
 write_report 'IMPLEMENTATION_STATUS: BLOCKED'
 touch -t 200001010000 "$report"
