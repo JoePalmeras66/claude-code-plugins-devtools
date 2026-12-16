@@ -231,6 +231,24 @@ CONTINUE
 quota gone. Retry-After: 60'
 run pause 9 times --now 30000; eq "$rc" 0; check '.wake.dueAt == 30060'
 
-jq -e '.metrics.usageLimitPauses == 14 and .metrics.usageLimitResumes == 13' "$workflow/workflow-summary.json" >/dev/null
+# A reset that is not in the future, or a wrong short one, never loops without delay.
+for message in 'Retry-After: 0' 'Resets at 2001-01-01T00:00:00Z' 'Retry-After: 1'; do
+  now=1700000000
+  printf 'quota gone. %s\n' "$message" >"$tmp/pane-current"
+  make_record loop codex pane-k x "$(cat "$tmp/pane-current")"
+  rm -f "$state/loop.json"
+  first=300; [[ "$message" != 'Retry-After: 1' ]] || first=1
+  for delay in "$first" 300 600; do
+    run pause 9 loop --now "$now"; eq "$rc" 0; check ".wake.dueAt >= $((now + delay))"
+    now="$(jq -r '.wake.dueAt' <<<"$out" | tr -d '\r')"
+    run wake 9 loop --event "$(event_id loop)" --now "$now"; eq "$rc" 0; check '.action == "resume"'
+    run resume 9 loop --now "$now"; eq "$rc" 0
+    printf 'CONTINUE\nquota gone. %s\n' "$message" >>"$tmp/pane-current"
+    cp "$tmp/pane-current" "$tmp/loop-output"
+    jq --arg f "$tmp/loop-output" '.exhausted={at:1,where:"wait",pattern:"quota gone",outputFile:$f}' "$records/loop.json" >"$tmp/edit" && mv "$tmp/edit" "$records/loop.json"
+  done
+done
+
+jq -e '.metrics.usageLimitPauses == 23 and .metrics.usageLimitResumes == 22' "$workflow/workflow-summary.json" >/dev/null
 
 echo 'test-usage-pause: ok'

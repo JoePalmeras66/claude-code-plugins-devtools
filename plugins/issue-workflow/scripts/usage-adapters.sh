@@ -84,22 +84,40 @@ usage_parse_absolute() {
 
 # A clock time without a date ("3:39 PM", "3pm (Europe/Berlin)"), as the CLIs
 # print it in the zone of the host. A named zone is used when the host has its
-# zone data; otherwise the host zone applies. The result is the next such time.
-# A time that passed within the last hour is an old message, not tomorrow: no
-# value, so the caller uses its backoff.
+# zone data; otherwise the host zone applies. The result is the next such
+# time when it is at most 12 hours away ("resets 2am" in the evening). Otherwise
+# the message is probably old: no value, so the caller uses its backoff.
+# With a date ("Dec 20th, 2026 3:39 PM") the result is that time, past or not;
+# without a year it is the one nearest to now.
 usage_parse_clock() {
-  local hour="$1" minute="${2:-00}" half="${3,,}" zone="${4:-}" now="$5" day epoch
+  local hour="$1" minute="${2:-00}" half="${3,,}" zone="${4:-}" now="$5" month="${6:-}" mday="${7:-}" year="${8:-}" day epoch
   (( 10#$hour >= 1 && 10#$hour <= 12 && 10#$minute <= 59 )) || return 1
   hour=$((10#$hour % 12))
   [[ "$half" != pm ]] || hour=$((hour + 12))
   (
     if [[ "$zone" =~ ^[A-Za-z_]+(/[A-Za-z0-9_+-]+)*$ && -f "/usr/share/zoneinfo/$zone" ]]; then export TZ="$zone"; fi
+    if [[ -n "$month" ]]; then
+      case "${month,,}" in
+        jan*) month=01 ;; feb*) month=02 ;; mar*) month=03 ;; apr*) month=04 ;;
+        may) month=05 ;; jun*) month=06 ;; jul*) month=07 ;; aug*) month=08 ;;
+        sep*) month=09 ;; oct*) month=10 ;; nov*) month=11 ;; dec*) month=12 ;;
+        *) exit 1 ;;
+      esac
+      day="${year:-$(date -d "@$now" +%Y)}"
+      epoch="$(date -d "$day-$month-$mday $hour:$minute" +%s 2>/dev/null)" || exit 1
+      if [[ -z "$year" ]]; then
+        if (( now - epoch > 15768000 )); then day=$((day + 1)); elif (( epoch - now > 15768000 )); then day=$((day - 1)); fi
+        epoch="$(date -d "$day-$month-$mday $hour:$minute" +%s 2>/dev/null)" || exit 1
+      fi
+      printf '%s\n' "$epoch"
+      exit 0
+    fi
     day="$(date -d "@$now" +%F 2>/dev/null)" || exit 1
     epoch="$(date -d "$day $hour:$minute" +%s 2>/dev/null)" || exit 1
     if (( epoch <= now )); then
-      (( now - epoch > 3600 )) || exit 1
       epoch="$(date -d "$day $hour:$minute 1 day" +%s 2>/dev/null)" || exit 1
     fi
+    (( epoch - now <= 43200 )) || exit 1
     printf '%s\n' "$epoch"
   )
 }
@@ -132,6 +150,10 @@ usage_parse_relative() {
 # The last reset information wins: older limit messages are above newer ones.
 usage_parse_reset() {
   local pane="$1" now="$2" line candidate value
+  local lead='([Rr]esets?([[:space:]]+at)?|[Tt]ry[[:space:]]+again[[:space:]]+at)[[:space:]]+'
+  local clock='([0-9]{1,2})(:([0-9]{2}))?[[:space:]]*([AaPp][Mm])([[:space:]]*\(([A-Za-z0-9_/+-]+)\))?[[:space:].!]*$'
+  local months='(Jan(uary)?|Feb(ruary)?|Mar(ch)?|Apr(il)?|May|June?|July?|Aug(ust)?|Sept?(ember)?|Oct(ober)?|Nov(ember)?|Dec(ember)?)'
+  local dated="$lead$months"'[[:space:]]+([0-9]{1,2})(st|nd|rd|th)?(,?[[:space:]]+([0-9]{4}))?,?[[:space:]]+(at[[:space:]]+)?'"$clock"
   usage_reset_source='' usage_reset_value=null
   while IFS= read -r line; do
     line="${line%$'\r'}"
@@ -156,7 +178,13 @@ usage_parse_reset() {
         continue
       fi
     fi
-    if [[ "$line" =~ ([Rr]esets?([[:space:]]+at)?|[Tt]ry[[:space:]]+again[[:space:]]+at)[[:space:]]+([0-9]{1,2})(:([0-9]{2}))?[[:space:]]*([AaPp][Mm])([[:space:]]*\(([A-Za-z0-9_/+-]+)\))?[[:space:].!]*$ ]]; then
+    if [[ "$line" =~ $dated ]]; then
+      if value="$(usage_parse_clock "${BASH_REMATCH[18]}" "${BASH_REMATCH[20]}" "${BASH_REMATCH[21]}" "${BASH_REMATCH[23]}" "$now" "${BASH_REMATCH[3]}" "${BASH_REMATCH[13]}" "${BASH_REMATCH[16]}")"; then
+        usage_reset_value="$value" usage_reset_source=reset_timestamp
+      fi
+      continue
+    fi
+    if [[ "$line" =~ $lead$clock ]]; then
       if value="$(usage_parse_clock "${BASH_REMATCH[3]}" "${BASH_REMATCH[5]}" "${BASH_REMATCH[6]}" "${BASH_REMATCH[8]}" "$now")"; then
         usage_reset_value="$value" usage_reset_source=reset_timestamp
       fi

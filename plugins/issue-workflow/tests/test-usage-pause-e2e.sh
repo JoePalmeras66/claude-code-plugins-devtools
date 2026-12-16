@@ -159,7 +159,10 @@ for kind in claude codex; do
     run "$pause" resume 9 wp-cycle --now "$due"; check '.resumeMode == "session" and .fallbackUsed == false'
     same_identity
     jq -e --argjson now "$due" --argjson counters "$counters" '.deadlineAt > $now and [.stallRestarts,.delegateRetries] == $counters' "$chain_file" >/dev/null
+    # A crash between the resumed record and the chain leaves the chain paused: the replay repairs it.
+    jq --argjson at "$due" '.paused={at:$at,attempt:.attempt}' "$chain_file" >"$tmp/chain" && cp "$tmp/chain" "$chain_file"
     run "$pause" resume 9 wp-cycle --now "$due"; check '.replayed == true'
+    jq -e '.paused == null' "$chain_file" >/dev/null
     run "$agent" prompt 9 wp-cycle --file "$tmp/$kind/continue.md"
     check '.outcome == "settled"'
     [[ "$(calls '[.[] | select(.[0]=="agent" and .[1]=="prompt")] | length')" == "$cycle" ]] || { echo 'extra continuation prompt' >&2; exit 1; }

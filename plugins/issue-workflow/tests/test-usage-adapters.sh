@@ -14,8 +14,8 @@ tmp="$(fixture_tmpdir usage-adapters-test)"
 trap 'rm -rf "$tmp"' EXIT
 pane="$tmp/pane.txt"
 export TZ=UTC
-berlin_3pm=1700060400
-[[ ! -f /usr/share/zoneinfo/Europe/Berlin ]] || berlin_3pm=1700056800
+berlin_8am=1700035200
+[[ ! -f /usr/share/zoneinfo/Europe/Berlin ]] || berlin_8am=1700031600
 
 run() {
   set +e
@@ -75,13 +75,24 @@ for kind in claude codex; do
   expect_reset "$kind" 'Try again in 5 minutes nonsense' null null
 
   # Clock times as the CLIs print them; now is 22:13:20 in the host zone (UTC).
-  expect_reset "$kind" "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at 3:39 PM." 1700062740 '"reset_timestamp"'
+  expect_reset "$kind" "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at 11:39 PM." 1700005140 '"reset_timestamp"'
   expect_reset "$kind" 'limit reached, resets 11pm' 1700002800 '"reset_timestamp"'
   expect_reset "$kind" 'limit reached, resets 12am' 1700006400 '"reset_timestamp"'
-  expect_reset "$kind" 'limit reached, resets 3pm (Europe/Berlin)' "$berlin_3pm" '"reset_timestamp"'
-  expect_reset "$kind" 'limit reached, resets 3pm (No/Such_Zone)' 1700060400 '"reset_timestamp"'
-  # Passed minutes ago: an old message, not tomorrow.
+  expect_reset "$kind" 'limit reached, resets 8am (Europe/Berlin)' "$berlin_8am" '"reset_timestamp"'
+  expect_reset "$kind" 'limit reached, resets 8am (No/Such_Zone)' 1700035200 '"reset_timestamp"'
+  # With a date, as Codex prints a reset on another day.
+  expect_reset "$kind" 'purchase more credits or try again at Nov 16th, 2023 3:39 PM.' 1700149140 '"reset_timestamp"'
+  expect_reset "$kind" 'resets November 16, 2023 at 3pm' 1700146800 '"reset_timestamp"'
+  expect_reset "$kind" 'resets Nov 16, 3pm (UTC)' 1700146800 '"reset_timestamp"'
+  expect_reset "$kind" 'resets Jan 2, 3pm' 1704207600 '"reset_timestamp"'
+  expect_reset "$kind" 'try again at Feb 31st, 2023 3:39 PM.' null null
+  # Passed minutes or hours ago: an old message, not tomorrow.
+  expect_reset "$kind" 'try again at 3:39 PM.' null null
   expect_reset "$kind" 'try again at 10:00 PM.' null null
+  # The same after midnight (00:43:20): 11:15 PM was yesterday, not tonight.
+  printf 'try again at 11:15 PM.\n' >"$pane"
+  run reset-at "$kind" --pane-file "$pane" --now 1700009000
+  jq -e '.resetAt == null' <<<"$out" >/dev/null
   expect_reset "$kind" 'try again at 13:00 PM.' null null
   expect_reset "$kind" 'try again at 3:75 PM.' null null
   expect_reset "$kind" 'try again at 3:39 PM or later' null null

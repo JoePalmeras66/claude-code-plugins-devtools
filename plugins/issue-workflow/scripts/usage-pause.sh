@@ -44,8 +44,18 @@ new_event() {
   jq_c -cn --arg id "$id" --argjson due "$due" --arg source "$source" --argjson now "$now" \
     '{id:$id,dueAt:$due,source:$source,armedAt:$now,consumedAt:null}'
 }
+# backoff_seconds <step>: the base delay doubled <step> times, at most the cap.
+backoff_seconds() {
+  local i delay="$CLAUDE_ISSUE_USAGE_BACKOFF_MINUTES" cap="$CLAUDE_ISSUE_USAGE_BACKOFF_MAX_MINUTES"
+  for ((i=0; i<$1 && delay<cap; i++)); do delay=$((delay * 2)); done
+  (( delay <= cap )) || delay="$cap"
+  printf '%s\n' "$((delay * 60))"
+}
+# schedule <pane file> <backoff step> <repeats>: a reset that is not in the future
+# is no reset information. After <repeats> probes that met the limit again, no
+# source wakes earlier than the backoff, so a wrong reset time cannot loop.
 schedule() {
-  local pane_file="${1:-}" step="$2" future_only="${3:-false}" reset result due source delay base cap
+  local pane_file="${1:-}" step="$2" repeats="${3:-0}" reset result due source earliest
   if [[ -n "$pane_file" && -r "$pane_file" ]]; then
     result="$(bash "$script_dir/usage-adapters.sh" reset-at "$provider" --pane-file "$pane_file" --now "$now")" || fail unknown_provider 3
   else
@@ -53,18 +63,18 @@ schedule() {
   fi
   reset="$(jq_r '.resetAt' <<<"$result")"
   source="$(jq_r '.resetSource' <<<"$result")"
-  if [[ "$future_only" == true && "$reset" != null && "$reset" -le "$now" ]]; then reset=null; fi
+  if [[ "$reset" != null && "$reset" -le "$now" ]]; then reset=null; fi
   if [[ "$reset" != null ]]; then
     valid_number "$reset" || fail invalid_configuration 4
     due="$reset"
     if [[ "$source" == retry_after ]]; then source=retry_after; else source=reset_timestamp; fi
   else
-    base="$CLAUDE_ISSUE_USAGE_BACKOFF_MINUTES" cap="$CLAUDE_ISSUE_USAGE_BACKOFF_MAX_MINUTES"
-    delay="$base"
-    for ((i=0; i<step && delay<cap; i++)); do delay=$((delay * 2)); done
-    (( delay > cap )) && delay="$cap"
-    due=$((now + delay * 60))
+    due=$((now + $(backoff_seconds "$step")))
     source=adaptive_backoff
+  fi
+  if (( repeats > 0 )); then
+    earliest=$((now + $(backoff_seconds "$((repeats - 1))")))
+    (( due >= earliest )) || due="$earliest"
   fi
   reset_at="$reset" reset_source="$source" wake="$(new_event "$due" "$source")"
 }
@@ -83,11 +93,18 @@ hook_after_pause() {
   fi
   bash "$script_dir/workflow-summary.sh" metric "$issue" add usageLimitPauses >/dev/null 2>&1 || true
 }
+chain_paused() { jq -e '.paused != null' "$FENCE_RECOVERY/$ctx.json" >/dev/null 2>&1; }
+# A resume replay repairs a chain that a crash left paused. Of two concurrent
+# calls one finds it running already, which is no error.
+restore_chain() {
+  local -a args=(next "$issue" "$ctx" --event capacity_restored)
+  chain_paused || return 0
+  [[ "$resume_mode" != checkpoint ]] || args+=(--fresh)
+  bash "$script_dir/role-recovery.sh" "${args[@]}" >/dev/null || ! chain_paused
+}
 hook_after_resume() {
   if [[ -f "$FENCE_RECOVERY/$ctx.json" ]]; then
-    local -a args=(next "$issue" "$ctx" --event capacity_restored)
-    [[ "$resume_mode" != checkpoint ]] || args+=(--fresh)
-    bash "$script_dir/role-recovery.sh" "${args[@]}" >/dev/null
+    restore_chain
   else
     CLAUDE_ISSUE_ATTEMPT_FENCE='' ledger_hook "$issue" transition --ctx "$ctx" --state running
   fi
@@ -116,19 +133,23 @@ pause() {
   pane_file="$(jq_r '.exhausted.outputFile // empty' <<<"$herdr")"
   # The capability query is deliberately read-only and sends no prompt.
   bash "$script_dir/usage-adapters.sh" native-events "$provider" >/dev/null || fail unknown_provider 3
-  local cycles=0 step=0 pane='' known='[]' limit_text=''
+  local cycles=0 step=0 repeats=0 pane='' known='[]' limit_text=''
   if [[ -f "$record_file" ]]; then
     cycles="$(jq_r '.cycles' <<<"$record")"
     # A probe that met the limit again continues the backoff instead of restarting it.
-    step="$(jq_r --argjson now "$now" --argjson window "$((CLAUDE_ISSUE_USAGE_BACKOFF_MAX_MINUTES * 60))" \
-      'if .probe == true and .resumedAt != null and $now - .resumedAt <= $window then .backoffStep // 0 else 0 end' <<<"$record")"
+    if jq -e --argjson now "$now" --argjson window "$((CLAUDE_ISSUE_USAGE_BACKOFF_MAX_MINUTES * 60))" \
+      '.probe == true and .resumedAt != null and $now - .resumedAt <= $window' <<<"$record" >/dev/null; then
+      repeats=$(( $(jq_r '.probeRepeats // 0' <<<"$record") + 1 ))
+      step="$(jq_r '.backoffStep // 0' <<<"$record")"
+      (( step >= repeats )) || step="$repeats"
+    fi
   fi
   # The reset time comes from the new limit message, never from one of an earlier pause.
   exhausted_ere="$(jq_r '.profile.exhausted // .exhausted.pattern // empty' <<<"$herdr")"
   [[ -z "$pane_file" || ! -r "$pane_file" ]] || pane="$(cat -- "$pane_file")"
   limit_text="$(mktemp "$pause_dir/.pane.XXXXXX")"
   usage_strip_known "$pane" "$exhausted_ere" "$(jq_c '.usageResume.known // []' <<<"$herdr")" >"$limit_text"
-  schedule "$limit_text" "$step"
+  schedule "$limit_text" "$step" "$repeats"
   rm -f "$limit_text"
   # Everything the pane shows now belongs to this pause.
   local live
@@ -147,13 +168,13 @@ pause() {
   [[ -n "$job_id" ]] || job_id="$(jq_r '.jobId // empty' <<<"$record")"
   record="$(jq_c -cn --argjson old "$record" --argjson herdr "$herdr" --argjson identity "$identity" \
     --argjson wake "$wake" --argjson now "$now" --argjson reset "$reset_at" --arg source "$reset_source" \
-    --arg job "$job_id" --argjson known "$known" --argjson cycles "$((cycles+1))" --argjson step "$step" --argjson issue "$issue" --arg ctx "$ctx" \
+    --arg job "$job_id" --argjson known "$known" --argjson repeats "$repeats" --argjson cycles "$((cycles+1))" --argjson step "$step" --argjson issue "$issue" --arg ctx "$ctx" \
     '{schema:1,jobId:$job,issue:$issue,ctx:$ctx,role:($herdr.role // $identity.role // null),state:"PAUSED_USAGE_LIMIT",
       provider:($herdr.profile.kind // $herdr.agentKind),model:($herdr.profile.model // null),profile:($herdr.profile.profile // null),
       fallbackUsed:($herdr.fallbackUsed // false),worktree:($herdr.worktree // null),agentName:($herdr.agentName // null),
       agentPaneId:($herdr.agentPaneId // null),attempt:($identity.attempt // null),generation:($identity.generation // null),
       attemptId:($identity.attemptId // null),reason:"usage_limit",pausedAt:$now,resetAt:$reset,
-      resetSource:$source,knownLimits:$known,wake:$wake,resumedAt:null,resumeMode:null,cycles:$cycles,
+      resetSource:$source,knownLimits:$known,probeRepeats:$repeats,wake:$wake,resumedAt:null,resumeMode:null,cycles:$cycles,
       backoffStep:(if $source == "adaptive_backoff" then $step+1 else 0 end),history:($old.history // [])}')"
   atomic_write "$record_file" "$record"
   fence_lock_release
@@ -253,7 +274,7 @@ wake_event() {
     return
   fi
   pane_file="$fresh_pane"
-  schedule "$pane_file" "$(jq_r '.backoffStep' <<<"$record")" true
+  schedule "$pane_file" "$(jq_r '.backoffStep' <<<"$record")"
   record="$(jq_c --argjson wake "$wake" --argjson reset "$reset_at" --arg source "$reset_source" --argjson known "$fresh_known" \
     '.knownLimits=$known | .wake=$wake | .resetAt=$reset | .resetSource=$source | .backoffStep=(if $source == "adaptive_backoff" then .backoffStep+1 else 0 end)' <<<"$record")"
   atomic_write "$record_file" "$record"
@@ -265,6 +286,9 @@ resume_job() {
   lock
   read_record
   if [[ "$(jq_r '.state' <<<"$record")" == RUNNING ]]; then
+    resume_mode="$(jq_r '.resumeMode' <<<"$record")"
+    fence_lock_release
+    restore_chain
     jq_c '.resumeDecision + {replayed:true}' <<<"$record"
     return
   fi

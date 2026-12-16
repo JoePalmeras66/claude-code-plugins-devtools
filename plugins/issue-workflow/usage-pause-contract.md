@@ -18,7 +18,7 @@ In `AUTO`, `role-recovery.sh next <issue> <ctx> --event exhausted` returns `paus
 
 After `resume`, `herdr-agent.sh` ignores the same known lines (`usageResume.known` in the context record) until new limit text appears.
 
-Reset times are zone-qualified timestamps, durations, or clock times such as `try again at 3:39 PM` and `resets 3pm (Europe/Berlin)`. A clock time is the next such time in the named zone, or in the host zone when no zone is named or the host has no data for it. One that passed within the last hour gives no reset time.
+Reset times are zone-qualified timestamps, durations, or clock times such as `try again at 3:39 PM` and `resets 3pm (Europe/Berlin)`. A clock time uses the named zone, or the host zone when no zone is named or the host has no data for it. It counts only when its next occurrence is at most 12 hours away; otherwise the message is probably old. A date (`Dec 20th, 2026 3:39 PM`) is taken as written. A reset that is not in the future counts as no reset information, and after a probe that met the limit again (`probeRepeats`), no source wakes the context earlier than the backoff.
 
 The current `usage_native_events` evidence is:
 
