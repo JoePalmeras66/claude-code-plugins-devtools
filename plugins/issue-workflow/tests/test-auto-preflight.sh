@@ -148,7 +148,7 @@ printf '\n' >.gitignore; run_case gitignore_missing global 7 worktree_unignored
 printf '.claude/worktrees/\n' >.gitignore
 profiles
 set_profile issue-planner $'kind = claude\nmodel = sonnet\nexhausted = quota'
-run_case fallback_missing global 7 fallback_missing
+run_case exhausted_without_fallback global 0 ''
 set_profile issue-planner $'kind = claude\nmodel = sonnet\nfallback = absent'
 run_case fallback_invalid global 7 profile_invalid
 set_profile issue-planner $'kind = BAD\nmodel = sonnet'

@@ -99,6 +99,12 @@ pause() {
   if [[ -f "$record_file" ]]; then
     read_record
     if [[ "$(jq_r '.state' <<<"$record")" == PAUSED_USAGE_LIMIT ]]; then
+      # A crash after the record was saved can have left the chain running; the
+      # event is a replay when the chain is already paused.
+      fence_lock_release
+      if [[ -f "$FENCE_RECOVERY/$ctx.json" ]]; then
+        bash "$script_dir/role-recovery.sh" next "$issue" "$ctx" --event exhausted >/dev/null
+      fi
       jq_c '. + {replayed:true}' <<<"$record"
       return
     fi
@@ -110,11 +116,24 @@ pause() {
   pane_file="$(jq_r '.exhausted.outputFile // empty' <<<"$herdr")"
   # The capability query is deliberately read-only and sends no prompt.
   bash "$script_dir/usage-adapters.sh" native-events "$provider" >/dev/null || fail unknown_provider 3
-  local cycles=0 step=0
+  local cycles=0 step=0 pane='' known='[]' limit_text=''
   if [[ -f "$record_file" ]]; then
     cycles="$(jq_r '.cycles' <<<"$record")"
+    # A probe that met the limit again continues the backoff instead of restarting it.
+    step="$(jq_r --argjson now "$now" --argjson window "$((CLAUDE_ISSUE_USAGE_BACKOFF_MAX_MINUTES * 60))" \
+      'if .probe == true and .resumedAt != null and $now - .resumedAt <= $window then .backoffStep // 0 else 0 end' <<<"$record")"
   fi
-  schedule "$pane_file" "$step"
+  # The reset time comes from the new limit message, never from one of an earlier pause.
+  exhausted_ere="$(jq_r '.profile.exhausted // .exhausted.pattern // empty' <<<"$herdr")"
+  [[ -z "$pane_file" || ! -r "$pane_file" ]] || pane="$(cat -- "$pane_file")"
+  limit_text="$(mktemp "$pause_dir/.pane.XXXXXX")"
+  usage_strip_known "$pane" "$exhausted_ere" "$(jq_c '.usageResume.known // []' <<<"$herdr")" >"$limit_text"
+  schedule "$limit_text" "$step"
+  rm -f "$limit_text"
+  # Everything the pane shows now belongs to this pause.
+  local live
+  live="$(read_agent_pane "$(jq_r '.agentName // empty' <<<"$herdr")")"
+  known="$(usage_known_limits "${live:-$pane}" "$exhausted_ere")"
   if [[ -f "$FENCE_RECOVERY/ledger.jsonl" ]]; then
     job_id="$(bash "$script_dir/execution-ledger.sh" show "$issue" 2>/dev/null | jq_r '.runId // empty')" || true
   fi
@@ -128,13 +147,13 @@ pause() {
   [[ -n "$job_id" ]] || job_id="$(jq_r '.jobId // empty' <<<"$record")"
   record="$(jq_c -cn --argjson old "$record" --argjson herdr "$herdr" --argjson identity "$identity" \
     --argjson wake "$wake" --argjson now "$now" --argjson reset "$reset_at" --arg source "$reset_source" \
-    --arg job "$job_id" --argjson cycles "$((cycles+1))" --argjson step "$step" --argjson issue "$issue" --arg ctx "$ctx" \
+    --arg job "$job_id" --argjson known "$known" --argjson cycles "$((cycles+1))" --argjson step "$step" --argjson issue "$issue" --arg ctx "$ctx" \
     '{schema:1,jobId:$job,issue:$issue,ctx:$ctx,role:($herdr.role // $identity.role // null),state:"PAUSED_USAGE_LIMIT",
       provider:($herdr.profile.kind // $herdr.agentKind),model:($herdr.profile.model // null),profile:($herdr.profile.profile // null),
       fallbackUsed:($herdr.fallbackUsed // false),worktree:($herdr.worktree // null),agentName:($herdr.agentName // null),
       agentPaneId:($herdr.agentPaneId // null),attempt:($identity.attempt // null),generation:($identity.generation // null),
       attemptId:($identity.attemptId // null),reason:"usage_limit",pausedAt:$now,resetAt:$reset,
-      resetSource:$source,wake:$wake,resumedAt:null,resumeMode:null,cycles:$cycles,
+      resetSource:$source,knownLimits:$known,wake:$wake,resumedAt:null,resumeMode:null,cycles:$cycles,
       backoffStep:(if $source == "adaptive_backoff" then $step+1 else 0 end),history:($old.history // [])}')"
   atomic_write "$record_file" "$record"
   fence_lock_release
@@ -144,13 +163,17 @@ pause() {
 pending_records() {
   local -a files=("$pause_dir"/*.json)
   [[ -f "${files[0]}" ]] || return 0
-  jq_c -s '.[] | select(.schema == 1 and .state == "PAUSED_USAGE_LIMIT" and .wake.consumedAt == null)
-    | {event:.wake.id,ctx,dueAt:.wake.dueAt}' "${files[@]}"
+  # A wake that decided `resume` stays pending until resume ran: the orchestrator
+  # can restart in between.
+  jq_c -s '.[] | select(.schema == 1 and .state == "PAUSED_USAGE_LIMIT"
+      and (.wake.consumedAt == null or .wakeDecision == "resume"))
+    | {event:.wake.id,ctx,dueAt:.wake.dueAt} + (if .wakeDecision == "resume" then {action:"resume"} else {} end)' "${files[@]}"
 }
 await_event() {
   local first remaining wait_seconds
-  first="$(pending_records | jq_c -s 'sort_by(.dueAt) | .[0] // empty')"
+  first="$(pending_records | jq_c -s 'sort_by(.action != "resume", .dueAt) | .[0] // empty')"
   [[ -n "$first" ]] || fail no_pending_event 3
+  if [[ "$(jq_r '.action // empty' <<<"$first")" == resume ]]; then printf '%s\n' "$first"; return; fi
   remaining=$(( $(jq_r '.dueAt' <<<"$first") - now ))
   (( remaining > 0 )) || { printf '%s\n' "$first"; return; }
   wait_seconds="$remaining"
@@ -162,18 +185,32 @@ await_event() {
   fi
   printf '%s\n' "$first"
 }
+# read_agent_pane <agent name>: the pane text with the source and line count of
+# herdr-agent.sh, so both see the same lines. Empty when it cannot be read.
+read_agent_pane() {
+  local response
+  [[ -n "$1" ]] || return 0
+  response="$(bash "$script_dir/herdr.sh" call agent read "$1" --source recent-unwrapped --lines 200 2>/dev/null)" || return 0
+  jq_r '.read.text // empty' <<<"$response" 2>/dev/null || return 0
+}
+# read_capacity <agent name>: `exhausted` only for a limit that is not among the
+# known limit lines of this pause. Nothing is sent to a paused agent, so its pane
+# keeps the old text: that says nothing about the capacity now (`unknown`).
+# fresh_pane holds the pane without the known lines.
 read_capacity() {
-  local name="$1" response pane temp result
-  capacity=unknown fresh_pane=''
-  [[ -n "$name" ]] || return 0
-  response="$(bash "$script_dir/herdr.sh" call agent read "$name" --source recent-unwrapped --lines 80 2>/dev/null)" || return 0
-  pane="$(jq_r '.read.text // empty' <<<"$response" 2>/dev/null)" || return 0
+  local pane stripped temp result
+  capacity=unknown fresh_pane='' fresh_known='[]'
+  pane="$(read_agent_pane "$1")"
   [[ -n "$pane" ]] || return 0
+  fresh_known="$(usage_known_limits "$pane" "$exhausted_ere")"
+  stripped="$(usage_strip_known "$pane" "$exhausted_ere" "$(jq_c '.knownLimits // []' <<<"$record")")"
   temp="$(mktemp "$pause_dir/.pane.XXXXXX")"
-  printf '%s\n' "$pane" >"$temp"
+  printf '%s\n' "$stripped" >"$temp"
   fresh_pane="$temp"
+  [[ -n "$stripped" ]] || return 0
   result="$(USAGE_EXHAUSTED_ERE="$exhausted_ere" bash "$script_dir/usage-adapters.sh" capacity "$provider" --pane-file "$temp")" || return 0
   capacity="$(jq_r '.capacity' <<<"$result")"
+  if [[ "$capacity" == available && "$fresh_known" != '[]' ]]; then capacity=unknown; fi
 }
 wake_event() {
   local old_id due pane_file='' old_wake
@@ -185,8 +222,10 @@ wake_event() {
     || "$(jq_r '.wake.consumedAt' <<<"$record")" != null ]]; then
     printf '{"action":"none","replayed":true}\n'; return
   fi
+  # The current wake is not consumed yet. Its id in events.jsonl means that an
+  # earlier call ended before it saved the record: continue that wake.
   if [[ "$event_source" == timer && "$event_id" != "$old_id" ]] \
-    || { [[ -f "$events_file" ]] && jq -e --arg id "$event_id" 'select(.id == $id)' "$events_file" >/dev/null; }; then
+    || { [[ "$event_id" != "$old_id" && -f "$events_file" ]] && jq -e --arg id "$event_id" 'select(.id == $id)' "$events_file" >/dev/null; }; then
     printf '{"action":"none","replayed":true}\n'; return
   fi
   due="$(jq_r '.wake.dueAt' <<<"$record")"
@@ -202,8 +241,12 @@ wake_event() {
   if [[ "$event_source" == native && "$event_id" != "$old_id" ]]; then append_consumed "$event_id"; fi
   exhausted_ere="$(jq_r '.profile.exhausted // empty' "$FENCE_WORKFLOW/herdr/$ctx.json" 2>/dev/null)" || exhausted_ere=''
   read_capacity "$(jq_r '.agentName // empty' <<<"$record")"
-  if [[ "$capacity" == available || ( "$capacity" == unknown && "$(jq_r '.resetAt' <<<"$record")" != null && "$now" -ge "$(jq_r '.resetAt' <<<"$record")" ) ]]; then
-    record="$(jq_c '.wakeDecision="resume"' <<<"$record")"
+  # Only a new limit message proves exhaustion. `unknown` at a due event resumes as
+  # a probe: there is no other way to learn the capacity, and a provider that is
+  # still exhausted reports it again, which starts the next, longer pause.
+  if [[ "$capacity" != exhausted ]]; then
+    record="$(jq_c --argjson probe "$([[ "$capacity" == available ]] && echo false || echo true)" \
+      '.wakeDecision="resume" | .probe=$probe' <<<"$record")"
     atomic_write "$record_file" "$record"
     [[ -z "$fresh_pane" ]] || rm -f "$fresh_pane"
     printf '{"action":"resume"}\n'
@@ -211,8 +254,8 @@ wake_event() {
   fi
   pane_file="$fresh_pane"
   schedule "$pane_file" "$(jq_r '.backoffStep' <<<"$record")" true
-  record="$(jq_c --argjson wake "$wake" --argjson reset "$reset_at" --arg source "$reset_source" \
-    '.wake=$wake | .resetAt=$reset | .resetSource=$source | .backoffStep=(if $source == "adaptive_backoff" then .backoffStep+1 else 0 end)' <<<"$record")"
+  record="$(jq_c --argjson wake "$wake" --argjson reset "$reset_at" --arg source "$reset_source" --argjson known "$fresh_known" \
+    '.knownLimits=$known | .wake=$wake | .resetAt=$reset | .resetSource=$source | .backoffStep=(if $source == "adaptive_backoff" then .backoffStep+1 else 0 end)' <<<"$record")"
   atomic_write "$record_file" "$record"
   [[ -z "$fresh_pane" ]] || rm -f "$fresh_pane"
   jq_c -cn --argjson due "$(jq_r '.wake.dueAt' <<<"$record")" '{action:"rescheduled",dueAt:$due}'
@@ -241,7 +284,8 @@ resume_job() {
   if [[ -f "$herdr_file" ]]; then
     local herdr
     herdr="$(jq_c --argjson now "$now" --arg marker "$marker" --arg mode "$resume_mode" \
-      '.usageResume={at:$now,marker:$marker} | if $mode == "session" then del(.exhausted) else . end' "$herdr_file")"
+      --argjson known "$(jq_c '.knownLimits // []' <<<"$record")" \
+      '.usageResume={at:$now,marker:$marker,known:$known,lastSeq:(.lastPrompt.seq // 0)} | if $mode == "session" then del(.exhausted) else . end' "$herdr_file")"
     atomic_write "$herdr_file" "$herdr"
   fi
   result="$(jq_c --arg mode "$resume_mode" --arg marker "$marker" \

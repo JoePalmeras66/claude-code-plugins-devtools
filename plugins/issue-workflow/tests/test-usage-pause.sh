@@ -131,6 +131,11 @@ run wake 9 a --event native-a-1 --source native --now 1700000110; eq "$rc" 0
 check '.action == "resume"'
 run wake 9 a --event native-a-1 --source native --now 1700000111; eq "$rc" 0
 check '.action == "none" and .replayed == true'
+# An orchestrator restart here finds the decided resume again, without a sleep.
+run pending 9 --now 1700000111; eq "$rc" 0; check 'any(.[]; .ctx == "a" and .action == "resume")'
+: >"$tmp/sleep-calls.before"; cp "$tmp/sleep-calls" "$tmp/sleep-calls.before"
+run await 9 --now 1700000111; eq "$rc" 0; check '.ctx == "a" and .action == "resume"'
+cmp "$tmp/sleep-calls" "$tmp/sleep-calls.before"
 run wake 9 a --event "$second_id" --now 1700000145; eq "$rc" 0
 check '.action == "none" and .replayed == true'
 jq -se --arg first "$first_id" --arg second "$second_id" \
@@ -141,6 +146,7 @@ jq -e '.exhausted == null and .usageResume.marker != null' "$records/a.json" >/d
 cp "$state/a.json" "$tmp/resumed-state"
 run resume 9 a --now 1700000113; eq "$rc" 0; check '.replayed == true and .resumeMode == "session"'
 cmp "$state/a.json" "$tmp/resumed-state"
+run pending 9 --now 1700000113; eq "$rc" 0; check 'any(.[]; .ctx == "a") | not'
 run status 9 a --now 1700000113; eq "$rc" 0
 check '.state == "RUNNING" and .resumedAt == 1700000112 and .nextWakeAt == null'
 
@@ -158,6 +164,8 @@ run pause 9 c --now 1000; eq "$rc" 0
 check '.jobId == "9-abc123" and .attempt == 2 and .generation == 3 and .attemptId == "attempt-c" and .resetAt == null and .resetSource == "adaptive_backoff" and .wake.dueAt == 1300 and .backoffStep == 1'
 printf 'quota gone\n' >"$tmp/pane-current"
 run wake 9 c --event "$(event_id c)" --now 1300; eq "$rc" 0; check '.action == "rescheduled" and .dueAt == 1900'
+# Only another limit message reschedules again.
+printf 'quota gone\nquota gone again\n' >"$tmp/pane-current"
 run wake 9 c --event "$(event_id c)" --now 1900; eq "$rc" 0; check '.action == "rescheduled" and .dueAt == 2500'
 run pending 9 --now 2000; eq "$rc" 0; eq "$(pending_count)" 1
 run resume 9 c --now 2000; eq "$rc" 5; check '.error == "not_paused"'
@@ -181,6 +189,48 @@ run status 9 --now 2901; eq "$rc" 0
 eq "$(jq -sc 'length' <<<"$out" | tr -d '\r')" 3
 if grep -Eq 'agent (prompt|send|create|start)' "$tmp/herdr-calls"; then exit 1; fi
 eq "$(wc -l <"$tmp/sleep-calls" | tr -d ' ')" 3
-jq -e '.metrics.usageLimitPauses == 4 and .metrics.usageLimitResumes == 4' "$workflow/workflow-summary.json" >/dev/null
+# The kept pane still shows the old limit text: a due wake resumes as a probe, and
+# a provider that is still exhausted continues the backoff instead of restarting it.
+for kind in claude codex; do
+  ctx="keep-$kind" now=10000
+  printf 'pane-k\n' >"$tmp/pane-id"
+  printf 'working\nquota gone\n> \n' >"$tmp/pane-current"
+  make_record "$ctx" "$kind" pane-k x "$(cat "$tmp/pane-current")"
+  for delay in 300 600 600; do
+    run pause 9 "$ctx" --now "$now"; eq "$rc" 0
+    check ".wake.dueAt == $((now + delay)) and (.knownLimits | length) >= 1"
+    now=$((now + delay))
+    run wake 9 "$ctx" --event "$(event_id "$ctx")" --now "$now"; eq "$rc" 0; check '.action == "resume"'
+    run resume 9 "$ctx" --now "$now"; eq "$rc" 0; check ".resumeMode == \"session\" and .provider == \"$kind\" and .fallbackUsed == false"
+    jq -e '.usageResume.known | length >= 1' "$records/$ctx.json" >/dev/null
+    printf 'CONTINUE\nquota gone\n> \n' >>"$tmp/pane-current"
+    cp "$tmp/pane-current" "$tmp/$ctx-output"
+    jq --arg f "$tmp/$ctx-output" '.exhausted={at:1,where:"wait",pattern:"quota gone",outputFile:$f}' "$records/$ctx.json" >"$tmp/edit" && mv "$tmp/edit" "$records/$ctx.json"
+    now=$((now + 10))
+  done
+  # Later than the backoff window the sequence starts again.
+  run pause 9 "$ctx" --now $((now + 700)); eq "$rc" 0; check ".wake.dueAt == $((now + 1000))"
+  # A native capacity signal resumes although the old text is still visible.
+  run wake 9 "$ctx" --event "native-$kind" --source native --now $((now + 710)); eq "$rc" 0; check '.action == "resume"'
+  run resume 9 "$ctx" --now $((now + 711)); eq "$rc" 0
+done
+
+# The agent is gone and no reset time is known: the due wake still resumes.
+printf '' >"$tmp/pane-current"
+make_record gone codex pane-x x 'quota gone'
+run pause 9 gone --now 20000; eq "$rc" 0; check '.resetSource == "adaptive_backoff"'
+gone_id="$(event_id gone)"
+# A crash after the id was saved as consumed, before the record was: the wake continues.
+jq -cn --arg id "$gone_id" '{id:$id,ctx:"gone",consumedAt:20300}' >>"$state/events.jsonl"
+run wake 9 gone --event "$gone_id" --now 20300; eq "$rc" 0; check '.action == "resume"'
+run resume 9 gone --now 20301; eq "$rc" 0; check '.resumeMode == "checkpoint"'
+
+# The reset time comes from the new message, not from one of an earlier pause.
+make_record times claude pane-k x 'quota gone. Retry-After: 900
+CONTINUE
+quota gone. Retry-After: 60'
+run pause 9 times --now 30000; eq "$rc" 0; check '.wake.dueAt == 30060'
+
+jq -e '.metrics.usageLimitPauses == 14 and .metrics.usageLimitResumes == 13' "$workflow/workflow-summary.json" >/dev/null
 
 echo 'test-usage-pause: ok'

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Read-only AUTO preflight. Failure codes: config_missing, worktree_unignored,
 # binary_missing, herdr_unavailable, profile_capability_missing, profile_unknown,
-# profile_invalid, fallback_missing, fallback_invalid, gates_unenforceable,
+# profile_invalid, fallback_invalid, gates_unenforceable,
 # adapter_drift, hook_missing, runtime_login_missing, runtime_login_unverifiable,
 # repository_untrusted, worktree_unavailable, gh_unauthenticated,
 # gh_permission_insufficient, ci_check_unconfigured, ci_workflow_unreadable,
@@ -134,9 +134,8 @@ while IFS= read -r role; do
   esac
   [[ $rc == 0 ]] || continue
   fallback="$(jq -r '.fallback // empty' <<<"$primary" 2>/dev/null)"
-  exhausted="$(jq -r '.exhausted // empty' <<<"$primary" 2>/dev/null)"
-  if [[ -n $exhausted && -z $fallback ]]; then fail "fallback:$role" fallback_missing
-  elif [[ -n $fallback ]]; then
+  # `exhausted` needs no fallback: a usage limit pauses the role (usage-pause.sh).
+  if [[ -n $fallback ]]; then
     secondary="$(bash "$dir/herdr.sh" profile resolve "$role" --fallback </dev/null 2>/dev/null)"; rc=$?
     if [[ $rc == 0 ]] && jq -e 'type=="object" and (.kind|type=="string")' <<<"$secondary" >/dev/null 2>&1; then
       check_profile "$role" "fallback:$role" "$secondary"

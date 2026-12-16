@@ -13,6 +13,9 @@ for script in "$adapter" "$plugin_root/scripts/usage-adapters/claude.sh" "$plugi
 tmp="$(fixture_tmpdir usage-adapters-test)"
 trap 'rm -rf "$tmp"' EXIT
 pane="$tmp/pane.txt"
+export TZ=UTC
+berlin_3pm=1700060400
+[[ ! -f /usr/share/zoneinfo/Europe/Berlin ]] || berlin_3pm=1700056800
 
 run() {
   set +e
@@ -70,6 +73,20 @@ for kind in claude codex; do
   expect_reset "$kind" 'Retry-After: 120 nonsense' null null
   expect_reset "$kind" 'Try again in 5' null null
   expect_reset "$kind" 'Try again in 5 minutes nonsense' null null
+
+  # Clock times as the CLIs print them; now is 22:13:20 in the host zone (UTC).
+  expect_reset "$kind" "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at 3:39 PM." 1700062740 '"reset_timestamp"'
+  expect_reset "$kind" 'limit reached, resets 11pm' 1700002800 '"reset_timestamp"'
+  expect_reset "$kind" 'limit reached, resets 12am' 1700006400 '"reset_timestamp"'
+  expect_reset "$kind" 'limit reached, resets 3pm (Europe/Berlin)' "$berlin_3pm" '"reset_timestamp"'
+  expect_reset "$kind" 'limit reached, resets 3pm (No/Such_Zone)' 1700060400 '"reset_timestamp"'
+  # Passed minutes ago: an old message, not tomorrow.
+  expect_reset "$kind" 'try again at 10:00 PM.' null null
+  expect_reset "$kind" 'try again at 13:00 PM.' null null
+  expect_reset "$kind" 'try again at 3:75 PM.' null null
+  expect_reset "$kind" 'try again at 3:39 PM or later' null null
+  # The newest message is the last one.
+  expect_reset "$kind" $'Retry-After: 120\nmore work\nRetry-After: 300' 1700000300 '"retry_after"'
 done
 
 run capacity unknown --pane-file "$pane"
@@ -80,6 +97,20 @@ run capacity claude --now nonsense
 [[ "$rc" -eq 64 && "$out" == '{"error":"usage"}' ]] || exit 1
 
 # The library can be sourced without running its CLI entry point.
+# Known limit lines are removed once each; an equal line below newer output stays.
+source "$adapter"
+old=$'working\nquota gone\n> idle'
+known="$(usage_known_limits "$old" 'quota gone')"
+[[ "$(jq length <<<"$known" | tr -d '\r')" == 1 ]] || exit 1
+[[ "$(usage_strip_known "$old" 'quota gone' "$known")" == $'working\n> idle' ]] || exit 1
+[[ "$(usage_strip_known "$old"$'\ncontinue\nquota gone' 'quota gone' "$known")" == $'working\n> idle\ncontinue\nquota gone' ]] || exit 1
+twice=$'a\nb\nquota gone\na\nb\nquota gone'
+known="$(usage_known_limits $'a\nb\nquota gone' 'quota gone')"
+[[ "$(usage_strip_known "$twice" 'quota gone' "$known" | grep -c 'quota gone')" == 1 ]] || exit 1
+# The context above a known line can have scrolled out of the read.
+[[ -z "$(usage_strip_known 'quota gone' 'quota gone' "$known")" ]] || exit 1
+[[ "$(usage_known_limits 'ready' 'quota gone')" == '[]' && "$(usage_strip_known 'quota gone' 'quota gone' '[]')" == 'quota gone' ]] || exit 1
+
 lib_out="$(bash -c 'source "$1"; usage_adapter_load claude; usage_capacity "ready" "exhausted"' _ "$adapter")"
 [[ "$lib_out" == available ]] || exit 1
 echo 'test-usage-adapters: ok'

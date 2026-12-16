@@ -122,10 +122,10 @@ for kind in claude codex; do
     if [[ "$cycle" == 1 ]]; then
       printf 'usage limit reached. Retry-After: 120\n' >"$tmp/pane"
     else
-      marker="$(jq -r '.usageResume.marker' "$herdr_file" | tr -d '\r')"
-      printf 'old usage limit reached\n%s\nusage limit reached. Retry-After: 120\n' "$marker" >"$tmp/pane"
+      # The kept pane: the old limit, the continuation and the same limit text again.
+      printf 'usage limit reached. Retry-After: 120\n> CONTINUE: yes\nusage limit reached. Retry-After: 120\n' >"$tmp/pane"
     fi
-    # Each script invocation is a new process; the second pass must detect text after the resume marker.
+    # Each script invocation is a new process; the second pass must detect the new limit below the old one.
     : >"$HERDR_FAKE_DIR/scenario"
     profile_scenarios; agent_scenarios
     run_status 11 "$agent" wait 9 wp-cycle
@@ -147,7 +147,7 @@ for kind in claude codex; do
     run "$pause" await 9 --now "$now"
     check '.ctx == "wp-cycle"'
     [[ "$(wc -l <"$FAKE_SLEEP_LOG" | tr -d ' ')" == 1 && "$(calls 'length')" == "$before" ]] || { echo 'await polled or called Herdr' >&2; exit 1; }
-    printf 'capacity restored\n' >"$tmp/pane"
+    # Capacity returns without any output: nothing repaints the pane of an idle agent.
     printf '%s\n' "$due" >"$FAKE_CLOCK"
     printf '9000\n' >"$tmp/mono"
     (( due > deadline )) || { echo 'fixture did not cross the chain deadline' >&2; exit 1; }

@@ -218,8 +218,9 @@
 # profile of the record declares `exhausted` — an ERE that Herdr's configuration
 # owns, e.g. a usage-limit message — `start` (after a startup failure), `prompt`,
 # `wait` and `observe` match it against the pane tail they read. After a usage
-# resume, only text following the last usageResume marker can match; when the
-# marker has scrolled out of the read, the whole read is newer. A match is the
+# resume, the limit lines known at the pause (usageResume.known) never match:
+# the kept pane still shows them. Text after the first prompt sent since the
+# resume, or after the last usageResume marker, is always new. A match is the
 # outcome `exhausted` with exit 11, its own failure domain next to blocked (7),
 # ambiguous (8) and exited (10); nothing is sent to the pane. The orchestrator
 # must pause the job (usage-pause.sh pause); never start another profile for
@@ -322,6 +323,8 @@ context_sh="$script_dir/herdr-context.sh"
 source "$script_dir/roles.sh"
 # load_settings_env: the verifier allowlist reads the project's CLAUDE_ISSUE_* keys.
 source "$script_dir/config.sh"
+# shellcheck source=usage-adapters.sh
+source "$script_dir/usage-adapters.sh"
 
 usage() {
   cat >&2 <<'USAGE'
@@ -887,11 +890,11 @@ read_pane_soft() {
 pane_read_done=0
 pane_read_failed=0
 
-# check_exhausted <where> [pane-already-read]: exits 11 when the pane tail,
-# or all visible text after the last usageResume marker, matches the pattern.
+# check_exhausted <where> [pane-already-read]: exits 11 when the pane tail, or
+# after a usage resume the text that is new since then, matches the pattern.
 # The caller passes a second argument when $tail already holds a fresh read.
 check_exhausted() {
-  local pattern marker match_tail where="$1" reuse="${2:-}"
+  local pattern marker prompt_marker known match_tail where="$1" reuse="${2:-}"
   pattern="$(exhaustion_pattern)"
   [[ -n "$pattern" ]] || return 0
   if [[ -z "$reuse" && "$pane_read_done" != 1 ]]; then
@@ -905,9 +908,24 @@ check_exhausted() {
     if [[ "$text" == *"$marker"* ]]; then
       # ## removes through the last literal marker, including older limit text.
       match_tail="${text##*"$marker"}"
+    else
+      known="$(printf '%s' "$record" | jq -c '.usageResume.known // []' | tr -d '\r')"
+      # A prompt sent since the resume separates old from new text as well.
+      prompt_marker="$(printf '%s' "$record" | jq -r 'if .usageResume.lastSeq != null and (.lastPrompt.seq // 0) > .usageResume.lastSeq then .lastPrompt.marker // empty else empty end' | tr -d '\r')"
+      if [[ -n "$prompt_marker" && "$text" == *"$prompt_marker"* ]]; then
+        match_tail="${text##*"$prompt_marker"}"
+      elif [[ "$known" != '[]' ]]; then
+        match_tail="$(usage_strip_known "$text" "$pattern" "$known")"
+      fi
     fi
   fi
-  grep -Eq -- "$pattern" <<<"$match_tail" || return 0
+  if ! grep -Eq -- "$pattern" <<<"$match_tail"; then
+    # Known lines that scrolled out must not hide an equal message after this prompt.
+    if [[ "$where" == prompt && -n "${known:-}" && "$known" != '[]' ]]; then
+      update_record '.usageResume.known = $known' --argjson known "$(usage_known_limits "$text" "$pattern")"
+    fi
+    return 0
+  fi
   update_record '.agentStatus = $status | .exhausted = {at: $now, where: $where, pattern: $pattern, outputFile: $file}' \
     --arg status "${agent_status:-unknown}" --arg now "$(now)" --arg where "$where" --arg pattern "$pattern" --arg file "$output_file"
   emit_outcome exhausted "${agent_status:-unknown}" \

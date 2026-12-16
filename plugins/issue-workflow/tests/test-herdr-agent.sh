@@ -890,6 +890,34 @@ scrolled_text="$(printf 'Error: usage limit reached\n'; printf 'continuing\n%.0s
 scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$scrolled_text")"
 run_agent wait 9 wp-a
 [[ $rc -eq 11 ]] || { echo "the full read after a scrolled-out marker must detect a limit: $rc $out $err" >&2; exit 1; }
+# The limit lines known at the pause stay visible in the kept pane and never match.
+known_text="$(printf 'working\nError: usage limit reached\n> \n')"
+known_keys="$(bash -c 'source "$1"; usage_known_limits "$2" "usage limit|no available tokens"' _ "$plugin_root/scripts/usage-adapters.sh" "$known_text")"
+put_record wp-a "del(.exhausted) | .usageResume = {at: 1, marker: \"usage-resume:wp-a:1:1\", known: $known_keys, lastSeq: (.lastPrompt.seq // 0)}"
+for verb in wait observe prompt; do
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a idle)}\n"
+  scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$known_text")"
+  scenario 'agent prompt iw9-wp-a *' 0 "{\"type\":\"agent_prompted\",\"agent\":$(agent_json iw9-wp-a pane-a idle)}\n"
+  case "$verb" in
+    prompt) run_agent prompt 9 wp-a --file "$tmp/prompt.md" ;;
+    *) run_agent "$verb" 9 wp-a ;;
+  esac
+  [[ $rc -eq 0 && "$(printf '%s' "$out" | jq -r '.outcome')" == settled ]] \
+    || { echo "$verb must ignore the known limit of the last pause, got $rc: $out $err" >&2; exit 1; }
+done
+[[ "$(calls_joined)" == *'agent prompt'* ]] || { echo 'the first prompt after a resume must be sent' >&2; exit 1; }
+# The same message again is new, with and without the visible delivery marker.
+prompt_marker="$(jq -r '.lastPrompt.marker' "$records/wp-a.json" | tr -d '\r')"
+for pane_text in "$known_text"$'\ncontinue\nError: usage limit reached' \
+  "$prompt_marker"$'\nworking\nError: usage limit reached'; do
+  reset_fake
+  scenario 'agent get iw9-wp-a' 0 "{\"type\":\"agent_info\",\"agent\":$(agent_json iw9-wp-a pane-a idle)}\n"
+  scenario 'agent read iw9-wp-a *' 0 "$(read_reply "$pane_text")"
+  run_agent wait 9 wp-a
+  [[ $rc -eq 11 ]] || { echo "a repeated limit after the resume must exit 11: $rc $out $err" >&2; exit 1; }
+  put_record wp-a 'del(.exhausted)'
+done
 put_record wp-a 'del(.usageResume, .exhausted)'
 # Text that does not match the pattern leaves the outcomes unchanged.
 reset_fake
