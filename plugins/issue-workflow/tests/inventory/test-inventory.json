@@ -506,13 +506,24 @@
         "plugins/issue-workflow/scripts/notification-service.sh",
         "plugins/issue-workflow/scripts/notification-delivery.sh",
         "plugins/issue-workflow/notification-contract.md",
-        "plugins/issue-workflow/notification-contract.json"
+        "plugins/issue-workflow/notification-contract.json",
+        "plugins/issue-workflow/scripts/push-adapter.sh",
+        "plugins/issue-workflow/scripts/push-devices.sh",
+        "plugins/issue-workflow/scripts/push-ntfy.sh",
+        "plugins/issue-workflow/scripts/push-service.sh",
+        "plugins/issue-workflow/push-contract.md",
+        "plugins/issue-workflow/push-contract.json",
+        "plugins/issue-workflow/push-spike.md",
+        "plugins/issue-workflow/tests/fixtures/push"
       ],
       "configPaths": [],
       "testPaths": [
         "plugins/issue-workflow/tests/test-notification-sources.sh",
         "plugins/issue-workflow/tests/test-notification-service.sh",
-        "plugins/issue-workflow/tests/test-notification-e2e.sh"
+        "plugins/issue-workflow/tests/test-notification-e2e.sh",
+        "plugins/issue-workflow/tests/test-push-devices.sh",
+        "plugins/issue-workflow/tests/test-push-delivery.sh",
+        "plugins/issue-workflow/tests/test-push-live.sh"
       ],
       "interfaces": [
         "issue-workflow.notification"
@@ -1235,6 +1246,39 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-notification-e2e.sh"
+      }
+    },
+    {
+      "id": "iw-push-devices",
+      "domain": "notification",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-push-devices.sh"
+      }
+    },
+    {
+      "id": "iw-push-delivery",
+      "domain": "notification",
+      "class": "e2e",
+      "cost": "high",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-push-delivery.sh"
+      }
+    },
+    {
+      "id": "iw-push-live",
+      "domain": "notification",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-push-live.sh"
       }
     },
     {

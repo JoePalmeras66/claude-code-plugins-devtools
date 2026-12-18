@@ -1,0 +1,91 @@
+{
+  "contract": "issue-workflow-push",
+  "version": 1,
+  "prose": "push-contract.md",
+  "compatibility": "additive optional fields keep the version; a changed or removed field, type or exit code needs version 2",
+  "boundary": {
+    "notifications": ["outbox facts", "retry", "dead letters"],
+    "push": ["devices", "consent", "message mapping", "receipts", "provider calls"],
+    "approvals": ["#477", "#376"],
+    "input": "one issue-workflow-notification version 1 on stdin of a command adapter",
+    "traffic": "outbound HTTPS from the host only; nothing listens"
+  },
+  "device": {
+    "fields": ["id", "name", "platform", "provider", "server", "link", "state", "consent", "createdAt", "activatedAt", "expiresAt"],
+    "consent_fields": ["version", "at"],
+    "platforms": ["ios", "windows", "macos"],
+    "states": ["pending", "active", "blocked", "revoked"],
+    "transitions": {
+      "pending": ["active", "revoked"],
+      "active": ["blocked", "revoked"],
+      "blocked": ["active", "revoked"],
+      "revoked": []
+    },
+    "derived": {"expired": "expiresAt is reached; never a stored state"},
+    "lifetime_days": {"default": 90, "max": 365}
+  },
+  "message": {
+    "fields": ["topic", "title", "message", "click", "sequence_id"],
+    "title": "Software Factory",
+    "texts": {
+      "DECISION_REQUIRED": "A decision is required.",
+      "APPROVAL_REQUIRED": "An approval is required.",
+      "WORKFLOW_BLOCKED": "A workflow is blocked.",
+      "USAGE_LIMIT_REACHED": "A usage limit was reached.",
+      "WORKFLOW_RESUMED": "A workflow was resumed.",
+      "ISSUE_COMPLETED": "An issue was completed.",
+      "QUEUE_EMPTY": "The issue queue is empty."
+    },
+    "issue_suffix": " (issue #<n>)",
+    "issue_null": "the suffix is left out",
+    "click": "the link of the device",
+    "sequence_id": "the id of the notification",
+    "topic": "provider address of the device; never part of title, message or click",
+    "forbidden": ["repo name", "reason text", "run id", "PR", "topic", "login", "code", "command"],
+    "redaction_patterns": "herdr-access-contract.json redaction_patterns"
+  },
+  "link": {
+    "schemes": ["https", "ssh"],
+    "hosts": ["*.ts.net", "100.64.0.0/10", "single-label tailnet name"],
+    "port": "optional",
+    "user": "ssh only",
+    "forbidden": ["password", "query", "fragment"],
+    "effect": "opens the client, which authenticates by itself; a link never authorizes"
+  },
+  "receipts": ["send_started", "sent", "send_failed", "send_rejected", "skipped_before_binding"],
+  "receipt_scope": "per (device, notification id)",
+  "audit": {
+    "format": "hash-chained, one event per line, owned by push",
+    "device_events": ["device_added", "device_challenged", "device_challenge_failed", "device_activated", "device_blocked", "device_unblocked", "device_renewed", "device_revoked"]
+  },
+  "exits": {
+    "adapter": {
+      "0": "every active device sent or skipped",
+      "65": "otherwise",
+      "75": "at least one retryable"
+    },
+    "cli": {
+      "0": "ok",
+      "3": "not found",
+      "4": "invalid value",
+      "5": "conflict",
+      "6": "lock, write or provider unavailable",
+      "7": "audit corrupt",
+      "64": "usage",
+      "99": "crash hook"
+    }
+  },
+  "knobs": {
+    "CLAUDE_ISSUE_PUSH_DIR": {"default": "$HOME/.claude/issue-workflow-push", "effect": "push directory (devices, receipts and audit)"},
+    "CLAUDE_ISSUE_PUSH_CURL_BIN": {"default": "curl", "effect": "curl program of the provider port"},
+    "CLAUDE_ISSUE_PUSH_NOW": {"default": null, "effect": "fixed clock in epoch seconds", "test_only": true},
+    "CLAUDE_ISSUE_PUSH_CRASH_AFTER": {"values": ["send_started", "provider_accepted"], "default": null, "effect": "exit 99 after the named point", "test_only": true}
+  },
+  "never": [
+    "accepts an approval",
+    "sends an executable token",
+    "opens a listener",
+    "writes queue, ledger, summary or outbox",
+    "reads an answer from the provider as an instruction"
+  ]
+}

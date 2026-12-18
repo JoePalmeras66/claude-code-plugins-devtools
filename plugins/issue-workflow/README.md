@@ -535,6 +535,41 @@ bash "$S" status                                    # sources, pending and dead 
 
 The [notification contract](notification-contract.md) lists all types, fields, commands, exit codes and the remaining knobs.
 
+### Mobile push
+
+Mobile push sends workflow notifications to your own phone or laptop through [ntfy](https://ntfy.sh). It is **off until you bind a device and run `enable`**, and it needs an initialized [notification service](#notifications). Bind each device separately, from the main repository:
+
+```bash
+P="${CLAUDE_PLUGIN_ROOT}/scripts/push-service.sh"
+bash "$P" device add --name "My phone" --platform ios --link ssh://me@my-host --consent   # prints the device id and, only once, the subscribe address
+# subscribe to that address in the ntfy app or web app on the device
+bash "$P" device challenge --id <id>                # sends a six-digit pairing number to the device
+bash "$P" device confirm --id <id> --code <number>  # activates the device
+bash "$P" enable                                    # registers the push adapter; needs at least one active device
+```
+
+- **Consent:** without `--consent`, `device add` and `device renew` only print the consent text and fail. Consent ends when the device expires or is revoked.
+- **Pairing:** the number is valid for 10 minutes, works once and allows 5 tries. It activates the device and permits nothing else.
+- **Options:** `--platform` is `ios`, `windows` or `macos`. `--server <https origin>` selects a self-hosted server (default `https://ntfy.sh`). `--days <1-365>` sets the lifetime (default 90); `device renew --id <id> [--days <1-365>] --consent` starts it again.
+- **Manage:** `device list` shows the devices. `device block --id <id>` pauses an active device and `device unblock --id <id>` resumes it. `disable` switches the whole push adapter off. `status`, `log` and `verify` only read.
+- **Revoke:** `device revoke --id <id>` deletes the secret topic on the host and is final. If a device is lost or its topic is known to someone else, revoke it and bind it again; the new binding has a new topic.
+
+A push **never approves anything** and is never an instruction. It carries a fixed text, the issue number if there is one, and the link you set at binding. **No remote client is shipped or approved** (see [`herdr-client.md`](herdr-client.md)): the link opens whatever you chose, for example an SSH app with its own key, and that client must authenticate by itself.
+
+Limits:
+
+- The topic is a bearer secret for reading **and** writing. Anyone who knows it can read the messages or send a fake one with another link, so check the host before you open a link.
+- The provider sees the topic, the text, the issue or pairing number, the link with its host name and the time of each message.
+- Delivery is at least once, so a duplicate can arrive. The receipt `sent` means that the provider accepted the message, not that it was displayed or read.
+- The ntfy web app pauses its background notifications when it has not been opened for more than a week.
+- Instant delivery on iOS always needs a central server connected to Apple's push service. `ntfy.sh` has one; a self-hosted server needs `upstream-base-url` and forwards only a poll request with the message id. If that server is in your tailnet, the phone must be on the tailnet to load the text.
+- On a laptop the browser must keep running in the background. Otherwise a push appears only after the browser is opened again.
+- The notification title is the name of the subscription, which by default is the secret topic. Give the subscription a display name in the ntfy app or web app.
+- An `ssh://` link needs a registered handler on the device. Chrome asks before it opens the external program.
+- Delivery was verified on one Windows laptop with Chrome (see [push-spike.md](push-spike.md#real-runs)). macOS was not tried. Delivery to a real iPhone is not tested; its acceptance is #501.
+
+The [push contract](push-contract.md) lists the device states, texts, link rules, receipts, exit codes and knobs.
+
 ## Test
 
 ```
@@ -549,6 +584,9 @@ bash plugins/issue-workflow/tests/test-herdr-access-live.sh
 bash plugins/issue-workflow/tests/test-herdr-artifact.sh
 bash plugins/issue-workflow/tests/test-herdr-artifact-live.sh
 bash plugins/issue-workflow/tests/test-herdr-client.sh
+bash plugins/issue-workflow/tests/test-push-devices.sh
+bash plugins/issue-workflow/tests/test-push-delivery.sh
+bash plugins/issue-workflow/tests/test-push-live.sh
 bash plugins/issue-workflow/tests/test-herdr-agent.sh
 bash plugins/issue-workflow/tests/test-herdr-prompt.sh
 bash plugins/issue-workflow/tests/test-herdr-answer.sh
@@ -595,6 +633,8 @@ The test pins the agent frontmatter, the strings the orchestration depends on, t
 `test-herdr-client.sh` checks `herdr-client.sh`, the client contract and `herdr-client.md` offline, with positive cases on the shipped files and negative cases on mutated temporary copies (decision drift, implemented client, missing gates or criteria, unapproved alternatives, matrix drift, planted secrets, changed or missing design files, usage errors).
 
 `test-herdr-stream.sh` checks the stream client offline with a fake gateway; `test-herdr-stream-live.sh` reuses the gateway live target and session and skips without them.
+
+`test-push-devices.sh` checks the device store, consent, pairing and the ntfy port offline with a fake curl. `test-push-delivery.sh` checks the delivery of notifications to bound devices. `test-push-live.sh` is the live check; its recorded runs are in [push-spike.md](push-spike.md#real-runs).
 
 `test-workflow-benchmark.sh` uses deterministic fixtures to check `workflow-benchmark.sh` report, compare and trend, including two byte-equal report runs.
 
