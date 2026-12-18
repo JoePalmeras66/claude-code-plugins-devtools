@@ -83,6 +83,12 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-notification-service.sh
       - name: Notification end-to-end tests (real queue, ledger, summary and notification service with a fake gh and fake delivery adapters in a temp git repo; no network, jq required)
         run: bash plugins/issue-workflow/tests/test-notification-e2e.sh
+      - name: Push device tests (push-devices.sh, push-service.sh and push-ntfy.sh device store and provider calls against a fake curl in a temp dir; no network, jq required)
+        run: bash plugins/issue-workflow/tests/test-push-devices.sh
+      - name: Push delivery end-to-end tests (notification service with the real push adapter and a fake curl in a temp dir; no network, jq required)
+        run: bash plugins/issue-workflow/tests/test-push-delivery.sh
+      - name: Push live evidence (opt-in real provider and devices; self-skipping in CI)
+        run: bash plugins/issue-workflow/tests/test-push-live.sh
       - name: Material progress end-to-end tests (real hook and emitters, stall scenario replay against role-recovery.sh check)
         run: bash plugins/issue-workflow/tests/test-material-progress.sh
       - name: Verifier/fixer recovery loop tests (verify-recovery.sh decisions in a temp git repo; jq required)
