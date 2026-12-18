@@ -1,0 +1,90 @@
+name: release-attest
+
+# Cheap release attestation (#502): instead of re-running every test job on
+# GitHub, this dispatch-only workflow attests that a valid local complete
+# full-gate PASS belongs to exactly the candidate commit and tree. The user
+# alone starts it by hand (through `release-pr.sh dispatch <sha>`); no push and
+# no pull_request event starts it. The job `release-guard` runs the same guard
+# as ci.yml (candidate must equal github.sha on the integration branch or
+# master); the job `required` checks the evidence with
+# .github/scripts/ci-local-attest.sh and produces the check `required` that the
+# master ruleset requires, on the candidate commit. No test job runs here.
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: 40-hex commit the local evidence belongs to (must equal the dispatched ref head)
+        required: true
+        type: string
+      tree:
+        description: Tree of the evidence (git rev-parse <candidate>^{tree})
+        required: true
+        type: string
+      result:
+        description: Result of the local complete full gate (PASS)
+        required: true
+        type: string
+      command:
+        description: Complete verification command the evidence ran (CLAUDE_ISSUE_VERIFY_CMD or CLAUDE_ISSUE_VERIFY_PARALLEL_CMD)
+        required: true
+        type: string
+      source:
+        description: Evidence source (release, issue-local-gate or issue-verifier)
+        required: true
+        type: string
+      evidence_sha256:
+        description: SHA-256 of the local evidence file
+        required: true
+        type: string
+
+jobs:
+  release-guard:
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.guard.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Release guard (only a commit-bound dispatch on the integration branch or master may attest)
+        id: guard
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          HEAD_SHA: ${{ github.sha }}
+          CANDIDATE: ${{ inputs.candidate }}
+          RELEASE_HEAD_REF: ${{ vars.ISSUE_WORKFLOW_INTEGRATION_BRANCH }}
+          RELEASE_BASE_REF: master
+        run: bash .github/scripts/ci-release-guard.sh
+
+  # `required` runs always and fails closed: a job skipped by its `if:` reports
+  # success to branch protection, so the guard decision is checked as a step
+  # instead (release-guard failed, was cancelled or said release=false -> fail).
+  required:
+    name: required
+    needs: release-guard
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail closed unless the release guard said release=true
+        env:
+          GUARD_RESULT: ${{ needs.release-guard.result }}
+          RELEASE: ${{ needs.release-guard.outputs.release }}
+        run: |
+          if [ "$GUARD_RESULT" != success ] || [ "$RELEASE" != true ]; then
+            echo "release-attest: release guard result=$GUARD_RESULT release=$RELEASE; no gate evidence" >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Attest the local full-gate evidence for the candidate commit and tree
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+          HEAD_SHA: ${{ github.sha }}
+          TREE: ${{ inputs.tree }}
+          RESULT: ${{ inputs.result }}
+          COMMAND: ${{ inputs.command }}
+          SOURCE: ${{ inputs.source }}
+          EVIDENCE_SHA256: ${{ inputs.evidence_sha256 }}
+        run: bash .github/scripts/ci-local-attest.sh

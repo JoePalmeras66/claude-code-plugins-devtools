@@ -1,18 +1,29 @@
 #!/usr/bin/env bash
-# Release guard (#285): decides whether a CI run is the release run that may
-# start the test jobs. Pure function of its environment, so the contract test
-# drives it with fixtures; ci.yml only forwards the event fields.
+# Release guard (#285, dispatch-only since #502): decides whether a CI run is
+# the release run that may start the test jobs. Pure function of its
+# environment, so the contract test drives it with fixtures; ci.yml and
+# release-attest.yml only forward the event fields.
 #
-# Input env: EVENT_NAME, PR_ACTION, PR_HEAD_REF, PR_BASE_REF, PR_HEAD_REPO,
-# REPOSITORY, PR_DRAFT, REF_NAME, RELEASE_HEAD_REF, RELEASE_BASE_REF.
+# Input env: EVENT_NAME, REF_NAME, HEAD_SHA (github.sha), CANDIDATE (dispatch
+# input candidate), RELEASE_HEAD_REF, RELEASE_BASE_REF; legacy mode also
+# reads PR_BASE_REF.
 # Output: "release=true|false" and one "reason=<code>" line on stdout;
 # "release=<bool>" is appended to $GITHUB_OUTPUT when that is set.
 #
-# RELEASE_HEAD_REF empty = legacy: a pull_request into RELEASE_BASE_REF and a
-# workflow_dispatch are release runs. RELEASE_HEAD_REF set: only a same-repo,
-# non-draft pull_request RELEASE_HEAD_REF -> RELEASE_BASE_REF with action
-# opened|reopened|synchronize|ready_for_review, or a workflow_dispatch on
-# RELEASE_BASE_REF, is a release run; everything else is not.
+# RELEASE_HEAD_REF empty = legacy (unchanged): a pull_request into
+# RELEASE_BASE_REF and a workflow_dispatch are release runs.
+# RELEASE_HEAD_REF set (policy mode, #502): GitHub CI is started only by hand
+# and bound to one commit.
+#   pull_request                      -> false pull_request_not_release_trigger
+#                                        (every action, synchronize included)
+#   workflow_dispatch on RELEASE_HEAD_REF with CANDIDATE 40-hex == HEAD_SHA
+#                                     -> true  release_dispatch
+#   workflow_dispatch on RELEASE_BASE_REF with CANDIDATE empty or == HEAD_SHA
+#                                     -> true  master_dispatch
+#   CANDIDATE not 40-hex              -> false candidate_invalid
+#   CANDIDATE 40-hex but != HEAD_SHA  -> false candidate_mismatch
+#   dispatch on any other ref         -> false dispatch_ref
+#   any other event                   -> false event_unsupported
 #
 # Exit 0 for every decision; exit 2 when RELEASE_BASE_REF or EVENT_NAME is
 # missing.
@@ -49,27 +60,40 @@ if [ -z "${RELEASE_HEAD_REF:-}" ]; then
   esac
 fi
 
+is_sha() {
+  [[ "$1" =~ ^[0-9a-f]{40}$ ]]
+}
+
+candidate="${CANDIDATE:-}"
+head_sha="${HEAD_SHA:-}"
+
 case "$EVENT_NAME" in
-  pull_request)
-    if [ "${PR_HEAD_REF:-}" != "$RELEASE_HEAD_REF" ] || [ "${PR_BASE_REF:-}" != "$RELEASE_BASE_REF" ]; then
-      decide false not_release_pr
-    fi
-    if [ -z "${PR_HEAD_REPO:-}" ] || [ "${PR_HEAD_REPO:-}" != "${REPOSITORY:-}" ]; then
-      decide false foreign_head_repo
-    fi
-    if [ "${PR_DRAFT:-}" = "true" ]; then
-      decide false draft
-    fi
-    case "${PR_ACTION:-}" in
-      opened|reopened|synchronize|ready_for_review) decide true release_pr ;;
-      *) decide false event_action ;;
-    esac
-    ;;
+  pull_request) decide false pull_request_not_release_trigger ;;
   workflow_dispatch)
-    if [ "${REF_NAME:-}" = "$RELEASE_BASE_REF" ]; then
-      decide true release_dispatch
-    fi
-    decide false dispatch_ref
+    case "${REF_NAME:-}" in
+      "$RELEASE_HEAD_REF")
+        if ! is_sha "$candidate"; then
+          decide false candidate_invalid
+        fi
+        if [ "$candidate" != "$head_sha" ]; then
+          decide false candidate_mismatch
+        fi
+        decide true release_dispatch
+        ;;
+      "$RELEASE_BASE_REF")
+        if [ -z "$candidate" ]; then
+          decide true master_dispatch
+        fi
+        if ! is_sha "$candidate"; then
+          decide false candidate_invalid
+        fi
+        if [ "$candidate" != "$head_sha" ]; then
+          decide false candidate_mismatch
+        fi
+        decide true master_dispatch
+        ;;
+      *) decide false dispatch_ref ;;
+    esac
     ;;
   *) decide false event_unsupported ;;
 esac

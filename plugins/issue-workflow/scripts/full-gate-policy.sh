@@ -8,21 +8,34 @@
 #        full-gate-policy.sh [-C repo] core-decide --policy full-gate.md
 #          --core core-gate.md --phase1 PASS|FAIL|BLOCKED --out core-decision.md
 #        full-gate-policy.sh [-C repo] run-bound --out file -- command [args...]
+#        full-gate-policy.sh [-C repo] release-evidence --candidate <sha> --tree <tree>
+#          --fingerprint <fp> --evidence-root <dir>
 # target: BRANCH_TARGET legacy|integration|release|wrong_base (config.sh
 # branch_target) and its FULL_GATE_REQUIREMENT; wrong_base = blocked, exit 7;
 # base_conflict (config.sh effective_base_branch) = blocked, exit 2.
 # decide --target integration: any RISK full trigger or a selective mode other
 # than active = local_required, else selective_only; --target release always
-# release_ci_required (never deferred_to_ci, never local). Default legacy.
+# release_ci_required with reason release_gate_on_candidate (never deferred_to_ci,
+# never local). Default legacy.
 # decide records TREE: (index + worktree incl. untracked non-ignored files via a
 # temporary GIT_INDEX_FILE; the real index is unchanged), unavailable on error.
+# release-evidence (read-only; no write, gate run or git network call) picks the
+# best record of <dir>/release/full-gate-*.json (release), <dir>/issue-*/
+# full-gate-*.json (issue-local-gate) and <dir>/issue-*/verification-*.d/
+# full-gate-run.md + sibling full-gate.md (issue-verifier); ties: newest wins.
+# valid = PASS, exit 0, TREE == TREE_AFTER == --tree, fingerprint and after ==
+# --fingerprint, and command CLAUDE_ISSUE_VERIFY_CMD|CLAUDE_ISSUE_VERIFY_PARALLEL_CMD
+# (verifier: FULL_GATE_DECISION local_required); failed = bound FAIL or exit != 0;
+# incomplete = selective_only|core_gate_only, other command, missing fields or
+# malformed; stale = tree or fingerprint mismatch or drift; missing = none.
+# Prints RELEASE_EVIDENCE SOURCE PATH TREE COMMAND REASON; exit 0 valid, else 7.
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 . "$script_dir/config.sh"
 export LC_ALL=C
 
-usage() { echo 'usage: full-gate-policy.sh [-C repo] fingerprint | tree | target --base branch [--head-ref ref] | decide --mode ci|local (--selection file | --no-selection reason-token) [--target legacy|integration|release] [--out file] | core-decide --policy file --core file --phase1 PASS|FAIL|BLOCKED --out file | run-bound --out file -- command [args...]' >&2; exit 64; }
+usage() { echo 'usage: full-gate-policy.sh [-C repo] fingerprint | tree | target --base branch [--head-ref ref] | decide --mode ci|local (--selection file | --no-selection reason-token) [--target legacy|integration|release] [--out file] | core-decide --policy file --core file --phase1 PASS|FAIL|BLOCKED --out file | run-bound --out file -- command [args...] | release-evidence --candidate sha --tree tree --fingerprint fp --evidence-root dir' >&2; exit 64; }
 repo=''
 if [[ "${1:-}" == -C ]]; then
   [[ $# -ge 3 && -n "$2" ]] || usage
@@ -251,9 +264,132 @@ run_bound() {
   return "$status"
 }
 
+# Classify one evidence file into ev_class/ev_reason/ev_tree/ev_command.
+# Rank order (best first): valid, failed, incomplete, stale.
+classify_json_evidence() {
+  local file=$1 want_tree=$2 want_fp=$3 verify=$4 parallel=$5 out
+  local -a f=()
+  ev_tree=''; ev_command=''
+  out="$(jq -r --arg v "$verify" --arg p "$parallel" '
+    def s(x): (x | if type == "string" and length > 0 and (test("[\r\n]") | not) then . else "@missing" end);
+    s(.tree), s(.treeAfter), s(.configFingerprint), s(.configFingerprintAfter),
+    (.exitCode | if type == "number" then tostring else "@missing" end),
+    s(.result),
+    (.command | if type == "string" then
+        (if (($v != "" and . == $v) or ($p != "" and . == $p)) then "complete" else "other" end)
+      else "@missing" end),
+    (.command | if type == "string" then gsub("[\r\n]"; " ") else "" end),
+    "@end"
+  ' -- "$file" 2>/dev/null)" || { ev_class=incomplete; ev_reason=malformed_record; return 0; }
+  mapfile -t f <<< "${out//$'\r'/}"
+  (( ${#f[@]} == 9 )) && [[ "${f[8]}" == @end ]] || { ev_class=incomplete; ev_reason=malformed_record; return 0; }
+  ev_tree="${f[0]/#@missing/}"; ev_command="${f[7]}"
+  classify_bound "${f[0]}" "${f[1]}" "${f[2]}" "${f[3]}" "${f[4]}" "${f[5]}" "$want_tree" "$want_fp" || return 0
+  if [[ "${f[6]}" == @missing ]]; then ev_class=incomplete; ev_reason=missing_fields
+  elif [[ "${f[6]}" != complete ]]; then ev_class=incomplete; ev_reason=incomplete_command
+  else ev_class=valid; ev_reason=complete_full_gate_pass; fi
+}
+
+# Shared tree/fingerprint/result checks; returns 1 when the class is final.
+classify_bound() {
+  local tree=$1 tree_after=$2 fp=$3 fp_after=$4 code=$5 result=$6 want_tree=$7 want_fp=$8
+  if [[ "$tree" =~ ^[0-9a-f]{40}$ && "$tree" != "$want_tree" ]]; then ev_class=stale; ev_reason=tree_mismatch; return 1; fi
+  if [[ "$fp" =~ ^[0-9a-f]{40}$ && "$fp" != "$want_fp" ]]; then ev_class=stale; ev_reason=fingerprint_mismatch; return 1; fi
+  if [[ ! "$tree" =~ ^[0-9a-f]{40}$ || ! "$fp" =~ ^[0-9a-f]{40}$ || "$tree_after" == @missing ||
+        "$fp_after" == @missing || "$code" == @missing || "$result" == @missing ]]; then
+    ev_class=incomplete; ev_reason=missing_fields; return 1
+  fi
+  if [[ "$tree_after" != "$want_tree" || "$result" == DRIFT ]]; then ev_class=stale; ev_reason=tree_drift; return 1; fi
+  if [[ "$fp_after" != "$want_fp" ]]; then ev_class=stale; ev_reason=fingerprint_drift; return 1; fi
+  if [[ "$result" == FAIL || "$code" != 0 ]]; then ev_class=failed; ev_reason=gate_failed; return 1; fi
+  if [[ "$result" != PASS ]]; then ev_class=incomplete; ev_reason=result_not_pass; return 1; fi
+  return 0
+}
+
+classify_run_evidence() {
+  local file=$1 want_tree=$2 want_fp=$3 policy line key value field decision=''
+  local -A got=()
+  local -a fields=(FULL_GATE_RUN TREE TREE_AFTER CONFIG_FINGERPRINT CONFIG_FINGERPRINT_AFTER EXIT_CODE FULL_GATE_RUN_RESULT)
+  ev_tree=''; ev_command=''
+  [[ -r "$file" && -f "$file" ]] || { ev_class=incomplete; ev_reason=malformed_record; return 0; }
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ "$line" == *': '* ]] || continue
+    key="${line%%: *}"; value="${line#*: }"
+    for field in "${fields[@]}"; do
+      [[ "$key" == "$field" ]] || continue
+      [[ -z "${got[$key]+x}" && -n "$value" ]] || { ev_class=incomplete; ev_reason=malformed_record; return 0; }
+      got["$key"]="$value"
+    done
+  done < "$file"
+  [[ "${got[FULL_GATE_RUN]:-}" == 1 ]] || { ev_class=incomplete; ev_reason=malformed_record; return 0; }
+  for field in "${fields[@]}"; do [[ -n "${got[$field]+x}" ]] || got["$field"]=@missing; done
+  [[ "${got[TREE]}" =~ ^[0-9a-f]{40}$ ]] && ev_tree="${got[TREE]}"
+  classify_bound "${got[TREE]}" "${got[TREE_AFTER]}" "${got[CONFIG_FINGERPRINT]}" "${got[CONFIG_FINGERPRINT_AFTER]}" \
+    "${got[EXIT_CODE]}" "${got[FULL_GATE_RUN_RESULT]}" "$want_tree" "$want_fp" || return 0
+  policy="$(dirname -- "$file")/full-gate.md"
+  [[ -r "$policy" && -f "$policy" ]] || { ev_class=incomplete; ev_reason=missing_decision; return 0; }
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ "$line" == 'FULL_GATE_DECISION: '* ]] || continue
+    [[ -z "$decision" ]] || { ev_class=incomplete; ev_reason=malformed_decision; return 0; }
+    decision="${line#FULL_GATE_DECISION: }"
+  done < "$policy"
+  case "$decision" in
+    local_required) ev_class=valid; ev_reason=complete_full_gate_pass ;;
+    selective_only|core_gate_only) ev_class=incomplete; ev_reason=selective_decision ;;
+    '') ev_class=incomplete; ev_reason=missing_decision ;;
+    *) ev_class=incomplete; ev_reason=decision_not_full ;;
+  esac
+}
+
+# release-evidence: read-only; never writes, runs a gate or contacts a remote.
+release_evidence() {
+  local candidate='' want_tree='' want_fp='' root='' c_set=false t_set=false f_set=false r_set=false
+  local verify parallel file source rank best_rank=0 best_file='' best_source=none
+  local best_class=missing best_reason=no_evidence best_tree='' best_command=''
+  local ev_class ev_reason ev_tree ev_command
+  while (( $# )); do
+    (( $# >= 2 )) && [[ -n "$2" && "$2" != --* ]] || usage
+    case "$1" in
+      --candidate) [[ "$c_set" == false ]] || usage; candidate="$2"; c_set=true ;;
+      --tree) [[ "$t_set" == false ]] || usage; want_tree="$2"; t_set=true ;;
+      --fingerprint) [[ "$f_set" == false ]] || usage; want_fp="$2"; f_set=true ;;
+      --evidence-root) [[ "$r_set" == false ]] || usage; root="$2"; r_set=true ;;
+      *) usage ;;
+    esac
+    shift 2
+  done
+  [[ "$c_set" == true && "$t_set" == true && "$f_set" == true && "$r_set" == true ]] || usage
+  [[ "$candidate" =~ ^[0-9a-f]{40}$ && "$want_tree" =~ ^[0-9a-f]{40}$ && "$want_fp" =~ ^[0-9a-f]{40}$ ]] || usage
+  command -v jq >/dev/null 2>&1 || { echo 'full-gate-policy.sh: jq is required' >&2; exit 64; }
+  load_settings_env CLAUDE_ISSUE_VERIFY_CMD CLAUDE_ISSUE_VERIFY_PARALLEL_CMD || true
+  verify="${CLAUDE_ISSUE_VERIFY_CMD:-}"; parallel="${CLAUDE_ISSUE_VERIFY_PARALLEL_CMD:-}"
+  shopt -s nullglob
+  for file in "$root"/release/full-gate-*.json "$root"/issue-*/full-gate-*.json "$root"/issue-*/verification-*.d/full-gate-run.md; do
+    [[ -f "$file" ]] || continue
+    case "$file" in
+      "$root"/release/*) source=release; classify_json_evidence "$file" "$want_tree" "$want_fp" "$verify" "$parallel" ;;
+      *.json) source=issue-local-gate; classify_json_evidence "$file" "$want_tree" "$want_fp" "$verify" "$parallel" ;;
+      *) source=issue-verifier; classify_run_evidence "$file" "$want_tree" "$want_fp" ;;
+    esac
+    case "$ev_class" in valid) rank=4 ;; failed) rank=3 ;; incomplete) rank=2 ;; *) rank=1 ;; esac
+    if (( rank > best_rank )) || { (( rank == best_rank )) && [[ "$file" -nt "$best_file" ]]; }; then
+      best_rank=$rank best_file="$file" best_source="$source" best_class="$ev_class"
+      best_reason="$ev_reason" best_tree="$ev_tree" best_command="$ev_command"
+    fi
+  done
+  shopt -u nullglob
+  printf 'RELEASE_EVIDENCE: %s\nSOURCE: %s\nPATH: %s\nTREE: %s\nCOMMAND: %s\nREASON: %s\n' \
+    "$best_class" "$best_source" "$best_file" "$best_tree" "$best_command" "$best_reason"
+  [[ "$best_class" == valid ]] && exit 0
+  exit 7
+}
+
 command="${1:-}"
 [[ -n "$command" ]] || usage
 shift
+[[ "$command" != release-evidence ]] || release_evidence "$@"
 [[ "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" == true || "$command" == tree || "$command" == run-bound ]] || usage
 case "$command" in
   run-bound) run_bound "$@"; exit 0 ;;
@@ -416,7 +552,7 @@ else
 fi
 
 if [[ "$branch_target_arg" == release ]]; then
-  decision=release_ci_required reason=release_full_gate_on_pr_head
+  decision=release_ci_required reason=release_gate_on_candidate
 elif [[ "$branch_target_arg" == integration ]]; then
   if [[ "$risk" == full ]]; then
     first_trigger="$(printf '%s\n' "${triggers[@]}" | sort -u | sed -n 1p)"

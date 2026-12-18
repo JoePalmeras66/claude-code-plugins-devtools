@@ -50,8 +50,10 @@ Branch policy (#286; active when CLAUDE_ISSUE_INTEGRATION_BRANCH is set):
   release-gate is read-only, needs no issue and gates the integration ->
   release PR: release_gate_unconfigured / wrong_base / full_gate_missing /
   ci_pending / ci_failure / head_mismatch / base_drift / changes_requested /
-  blocked exit 7, ci_unavailable exit 5 (no local substitute, full-gate-*.json
-  is never read), transient / github_transient exit 6.
+  blocked exit 7, ci_unavailable exit 5 (full-gate-*.json is never read; local
+  evidence counts only through the required check posted by workflow
+  release-attest, then fullGateSource is local, else ci), transient /
+  github_transient exit 6.
   prepare refuses an open PR on another base (wrong_base, exit 7); the release
   branch is CLAUDE_ISSUE_RELEASE_BRANCH, never the default branch.
   CLAUDE_ISSUE_RELEASE_CI_CHECK  exact name of the required release check
@@ -128,7 +130,9 @@ cmd="${1:-}"
 
 # release-gate <pr> [<expected-head-sha>]: read-only gate of the integration ->
 # release PR. Needs no issue and no issue branch; only the exact required
-# release check green on the PR head counts, never local evidence.
+# release check green on the PR head counts. Local evidence is reused only
+# through that check when workflow release-attest posted it
+# (fullGateSource "local", else "ci"); no local file is ever read.
 if [[ "$cmd" == release-gate ]]; then
   pr="${2:-}"
   expected="${3:-}"
@@ -186,8 +190,11 @@ if [[ "$cmd" == release-gate ]]; then
     release_out transient 6
   fi
   jq -e '.mergeable == "MERGEABLE"' <<<"$info" >/dev/null || release_out blocked 7
-  jq -cn --argjson pr "$pr" --arg head "$pr_head" --arg check "$release_check" \
-    '{ready:true,pr:$pr,branchTarget:"release",head:$head,fullGateSource:"ci",ciCheck:$check}'
+  gate_source="$(jq -r --arg check "$release_check" "$ci_jq_defs"'
+    if any(ci_matching($check)[]; ci_entry_state == "success" and (.workflowName // "") == "release-attest")
+    then "local" else "ci" end' <<<"$info")"
+  jq -cn --argjson pr "$pr" --arg head "$pr_head" --arg check "$release_check" --arg source "$gate_source" \
+    '{ready:true,pr:$pr,branchTarget:"release",head:$head,fullGateSource:$source,ciCheck:$check}'
   exit 0
 fi
 
