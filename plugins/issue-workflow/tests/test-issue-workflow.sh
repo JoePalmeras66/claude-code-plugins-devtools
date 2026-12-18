@@ -1950,7 +1950,7 @@ for needle in '--event delegate_blocked' 'delegate codex auth lost' 'delegate ar
     || { echo "skills/develop-issue/references/implementer-results.md must state: $needle (ISSUE-411)" >&2; exit 1; }
 done
 # The released version.
-grep -Fq '"version": "0.19.0"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.19.0" >&2; exit 1; }
+grep -Fq '"version": "0.20.0"' .claude-plugin/plugin.json || { echo "plugin.json must be version 0.20.0" >&2; exit 1; }
 marketplace="$plugin_root/../../.claude-plugin/marketplace.json"
 if [[ -f "$marketplace" ]] && grep -Fq 'issue-workflow' "$marketplace"; then
   grep -Fiq 'herdr' "$marketplace" || { echo "$marketplace must mention the Herdr profiles of issue-workflow (ISSUE-020)" >&2; exit 1; }
@@ -3926,18 +3926,19 @@ grep -Fxq '    name: required' "$ci" || { echo "the aggregate job must keep name
 # a fork, a draft or a dispatch off master skips every test job and required
 # fails closed (skipped needs fail).
 grep -Eq '^  release-guard:$' "$ci" || { echo "CI must define the job release-guard (#285)" >&2; exit 1; }
-for literal in 'types: [opened, reopened, synchronize, ready_for_review]' 'release: ${{ steps.guard.outputs.release }}' \
+for literal in 'release: ${{ steps.guard.outputs.release }}' \
     'id: guard' 'run: bash .github/scripts/ci-release-guard.sh' 'sparse-checkout: .github/scripts' \
-    'EVENT_NAME: ${{ github.event_name }}' 'PR_ACTION: ${{ github.event.action }}' \
-    'PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}' 'REPOSITORY: ${{ github.repository }}' \
-    'PR_DRAFT: ${{ github.event.pull_request.draft }}' 'REF_NAME: ${{ github.ref_name }}' \
+    'EVENT_NAME: ${{ github.event_name }}' 'REF_NAME: ${{ github.ref_name }}' \
+    'HEAD_SHA: ${{ github.sha }}' 'CANDIDATE: ${{ inputs.candidate }}' \
     'bash plugins/issue-workflow/tests/test-release-pr.sh'; do
-  grep -Fq -- "$literal" "$ci" || { echo "CI must contain: $literal (#285)" >&2; exit 1; }
+  grep -Fq -- "$literal" "$ci" || { echo "CI must contain: $literal (#285, #502)" >&2; exit 1; }
 done
-# PR_HEAD_REPO/REPOSITORY reach both the guard and required (fork check of ci-required.sh).
-[[ "$(grep -Fc 'PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}' "$ci")" == 2 \
-  && "$(grep -Fc 'REPOSITORY: ${{ github.repository }}' "$ci")" == 2 ]] \
-  || { echo "CI must pass PR_HEAD_REPO and REPOSITORY to release-guard and required (#285)" >&2; exit 1; }
+# #502: HEAD_SHA/CANDIDATE reach both the guard and required (candidate binding of ci-required.sh);
+# no PR_* input is left, since no pull_request event starts CI any more.
+[[ "$(grep -Fc 'HEAD_SHA: ${{ github.sha }}' "$ci")" == 2 \
+  && "$(grep -Fc 'CANDIDATE: ${{ inputs.candidate }}' "$ci")" == 2 ]] \
+  || { echo "CI must pass HEAD_SHA and CANDIDATE to release-guard and required (#502)" >&2; exit 1; }
+! grep -Eq '^ +PR_[A-Z_]+: ' "$ci" || { echo "CI must not pass pull-request inputs any more (#502)" >&2; exit 1; }
 ci_gates="$(awk -v gate="if: needs.release-guard.outputs.release == 'true'" '
   /^jobs:/ { j = 1; next }
   j && /^[^ #]/ { j = 0 }
@@ -3974,25 +3975,60 @@ expect_required 1 '{"contract":{"result":"cancelled"},"herdr":{"result":"success
 expect_required 1 '{"herdr-discover":{"result":"failure"},"herdr":{"result":"skipped"}}' "a skipped job must fail" "herdr: skipped"
 expect_required 1 '{}' "an empty needs object must fail"
 expect_required 1 'not json' "input that is no JSON object must fail"
-# Release guard (#286): with the integration branch configured only integration -> master passes.
+# Release guard (#286, dispatch-only since #502): with the integration branch configured only a
+# commit-bound dispatch (candidate == run commit) on develop, or on master, passes.
 release_ok='{"contract":{"result":"success"}}'
-out="$(RELEASE_HEAD_REF=develop RELEASE_BASE_REF=master PR_HEAD_REF=develop PR_BASE_REF=master PR_HEAD_REPO=o/r REPOSITORY=o/r NEEDS_JSON="$release_ok" bash "$ci_required" 2>&1)"   || { echo "ci-required.sh: the release PR develop -> master must pass: $out" >&2; exit 1; }
-# #285: a fork branch named like the integration branch carries no gate evidence.
-for fork_repo in fork/r ''; do
-  rc=0; out="$(RELEASE_HEAD_REF=develop RELEASE_BASE_REF=master PR_HEAD_REF=develop PR_BASE_REF=master PR_HEAD_REPO="$fork_repo" REPOSITORY=o/r NEEDS_JSON="$release_ok" bash "$ci_required" 2>&1)" || rc=$?
-  [[ "$rc" == 1 ]] || { echo "ci-required.sh: a release PR from head repo '$fork_repo' must fail (got $rc): $out" >&2; exit 1; }
+release_sha=0123456789abcdef0123456789abcdef01234567
+release_env() { env RELEASE_HEAD_REF=develop RELEASE_BASE_REF=master NEEDS_JSON="$release_ok" "$@" bash "$ci_required" 2>&1; }
+out="$(release_env EVENT_NAME=workflow_dispatch REF_NAME=develop HEAD_SHA="$release_sha" CANDIDATE="$release_sha")" \
+  || { echo "ci-required.sh: a commit-bound dispatch on develop must pass: $out" >&2; exit 1; }
+out="$(release_env EVENT_NAME=workflow_dispatch REF_NAME=master HEAD_SHA="$release_sha" CANDIDATE=)" \
+  || { echo "ci-required.sh: a dispatch on master with an empty candidate must pass: $out" >&2; exit 1; }
+for release_case in "pull_request develop $release_sha pull_request runs carry no release gate evidence" \
+    "push develop $release_sha event push carries no release gate evidence" \
+    "workflow_dispatch issue/1-x $release_sha dispatch on issue/1-x is not a release ref" \
+    "workflow_dispatch develop - candidate '' is not a 40-hex commit" \
+    "workflow_dispatch develop fedcba9876543210fedcba9876543210fedcba98 does not match the run commit"; do
+  read -r release_event release_ref release_cand release_msg <<<"$release_case"
+  [[ "$release_cand" == - ]] && release_cand=
+  rc=0; out="$(release_env EVENT_NAME="$release_event" REF_NAME="$release_ref" HEAD_SHA="$release_sha" CANDIDATE="$release_cand")" || rc=$?
+  [[ "$rc" == 1 ]] && grep -Fq -- "$release_msg" <<<"$out" \
+    || { echo "ci-required.sh: $release_event on $release_ref (candidate '$release_cand') must fail closed with '$release_msg' (got $rc): $out" >&2; exit 1; }
 done
-unset fork_repo
-for refs in 'issue/1-x master' 'develop main' 'issue/1-x develop'; do
-  read -r head_ref base_ref <<<"$refs"
-  rc=0; out="$(RELEASE_HEAD_REF=develop RELEASE_BASE_REF=master PR_HEAD_REF="$head_ref" PR_BASE_REF="$base_ref" PR_HEAD_REPO=o/r REPOSITORY=o/r NEEDS_JSON="$release_ok" bash "$ci_required" 2>&1)" || rc=$?
-  [[ "$rc" == 1 ]] && grep -Fq "ci-required: not a release PR ($head_ref -> $base_ref); no gate evidence" <<<"$out"     || { echo "ci-required.sh: $head_ref -> $base_ref must fail the release guard (got $rc): $out" >&2; exit 1; }
-done
-out="$(RELEASE_HEAD_REF= PR_HEAD_REF=issue/1-x PR_BASE_REF=master NEEDS_JSON="$release_ok" bash "$ci_required" 2>&1)"   || { echo "ci-required.sh: an empty release guard must stay legacy: $out" >&2; exit 1; }
-grep -Fq 'pull_request:' "$ci" && grep -Fq 'branches: [master]' "$ci" && ! grep -Eq '^  push:' "$ci"   || { echo "CI must run only for pull requests into master (no push trigger)" >&2; exit 1; }
-for literal in 'PR_HEAD_REF: ${{ github.head_ref }}' 'PR_BASE_REF: ${{ github.base_ref }}'     'RELEASE_HEAD_REF: ${{ vars.ISSUE_WORKFLOW_INTEGRATION_BRANCH }}' 'RELEASE_BASE_REF: master'; do
+unset release_case release_event release_ref release_cand release_msg
+out="$(RELEASE_HEAD_REF= EVENT_NAME=pull_request NEEDS_JSON="$release_ok" bash "$ci_required" 2>&1)" || { echo "ci-required.sh: an empty release guard must stay legacy: $out" >&2; exit 1; }
+# #502: CI is dispatch-only. The on: block carries workflow_dispatch with the required input
+# candidate and neither pull_request: nor push:.
+ci_on="$(awk '/^on:/{o=1; next} o && /^[^ #]/{o=0} o' "$ci")"
+grep -Eq '^  workflow_dispatch:' <<<"$ci_on" && ! grep -Eq '^  (pull_request|pull_request_target|push):' <<<"$ci_on" \
+  && grep -Eq '^      candidate:$' <<<"$ci_on" && grep -Fq 'required: true' <<<"$ci_on" \
+  || { echo "CI must be dispatch-only with the required input candidate (no pull_request:/push: in on:) (#502)" >&2; exit 1; }
+! grep -Eq '^ *(pull_request|push):' "$ci" || { echo "CI must not carry a pull_request: or push: trigger anywhere (#502)" >&2; exit 1; }
+for literal in 'RELEASE_HEAD_REF: ${{ vars.ISSUE_WORKFLOW_INTEGRATION_BRANCH }}' 'RELEASE_BASE_REF: master'; do
   grep -Fq -- "$literal" "$ci" || { echo "CI must contain: $literal" >&2; exit 1; }
 done
+# #502: release-attest.yml is the cheap dispatch-only alternative: it attests a local full-gate PASS
+# for the candidate through ci-local-attest.sh in the job required (check name required, so the
+# master ruleset stays satisfied) and runs no test job.
+attest="$plugin_root/../../.github/workflows/release-attest.yml"
+[[ -f "$attest" ]] || { echo "missing $attest (#502)" >&2; exit 1; }
+attest_on="$(awk '/^on:/{o=1; next} o && /^[^ #]/{o=0} o' "$attest")"
+grep -Fxq 'name: release-attest' "$attest" && grep -Eq '^  workflow_dispatch:' <<<"$attest_on" \
+  && ! grep -Eq '^ *(pull_request|pull_request_target|push):' "$attest" && grep -Eq '^      candidate:$' <<<"$attest_on" \
+  || { echo "release-attest.yml must be dispatch-only with the input candidate (#502)" >&2; exit 1; }
+for literal in 'run: bash .github/scripts/ci-local-attest.sh' 'run: bash .github/scripts/ci-release-guard.sh' \
+    'CANDIDATE: ${{ inputs.candidate }}' 'HEAD_SHA: ${{ github.sha }}' 'GUARD_RESULT: ${{ needs.release-guard.result }}'; do
+  grep -Fq -- "$literal" "$attest" || { echo "release-attest.yml must contain: $literal (#502)" >&2; exit 1; }
+done
+attest_jobs="$(awk '/^jobs:/{j=1; next} j && /^[^ #]/{j=0} j && /^  [a-z0-9-]+:$/{sub(/^  /,""); sub(/:$/,""); print}' "$attest" | tr '\n' ' ')"
+[[ "$attest_jobs" == 'release-guard required ' ]] || { echo "release-attest.yml must define only the jobs release-guard and required, got: $attest_jobs (#502)" >&2; exit 1; }
+grep -Fxq '    name: required' "$attest" || { echo "release-attest.yml job required must keep name: required (#502)" >&2; exit 1; }
+! grep -Eq 'plugins/issue-workflow/tests/|parallel-gate\.sh|wsl-gate\.sh' "$attest" \
+  || { echo "release-attest.yml must run no test job (#502)" >&2; exit 1; }
+[[ "$(cd "$plugin_root/../.." && git ls-files -s -- .github/scripts/ci-local-attest.sh | cut -d' ' -f1)" == 100755 ]] \
+  || { echo ".github/scripts/ci-local-attest.sh must be committed with mode 100755 (#502)" >&2; exit 1; }
+unset attest attest_on attest_jobs ci_on release_sha
+unset -f release_env
 # ISSUE-146: CI is startable on master by manual dispatch, still without a push trigger.
 grep -Eq '^  workflow_dispatch:' "$ci" && ! grep -Eq '^  push:' "$ci" \
   || { echo "CI must offer a workflow_dispatch trigger and no push trigger (ISSUE-146)" >&2; exit 1; }

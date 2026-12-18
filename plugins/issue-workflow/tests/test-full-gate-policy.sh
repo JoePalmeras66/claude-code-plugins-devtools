@@ -333,7 +333,7 @@ for mode in local ci; do
   for change in $'CHANGE M src/a\nDOMAIN alpha changed' $'CHANGE M .github/workflows/ci.yml\nDOMAIN alpha changed'; do
     fixture "$change"
     output="$(bash "$policy" -C "$repo" decide --mode "$mode" --target release --selection "$selection")" || fail "release $mode exit"
-    line 'BRANCH_TARGET: release'; line 'FULL_GATE_DECISION: release_ci_required'; line 'REASON: release_full_gate_on_pr_head'
+    line 'BRANCH_TARGET: release'; line 'FULL_GATE_DECISION: release_ci_required'; line 'REASON: release_gate_on_candidate'
   done
   output="$(bash "$policy" -C "$repo" decide --mode "$mode" --target release --no-selection unavailable)" || fail "release no_selection $mode"
   line 'FULL_GATE_DECISION: release_ci_required'
@@ -567,3 +567,168 @@ base="$(fingerprint)"
 [[ "$(CLAUDE_ISSUE_CORE_GATE_MODE=active fingerprint)" != "$base" ]] || fail core_fingerprint_mode
 [[ "$(CLAUDE_ISSUE_CORE_GATE_MANIFEST="$manifest" fingerprint)" != "$base" ]] || fail core_fingerprint_manifest
 ok core_fingerprint
+
+# release-evidence: read-only classifier over release, issue local-gate and
+# verifier records (valid|failed|incomplete|stale|missing).
+ev_root="$tmp/evidence"
+ev_c="$(printf 'c%.0s' {1..40})"; ev_t="$(printf 'a%.0s' {1..40})"; ev_f="$(printf 'b%.0s' {1..40})"
+ev_x="$(printf 'd%.0s' {1..40})"
+ev_full='bash full-gate.sh'; ev_par='bash parallel-gate.sh'
+ev_reset() { rm -rf -- "${ev_root:?}"; mkdir -p "$ev_root/release" "$ev_root/issue-7/verification-1.d"; }
+ev_run() {
+  CLAUDE_ISSUE_VERIFY_CMD="$ev_full" CLAUDE_ISSUE_VERIFY_PARALLEL_CMD="$ev_par" \
+    bash "$policy" -C "$repo" release-evidence --candidate "$ev_c" --tree "$ev_t" --fingerprint "$ev_f" --evidence-root "$ev_root"
+}
+ev_expect() {
+  local name="$1" class="$2" source="$3" reason="$4" want=7 rc
+  [[ "$class" == valid ]] && want=0
+  output="$(ev_run)" && rc=0 || rc=$?
+  [[ "$rc" == "$want" ]] || fail "release_evidence $name exit $rc: $output"
+  line "RELEASE_EVIDENCE: $class"; line "SOURCE: $source"; line "REASON: $reason"
+  [[ "$(grep -c '' <<< "$output")" == 6 ]] || fail "release_evidence $name lines: $output"
+  ok "release_evidence_$name"
+}
+# ev_json file tree treeAfter fp fpAfter command exitCode result
+ev_json() {
+  jq -n --arg tree "$2" --arg treeAfter "$3" --arg fp "$4" --arg fpAfter "$5" --arg command "$6" \
+    --argjson exitCode "$7" --arg result "$8" --arg candidate "$ev_c" \
+    '{candidate:$candidate,tree:$tree,treeAfter:$treeAfter,configFingerprint:$fp,configFingerprintAfter:$fpAfter,command:$command,exitCode:$exitCode,result:$result,run:"r1"}' > "$1"
+}
+# ev_runrec dir tree treeAfter fp fpAfter exit result decision ('' = no full-gate.md)
+ev_runrec() {
+  printf 'FULL_GATE_RUN: 1\nHEAD: %s\nTREE: %s\nCONFIG_FINGERPRINT: %s\nHEAD_AFTER: %s\nTREE_AFTER: %s\nCONFIG_FINGERPRINT_AFTER: %s\nEXIT_CODE: %s\nFULL_GATE_RUN_RESULT: %s\nREASON: x\n' \
+    "$ev_c" "$2" "$4" "$ev_c" "$3" "$5" "$6" "$7" > "$1/full-gate-run.md"
+  rm -f -- "$1/full-gate.md"
+  [[ -z "$8" ]] || printf 'FULL_GATE_POLICY: 1\nFULL_GATE_DECISION: %s\nREASON: y\n' "$8" > "$1/full-gate.md"
+}
+rel="$ev_root/release/full-gate-$ev_c.json"
+iss="$ev_root/issue-7/full-gate-$ev_c.json"
+ver="$ev_root/issue-7/verification-1.d"
+
+rm -rf -- "${ev_root:?}"
+ev_expect absent_root missing none no_evidence
+line 'PATH: '; line 'TREE: '; line 'COMMAND: '
+ev_reset
+ev_expect empty_root missing none no_evidence
+
+ev_json "$rel" "$ev_t" "$ev_t" "$ev_f" "$ev_f" "$ev_full" 0 PASS
+ev_expect release_valid valid release complete_full_gate_pass
+line "PATH: $rel"; line "TREE: $ev_t"; line "COMMAND: $ev_full"
+ev_json "$rel" "$ev_t" "$ev_t" "$ev_f" "$ev_f" "$ev_par" 0 PASS
+ev_expect release_valid_parallel valid release complete_full_gate_pass
+ev_json "$rel" "$ev_t" "$ev_t" "$ev_f" "$ev_f" "$ev_full" 1 FAIL
+ev_expect release_failed failed release gate_failed
+ev_json "$rel" "$ev_t" "$ev_t" "$ev_f" "$ev_f" "$ev_full" 3 PASS
+ev_expect release_pass_nonzero failed release gate_failed
+ev_json "$rel" "$ev_t" "$ev_t" "$ev_f" "$ev_f" 'bash plugins/x/tests/test-selective.sh' 0 PASS
+ev_expect release_selective_command incomplete release incomplete_command
+ev_json "$rel" "$ev_x" "$ev_x" "$ev_f" "$ev_f" "$ev_full" 0 PASS
+ev_expect release_tree_mismatch stale release tree_mismatch
+line "TREE: $ev_x"
+ev_json "$rel" "$ev_t" "$ev_t" "$ev_x" "$ev_x" "$ev_full" 0 PASS
+ev_expect release_fingerprint_mismatch stale release fingerprint_mismatch
+ev_json "$rel" "$ev_t" "$ev_x" "$ev_f" "$ev_f" "$ev_full" 0 PASS
+ev_expect release_tree_drift stale release tree_drift
+ev_json "$rel" "$ev_t" "$ev_t" "$ev_f" "$ev_x" "$ev_full" 0 PASS
+ev_expect release_fingerprint_drift stale release fingerprint_drift
+ev_json "$rel" "$ev_t" "$ev_t" "$ev_f" "$ev_f" "$ev_full" 0 PASS
+jq 'del(.command)' "$rel" > "$rel.tmp" && mv -f -- "$rel.tmp" "$rel"
+ev_expect release_missing_command incomplete release missing_fields
+ev_json "$rel" "$ev_t" "$ev_t" "$ev_f" "$ev_f" "$ev_full" 0 PASS
+jq 'del(.treeAfter)' "$rel" > "$rel.tmp" && mv -f -- "$rel.tmp" "$rel"
+ev_expect release_missing_tree_after incomplete release missing_fields
+printf '{"tree": "%s", ' "$ev_t" > "$rel"
+ev_expect release_invalid_json incomplete release malformed_record
+printf '[1,2]\n' > "$rel"
+ev_expect release_json_array incomplete release malformed_record
+ev_json "$rel" "$ev_t" "$ev_t" "$ev_f" "$ev_f" "$ev_full" 0 PASS
+CLAUDE_ISSUE_VERIFY_CMD= CLAUDE_ISSUE_VERIFY_PARALLEL_CMD= bash "$policy" -C "$repo" release-evidence \
+  --candidate "$ev_c" --tree "$ev_t" --fingerprint "$ev_f" --evidence-root "$ev_root" > /dev/null && rc=0 || rc=$?
+[[ "$rc" == 7 ]] || fail "release_evidence_unconfigured_command $rc"
+ok release_evidence_unconfigured_command
+
+ev_reset
+ev_json "$iss" "$ev_t" "$ev_t" "$ev_f" "$ev_f" "$ev_full" 0 PASS
+ev_expect issue_local_gate_valid valid issue-local-gate complete_full_gate_pass
+line "PATH: $iss"
+ev_json "$iss" "$ev_t" "$ev_t" "$ev_f" "$ev_f" "$ev_full" 1 FAIL
+ev_expect issue_local_gate_failed failed issue-local-gate gate_failed
+ev_json "$iss" "$ev_x" "$ev_x" "$ev_f" "$ev_f" "$ev_full" 0 PASS
+ev_expect issue_local_gate_stale stale issue-local-gate tree_mismatch
+
+ev_reset
+ev_runrec "$ver" "$ev_t" "$ev_t" "$ev_f" "$ev_f" 0 PASS local_required
+ev_expect verifier_valid valid issue-verifier complete_full_gate_pass
+line "PATH: $ver/full-gate-run.md"; line "TREE: $ev_t"
+for decision in selective_only core_gate_only; do
+  ev_runrec "$ver" "$ev_t" "$ev_t" "$ev_f" "$ev_f" 0 PASS "$decision"
+  ev_expect "verifier_$decision" incomplete issue-verifier selective_decision
+done
+ev_runrec "$ver" "$ev_t" "$ev_t" "$ev_f" "$ev_f" 0 PASS deferred_to_ci
+ev_expect verifier_deferred incomplete issue-verifier decision_not_full
+ev_runrec "$ver" "$ev_t" "$ev_t" "$ev_f" "$ev_f" 0 PASS ''
+ev_expect verifier_no_policy incomplete issue-verifier missing_decision
+ev_runrec "$ver" "$ev_t" "$ev_t" "$ev_f" "$ev_f" 0 PASS local_required
+printf 'FULL_GATE_DECISION: selective_only\n' >> "$ver/full-gate.md"
+ev_expect verifier_duplicate_decision incomplete issue-verifier malformed_decision
+ev_runrec "$ver" "$ev_t" "$ev_t" "$ev_f" "$ev_f" 1 FAIL local_required
+ev_expect verifier_failed failed issue-verifier gate_failed
+ev_runrec "$ver" "$ev_t" "$ev_t" "$ev_f" "$ev_f" 0 BLOCKED local_required
+ev_expect verifier_blocked incomplete issue-verifier result_not_pass
+ev_runrec "$ver" "$ev_x" "$ev_x" "$ev_f" "$ev_f" 0 PASS local_required
+ev_expect verifier_stale stale issue-verifier tree_mismatch
+ev_runrec "$ver" "$ev_t" "$ev_x" "$ev_f" "$ev_f" 7 DRIFT local_required
+ev_expect verifier_drift stale issue-verifier tree_drift
+ev_runrec "$ver" "$ev_t" "$ev_t" "$ev_f" "$ev_f" 0 PASS local_required
+printf 'TREE: %s\n' "$ev_t" >> "$ver/full-gate-run.md"
+ev_expect verifier_duplicate_field incomplete issue-verifier malformed_record
+ev_runrec "$ver" "$ev_t" "$ev_t" "$ev_f" "$ev_f" 0 PASS local_required
+sed -i '/^FULL_GATE_RUN: /d' "$ver/full-gate-run.md"
+ev_expect verifier_no_header incomplete issue-verifier malformed_record
+ev_runrec "$ver" "$ev_t" "$ev_t" "$ev_f" "$ev_f" 0 PASS local_required
+sed -i '/^EXIT_CODE: /d' "$ver/full-gate-run.md"
+ev_expect verifier_missing_exit incomplete issue-verifier missing_fields
+
+# Best record: valid > failed > incomplete > stale; equal class: newest wins.
+ev_reset
+ev_json "$rel" "$ev_x" "$ev_x" "$ev_f" "$ev_f" "$ev_full" 0 PASS
+ev_runrec "$ver" "$ev_t" "$ev_t" "$ev_f" "$ev_f" 0 PASS local_required
+ev_expect best_valid_over_stale valid issue-verifier complete_full_gate_pass
+ev_runrec "$ver" "$ev_t" "$ev_t" "$ev_f" "$ev_f" 0 PASS selective_only
+ev_json "$iss" "$ev_t" "$ev_t" "$ev_f" "$ev_f" "$ev_full" 1 FAIL
+ev_expect best_failed_over_incomplete failed issue-local-gate gate_failed
+rm -f -- "$iss"; rm -rf -- "${ver:?}"
+ev_json "$rel" "$ev_x" "$ev_x" "$ev_f" "$ev_f" "$ev_full" 0 PASS
+ev_json "$iss" "$ev_t" "$ev_t" "$ev_x" "$ev_x" "$ev_full" 0 PASS
+touch -d @1000000000 -- "$rel"; touch -d @2000000000 -- "$iss"
+ev_expect best_newest_stale stale issue-local-gate fingerprint_mismatch
+touch -d @2000000000 -- "$rel"; touch -d @1000000000 -- "$iss"
+ev_expect best_newest_stale_release stale release tree_mismatch
+
+# Read-only: the evidence root and the fixture repository stay unchanged.
+ev_reset
+ev_json "$rel" "$ev_t" "$ev_t" "$ev_f" "$ev_f" "$ev_full" 0 PASS
+ev_runrec "$ver" "$ev_t" "$ev_t" "$ev_f" "$ev_f" 0 PASS local_required
+ev_before="$(cd -- "$ev_root" && find . -print | sort && cat release/* issue-7/verification-1.d/*)"
+repo_before="$(git -C "$repo" status --porcelain --ignored)"
+ev_run > /dev/null
+[[ "$(cd -- "$ev_root" && find . -print | sort && cat release/* issue-7/verification-1.d/*)" == "$ev_before" ]] || fail release_evidence_wrote
+[[ "$(git -C "$repo" status --porcelain --ignored)" == "$repo_before" ]] || fail release_evidence_repo_changed
+grep -nE 'git (fetch|push|pull|ls-remote)|gh ' <(sed -n '/^release_evidence() {/,/^}/p' "$policy") && fail release_evidence_network
+ok release_evidence_read_only
+
+for args in \
+  "--tree $ev_t --fingerprint $ev_f --evidence-root $ev_root" \
+  "--candidate $ev_c --tree $ev_t --fingerprint $ev_f --evidence-root $ev_root --tree $ev_t" \
+  "--candidate xyz --tree $ev_t --fingerprint $ev_f --evidence-root $ev_root" \
+  "--candidate $ev_c --tree $ev_t --fingerprint short --evidence-root $ev_root" \
+  "--candidate $ev_c --tree $ev_t --fingerprint $ev_f --evidence-root $ev_root --unknown q" \
+  "--candidate $ev_c --tree $ev_t --fingerprint $ev_f --evidence-root"; do
+  read -r -a words <<< "$args"
+  bash "$policy" -C "$repo" release-evidence "${words[@]}" >/dev/null 2>&1 && rc=0 || rc=$?
+  [[ "$rc" == 64 ]] || fail "release_evidence_usage $args: $rc"
+done
+bash "$policy" -C "$repo" bogus >/dev/null 2>&1 && rc=0 || rc=$?
+[[ "$rc" == 64 ]] || fail "unknown_command_usage $rc"
+grep -q 'release-evidence --candidate' <(bash "$policy" 2>&1 || true) || fail release_evidence_usage_line
+ok release_evidence_usage

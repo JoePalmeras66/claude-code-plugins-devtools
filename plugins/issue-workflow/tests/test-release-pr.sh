@@ -279,11 +279,21 @@ rc=0; bash "$script" start --force >/dev/null 2>&1 || rc=$?
 [[ "$rc" -eq 2 ]] || fail "unknown option exited $rc"
 rc=0; bash "$script" finish --force >/dev/null 2>&1 || rc=$?
 [[ "$rc" -eq 2 ]] || fail "unknown finish option exited $rc"
+for argv in 'start --commit' "start --commit abc" "start --commit $sha --commit $sha" 'evidence' 'evidence abc' \
+  "local-gate $sha extra" 'dispatch' "dispatch $sha --force" "dispatch $sha --ci --ci" "finish --ci" "status --commit $sha"; do
+  rc=0; bash "$script" $argv >/dev/null 2>&1 || rc=$?
+  [[ "$rc" -eq 2 ]] || fail "usage error expected for '$argv', exit $rc"
+done
 ok "unknown subcommands and options are usage errors"
 
 # --- the script itself never merges or dispatches -------------------------------
-! grep -nE '(^|[^[:alnum:]_-])gh[[:space:]].*(pr[[:space:]]+merge|workflow[[:space:]]+run)' "$script" || fail "release-pr.sh contains a merge or workflow dispatch"
-ok "release-pr.sh contains no gh pr merge or gh workflow run"
+! grep -nE '(^|[^[:alnum:]_-])gh[[:space:]].*pr[[:space:]]+merge' "$script" || fail "release-pr.sh contains a merge"
+# gh workflow run (#502) is allowed only inside the explicit dispatch branch.
+stray="$(awk '/^if \[\[ "\$cmd" == dispatch \]\]; then$/ {d=1} d && /^fi$/ {d=0; next}
+  /^[[:space:]]*#/ {next} /gh[[:space:]]+workflow[[:space:]]+run/ && !d {print NR": "$0}' "$script")"
+[[ -z "$stray" ]] || fail "gh workflow run outside the dispatch branch: $stray"
+[[ "$(grep -cE '^[[:space:]]*gh[[:space:]]+workflow[[:space:]]+run' "$script")" -eq 2 ]] || fail "release-pr.sh must dispatch exactly release-attest.yml and the CI workflow"
+ok "release-pr.sh contains no gh pr merge and runs gh workflow run only in dispatch"
 ! grep -nE '(^|[^[:alnum:]_-])git[[:space:]].*push' "$script" "$plugin_root/scripts/branch-sync.sh" || fail "release-pr.sh or branch-sync.sh contains a git push"
 ok "release-pr.sh and branch-sync.sh contain no git push"
 
@@ -352,6 +362,7 @@ case "$sub" in
   'pr list')
     if [[ -f "$REAL_DIR/prs/$base-$head.json" ]]; then cat "$REAL_DIR/prs/$base-$head.json"; else printf '[]\n'; fi
     ;;
+  'workflow run') [[ ! -f "$REAL_DIR/fail-workflow" ]] || exit 1 ;;
   'pr create')
     jq -n --arg h "$head" '[{number:43,headRefOid:$h,isCrossRepository:false,isDraft:false,url:"https://github.com/owner/repo/pull/43"}]' \
       >"$REAL_DIR/prs/$base-$head.json"
@@ -401,6 +412,7 @@ esac
 EOF
   chmod +x "$origin/hooks/update"
   clone_as_user "$work"
+  printf '.claude/worktrees/\n' >>"$work/.git/info/exclude"
   export CLAUDE_ISSUE_INTEGRATION_BRANCH=develop CLAUDE_ISSUE_RELEASE_BRANCH=master
   export CLAUDE_ISSUE_RELEASE_CI_CHECK='full-gate' CLAUDE_ISSUE_REPO=owner/repo
 }
@@ -552,5 +564,159 @@ rm -f -- "${work:?}/.git/refs/heads/master.lock"
 [[ "$(local_sha master)" == "$blocked" ]] || fail "real: a failed update moved local master"
 no_forbidden_calls real-local
 ok "a dirty, absent or locked local master stays as it is and is reported"
+
+# --- commit-bound release, evidence, local gate and dispatch (#502) ------------------
+# Real git and origin, fake gh records `workflow run`; evidence lives in the
+# temp repo under .claude/worktrees/workflow, the candidate worktree under
+# .claude/worktrees/release-<sha>. No network.
+new_fixture
+origin_branch feature-1 develop
+gh_merge develop feature-1
+c1="$(origin_sha develop)"
+t1="$(git --git-dir="$origin" rev-parse "$c1^{tree}" | tr -d '\r')"
+unset CLAUDE_ISSUE_VERIFY_PARALLEL_CMD
+export CLAUDE_ISSUE_VERIFY_CMD='test -f feature-1.txt' CLAUDE_ISSUE_CI_WORKFLOW=ci.yml
+evidence_dir="$work/.claude/worktrees/workflow"
+release_log="$evidence_dir/release/release-log.jsonl"
+open_release_pr() { # <head sha> : the open develop -> master PR at <head>
+  jq -n --arg h "$1" '[{number:12,headRefOid:$h,isCrossRepository:false,isDraft:false,url:"https://github.com/owner/repo/pull/12"}]' \
+    >"$real_dir/prs/master-develop.json"
+}
+no_dispatch() { ! grep -q '^gh workflow run' "$mock_dir/calls" || fail "$1: dispatched a workflow: $(grep '^gh workflow run' "$mock_dir/calls")"; }
+no_merge() { ! grep -qE '^gh (pr merge|api .*merge)' "$mock_dir/calls" || fail "$1: merged"; ! grep -q '^git push' "$mock_dir/calls" || fail "$1: pushed"; }
+
+run 7 start --commit "$old"
+[[ "$(field result)" == candidate_moved && "$(field candidate)" == "$c1" && "$(field created)" == false ]] || fail "start --commit other: $out"
+! grep -q '^gh pr create' "$mock_dir/calls" || fail "start --commit other created a PR"
+run 0 start --commit "$c1" --dry-run
+[[ "$(field result)" == would_create && "$(field candidate)" == "$c1" && "$(field head)" == "$c1" ]] || fail "start --commit dry-run: $out"
+run 0 start --commit "$c1"
+[[ "$(field result)" == created && "$(field candidate)" == "$c1" ]] || fail "start --commit: $out"
+open_release_pr "$c1"
+run 0 start --commit "$c1"
+[[ "$(field result)" == reused && "$(field pr)" == 12 && "$(field candidate)" == "$c1" ]] || fail "start --commit reuse: $out"
+ok "start --commit binds the release start to origin/develop and reports candidate"
+
+run 7 evidence "$c1"
+[[ "$(field result)" == evidence && "$(field evidence)" == missing && "$(field candidate)" == "$c1" && "$(field tree)" == "$t1" ]] || fail "evidence missing: $out"
+[[ "$(field source)" == null && "$(field reason)" == no_evidence ]] || fail "evidence missing fields: $out"
+cand_wt="$work/.claude/worktrees/release-$c1"
+[[ "$(git -C "$cand_wt" rev-parse HEAD | tr -d '\r')" == "$c1" ]] || fail "evidence: candidate worktree not at $c1"
+run 7 evidence "$c1"
+[[ "$(field evidence)" == missing ]] || fail "evidence with the reused worktree: $out"
+: >"$mock_dir/calls"
+run 7 dispatch "$c1"
+[[ "$(field result)" == full_gate_missing && "$(field pr)" == 12 && "$(field candidate)" == "$c1" ]] || fail "dispatch without evidence: $out"
+grep -q "local-gate $c1" "$tmp/stderr" && grep -q -- '--ci' "$tmp/stderr" || fail "full_gate_missing names neither local-gate nor --ci"
+no_dispatch full_gate_missing
+ok "evidence is missing without a record and dispatch refuses full_gate_missing"
+
+export CLAUDE_ISSUE_VERIFY_CMD='test -f missing.txt'
+run 7 local-gate "$c1"
+[[ "$(field result)" == local_gate_fail && "$(field gate)" == FAIL && "$(field tree)" == "$t1" ]] || fail "local-gate FAIL: $out"
+gate_json="$(field path)"
+[[ "$gate_json" == */.claude/worktrees/workflow/release/full-gate-"$c1".json && -f "$gate_json" ]] || fail "local-gate FAIL json path: $out"
+jq -e --arg c "$c1" --arg t "$t1" '.candidate == $c and .tree == $t and .result == "FAIL" and .exitCode == 1 and .command == "test -f missing.txt"' "$gate_json" >/dev/null \
+  || fail "local-gate FAIL record: $(cat "$gate_json")"
+run 7 evidence "$c1"
+[[ "$(field evidence)" == failed && "$(field source)" == release ]] || fail "evidence failed: $out"
+export CLAUDE_ISSUE_VERIFY_CMD='test -f feature-1.txt'
+run 0 local-gate "$c1"
+[[ "$(field result)" == local_gate_pass && "$(field gate)" == PASS && "$(field candidate)" == "$c1" ]] || fail "local-gate PASS: $out"
+jq -e --arg c "$c1" --arg t "$t1" '.candidate == $c and .tree == $t and .treeAfter == $t and .result == "PASS" and .exitCode == 0
+  and .command == "test -f feature-1.txt" and (.configFingerprint|test("^[0-9a-f]{40}$")) and .configFingerprint == .configFingerprintAfter
+  and (.run|endswith("full-gate-" + $c + ".md"))' "$gate_json" >/dev/null || fail "local-gate PASS record: $(cat "$gate_json")"
+grep -q '^FULL_GATE_RUN_RESULT: PASS$' "$(field run)" || fail "local-gate md record"
+run 0 evidence "$c1"
+[[ "$(field evidence)" == valid && "$(field source)" == release && "$(field path)" == "$gate_json" && "$(field reason)" == complete_full_gate_pass ]] || fail "evidence valid: $out"
+ok "local-gate writes bound PASS/FAIL records and evidence classifies them failed and valid"
+
+export CLAUDE_ISSUE_VERIFY_CMD='test -f base.txt'
+run 7 evidence "$c1"
+[[ "$(field evidence)" == stale && "$(field reason)" == fingerprint_mismatch ]] || fail "evidence fingerprint drift: $out"
+run 7 dispatch "$c1"
+[[ "$(field result)" == full_gate_missing ]] || fail "dispatch with stale evidence: $out"
+export CLAUDE_ISSUE_VERIFY_CMD='test -f feature-1.txt'
+ok "a config fingerprint drift makes the evidence stale"
+
+: >"$mock_dir/calls"
+run 0 dispatch "$c1" --dry-run
+[[ "$(field result)" == would_dispatch && "$(field workflow)" == release-attest.yml && "$(field fullGateSource)" == local ]] || fail "dispatch dry-run: $out"
+run 0 dispatch "$c1" --ci --dry-run
+[[ "$(field result)" == would_dispatch && "$(field workflow)" == ci.yml && "$(field fullGateSource)" == ci ]] || fail "dispatch --ci dry-run: $out"
+no_dispatch dry-run
+run 0 dispatch "$c1"
+[[ "$(field result)" == attest_dispatched && "$(field fullGateSource)" == local && "$(field pr)" == 12 && "$(field head)" == "$c1" ]] || fail "dispatch attest: $out"
+attest="$(grep '^gh workflow run' "$mock_dir/calls")"
+[[ "$(wc -l <<<"$attest")" -eq 1 ]] || fail "dispatch attest: not exactly one workflow run: $attest"
+[[ "$attest" =~ ^gh\ workflow\ run\ release-attest\.yml\ --repo\ owner/repo\ --ref\ develop\ -f\ candidate=$c1\ -f\ tree=$t1\ -f\ result=PASS\ -f\ command=test\ -f\ feature-1\.txt\ -f\ source=release\ -f\ evidence_sha256=[0-9a-f]{64}$ ]] \
+  || fail "dispatch attest argv: $attest"
+[[ "${attest##*evidence_sha256=}" == "$(sha256sum "$gate_json" | cut -d' ' -f1 | tr -d '\\')" ]] || fail "dispatch attest: evidence checksum"
+! grep -q 'ci\.yml' "$mock_dir/calls" || fail "valid local evidence still dispatched ci.yml"
+: >"$mock_dir/calls"
+run 0 dispatch "$c1" --ci
+[[ "$(field result)" == ci_dispatched && "$(field fullGateSource)" == ci && "$(field workflow)" == ci.yml ]] || fail "dispatch --ci: $out"
+[[ "$(grep '^gh workflow run' "$mock_dir/calls")" == "gh workflow run ci.yml --repo owner/repo --ref develop -f candidate=$c1" ]] || fail "dispatch --ci argv: $(cat "$mock_dir/calls")"
+touch "$real_dir/fail-workflow"
+run 6 dispatch "$c1" --ci
+[[ "$(field result)" == github_transient ]] || fail "dispatch gh failure: $out"
+rm -f -- "${real_dir:?}/fail-workflow"
+no_merge dispatch
+ok "dispatch runs only release-attest.yml with valid evidence, ci.yml only with --ci, nothing on --dry-run"
+
+# A further integration on the open release PR voids the candidate.
+origin_branch feature-2 develop
+gh_merge develop feature-2
+c2="$(origin_sha develop)"
+t2="$(git --git-dir="$origin" rev-parse "$c2^{tree}" | tr -d '\r')"
+: >"$mock_dir/calls"
+run 7 dispatch "$c1"
+[[ "$(field result)" == candidate_moved && "$(field candidate)" == "$c2" ]] || fail "dispatch old candidate: $out"
+run 7 dispatch "$c2"
+[[ "$(field result)" == candidate_moved && "$(field pr)" == 12 && "$(field head)" == "$c1" ]] || fail "dispatch new sha on the old PR head: $out"
+no_dispatch candidate_moved
+run 7 start --commit "$c1"
+[[ "$(field result)" == candidate_moved ]] || fail "start --commit old candidate: $out"
+run 7 evidence "$c2"
+[[ "$(field evidence)" == stale && "$(field reason)" == tree_mismatch && "$(field tree)" == "$t2" ]] || fail "evidence after a new develop commit: $out"
+ok "a further integration makes the old evidence stale and refuses dispatch candidate_moved"
+
+fp2="$(bash "$plugin_root/scripts/full-gate-policy.sh" -C "$work/.claude/worktrees/release-$c2" fingerprint | sed -n 's/^CONFIG_FINGERPRINT: //p' | tr -d '\r')"
+mkdir -p "$evidence_dir/issue-7/verification-1.d"
+jq -n --arg t "$t2" --arg f "$fp2" '{tree:$t,treeAfter:$t,configFingerprint:$f,configFingerprintAfter:$f,exitCode:0,result:"PASS",command:"bash tests/test-one.sh"}' \
+  >"$evidence_dir/issue-7/full-gate-1.json"
+run 7 evidence "$c2"
+[[ "$(field evidence)" == incomplete && "$(field reason)" == incomplete_command && "$(field source)" == issue-local-gate ]] || fail "evidence foreign command: $out"
+rm -f -- "${evidence_dir:?}/issue-7/full-gate-1.json"
+printf 'FULL_GATE_RUN: 1\nTREE: %s\nTREE_AFTER: %s\nCONFIG_FINGERPRINT: %s\nCONFIG_FINGERPRINT_AFTER: %s\nEXIT_CODE: 0\nFULL_GATE_RUN_RESULT: PASS\n' \
+  "$t2" "$t2" "$fp2" "$fp2" >"$evidence_dir/issue-7/verification-1.d/full-gate-run.md"
+printf 'FULL_GATE_DECISION: selective_only\n' >"$evidence_dir/issue-7/verification-1.d/full-gate.md"
+run 7 evidence "$c2"
+[[ "$(field evidence)" == incomplete && "$(field reason)" == selective_decision && "$(field source)" == issue-verifier ]] || fail "evidence selective_only: $out"
+open_release_pr "$c2"
+run 7 dispatch "$c2"
+[[ "$(field result)" == full_gate_missing ]] || fail "dispatch with selective evidence: $out"
+no_dispatch incomplete
+rm -f -- "${real_dir:?}/prs/master-develop.json"
+run 7 dispatch "$c2"
+[[ "$(field result)" == release_pr_missing && "$(field pr)" == null ]] || fail "dispatch without release PR: $out"
+grep -q "start --commit $c2" "$tmp/stderr" || fail "release_pr_missing does not name start --commit"
+no_dispatch release_pr_missing
+ok "selective and foreign-command evidence is incomplete; dispatch needs the open release PR"
+
+[[ -s "$release_log" ]] || fail "release-log.jsonl missing"
+jq -e -s 'all(.[]; (keys == (["at","candidate","cmd","decision","evidence","path","pr","source","tree"])) and (.at|test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")))' "$release_log" >/dev/null \
+  || fail "release-log.jsonl lines lack the fields: $(head -n 3 "$release_log")"
+for want in 'start candidate_moved' 'start created' 'start reused' 'evidence missing' 'evidence failed' 'evidence valid' 'evidence stale' \
+  'evidence incomplete' 'local-gate local_gate_fail' 'local-gate local_gate_pass' 'dispatch full_gate_missing' 'dispatch would_dispatch' \
+  'dispatch attest_dispatched' 'dispatch ci_dispatched' 'dispatch candidate_moved' 'dispatch release_pr_missing'; do
+  jq -e -s --arg c "${want% *}" --arg d "${want#* }" 'any(.[]; .cmd == $c and .decision == $d)' "$release_log" >/dev/null \
+    || fail "release-log.jsonl has no $want line"
+done
+jq -e -s --arg c "$c1" --arg t "$t1" 'any(.[]; .cmd == "dispatch" and .decision == "attest_dispatched" and .candidate == $c and .tree == $t
+  and .evidence == "valid" and .source == "release" and .pr == 12 and (.path|endswith("full-gate-" + $c + ".json")))' "$release_log" >/dev/null \
+  || fail "release-log.jsonl attest line incomplete"
+! jq -e -s 'any(.[]; .cmd == "finish" or .cmd == "status")' "$release_log" >/dev/null || fail "finish/status wrote decision lines"
+ok "every start/evidence/local-gate/dispatch decision appends one release-log.jsonl line"
 
 echo "all release-pr tests passed"
