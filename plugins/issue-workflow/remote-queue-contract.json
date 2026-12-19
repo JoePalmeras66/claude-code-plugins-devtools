@@ -1,0 +1,47 @@
+{
+  "contract": "issue-workflow-remote-queue",
+  "version": 1,
+  "gateway_version": 2,
+  "queue_contract_version": 1,
+  "status_values": ["queued", "claimed", "done", "cancelled"],
+  "operations": [
+    {"op":"queue.list","kind":"read","request":{"repo":"owner/repo (optional, allowlisted)"},"response":{"contract":"issue-workflow-remote-queue","version":1,"repo":"string|null","headSeq":"integer","seq":"integer","jobs":"{jobId,repo,issue,status,priority,mode,held,revision}[]"},"mechanism":"remote-queue.sh list -> issue-queue.sh verify + list, filtered to the allowlist"},
+    {"op":"queue.events","kind":"read","request":{"repo":"owner/repo (optional, allowlisted)","after_seq":"integer >= 0, default 0, at most headSeq"},"response":{"contract":"issue-workflow-remote-queue","version":1,"repo":"string|null","headSeq":"integer","seq":"integer","events":"projected queue event[]"},"mechanism":"remote-queue.sh events -> issue-queue.sh events --after-seq <n>, filtered to the allowlist"},
+    {"op":"queue.enqueue","kind":"action","request":{"repo":"owner/repo","issue":"positive integer","mode":"APPROVE|AUTO","priority":"P0..P3, default P2"},"response":"ack","mechanism":"remote-queue.sh enqueue -> issue-queue.sh enqueue <repo> <issue> --mode M --priority P --event-id E; never --authorized-by"},
+    {"op":"queue.prioritize","kind":"action","request":{"repo":"owner/repo","job_id":"q-<16 hex>","revision":"positive integer","priority":"P0..P3"},"response":"ack","mechanism":"remote-queue.sh prioritize -> issue-queue.sh prioritize <job> --priority P --expect-revision r --event-id E"},
+    {"op":"queue.pause","kind":"action","request":{"repo":"owner/repo","job_id":"q-<16 hex>","revision":"positive integer"},"response":"ack","mechanism":"remote-queue.sh pause -> issue-queue.sh hold <job> --expect-revision r --event-id E"},
+    {"op":"queue.resume","kind":"action","request":{"repo":"owner/repo","job_id":"q-<16 hex>","revision":"positive integer"},"response":"ack","mechanism":"remote-queue.sh resume -> issue-queue.sh unhold <job> --expect-revision r --event-id E"},
+    {"op":"queue.cancel","kind":"action","request":{"repo":"owner/repo","job_id":"q-<16 hex>","revision":"positive integer"},"response":"ack","mechanism":"remote-queue.sh cancel -> issue-queue.sh cancel <job> --expect-revision r --event-id E"}
+  ],
+  "ack": {"jobId":"string","repo":"string","revision":"integer","status":"status_values","eventId":"string","idempotent":"boolean"},
+  "ack_envelope": {"contract":"issue-workflow-remote-queue","version":1,"ack":"ack"},
+  "event_id": "rq-<first 40 hex of sha256(\"<identity>\\n<action_id>\\n\")>",
+  "only_queued_jobs": "pause, resume, cancel and prioritize change only jobs in status queued; a claimed job is job_started and stays controllable only through workflow.pause/workflow.resume",
+  "dispatch_authority": "factory-scheduler.sh; the adapter never claims, releases, authorizes, ticks the scheduler, types into a pane or starts develop-issue",
+  "roles": {
+    "observer": ["queue.list", "queue.events"],
+    "operator": ["queue.list", "queue.events", "queue.pause", "queue.resume", "queue.prioritize"],
+    "admin": ["queue.list", "queue.events", "queue.enqueue", "queue.prioritize", "queue.pause", "queue.resume", "queue.cancel"]
+  },
+  "binding_fields": {
+    "queue.enqueue": ["session", "repo", "issue", "mode", "priority"],
+    "queue.prioritize": ["session", "repo", "job_id", "revision", "priority"],
+    "queue.pause": ["session", "repo", "job_id", "revision"],
+    "queue.resume": ["session", "repo", "job_id", "revision"],
+    "queue.cancel": ["session", "repo", "job_id", "revision"]
+  },
+  "repo_allowlist": "canonical lower-case owner/repo ids from CLAUDE_ISSUE_REMOTE_QUEUE_REPOS (space separated), else <CLAUDE_ISSUE_HERDR_ACCESS_DIR>/queue-repos (one per line, # comments); empty or missing fails closed with repo_not_allowed",
+  "errors": [
+    {"code":"invalid_argument","exit":12},
+    {"code":"unauthorized","exit":14},
+    {"code":"not_found","exit":17},
+    {"code":"action_binding_mismatch","exit":21},
+    {"code":"action_uncertain","exit":24},
+    {"code":"repo_not_allowed","exit":30},
+    {"code":"stale_revision","exit":31},
+    {"code":"job_started","exit":32},
+    {"code":"job_terminal","exit":33},
+    {"code":"queue_unavailable","exit":34},
+    {"code":"queue_refused","exit":35}
+  ]
+}

@@ -47,6 +47,10 @@ The gateway keeps its v2 response envelope `{contract,version,request_id,op,ok,r
 
 All six `workflow.*` operations require gateway v2. Identity, grant, session, and action-replay errors still apply. Unknown operations, including `workflow.approve`, exit 11. The CLI's `workflow.log` rejects paths outside its allowlist and caps reads at 2000 lines.
 
+## Remote queue
+
+Jobs that wait in the issue queue are managed separately through the gateway v2 `queue.*` operations and the host adapter `scripts/remote-queue.sh`; see [remote queue](remote-queue.md) and [Herdr gateway v2](herdr-gateway.md#contract-v2). The adapter changes only `queued` jobs and never starts a run: the factory scheduler stays the only dispatch authority. Running runs are controlled only through `workflow.*` here; a queue action on a claimed (running) job fails with `job_started` (exit 32).
+
 ## Tests
 
 The offline contract and behavior tests are `tests/test-remote-workflow.sh`, `tests/test-herdr-workflow.sh`, and `tests/test-remote-workflow-e2e.sh`; access behavior is covered by `tests/test-herdr-access.sh`. `tests/test-remote-workflow-live.sh` is opt-in with `CLAUDE_ISSUE_REMOTE_WORKFLOW_LIVE_TARGET`, `CLAUDE_ISSUE_HERDR_GATEWAY_LIVE_SESSION`, `CLAUDE_ISSUE_REMOTE_WORKFLOW_LIVE_ISSUE`, and `CLAUDE_ISSUE_REMOTE_WORKFLOW_LIVE_START_PANE`.

@@ -47,7 +47,7 @@ Event line fields: `schema` (`1`), `seq`, `eventId`, `type`, `jobId`, `at`, `pay
 | `jobId` | Stable id: `q-` + the first 16 hex characters of SHA-256 of `<repoId>#<issue>` |
 | `repo` | Canonical repo id `github.com/<owner>/<repo>`, lower case; accepted inputs are `owner/repo`, `https://github.com/owner/repo` (optionally `.git`) and `git@github.com:owner/repo.git` |
 | `issue` | Issue number |
-| `priority` | `0`..`3`, from the labels `P0`..`P3`; default `2` |
+| `priority` | `0`..`3`, from the labels `P0`..`P3`; default `2`; changed later only by `prioritize` (event `prioritized`) |
 | `dependsOn` | List of `{repo,issue}`; cross-repo dependencies are allowed |
 | `mode` | `AUTO` or `APPROVE` |
 | `authorization` | `null` or `{mode,by,at}` |
@@ -63,10 +63,11 @@ Besides enqueueing and reading jobs, `scripts/issue-queue.sh` provides the admis
 
 | Command | Effect |
 |---|---|
-| `authorize <jobId> --mode M --by <login>` | Sets `authorization` to `{mode,by,at}` |
-| `hold <jobId>` / `unhold <jobId>` | Sets the job `held` / back to `queued` |
+| `authorize <jobId> --mode M --by <login> [--expect-revision r] [--event-id id]` | Sets `authorization` to `{mode,by,at}` |
+| `hold <jobId>` / `unhold <jobId>` `[--expect-revision r] [--event-id id]` | Sets the job `held` / back to `queued` |
+| `prioritize <jobId> --priority P0..P3 [--expect-revision r] [--event-id id]` | Sets `priority` (event `prioritized`, `revision + 1`); reorders `next`, `ready` and `list` |
 | `refresh <jobId> [--issue-json p]` | Takes a new requirements snapshot, `revision + 1`, requeues the job |
-| `cancel <jobId>` | Sets the job `cancelled` |
+| `cancel <jobId> [--expect-revision r] [--event-id id]` | Sets the job `cancelled` |
 | `next` | Read-only: the dispatchable job of highest priority, then oldest `enqueuedAt`, then `jobId` |
 | `ready [--repo <repo>]` | Read-only: the whole dispatchable set and the blocked jobs (output below) |
 | `observe <jobId> [--pr <n>]` | Read-only: the GitHub issue state of the job and, with `--pr`, the merge state of a pull request (output below) |
@@ -78,6 +79,19 @@ Besides enqueueing and reading jobs, `scripts/issue-queue.sh` provides the admis
 | `events [--after-seq <n>]` | Read-only: one projected line per event (output below) |
 
 The lease defaults to `CLAUDE_ISSUE_QUEUE_LEASE_SECONDS=3600`.
+
+`authorize`, `hold`, `unhold`, `cancel` and `prioritize` (additive to version 1; without the new options every call
+keeps its output, event and exit code):
+
+- `--expect-revision r` is a compare-and-swap on the job `revision`, checked under the lock after the `--event-id`
+  replay and the `job_terminal` check and before the no-op short cut; a mismatch is exit 5 `conflict` and records
+  nothing.
+- `hold` of a held job, `unhold` of an unheld job and `prioritize` to the current priority record no event and print
+  `{jobId,revision,idempotent:true}`.
+- A done or cancelled job is exit 4 `job_terminal`.
+- Success prints `{jobId,revision,status,held,idempotent:false}`; `prioritize` prints
+  `{jobId,revision,status,priority,idempotent:false}`.
+- `prioritize` and `hold`/`unhold` call no notification hook.
 
 `ready` records no event and runs no recovery; it reads the verified state under the lock and evaluates every
 non-terminal job with the admission rules outside the lock. Exit 0 prints one JSON line:
@@ -169,6 +183,13 @@ Mutating commands accept `--event-id <id>`:
 - same id + same payload: the stored result is replayed with `idempotent:true` and no new event is written;
 - same id + other payload: exit 5 `conflict`.
 
+The event of a call with `--event-id` stores the id and the canonical request it is compared against. For `authorize`,
+`hold`, `unhold`, `cancel` and `prioritize` the request is `{cmd,jobId,expectRevision}` plus `{mode,by}` for
+`authorize` and `{priority}` for `prioritize`; `expectRevision` is the given value as a string or `""`. The replay runs
+before the `--expect-revision` check, so a retry after a lost acknowledgement replays instead of reporting a
+conflict; it prints `{jobId,revision,idempotent:true}` with the current revision of the job. A no-op `hold`, `unhold`
+or `prioritize` stores nothing, so its retry is the same no-op.
+
 ## Crash recovery
 
 `recover` (also run at the start of `claim` and `next`):
@@ -182,3 +203,7 @@ Because the event is appended before the derived files, a crash leaves either no
 ## Audit
 
 `events.jsonl` is the traceable audit evidence: every change is one `schema:1` event with its `eventId`, `type`, `jobId`, `at` and `payload`, chained by `prevHash`/`hash`. `verify` fails closed with exit 7 `queue_corrupt` on a broken chain or a head mismatch; `log` prints the history.
+
+Event types: `enqueued`, `authorized`, `held`, `unheld`, `prioritized` (`priority`, `previousPriority`), `refreshed`,
+`cancelled`, `claimed`, `released`, `lease_expired`. Every event bumps the job `revision`; `events` projects
+`prioritized` like every other type.

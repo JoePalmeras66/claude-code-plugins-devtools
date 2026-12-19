@@ -208,7 +208,11 @@ case_idempotent() {
 
 case_concurrent() {
   local n=8 i pids=() wins=0 conflicts=0 code
-  export CLAUDE_ISSUE_FENCE_LOCK_SECONDS=120
+  # The n claimers serialize on the queue lock; under parallel-gate host load
+  # one claim can hold it for many seconds, so the wait budget must cover all
+  # n holders (120 s timed out the last claimer with lock_timeout, exit 6).
+  # The assertion stays strict: exactly one winner, every other a conflict.
+  export CLAUDE_ISSUE_FENCE_LOCK_SECONDS=900
   ready owner/app 31
   for ((i = 0; i < n; i++)); do
     (cd "$tmp/repo" && bash "$queue" claim "$job" --by "w$i") >"$MOCK_DIR/c$i.out" 2>&1 &
@@ -227,6 +231,29 @@ case_concurrent() {
   [[ "$(count_type claimed)" == 1 ]] || die 'more than one claimed event'
   run verify
   check 0 '.valid == true and .events == 2'
+}
+
+# Regression for the case_concurrent lock_timeout: a claim that finds the queue
+# lock held by a live owner waits within its budget and then wins (exit 0),
+# never lock_timeout; the held lock leaves the event log untouched meanwhile.
+case_lock_wait() {
+  local lock holder before
+  export CLAUDE_ISSUE_FENCE_LOCK_SECONDS=60
+  ready owner/app 32
+  lock="$CLAUDE_ISSUE_QUEUE_DIR/.queue.lock"
+  before="$(events)"
+  mkdir "$lock"
+  ( sleep 3; rm -f "$lock/owner"; rmdir "$lock" ) &
+  holder="$!"
+  printf '%s\n' "$holder" >"$lock/owner"
+  run claim "$job" --by w1
+  wait "$holder" || die 'lock holder failed'
+  [[ "$err$out" != *lock_timeout* ]] || die "claim timed out on a held lock: $out $err"
+  check 0 '.jobId == "'"$job"'" and (.token | length == 32) and .idempotent == false'
+  [[ "$(events)" == $((before + 1)) ]] || die 'claim after the lock wait recorded not exactly one event'
+  ! [[ -d "$lock" ]] || die 'lock left behind after the claim'
+  run verify
+  check 0 '.valid == true'
 }
 
 case_release() {
@@ -787,6 +814,141 @@ case_no_mutation() {
   ! grep -nE 'gh (issue (edit|close|comment|create)|pr )' "$queue" || die 'script names a mutating gh command'
 }
 
+# Last event of the log as compact JSON.
+last_event() { tail -n 1 "$CLAUDE_ISSUE_QUEUE_DIR/events.jsonl" | tr -d '\r'; }
+
+case_prioritize() {
+  local a b rev n
+  ready owner/app 81 --priority P2; a="$job"
+  ready owner/app 82 --priority P1; b="$job"
+  run list
+  [[ "$(jq -sr '.[0].jobId' <<<"$out")" == "$b" ]] || die 'initial list order'
+  rev="$(jq -r --arg id "$a" '.jobs[$id].revision' "$CLAUDE_ISSUE_QUEUE_DIR/state.json" | tr -d '\r')"
+  run prioritize "$a" --priority P0
+  check 0 '.jobId == "'"$a"'" and .priority == "P0" and .revision == '"$((rev + 1))"' and .idempotent == false'
+  [[ "$(count_type prioritized)" == 1 ]] || die 'no prioritized event'
+  last_event | jq -e '.priority == "P0" and .previousPriority == "P2" and (has("request") | not) and (has("eventId") | not)' >/dev/null \
+    || die 'prioritized event payload'
+  run list
+  [[ "$(jq -sr '.[0].jobId' <<<"$out")" == "$a" ]] || die 'prioritize did not change list order'
+  run next
+  check 0 '.jobId == "'"$a"'" and .priority == "P0"'
+  n="$(events)"
+  run prioritize "$a" --priority P0
+  check 0 '.idempotent == true and .revision == '"$((rev + 1))"' and (keys == ["idempotent","jobId","revision"])'
+  [[ "$(events)" == "$n" ]] || die 'same priority appended'
+  run events
+  want 0
+  [[ "$(jq -sr '.[-1].type' <<<"$out")" == prioritized ]] || die 'events projection misses prioritized'
+  run cancel "$b"
+  want 0
+  run prioritize "$b" --priority P3
+  check 4 '.error == "job_terminal"'
+  run prioritize "$a" --priority P9
+  check 64 '.error == "invalid_argument" and .field == "priority"'
+  [[ "$out" != *P9* ]] || die 'refused value echoed'
+  run prioritize "$a"
+  want 64
+  run prioritize "$a" --mode AUTO
+  want 64
+  run verify
+  check 0 '.valid == true'
+}
+
+case_expect_revision() {
+  local rev n cmd
+  ready owner/app 83
+  rev="$(jq -r --arg id "$job" '.jobs[$id].revision' "$CLAUDE_ISSUE_QUEUE_DIR/state.json" | tr -d '\r')"
+  n="$(events)"
+  for cmd in "authorize $job --mode APPROVE --by bob" "hold $job" "cancel $job" "prioritize $job --priority P0"; do
+    # shellcheck disable=SC2086
+    run $cmd --expect-revision "$((rev + 5))"
+    check 5 '.error == "conflict"'
+  done
+  # CAS runs before the no-op short cut: unhold of an unheld job, same priority.
+  run unhold "$job" --expect-revision "$((rev + 5))"
+  check 5 '.error == "conflict"'
+  run prioritize "$job" --priority P2 --expect-revision "$((rev + 5))"
+  check 5 '.error == "conflict"'
+  [[ "$(events)" == "$n" ]] || die 'stale revision appended'
+  run hold "$job" --expect-revision "$rev"
+  check 0 '.held == true and .revision == '"$((rev + 1))"
+  run hold "$job" --expect-revision "$rev"
+  check 5 '.error == "conflict"'
+  run unhold "$job" --expect-revision "$((rev + 1))"
+  check 0 '.held == false and .revision == '"$((rev + 2))"
+  run authorize "$job" --mode AUTO --by bob --expect-revision "$((rev + 2))"
+  check 0 '.revision == '"$((rev + 3))"
+  run prioritize "$job" --priority P1 --expect-revision "$((rev + 3))"
+  check 0 '.priority == "P1" and .revision == '"$((rev + 4))"
+  run cancel "$job" --expect-revision "$((rev + 4))"
+  check 0 '.status == "cancelled" and .revision == '"$((rev + 5))"
+  run hold "$job" --expect-revision 0
+  check 64 '.field == "expect-revision"'
+  run verify
+  check 0 '.valid == true'
+}
+
+case_simple_event_id() {
+  local rev n
+  ready owner/app 84
+  rev="$(jq -r --arg id "$job" '.jobs[$id].revision' "$CLAUDE_ISSUE_QUEUE_DIR/state.json" | tr -d '\r')"
+  run prioritize "$job" --priority P0 --expect-revision "$rev" --event-id remote:a1
+  check 0 '.idempotent == false and .revision == '"$((rev + 1))"
+  last_event | jq -e '.eventId == "remote:a1" and .request == {cmd:"prioritize", jobId:"'"$job"'", priority:"P0", expectRevision:"'"$rev"'"}' >/dev/null \
+    || die 'prioritized event lacks canonical request'
+  n="$(events)"
+  # A lost ACK retries with the now stale revision: replay, not conflict.
+  run prioritize "$job" --priority P0 --expect-revision "$rev" --event-id remote:a1
+  check 0 '.idempotent == true and .jobId == "'"$job"'" and .revision == '"$((rev + 1))"
+  run prioritize "$job" --priority P1 --expect-revision "$rev" --event-id remote:a1
+  check 5 '.error == "event_id_conflict"'
+  run hold "$job" --event-id remote:a1
+  check 5 '.error == "event_id_conflict"'
+  [[ "$(events)" == "$n" ]] || die 'replay appended'
+  run hold "$job" --event-id remote:h1
+  check 0 '.held == true and .idempotent == false'
+  run hold "$job" --event-id remote:h1
+  check 0 '.idempotent == true and .revision == '"$((rev + 2))"
+  run unhold "$job" --event-id remote:u1
+  want 0
+  run authorize "$job" --mode APPROVE --by bob --event-id remote:z1
+  want 0
+  run authorize "$job" --mode APPROVE --by bob --event-id remote:z1
+  check 0 '.idempotent == true'
+  run authorize "$job" --mode AUTO --by bob --event-id remote:z1
+  check 5 '.error == "event_id_conflict"'
+  run cancel "$job" --event-id remote:c1
+  check 0 '.status == "cancelled"'
+  run cancel "$job" --event-id remote:c1
+  check 0 '.idempotent == true and .revision == '"$((rev + 5))"
+  [[ "$(count_type cancelled)" == 1 && "$(count_type held)" == 1 && "$(count_type authorized)" == 1 ]] || die 'replays appended events'
+  run cancel "$job" --event-id 'bad id'
+  check 64 '.field == "event-id"'
+  run verify
+  check 0 '.valid == true'
+}
+
+case_simple_unchanged() {
+  ready owner/app 85
+  run hold "$job"
+  check 0 'keys == ["held","idempotent","jobId","revision","status"] and .held == true'
+  last_event | jq -e 'keys == ["at","hash","jobId","prevHash","seq","type"]' >/dev/null || die 'plain hold event changed'
+  run hold "$job"
+  check 0 'keys == ["idempotent","jobId","revision"]'
+  run authorize "$job" --mode APPROVE --by bob
+  check 0 'keys == ["held","idempotent","jobId","revision","status"]'
+  last_event | jq -e 'keys == ["at","by","hash","jobId","mode","prevHash","seq","type"]' >/dev/null || die 'plain authorize event changed'
+  run cancel "$job"
+  check 0 '.status == "cancelled" and (keys == ["held","idempotent","jobId","revision","status"])'
+  run cancel "$job"
+  check 4 '.error == "job_terminal"'
+  run hold "$job" extra
+  want 64
+  run authorize "$job" --mode AUTO
+  want 64
+}
+
 failed=0
 case_index=0
 case_body() {
@@ -815,6 +977,7 @@ t 'repo id canonicalisation and stable jobId' case_repo_id
 t 'enqueue and show fields (priority, cross-repo dependsOn, mode, snapshot, status, revision)' case_fields
 t 'duplicate enqueue and repeated event id are idempotent' case_idempotent
 t 'concurrent claims: exactly one winner' case_concurrent
+t 'claim waits for a lock held by a live owner, no lock_timeout' case_lock_wait
 t 'release requeue/done with right and wrong token' case_release
 t 'stale snapshot refused until refresh' case_stale
 t 'closed, GitHub-locked, held, unauthorized, mode mismatch and open dependency never dispatched' case_not_dispatched
@@ -838,6 +1001,10 @@ t 'events --after-seq: later events only, above the head is a conflict, invalid 
 t 'events: missing and mismatching authorization is not authorized' case_events_authorization
 t 'events: corrupt chain exits 7, nothing written' case_events_corrupt
 t 'no GitHub mutation, no second orchestration' case_no_mutation
+t 'prioritize changes list/next order, bumps revision, same priority is a no-op, terminal refused' case_prioritize
+t 'expect-revision on authorize/hold/unhold/cancel/prioritize: stale is conflict 5, no event, before the no-op short cut' case_expect_revision
+t 'event-id on authorize/hold/unhold/cancel/prioritize: replay idempotent with the same revision, other payload event_id_conflict' case_simple_event_id
+t 'authorize/hold/unhold/cancel without the new options: output and event unchanged' case_simple_unchanged
 
 if (( failed )); then
   echo 'test-issue-queue: failed' >&2

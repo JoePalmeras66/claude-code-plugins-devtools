@@ -7,6 +7,10 @@ case "$target" in alice|bob|carol) identity="$target";; *) echo 'Permission deni
 shift
 export SSH_ORIGINAL_COMMAND="$*" SSH_CONNECTION='127.0.0.1 1 127.0.0.1 2'
 rc=0
+if [[ "${FAKE_SSH_DROP:-}" == before ]]; then
+  echo 'Connection closed by remote host.' >&2
+  exit 255
+fi
 if [[ "${FAKE_SSH_DROP:-}" == after ]]; then
   bash "$FAKE_SSH_HOST" --identity "$identity" >/dev/null || rc=$?
   exit 255

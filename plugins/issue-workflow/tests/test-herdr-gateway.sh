@@ -28,6 +28,13 @@ if [[ "${1:-}" == v2 && $# == 2 ]]; then
   encoded="${2//-/+}"; encoded="${encoded//_/\/}"
   while (( ${#encoded} % 4 )); do encoded+='='; done
   printf '%s' "$encoded" | base64 -d >"$SSH_FAKE_DIR/v2-envelope.json"
+  fake_mode="$(cat "$SSH_FAKE_DIR/mode")"
+  [[ "$fake_mode" != v2_lost ]] || exit 255
+  if [[ "$fake_mode" == v2err:* ]]; then
+    jq -cn --argjson envelope "$(cat "$SSH_FAKE_DIR/v2-envelope.json")" --arg code "${fake_mode#v2err:}" \
+      '{contract:"herdr-remote-gateway",version:2,request_id:$envelope.request_id,op:$envelope.op,ok:false,action_id:$envelope.action_id,error:{code:$code,message:$code}}'
+    exit 1
+  fi
   jq -cn --argjson envelope "$(cat "$SSH_FAKE_DIR/v2-envelope.json")" \
     '{contract:"herdr-remote-gateway",version:2,request_id:$envelope.request_id,op:$envelope.op,ok:true,action_id:$envelope.action_id,result:{accepted:true}}'
   exit 0
@@ -203,6 +210,83 @@ assert_v2_error invalid_argument 12; assert_no_ssh
 run_gateway request --contract-version 2 --op workflow.status --target remote --session demo --session-id sid1 --issue 434 --request-id req2
 [[ "$(cat "$tmp/rc")" == 0 ]] || fail 'workflow v2 relay failed'
 jq -e '.op == "workflow.status" and .args == {issue:"434"}' "$tmp/v2-envelope.json" >/dev/null || fail 'workflow issue envelope incorrect'
+
+# Queue operations (issue 491): v2-only options, validation before transport, error pass-through.
+jq -e '(.result.operations | index("queue.list") and index("queue.events") and index("queue.enqueue") and index("queue.prioritize") and index("queue.pause") and index("queue.resume") and index("queue.cancel"))' < <(bash "$gateway" capabilities) >/dev/null || fail 'queue operations missing from capabilities'
+job=q-0123456789abcdef
+qreq() { run_gateway request --contract-version 2 --target remote --session demo --session-id sid1 --request-id req3 "$@"; }
+reset_calls
+qreq --op queue.enqueue --action-id act1 --repo owner/repo --issue 491 --workflow-mode AUTO --priority P1
+[[ "$(cat "$tmp/rc")" == 0 ]] || fail "queue enqueue relay failed: $(cat "$tmp/out")"
+jq -e '.op == "queue.enqueue" and .action_id == "act1" and .args == {repo:"owner/repo",issue:"491",mode:"AUTO",priority:"P1"}' "$tmp/v2-envelope.json" >/dev/null || fail 'queue enqueue envelope incorrect'
+qreq --op queue.prioritize --action-id act2 --repo owner/repo --job-id "$job" --revision 3 --priority P0
+[[ "$(cat "$tmp/rc")" == 0 ]] || fail 'queue prioritize relay failed'
+jq -e '.args == {repo:"owner/repo",job:"q-0123456789abcdef",revision:"3",priority:"P0"}' "$tmp/v2-envelope.json" >/dev/null || fail 'queue prioritize envelope incorrect'
+for op in queue.pause queue.resume queue.cancel; do
+  qreq --op "$op" --action-id act3 --repo owner/repo --job-id "$job" --revision 7
+  [[ "$(cat "$tmp/rc")" == 0 ]] || fail "$op relay failed"
+  jq -e --arg op "$op" '.op == $op and .args == {repo:"owner/repo",job:"q-0123456789abcdef",revision:"7"}' "$tmp/v2-envelope.json" >/dev/null || fail "$op envelope incorrect"
+done
+qreq --op queue.events --repo owner/repo --after-seq 0
+[[ "$(cat "$tmp/rc")" == 0 ]] || fail 'queue events relay failed'
+jq -e '.args == {repo:"owner/repo",after_seq:"0"}' "$tmp/v2-envelope.json" >/dev/null || fail 'queue events envelope incorrect'
+qreq --op queue.list
+[[ "$(cat "$tmp/rc")" == 0 ]] || fail 'queue list relay failed'
+jq -e '.op == "queue.list" and .args == {}' "$tmp/v2-envelope.json" >/dev/null || fail 'queue list envelope incorrect'
+reset_calls
+for args in '--repo owner' '--repo owner/re/po' '--repo own^er/repo' '--repo -' \
+  '--job-id q-0123' '--job-id q-0123456789ABCDEF' '--job-id x-0123456789abcdef' \
+  '--revision 0' '--revision 01' '--revision -1' '--revision 1234567890' \
+  '--priority P4' '--priority p1' '--priority 1' \
+  '--after-seq -1' '--after-seq 01' '--after-seq 1234567890' '--after-seq x'; do
+  read -r flag value <<<"$args"
+  base=(--repo owner/repo --job-id "$job" --revision 2 --priority P1)
+  qargs=()
+  for ((i = 0; i < ${#base[@]}; i += 2)); do
+    [[ "${base[i]}" == "$flag" ]] || qargs+=("${base[i]}" "${base[i+1]}")
+  done
+  if [[ "$flag" == --after-seq ]]; then
+    qreq --op queue.events --repo owner/repo "$flag" "$value"
+  else
+    qreq --op queue.prioritize --action-id act4 "${qargs[@]}" "$flag" "$value"
+  fi
+  assert_v2_error invalid_argument 12; assert_no_ssh
+done
+for flag in --repo --job-id --revision --priority --after-seq; do
+  # Each queue option may appear only once.
+  qreq --op queue.prioritize --action-id act4 --repo owner/repo --job-id "$job" --revision 2 --priority P1 --after-seq 1 "$flag" P1
+  assert_v2_error invalid_argument 12; assert_no_ssh
+done
+for flag in --repo --job-id --revision --priority --after-seq; do
+  qreq --op queue.list "$flag" ''
+  assert_v2_error invalid_argument 12; assert_no_ssh
+done
+qreq --op queue.cancel --repo owner/repo --job-id "$job" --revision 2
+assert_v2_error invalid_argument 12; assert_no_ssh
+for spec in '--repo owner/repo' "--job-id $job" '--revision 2' '--priority P1' '--after-seq 5'; do
+  read -r flag value <<<"$spec"
+  run_gateway request --contract-version 1 --op sessions.list --target remote "$flag" "$value"
+  assert_error invalid_argument 12; assert_no_ssh
+  run_gateway connect --target remote --session demo "$flag" "$value"
+  assert_v2_error invalid_argument 12; assert_no_ssh
+done
+for op in queue.list queue.events queue.enqueue queue.prioritize queue.pause queue.resume queue.cancel; do
+  run_gateway request --contract-version 1 --op "$op" --target remote --session demo
+  assert_error unknown_operation 11; assert_no_ssh
+done
+exit_code=30
+for code in repo_not_allowed stale_revision job_started job_terminal queue_unavailable queue_refused; do
+  echo "v2err:$code" >"$tmp/mode"
+  qreq --op queue.pause --action-id act5 --repo owner/repo --job-id "$job" --revision 2
+  assert_v2_error "$code" "$exit_code"
+  jq -e '.action_id == "act5"' "$tmp/out" >/dev/null || fail "$code response lost action_id"
+  exit_code=$((exit_code + 1))
+done
+echo v2_lost >"$tmp/mode"
+qreq --op queue.cancel --action-id act6 --repo owner/repo --job-id "$job" --revision 2
+assert_v2_error herdr_unavailable 16
+jq -e '.error.retryable == true and .action_id == "act6" and .error.action_id == "act6"' "$tmp/out" >/dev/null || fail 'lost queue transport must stay retryable with action_id'
+echo pass >"$tmp/mode"
 reset_calls
 for bad in '^' '&' '|' '"' '<' '>' '%'; do
   request pane.run --session demo --pane p1 --text "echo $bad"

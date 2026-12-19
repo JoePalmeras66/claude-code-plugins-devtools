@@ -21,8 +21,16 @@
 # events [--after-seq <n>]     read-only: one projected line per event with the job
 #                              status, authorized and openJobs after that event;
 #                              no token, login, title or body
-# authorize <jobId> --mode AUTO|APPROVE --by <login>
-# hold <jobId> | unhold <jobId> | cancel <jobId> | refresh <jobId> [--issue-json <path>]
+# authorize <jobId> --mode AUTO|APPROVE --by <login> [--expect-revision <r>] [--event-id <id>]
+# hold|unhold|cancel <jobId> [--expect-revision <r>] [--event-id <id>]
+# prioritize <jobId> --priority P0..P3 [--expect-revision <r>] [--event-id <id>]
+#                              records a prioritized event; the same priority is
+#                              {jobId,revision,idempotent:true} without an event
+# refresh <jobId> [--issue-json <path>]
+# --expect-revision is a compare-and-swap on the job revision under the lock
+# (mismatch: conflict, exit 5), checked before the hold/unhold/prioritize
+# no-op short cut; --event-id replays an earlier event of the same request
+# (idempotent:true) and refuses another payload (event_id_conflict).
 # next                         the dispatchable job: highest priority, oldest
 #                              enqueuedAt, then jobId
 # ready [--repo <repo>]        read-only {schema,revision,ready,blocked}: every
@@ -74,6 +82,7 @@ def queue_step($e):
       if $e.type == "authorized" then .authorization = {mode:$e.mode, by:$e.by, at:$e.at}
       elif $e.type == "held" then .held = true
       elif $e.type == "unheld" then .held = false
+      elif $e.type == "prioritized" then .priority = $e.priority
       elif $e.type == "refreshed" then .snapshot = $e.snapshot | .status = "queued" | .claim = null
       elif $e.type == "cancelled" then .status = "cancelled" | .claim = null
       elif $e.type == "claimed" then .status = "claimed"
@@ -97,7 +106,7 @@ QUEUE_GRAPH_DEFS='def qkey: "\(.repo)#\(.issue)";
 queue_jq() { jq "$@" | tr -d '\r'; }
 
 queue_usage() {
-  echo 'usage: issue-queue.sh enqueue <repo> <issue> --mode AUTO|APPROVE [--priority P0..P3] [--depends <repo>#<n>]... [--authorized-by <login>] [--issue-json <path>] [--event-id <id>] | show <jobId> | list | log | verify | authorize <jobId> --mode M --by <login> | hold <jobId> | unhold <jobId> | refresh <jobId> [--issue-json <path>] | cancel <jobId> | next | ready [--repo <repo>] | observe <jobId> [--pr <n>] | claim [<jobId>] --by <who> [--expect-revision <r>] [--lease-seconds <s>] [--event-id <id>] | release <jobId> --token <t> [--outcome requeue|done|cancelled] [--event-id <id>] | recover' >&2
+  echo 'usage: issue-queue.sh enqueue <repo> <issue> --mode AUTO|APPROVE [--priority P0..P3] [--depends <repo>#<n>]... [--authorized-by <login>] [--issue-json <path>] [--event-id <id>] | show <jobId> | list | log | verify | authorize <jobId> --mode M --by <login> [--expect-revision <r>] [--event-id <id>] | hold|unhold|cancel <jobId> [--expect-revision <r>] [--event-id <id>] | prioritize <jobId> --priority P0..P3 [--expect-revision <r>] [--event-id <id>] | refresh <jobId> [--issue-json <path>] | next | ready [--repo <repo>] | observe <jobId> [--pr <n>] | claim [<jobId>] --by <who> [--expect-revision <r>] [--lease-seconds <s>] [--event-id <id>] | release <jobId> --token <t> [--outcome requeue|done|cancelled] [--event-id <id>] | recover' >&2
   exit 64
 }
 
@@ -462,29 +471,39 @@ queue_cmd_enqueue() {
   queue_jq -c --arg id "$id" '{jobId:$id, revision:(.jobs[$id].revision), idempotent:false}' "$QUEUE_STATE"
 }
 
-# Job commands without a GitHub read: authorize, hold, unhold, cancel.
+# Job commands without a GitHub read: authorize, hold, unhold, cancel, prioritize.
+# Optional --expect-revision (compare-and-swap under the lock, before the no-op
+# short cut) and --event-id (replay of the same request, else event_id_conflict).
+# Without them the event and the output are those of the plain command.
 queue_cmd_simple() {
-  local cmd="$1" id="$2" mode='' by='' event state
+  local cmd="$1" id="$2" mode='' by='' priority='' expect='' eid='' event state existing request current
   queue_valid_job "$id" || queue_bad jobId
   shift 2
-  if [[ "$cmd" == authorize ]]; then
-    while (( $# )); do
-      (( $# >= 2 )) || queue_usage
-      case "$1" in
-        --mode) [[ "$2" == AUTO || "$2" == APPROVE ]] || queue_bad mode; mode="$2" ;;
-        --by) queue_valid_login "$2" || queue_bad by; by="$2" ;;
-        *) queue_usage ;;
-      esac
-      shift 2
-    done
-    [[ -n "$mode" && -n "$by" ]] || queue_usage
-  else
-    (( $# == 0 )) || queue_usage
-  fi
+  while (( $# )); do
+    (( $# >= 2 )) || queue_usage
+    case "$cmd $1" in
+      'authorize --mode') [[ "$2" == AUTO || "$2" == APPROVE ]] || queue_bad mode; mode="$2" ;;
+      'authorize --by') queue_valid_login "$2" || queue_bad by; by="$2" ;;
+      'prioritize --priority') [[ "$2" =~ ^P[0-3]$ ]] || queue_bad priority; priority="$2" ;;
+      *' --expect-revision') [[ "$2" =~ ^[1-9][0-9]*$ ]] || queue_bad expect-revision; expect="$2" ;;
+      *' --event-id') queue_valid_event_id "$2" || queue_bad event-id; eid="$2" ;;
+      *) queue_usage ;;
+    esac
+    shift 2
+  done
+  [[ "$cmd" != authorize || ( -n "$mode" && -n "$by" ) ]] || queue_usage
+  [[ "$cmd" != prioritize || -n "$priority" ]] || queue_usage
+  request="$(queue_jq -cnS --arg cmd "$cmd" --arg id "$id" --arg mode "$mode" --arg by "$by" \
+    --arg priority "$priority" --arg expect "$expect" \
+    '{cmd:$cmd, jobId:$id, expectRevision:$expect}
+      + (if $cmd == "authorize" then {mode:$mode, by:$by} else {} end)
+      + (if $cmd == "prioritize" then {priority:$priority} else {} end)')"
   queue_lock
+  if existing="$(queue_idempotent "$eid")"; then queue_replay "$existing" "$request"; fi
   state="$(queue_state)"
   queue_require_job "$state" "$id"
   ! queue_terminal "$QUEUE_JOB" || queue_die job_terminal 4
+  [[ -z "$expect" || "$(queue_jq -r '.revision' <<<"$QUEUE_JOB")" == "$expect" ]] || queue_die conflict 5
   case "$cmd" in
     authorize) event="$(queue_jq -cn --arg id "$id" --arg mode "$mode" --arg by "$by" '{type:"authorized", jobId:$id, mode:$mode, by:$by}')" ;;
     hold|unhold)
@@ -494,9 +513,24 @@ queue_cmd_simple() {
       fi
       event="$(queue_jq -cn --arg id "$id" --arg type "$([[ "$cmd" == hold ]] && echo held || echo unheld)" '{type:$type, jobId:$id}')" ;;
     cancel) event="$(queue_jq -cn --arg id "$id" '{type:"cancelled", jobId:$id}')" ;;
+    prioritize)
+      current="$(queue_jq -r '.priority' <<<"$QUEUE_JOB")"
+      if [[ "$current" == "$priority" ]]; then
+        queue_jq -c '{jobId, revision, idempotent: true}' <<<"$QUEUE_JOB"
+        exit 0
+      fi
+      event="$(queue_jq -cn --arg id "$id" --arg priority "$priority" --arg from "$current" \
+        '{type:"prioritized", jobId:$id, priority:$priority, previousPriority:$from}')" ;;
   esac
+  if [[ -n "$eid" ]]; then
+    event="$(queue_jq -c --argjson request "$request" --arg eid "$eid" '. + {request:$request, eventId:$eid}' <<<"$event")"
+  fi
   queue_append "$event"
-  queue_jq -c --arg id "$id" '.jobs[$id] | {jobId, revision, status, held, idempotent: false}' "$QUEUE_STATE"
+  if [[ "$cmd" == prioritize ]]; then
+    queue_jq -c --arg id "$id" '.jobs[$id] | {jobId, revision, status, priority, idempotent: false}' "$QUEUE_STATE"
+  else
+    queue_jq -c --arg id "$id" '.jobs[$id] | {jobId, revision, status, held, idempotent: false}' "$QUEUE_STATE"
+  fi
 }
 
 queue_cmd_refresh() {
@@ -751,7 +785,7 @@ queue_main() {
   trap fence_lock_release EXIT
   case "$cmd" in
     enqueue) queue_cmd_enqueue "$@" ;;
-    authorize|hold|unhold|cancel) (( $# >= 1 )) || queue_usage; queue_cmd_simple "$cmd" "$@" ;;
+    authorize|hold|unhold|cancel|prioritize) (( $# >= 1 )) || queue_usage; queue_cmd_simple "$cmd" "$@" ;;
     refresh) (( $# >= 1 )) || queue_usage; queue_cmd_refresh "$@" ;;
     next) queue_cmd_next "$@" ;;
     ready) queue_cmd_ready "$@" ;;

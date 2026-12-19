@@ -20,13 +20,15 @@ An identity is a name (`[A-Za-z0-9._@-]`, at most 128 characters) with exactly o
 
 | Role | Operations |
 |---|---|
-| `observer` | `capabilities`, `sessions.list`, `workspaces.list`, `panes.list`, `agents.list`, `pane.read`, `pane.layout`, `workflow.issues`, `workflow.status`, `workflow.log` |
-| `operator` | observer operations plus `pane.send-text`, `pane.send-keys`, `pane.resize`, `workflow.pause`, `workflow.resume` |
-| `admin` | operator operations plus `workspace.create`, `pane.run`, `workspace.close`, `workflow.start` |
+| `observer` | `capabilities`, `sessions.list`, `workspaces.list`, `panes.list`, `agents.list`, `pane.read`, `pane.layout`, `workflow.issues`, `workflow.status`, `workflow.log`, `queue.list`, `queue.events` |
+| `operator` | observer operations plus `pane.send-text`, `pane.send-keys`, `pane.resize`, `workflow.pause`, `workflow.resume`, `queue.pause`, `queue.resume`, `queue.prioritize` |
+| `admin` | operator operations plus `workspace.create`, `pane.run`, `workspace.close`, `workflow.start`, `queue.enqueue`, `queue.cancel` |
 
 A request also needs the gateway's action grant (`CLAUDE_ISSUE_HERDR_GATEWAY_GRANTS`, exact `<operation> <session>` lines on the host). Its Herdr session must match the identity's session. Role, grant and session are all checked before anything reaches Herdr.
 
 For [remote workflow actions](remote-workflow.md), `workflow.start` binds `session`, `issue`, `mode`, and `pane_id` to its action ID; `workflow.pause` and `workflow.resume` bind `session`, `issue`, and `pane_id`. Each needs its own exact action grant. The `approval_required` list stays `pane.run` and `workspace.close`: those approvals are issued locally on the host, while APPROVE workflow questions are answered by the user in the orchestrator pane through the stream controller. There is no `workflow.approve` operation.
+
+For [remote queue actions](remote-queue.md), `queue.enqueue` binds `session`, `repo`, `issue`, `mode`, and `priority`; `queue.prioritize` binds `session`, `repo`, `job_id`, `revision`, and `priority`; `queue.pause`, `queue.resume`, and `queue.cancel` bind `session`, `repo`, `job_id`, and `revision`. Each needs its own exact action grant. The host derives the queue event ID (`rq-` plus 40 hex digits) from the identity and the action ID, so a replayed action cannot append a second queue event. No `queue.*` operation is on the `approval_required` list: remote enqueue never authorizes a job, so the local queue authorization stays the approval.
 
 ```bash
 bash plugins/issue-workflow/scripts/herdr-access.sh identity add --id phone --role observer --session SOFTWARE_FACTORY [--expires 2026-12-31T00:00:00Z|EPOCH]

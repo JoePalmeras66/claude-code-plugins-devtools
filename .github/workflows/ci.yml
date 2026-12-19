@@ -230,6 +230,10 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-remote-workflow-e2e.sh
       - name: Remote workflow live evidence (opt-in real gateway target; self-skipping in CI)
         run: bash plugins/issue-workflow/tests/test-remote-workflow-live.sh
+      - name: Remote queue end-to-end tests (gateway v2 queue.* -> fake ssh -> herdr-host.sh -> remote-queue.sh -> issue-queue.sh with fake gh in a temp dir; no network, jq required)
+        run: bash plugins/issue-workflow/tests/test-remote-queue.sh
+      - name: Remote queue live evidence (opt-in real gateway target; self-skipping in CI)
+        run: bash plugins/issue-workflow/tests/test-remote-queue-live.sh
       - name: Usage adapter tests (provider usage adapters for claude and codex)
         run: bash plugins/issue-workflow/tests/test-usage-adapters.sh
       - name: Usage pause tests (usage-pause.sh pause/await/wake/resume)
