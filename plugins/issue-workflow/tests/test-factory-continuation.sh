@@ -229,7 +229,7 @@ case_source_inert() {
 
 case_contract() {
   local md_rules json_rules
-  jq -e '.contract == "issue-workflow-factory-scheduler" and .version == 2 and (.states | index("isolated") != null)
+  jq -e '.contract == "issue-workflow-factory-scheduler" and .version == 3 and (.states | index("isolated") != null)
     and (.continuation.commands == ["evaluate","complete","reconcile"])
     and ([.continuation.rules_by_decision[][]] | sort) == (.continuation.rules | sort)' "$contract" >/dev/null \
     || die 'contract name, version, states or continuation shape'
@@ -237,7 +237,7 @@ case_contract() {
     | sed -nE 's/^\| `([a-z_]+)` \| `(completed|pending|isolate)` \|.*/\1/p')"
   json_rules="$(jq -r '.continuation.rules[]' "$contract" | tr -d '\r')"
   [[ -n "$md_rules" && "$md_rules" == "$json_rules" ]] || die "md rule ids differ: $md_rules / $json_rules"
-  grep -q '^Version 2\|version 2' "$contract_md" || die 'md not version 2'
+  grep -q '^version: 3$' "$contract_md" || die 'md not version 3'
 }
 
 case_completion() {
@@ -629,7 +629,7 @@ t() {
 
 t 'bash -n and executable' case_syntax
 t 'sourcing defines only cont_/CONT_ and sched_/SCHED_ and runs nothing' case_source_inert
-t 'contract v2: isolated state, continuation rules match the md rule ids' case_contract
+t 'contract v3: isolated state, continuation rules match the md rule ids' case_contract
 t 'completion: finished, queue done, next authorized job dispatched exactly once' case_completion
 t 'duplicate_completion: same and other event id, no second event or dispatch' case_duplicate
 t 'late_completion: abandoned dispatch is late, stale fence exit 5, no transition' case_late

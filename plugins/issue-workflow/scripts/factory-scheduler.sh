@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Factory scheduler, contract issue-workflow-factory-scheduler version 2
+# Factory scheduler, contract issue-workflow-factory-scheduler version 3
 # (../factory-scheduler-contract.md and .json). CLI and library: sourcing defines
 # only sched_* functions and SCHED_* variables and runs nothing.
 #
@@ -54,6 +54,12 @@
 #   CLAUDE_ISSUE_SCHEDULER_HANDOFF_GRACE_SECONDS  default 300: recover abandons a
 #                                            `dispatching` record without a run only once its
 #                                            lease expired or it is older than this
+#   CLAUDE_ISSUE_SCHEDULER_CAPACITY          (v3) optional path of factory-capacity.sh; unset =
+#                                            no capacity check (v2 behaviour); set = every
+#                                            probed candidate runs `bash <path> admit --repo r
+#                                            --class build` outside the lock: exit 4 skips it
+#                                            as capacity_backpressure, any other failure as
+#                                            capacity_unavailable (fail closed); no lease taken
 # Test hooks (used verbatim by tests/test-factory-scheduler.sh):
 #   CLAUDE_ISSUE_SCHEDULER_QUEUE             path of issue-queue.sh (run with bash)
 #   CLAUDE_ISSUE_SCHEDULER_PROBE             path of the probe command, run as
@@ -162,6 +168,7 @@ sched_config() {
   SCHED_QUEUE="${CLAUDE_ISSUE_SCHEDULER_QUEUE:-$SCHED_SCRIPT_DIR/issue-queue.sh}"
   SCHED_PROBE_CMD="${CLAUDE_ISSUE_SCHEDULER_PROBE:-$SCHED_SCRIPT_DIR/remote-workflow.sh}"
   SCHED_RW_CMD="${CLAUDE_ISSUE_SCHEDULER_REMOTE_WORKFLOW:-$SCHED_SCRIPT_DIR/remote-workflow.sh}"
+  SCHED_CAPACITY_CMD="${CLAUDE_ISSUE_SCHEDULER_CAPACITY:-}"
 }
 
 sched_hash_tool() {
@@ -341,6 +348,24 @@ sched_probe() {
   if [[ "$status" == none ]]; then SCHED_PROBE=absent; else SCHED_PROBE=present; fi
 }
 
+# Capacity port (v3, opt-in): sets SCHED_CAPACITY to admitted|backpressure|unavailable.
+# Port unset = admitted without a call (v2 behaviour). Runs outside .scheduler.lock as
+# `bash <port> admit --repo <repo> --class build`: exit 0 admitted, exit 4 backpressure,
+# anything else (or a missing port file) unavailable, fail closed for that candidate.
+# The scheduler takes no lease; the dispatch decision stays with the scheduler.
+sched_capacity() {
+  local repo="$1" rc=0
+  SCHED_CAPACITY=admitted
+  [[ -n "$SCHED_CAPACITY_CMD" ]] || return 0
+  SCHED_CAPACITY=unavailable
+  [[ -f "$SCHED_CAPACITY_CMD" && -n "$repo" && "$repo" != null ]] || return 0
+  bash "$SCHED_CAPACITY_CMD" admit --repo "$repo" --class build >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) SCHED_CAPACITY=admitted ;;
+    4) SCHED_CAPACITY=backpressure ;;
+  esac
+}
+
 # Runs an issue-queue.sh command; sets SCHED_QOUT (last stdout line) and SCHED_QRC.
 sched_queue() {
   local out
@@ -472,7 +497,13 @@ sched_ready_set() {
     issue="$(sched_jq -r .issue <<<"$c")"
     sched_probe "$path" "$issue"
     case "$SCHED_PROBE" in
-      absent) cands="$(sched_jq -c --argjson c "$c" '. + [$c]' <<<"$cands")" ;;
+      absent)
+        sched_capacity "$(sched_jq -r .repo <<<"$c")"
+        case "$SCHED_CAPACITY" in
+          admitted) cands="$(sched_jq -c --argjson c "$c" '. + [$c]' <<<"$cands")" ;;
+          backpressure) skipped="$(sched_jq -c --argjson c "$c" '. + [$c | {jobId, repo, issue, reason:"capacity_backpressure"}]' <<<"$skipped")" ;;
+          *) skipped="$(sched_jq -c --argjson c "$c" '. + [$c | {jobId, repo, issue, reason:"capacity_unavailable"}]' <<<"$skipped")" ;;
+        esac ;;
       present) skipped="$(sched_jq -c --argjson c "$c" '. + [$c | {jobId, repo, issue, reason:"repo_busy"}]' <<<"$skipped")" ;;
       *) skipped="$(sched_jq -c --argjson c "$c" '. + [$c | {jobId, repo, issue, reason:"probe_unavailable"}]' <<<"$skipped")" ;;
     esac

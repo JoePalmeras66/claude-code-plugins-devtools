@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Factory continuation: the completion-event consumer of the Scheduling module
-# (contract issue-workflow-factory-scheduler version 2, ../factory-scheduler-contract.md).
+# (contract issue-workflow-factory-scheduler version 3, ../factory-scheduler-contract.md).
 # CLI and library: sourcing defines only cont_* functions and CONT_* variables (plus
 # the sched_*/SCHED_* ones of the sourced factory-scheduler.sh) and runs nothing.
 #

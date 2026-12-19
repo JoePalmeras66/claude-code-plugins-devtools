@@ -76,6 +76,10 @@ jobs:
         run: bash plugins/issue-workflow/tests/test-factory-scheduler.sh
       - name: Factory continuation tests (factory-continuation.sh completion events, duplicate and late completion, merge without close, CI-fail isolation, halt policy, lost events, crash restart with real queue and scheduler and a fake gh in a temp dir; no network, jq required)
         run: bash plugins/issue-workflow/tests/test-factory-continuation.sh
+      - name: Factory capacity tests (factory-capacity.sh contract consistency, budget validation, slot pools, resource exhaustion, hysteresis, fair share, leases and fencing, backpressure, crash release, provider pause and the test-hardware adapter with a temp capacity dir and fake clock; no network, jq required)
+        run: bash plugins/issue-workflow/tests/test-factory-capacity.sh
+      - name: Capacity pilot tests (capacity-pilot.sh dry run with stub builds over throwaway git repos in a temp dir and the committed timing/capacity-pilot.json and .md evidence; no network, jq required)
+        run: bash plugins/issue-workflow/tests/test-capacity-pilot.sh
       - name: Notification source tests (notification-sources.sh mapping table and negative cases against port stubs; no network, jq required)
         run: bash plugins/issue-workflow/tests/test-notification-sources.sh
       - name: Notification service tests (notification-service.sh and notification-delivery.sh outbox, deduplication, delivery, dead letters and recovery against port stubs with a fake clock in a temp dir; no network, jq required)

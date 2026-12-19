@@ -1,0 +1,190 @@
+{
+  "kind": "iw.capacity-pilot",
+  "schema": 1,
+  "evidenceAuthority": "none",
+  "reusable": false,
+  "mode": "real",
+  "result": "PASS",
+  "blocker": null,
+  "head": "c7de1f3c6ac7036116486f70946de8aa643e1d70",
+  "fingerprint": "0483587a51a2862f80a77d252ddf142009b50977a5b3b38657869ed0d3ee2800",
+  "fingerprintFiles": [
+    "plugins/issue-workflow/scripts/factory-capacity.sh",
+    "plugins/issue-workflow/capacity-contract.md",
+    "plugins/issue-workflow/capacity-contract.json"
+  ],
+  "generatedAt": "2026-12-18T21:19:41Z",
+  "host": {
+    "platform": "MINGW64_NT-10.0-20348",
+    "cpus": 8
+  },
+  "metricsSource": "probe",
+  "budget": {
+    "build": 2
+  },
+  "buildTimeoutSeconds": 2700,
+  "repos": [
+    {
+      "name": "voice-to-business-deployment",
+      "kind": "rust",
+      "source": "../voice-to-business-deployment",
+      "dir": ".",
+      "build": "cargo build"
+    },
+    {
+      "name": "bautagesbericht-middleware",
+      "kind": "rust",
+      "source": "../Bautagesbericht-Middleware",
+      "dir": ".",
+      "build": "cargo build"
+    },
+    {
+      "name": "v2b-lv-middleware",
+      "kind": "rust",
+      "source": "../v2b-lv-middleware",
+      "dir": ".",
+      "build": "cargo build"
+    },
+    {
+      "name": "v2b-report-authority",
+      "kind": "rust",
+      "source": "../v2b-report-authority",
+      "dir": ".",
+      "build": "cargo build"
+    },
+    {
+      "name": "identity-and-e-mail-provider-backend",
+      "kind": "rust",
+      "source": "../identity-and-e-mail-provider-backend",
+      "dir": ".",
+      "build": "cargo build"
+    },
+    {
+      "name": "v2b-project-communication-frontend",
+      "kind": "nextjs",
+      "source": "../v2b-project-communication",
+      "dir": "frontend",
+      "build": "npm ci && npx next build"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "overload",
+      "result": "PASS",
+      "maxConcurrentBuild": 1,
+      "budget": 2,
+      "overbooked": false,
+      "backpressure": 128,
+      "notes": "6 builds at once; excess requests refused with backpressure and run later",
+      "builds": [
+        {
+          "repo": "bautagesbericht-middleware",
+          "kind": "rust",
+          "exit": 0,
+          "ms": 221691,
+          "waitMs": 15675,
+          "backpressure": 0,
+          "lockRetries": 0,
+          "leaseId": "l-1",
+          "releaseExit": 0
+        },
+        {
+          "repo": "identity-and-e-mail-provider-backend",
+          "kind": "rust",
+          "exit": 0,
+          "ms": 73571,
+          "waitMs": 859313,
+          "backpressure": 80,
+          "lockRetries": 6,
+          "leaseId": "l-6",
+          "releaseExit": 0
+        },
+        {
+          "repo": "v2b-lv-middleware",
+          "kind": "rust",
+          "exit": 0,
+          "ms": 101714,
+          "waitMs": 421139,
+          "backpressure": 11,
+          "lockRetries": 3,
+          "leaseId": "l-4",
+          "releaseExit": 0
+        },
+        {
+          "repo": "v2b-project-communication-frontend",
+          "kind": "nextjs",
+          "exit": 0,
+          "ms": 323975,
+          "waitMs": 530371,
+          "backpressure": 22,
+          "lockRetries": 2,
+          "leaseId": "l-5",
+          "releaseExit": 0
+        },
+        {
+          "repo": "v2b-report-authority",
+          "kind": "rust",
+          "exit": 0,
+          "ms": 103237,
+          "waitMs": 264660,
+          "backpressure": 7,
+          "lockRetries": 1,
+          "leaseId": "l-2",
+          "releaseExit": 0
+        },
+        {
+          "repo": "voice-to-business-deployment",
+          "kind": "rust",
+          "exit": 0,
+          "ms": 33135,
+          "waitMs": 373361,
+          "backpressure": 8,
+          "lockRetries": 3,
+          "leaseId": "l-3",
+          "releaseExit": 0
+        }
+      ]
+    },
+    {
+      "name": "crash",
+      "result": "PASS",
+      "maxConcurrentBuild": 1,
+      "budget": 2,
+      "overbooked": false,
+      "backpressure": 1,
+      "notes": "1 holder(s) filled the slots; holder pid 129640 killed -9; recover reclaimed [\"l-1\"]; waiting build voice-to-business-deployment started",
+      "reclaimed": [
+        "l-1"
+      ],
+      "waitingRefused": 1,
+      "builds": [
+        {
+          "repo": "voice-to-business-deployment",
+          "kind": "rust",
+          "exit": 0,
+          "ms": 999,
+          "waitMs": 3825,
+          "backpressure": 0,
+          "lockRetries": 0,
+          "leaseId": "l-2",
+          "releaseExit": 0
+        }
+      ]
+    },
+    {
+      "name": "usage_limit",
+      "result": "PASS",
+      "maxConcurrentBuild": 0,
+      "budget": 2,
+      "overbooked": false,
+      "backpressure": 1,
+      "notes": "claude paused with 1 held lease(s); new claude lease refused (provider_paused); codex admitted: true; after resume granted provider claude",
+      "heldDuringPause": 1,
+      "heldLeaseSurvived": true,
+      "pausedReason": "provider_paused",
+      "otherProviderAdmitted": true,
+      "resumedProvider": "claude"
+    }
+  ],
+  "overbooked": false
+}

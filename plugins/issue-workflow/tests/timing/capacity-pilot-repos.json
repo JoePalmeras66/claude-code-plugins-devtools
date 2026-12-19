@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "comment": "Capacity pilot repositories (../bookmarks-api is not a git repository, so ../voice-to-business-deployment is the fifth Rust repo). A relative source resolves against the main repository root (git common dir). Every repo is cloned with git clone --local --depth 1; dir is the build directory inside the clone.",
+  "repos": [
+    { "name": "voice-to-business-deployment", "kind": "rust", "source": "../voice-to-business-deployment", "dir": ".", "build": "cargo build" },
+    { "name": "bautagesbericht-middleware", "kind": "rust", "source": "../Bautagesbericht-Middleware", "dir": ".", "build": "cargo build" },
+    { "name": "v2b-lv-middleware", "kind": "rust", "source": "../v2b-lv-middleware", "dir": ".", "build": "cargo build" },
+    { "name": "v2b-report-authority", "kind": "rust", "source": "../v2b-report-authority", "dir": ".", "build": "cargo build" },
+    { "name": "identity-and-e-mail-provider-backend", "kind": "rust", "source": "../identity-and-e-mail-provider-backend", "dir": ".", "build": "cargo build" },
+    { "name": "v2b-project-communication-frontend", "kind": "nextjs", "source": "../v2b-project-communication", "dir": "frontend", "build": "npm ci && npx next build" }
+  ]
+}

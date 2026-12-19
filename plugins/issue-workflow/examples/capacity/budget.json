@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "cpu": 8,
+  "ramMb": 16384,
+  "io": 4,
+  "slots": {
+    "build": 2,
+    "test": 2,
+    "llm": 4
+  },
+  "providers": {
+    "claude": { "slots": 4 },
+    "codex": { "slots": 2 }
+  },
+  "testWorkers": 4,
+  "watermarks": {
+    "high": 0.85,
+    "low": 0.65
+  },
+  "leaseTtlSeconds": 1800,
+  "perRepoShare": true
+}

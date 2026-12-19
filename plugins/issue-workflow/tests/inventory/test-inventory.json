@@ -483,12 +483,19 @@
         "plugins/issue-workflow/scripts/factory-scheduler.sh",
         "plugins/issue-workflow/scripts/factory-continuation.sh",
         "plugins/issue-workflow/factory-scheduler-contract.md",
-        "plugins/issue-workflow/factory-scheduler-contract.json"
+        "plugins/issue-workflow/factory-scheduler-contract.json",
+        "plugins/issue-workflow/scripts/factory-capacity.sh",
+        "plugins/issue-workflow/capacity-contract.md",
+        "plugins/issue-workflow/capacity-contract.json"
       ],
-      "configPaths": [],
+      "configPaths": [
+        "plugins/issue-workflow/examples/capacity"
+      ],
       "testPaths": [
         "plugins/issue-workflow/tests/test-factory-scheduler.sh",
-        "plugins/issue-workflow/tests/test-factory-continuation.sh"
+        "plugins/issue-workflow/tests/test-factory-continuation.sh",
+        "plugins/issue-workflow/tests/test-factory-capacity.sh",
+        "plugins/issue-workflow/tests/test-capacity-pilot.sh"
       ],
       "interfaces": [
         "issue-workflow.scheduler"
@@ -1213,6 +1220,28 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-factory-continuation.sh"
+      }
+    },
+    {
+      "id": "iw-factory-capacity",
+      "domain": "scheduler",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-factory-capacity.sh"
+      }
+    },
+    {
+      "id": "iw-capacity-pilot",
+      "domain": "scheduler",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-capacity-pilot.sh"
       }
     },
     {
