@@ -1,0 +1,136 @@
+{
+  "contract": "issue-workflow-capacity",
+  "version": 1,
+  "prose": "capacity-contract.md",
+  "script": "scripts/factory-capacity.sh",
+  "optional": true,
+  "consumers": {
+    "factory-scheduler": "capacity port CLAUDE_ISSUE_SCHEDULER_CAPACITY, calls `admit --repo <repo> --class build`; unset = no call"
+  },
+  "module_boundary": [
+    {"concern": "Resource budgets (CPU, RAM, I/O, provider slots, test workers), build/test/LLM slot pools, capacity leases, pressure and hysteresis state, fairness tickets, provider pause state, capacity audit", "owner": "capacity module (scripts/factory-capacity.sh)"},
+    {"concern": "Ready set, dispatch, dispatch leases and fencing, ACKs", "owner": "factory scheduler (scripts/factory-scheduler.sh)"},
+    {"concern": "Job order, admission, claims", "owner": "issue queue (scripts/issue-queue.sh)"},
+    {"concern": "Per-issue usage-limit recovery", "owner": "scripts/usage-pause.sh"},
+    {"concern": "Execution of an issue run", "owner": "Herdr and /issue-workflow:develop-issue"},
+    {"concern": "Run state and resume of an issue run", "owner": "execution ledger (issue-<n>/recovery/ledger.jsonl)"}
+  ],
+  "never": ["calls herdr", "runs a mutating gh", "writes recovery/ledger.jsonl", "starts a background process", "polls", "changes an AUTO/APPROVE, security, CI, branch or verification gate"],
+  "budget": {
+    "file_env": "CLAUDE_ISSUE_CAPACITY_BUDGET",
+    "default_file": "<capacity dir>/budget.json",
+    "merge": "file merged over the defaults; a file providers object replaces the default providers",
+    "invalid": "exit 64 {error:\"invalid_argument\",field:\"budget.<field>\"}",
+    "fields": {
+      "cpu": "cores, integer >= 1",
+      "ramMb": "MiB, integer >= 1",
+      "io": "concurrent heavy-I/O units, integer >= 0",
+      "slots": "{build,test,llm}, integers >= 0, separate pools",
+      "providers": "{<id>:{slots}}, id ^[a-z0-9][a-z0-9_-]{0,31}$",
+      "testWorkers": "local test workers, integer >= 0",
+      "watermarks": "{high,low} usage fractions, 0 < low < high <= 1",
+      "leaseTtlSeconds": "default lease TTL, integer >= 1",
+      "perRepoShare": "fair share on/off, boolean"
+    },
+    "defaults": {
+      "cpu": 8, "ramMb": 16384, "io": 4,
+      "slots": {"build": 2, "test": 2, "llm": 4},
+      "providers": {"claude": {"slots": 4}, "codex": {"slots": 2}},
+      "testWorkers": 4,
+      "watermarks": {"high": 0.85, "low": 0.65},
+      "leaseTtlSeconds": 1800,
+      "perRepoShare": true
+    }
+  },
+  "storage": {
+    "dir": "<main repo>/.claude/worktrees/workflow/capacity/",
+    "dir_override_env": "CLAUDE_ISSUE_CAPACITY_DIR",
+    "files": {
+      "events.jsonl": "source of truth, one hash-chained event per line",
+      "events-head.json": "{schema,seq,hash} of the last event",
+      "state.json": "cache derived by folding events.jsonl: {schema,format,revision,seq,hash,budget,budgetHash,fence,leases,tickets,pressure,providers,adapter,violations}",
+      ".capacity.lock": "fence lock (scripts/attempt-fence.sh); every transaction holds it"
+    },
+    "temp_files": [".events.jsonl.*", ".state.json.*", ".events-head.json.*"],
+    "write": "temp file then mv -f; event appended before events-head.json and state.json"
+  },
+  "event": {
+    "keys": ["schema", "seq", "eventId", "type", "at", "payload", "prevHash", "hash"],
+    "schema": 1,
+    "first_prevHash": "genesis",
+    "hash": "sha256 of jq -cS 'del(.hash)' of the line plus a newline",
+    "types": {
+      "budget_loaded": {"payload": {"budget": "object", "hash": "string", "source": "defaults|file"}},
+      "ticket_queued": {"payload": {"ticketId": "t-<seq>", "holder": "string", "class": "build|test|llm", "repo": "string", "provider": "string|null", "reason": "backpressure reason"}},
+      "lease_granted": {"payload": {"request": "object", "lease": "lease record"}},
+      "lease_renewed": {"payload": {"leaseId": "string", "fence": "integer", "expiresAtEpoch": "integer"}},
+      "lease_released": {"payload": {"request": "object", "leaseId": "string", "fence": "integer"}},
+      "lease_expired": {"payload": {"leaseId": "string", "reason": "ttl"}},
+      "lease_reclaimed": {"payload": {"leaseId": "string", "pid": "integer", "reason": "holder_dead"}},
+      "pressure_changed": {"payload": {"state": "normal|backpressure", "previous": "normal|backpressure", "metrics": "{cpu,ram,io}", "unknown": "array", "usage": "number"}},
+      "provider_paused": {"payload": {"request": "object", "provider": "string", "reason": "string|null"}},
+      "provider_resumed": {"payload": {"request": "object", "provider": "string", "reason": "string|null"}},
+      "adapter_observed": {"payload": {"configured": "boolean", "workers": "integer", "available": "boolean", "error": "adapter_failed (optional)"}}
+    }
+  },
+  "lease": {
+    "keys": ["leaseId", "fence", "holder", "class", "repo", "provider", "cpu", "ramMb", "io", "workers", "ttl", "pid", "state", "grantedAt", "updatedAt", "expiresAtEpoch", "ticket"],
+    "leaseId": "l-<fence>",
+    "states": ["active", "released", "expired", "reclaimed"]
+  },
+  "commands": {
+    "budget show": {"synopsis": "budget show", "mutating": false},
+    "probe": {"synopsis": "probe", "mutating": true},
+    "reserve": {"synopsis": "reserve --holder h --class build|test|llm --repo r [--provider p] [--cpu n] [--ram-mb n] [--io n] [--workers n] [--ttl s] [--pid n] [--event-id id]", "mutating": true, "idempotent_with": "--event-id"},
+    "renew": {"synopsis": "renew <leaseId> --fence f", "mutating": true},
+    "release": {"synopsis": "release <leaseId> --fence f [--event-id id]", "mutating": true, "idempotent_with": "--event-id"},
+    "admit": {"synopsis": "admit --repo r --class build|test|llm [--provider p]", "mutating": false},
+    "provider": {"synopsis": "provider pause|resume <provider> [--reason text] [--event-id id]", "mutating": true, "idempotent_with": "--event-id"},
+    "pressure": {"synopsis": "pressure", "mutating": false},
+    "show": {"synopsis": "show [<leaseId>]", "mutating": false},
+    "log": {"synopsis": "log", "mutating": false},
+    "verify": {"synopsis": "verify", "mutating": false},
+    "recover": {"synopsis": "recover", "mutating": true}
+  },
+  "exit_codes": {
+    "0": "ok",
+    "3": "not_found",
+    "4": "backpressure {error:\"backpressure\",reason,retryAfter,ticket,pressure}, nothing granted",
+    "5": "conflict {error:\"conflict\",reason}: stale_fence, event_id_mismatch, invalid_transition, lease_expired",
+    "6": "lock_timeout or write_failed",
+    "7": "capacity_corrupt {error:\"capacity_corrupt\",reason}",
+    "64": "usage or {error:\"invalid_argument\",field}"
+  },
+  "conflict_reasons": ["stale_fence", "event_id_mismatch", "invalid_transition", "lease_expired"],
+  "corrupt_reasons": ["truncated", "head_missing", "invalid_json", "empty_log", "seq_gap", "prev_hash", "hash_mismatch", "head_mismatch", "overbooking"],
+  "backpressure_reasons": ["class_slots", "pressure", "cpu", "ram", "io", "provider_paused", "provider_slots", "test_workers", "fifo", "fair_share"],
+  "rules": {
+    "unknown_policy": "an unmeasurable CPU/RAM/I/O metric counts as at the high watermark; under backpressure only the per-class minimum of one slot is granted while nothing of that class is held",
+    "hysteresis": "enter backpressure at usage >= high, leave only at usage <= low with every metric measured; pressure_changed only on transitions",
+    "separate_pools": "build, test and llm slots are separate pools; cpu, ramMb and io are shared",
+    "fairness": "FIFO tickets per class (fifo); with perRepoShare a repo holding >= ceil(slots / waiting repos) is refused while another repo's older ticket waits (fair_share); llm tickets queue per provider; a ticket not refreshed within the ticket TTL no longer waits",
+    "no_overbooking": "grants decided under the lock; the fold records every grant over budget in violations and verify exits 7 overbooking",
+    "lease_fence": "TTL and monotonic fence per lease",
+    "crash_release": "recover and reserve expire leases past their TTL; recover reclaims leases whose --pid no longer exists",
+    "provider_pause": "pause blocks new llm leases of that provider only; existing leases and the provider id are kept; resume needs no profile switch"
+  },
+  "knobs": {
+    "CLAUDE_ISSUE_CAPACITY_DIR": "storage directory",
+    "CLAUDE_ISSUE_CAPACITY_BUDGET": "budget file",
+    "CLAUDE_ISSUE_CAPACITY_NOW": "clock override, epoch seconds",
+    "CLAUDE_ISSUE_CAPACITY_METRICS_FILE": "probe override {cpu,ram,io} as usage fractions; missing key or null = unknown",
+    "CLAUDE_ISSUE_CAPACITY_TICKET_TTL_SECONDS": "ticket lifetime without a retry, default 300",
+    "CLAUDE_ISSUE_CAPACITY_TEST_HARDWARE": "optional test-hardware adapter port"
+  },
+  "ports": {
+    "test_hardware": {
+      "env": "CLAUDE_ISSUE_CAPACITY_TEST_HARDWARE",
+      "optional": true,
+      "invocation": "bash <path> capacity",
+      "output": "{schema:1,workers:n,available:bool}",
+      "unset": "local testWorkers only",
+      "failure": "contributes 0 workers (fail closed), recorded as adapter_observed error adapter_failed; never an error for local reservations",
+      "example": "examples/capacity/test-hardware-adapter.sh"
+    }
+  }
+}

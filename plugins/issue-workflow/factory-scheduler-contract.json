@@ -1,6 +1,10 @@
 {
   "contract": "issue-workflow-factory-scheduler",
-  "version": 2,
+  "version": 3,
+  "version_notes": {
+    "2": "terminal state isolated, events completion_observed and dispatch_isolated, continuation; version 1 events fold unchanged",
+    "3": "optional capacity port CLAUDE_ISSUE_SCHEDULER_CAPACITY and ready-set rules capacity_backpressure, capacity_unavailable; port unset = version 2 behaviour; version 2 events fold unchanged"
+  },
   "prose": "factory-scheduler-contract.md",
   "script": "scripts/factory-scheduler.sh",
   "states": ["dispatching", "started", "acked", "finished", "abandoned", "isolated"],
@@ -86,13 +90,15 @@
     "64": "usage or invalid_argument"
   },
   "ready_rules": {
-    "ids": ["repo_busy", "branch_conflict", "repo_unregistered", "unhealthy", "global_capacity", "probe_unavailable"],
+    "ids": ["repo_busy", "branch_conflict", "repo_unregistered", "unhealthy", "global_capacity", "probe_unavailable", "capacity_backpressure", "capacity_unavailable"],
     "repo_busy": "the repo already has an active dispatch or a run present per the probe (capacity 1 per repo in v1)",
     "branch_conflict": "another active dispatch targets the same repo branch",
     "repo_unregistered": "the job repo is not listed in repos.json",
     "unhealthy": "the health port reports state open",
     "global_capacity": "active dispatches >= CLAUDE_ISSUE_SCHEDULER_MAX_ACTIVE (default 6)",
     "probe_unavailable": "the probe port failed; fail closed for that repo",
+    "capacity_backpressure": "(v3, capacity port set) admit --repo <repo> --class build answered exit 4 backpressure; the job is skipped and nothing is claimed",
+    "capacity_unavailable": "(v3, capacity port set) the capacity port failed (any exit other than 0 or 4, or missing); fail closed for that candidate only",
     "queue_reasons": "passed through unchanged from issue-queue.sh ready: unauthorized, closed, locked, cycle, dependency_open, stale_snapshot"
   },
   "capacity": {"per_repo": 1, "global_max_default": 6, "global_max_env": "CLAUDE_ISSUE_SCHEDULER_MAX_ACTIVE"},
@@ -127,6 +133,19 @@
       "mechanism": "scripts/remote-workflow.sh status <n>",
       "run_present": "any status other than none (no record)",
       "failure": "probe_unavailable"
+    },
+    "capacity": {
+      "since_version": 3,
+      "env": "CLAUDE_ISSUE_SCHEDULER_CAPACITY",
+      "optional": true,
+      "value": "path of scripts/factory-capacity.sh (run with bash)",
+      "unset": "no capacity check; ready set and events identical to version 2",
+      "call": "bash <port> admit --repo <repo> --class build",
+      "where": "sched_ready_set, per candidate after the probe answered absent, outside .scheduler.lock",
+      "exit_0": "admitted; the candidate stays in the ready set",
+      "exit_4": "capacity_backpressure ({error:backpressure,reason,retryAfter,ticket} on stdout)",
+      "other": "capacity_unavailable; fail closed for that candidate only",
+      "lease": "the scheduler takes no capacity lease itself and keeps the dispatch decision"
     }
   },
   "consumes": [
@@ -169,6 +188,13 @@
     "never_calls": ["authorize", "unhold", "refresh", "mode set dispatch"],
     "never_auto_approves": "AUTO is never approved automatically; dispatch still requires queue authorization mode AUTO"
   },
+  "module_boundary": [
+    {"concern": "Job order, admission, claims, queue audit", "owner": "issue queue (scripts/issue-queue.sh)"},
+    {"concern": "Ready set, capacity, fairness, dispatch leases, fencing tokens, ACKs, scheduler audit", "owner": "factory scheduler (scripts/factory-scheduler.sh)"},
+    {"concern": "Resource budgets (CPU/RAM/I/O/provider/test workers), build/test/LLM slots, capacity leases, backpressure", "owner": "Capacity module (scripts/factory-capacity.sh, capacity-contract.md), reached only through the capacity port"},
+    {"concern": "Execution of an issue run", "owner": "Herdr and /issue-workflow:develop-issue (reached only through scripts/remote-workflow.sh)"},
+    {"concern": "Run state and resume of an issue run", "owner": "execution ledger (scripts/execution-ledger.sh)"}
+  ],
   "never": [
     "calls herdr directly",
     "runs a mutating gh command",

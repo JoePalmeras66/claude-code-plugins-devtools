@@ -2,17 +2,18 @@
 
 ```text
 contract: issue-workflow-factory-scheduler
-version: 2
+version: 3
 ```
 
-This contract describes the factory scheduler implemented by `scripts/factory-scheduler.sh`. The machine-readable form is [`factory-scheduler-contract.json`](factory-scheduler-contract.json); both describe version 2 and must change together. A change that breaks a reader of the current version (event fields, event types, dispatch fields, states, commands, exit codes, ready-set rule ids, port shapes) requires the next version. Version 2 adds the terminal state `isolated`, the event types `completion_observed` and `dispatch_isolated`, and the continuation (below); version 1 events fold unchanged.
+This contract describes the factory scheduler implemented by `scripts/factory-scheduler.sh`. The machine-readable form is [`factory-scheduler-contract.json`](factory-scheduler-contract.json); both describe version 3 and must change together. A change that breaks a reader of the current version (event fields, event types, dispatch fields, states, commands, exit codes, ready-set rule ids, port shapes) requires the next version. Version 2 adds the terminal state `isolated`, the event types `completion_observed` and `dispatch_isolated`, and the continuation (below); version 1 events fold unchanged. Version 3 adds the optional capacity port `CLAUDE_ISSUE_SCHEDULER_CAPACITY` and the ready-set rule ids `capacity_backpressure` and `capacity_unavailable` (see [Capacity port](#capacity-port)); with the port unset the ready set and the events are identical to version 2, and version 2 events fold unchanged (version 3 adds no event type).
 
-The scheduler consumes two versioned interfaces and nothing else:
+The scheduler consumes two versioned interfaces and, since version 3, optionally the capacity port:
 
 | Interface | Version | Used for |
 |---|---|---|
 | `issue-workflow.queue` ([issue-queue-contract.md](issue-queue-contract.md)) | `contractVersion: 1` | `issue-queue.sh ready`, `claim`, `release`, `verify`, `observe`, `hold` |
 | `issue-workflow-remote` ([remote-workflow-contract.json](remote-workflow-contract.json)) | `version: 1` | executor port (`remote-workflow.sh start`) and probe port (`remote-workflow.sh status`) |
+| capacity port ([capacity-contract.md](capacity-contract.md), optional) | version 1 | `factory-capacity.sh admit --repo <repo> --class build` (only when `CLAUDE_ISSUE_SCHEDULER_CAPACITY` is set) |
 
 ## Module boundary
 
@@ -22,6 +23,7 @@ The scheduler is its own bounded context between the queue and the execution of 
 |---|---|
 | Job order, admission, claims, queue audit | issue queue (`scripts/issue-queue.sh`) |
 | Ready set, capacity, fairness, dispatch leases, fencing tokens, ACKs, scheduler audit | factory scheduler (`scripts/factory-scheduler.sh`) |
+| Resource budgets (CPU/RAM/I/O/provider/test workers), build/test/LLM slots, capacity leases, backpressure | Capacity module (`scripts/factory-capacity.sh`, [capacity-contract.md](capacity-contract.md)), reached only through the capacity port |
 | Execution of an issue run | Herdr and `/issue-workflow:develop-issue` (reached only through `scripts/remote-workflow.sh`) |
 | Run state and resume of an issue run | execution ledger (`scripts/execution-ledger.sh`, `issue-<n>/recovery/ledger.jsonl`) |
 
@@ -147,6 +149,12 @@ Executor port (`CLAUDE_ISSUE_SCHEDULER_EXECUTOR`): `none` (default) prints `/iss
 | `unhealthy` | The health port reports `open` |
 | `global_capacity` | Active dispatches >= `CLAUDE_ISSUE_SCHEDULER_MAX_ACTIVE` (default `6`) |
 | `probe_unavailable` | The probe port failed; fail closed for that repo |
+| `capacity_backpressure` | (v3, capacity port set) `admit --repo <repo> --class build` answered exit 4 (backpressure); nothing is claimed |
+| `capacity_unavailable` | (v3, capacity port set) The capacity port failed (any other non-zero exit, or the port file is missing); fail closed for that candidate only |
+
+### Capacity port
+
+`CLAUDE_ISSUE_SCHEDULER_CAPACITY` is the optional path of `scripts/factory-capacity.sh`. Unset: no capacity check, the ready set and the events are those of version 2. Set: `sched_ready_set` runs `bash <port> admit --repo <repo> --class build` for every candidate whose probe answered `absent`, next to the probe and outside `.scheduler.lock`. Exit `0` keeps the candidate, exit `4` (`{error:"backpressure",reason,retryAfter,ticket}`) skips it as `capacity_backpressure`, any other result skips it as `capacity_unavailable`. A port failure affects only that candidate. The scheduler takes no capacity lease itself and keeps the dispatch decision; leases, budgets and slots belong to the Capacity module.
 
 ## Fencing
 

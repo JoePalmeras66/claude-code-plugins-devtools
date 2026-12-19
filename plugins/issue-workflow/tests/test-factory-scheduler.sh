@@ -80,6 +80,23 @@ status=none
 [[ ! -f "$MOCK_DIR/probe/$name-$2" ]] || status="$(cat "$MOCK_DIR/probe/$name-$2")"
 printf '{"status":"%s"}\n' "$status"
 EOF
+# Capacity port stub (`admit --repo r --class c`, v3): logs every call to
+# $MOCK_DIR/capacity; exits with the code in $MOCK_DIR/capacity-exit-<repo name>,
+# else $MOCK_DIR/capacity-exit, else 0. Exit 4 prints a backpressure answer.
+cat >"$tmp/stubs/capacity.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"$MOCK_DIR/capacity"
+name="${3#owner/}" code=0
+if [[ -f "$MOCK_DIR/capacity-exit-$name" ]]; then code="$(cat "$MOCK_DIR/capacity-exit-$name")"
+elif [[ -f "$MOCK_DIR/capacity-exit" ]]; then code="$(cat "$MOCK_DIR/capacity-exit")"; fi
+if [[ "$code" == 4 ]]; then
+  printf '{"error":"backpressure","reason":"cpu","retryAfter":30,"ticket":"t-1"}\n'
+elif [[ "$code" == 0 ]]; then
+  printf '{"ok":true,"admitted":true}\n'
+fi
+exit "$code"
+EOF
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
 NOW=1800000000
@@ -167,8 +184,16 @@ case_source_inert() {
 
 case_contract() {
   local md_rules json_rules
-  jq -e '.contract == "issue-workflow-factory-scheduler" and .version == 2 and (.states | index("isolated") != null)' \
-    "$contract" >/dev/null || die 'contract name, version or isolated state'
+  jq -e '.contract == "issue-workflow-factory-scheduler" and .version == 3 and (.states | index("isolated") != null)
+    and (.ready_rules.ids | index("capacity_backpressure") != null and index("capacity_unavailable") != null)
+    and .ports.capacity.env == "CLAUDE_ISSUE_SCHEDULER_CAPACITY" and .ports.capacity.optional == true
+    and any(.module_boundary[]; .owner | startswith("Capacity module"))' \
+    "$contract" >/dev/null || die 'contract name, version, isolated state or capacity port'
+  grep -q '^version: 3$' "${contract%.json}.md" || die 'md not version 3'
+  grep -q '^| `capacity_backpressure` |' "${contract%.json}.md" || die 'md lacks capacity_backpressure'
+  grep -q '^| `capacity_unavailable` |' "${contract%.json}.md" || die 'md lacks capacity_unavailable'
+  grep -q '^| Resource budgets .*| Capacity module ' "${contract%.json}.md" || die 'md lacks the Capacity boundary row'
+  head -n 2 "$sched" | grep -q 'version 3$' || die 'scheduler header not version 3'
   md_rules="$(awk '/^## Continuation/{on=1; next} /^## /{on=0} on' "${contract%.json}.md" \
     | sed -nE 's/^\| `([a-z_]+)` \| `(completed|pending|isolate)` \|.*/\1/p')"
   json_rules="$(jq -r '.continuation.rules[]' "$contract" | tr -d '\r')"
@@ -678,9 +703,73 @@ case_isolated_fold() {
 
 failed=0
 case_index=0
+# v3 capacity port, unset: no port call, ready set as in v2; an admitting port
+# leaves the same ready set.
+case_capacity_unset() {
+  local unset_ready
+  register a b
+  enq a 1; enq b 2
+  dispatch_mode
+  s ready
+  check 0 '(.candidates | length) == 2 and ([.skipped[] | select(.reason | startswith("capacity_"))] | length) == 0'
+  unset_ready="$(jq -cS '{candidates, skipped}' <<<"${out##*$'\n'}")"
+  [[ "$(lines capacity)" == 0 ]] || die 'port unset but called'
+  CLAUDE_ISSUE_SCHEDULER_CAPACITY="$tmp/stubs/capacity.sh" s ready
+  want 0
+  [[ "$(jq -cS '{candidates, skipped}' <<<"${out##*$'\n'}")" == "$unset_ready" ]] || die "admitting port changed the ready set: $out"
+  [[ "$(lines capacity)" == 2 ]] || die 'port not called once per candidate'
+  grep -qx 'admit --repo owner/a --class build' "$MOCK_DIR/capacity" || die "port call shape: $(cat "$MOCK_DIR/capacity")"
+  s tick
+  check 0 '(.dispatched | length) == 2'
+  [[ "$(lines capacity)" == 2 ]] || die 'port unset but called by tick'
+}
+
+# v3 capacity port answering exit 4: capacity_backpressure, nothing claimed or started.
+case_capacity_backpressure() {
+  local ja before
+  export CLAUDE_ISSUE_SCHEDULER_CAPACITY="$tmp/stubs/capacity.sh"
+  register a
+  enq a 1; ja="$job"
+  dispatch_mode
+  printf 4 >"$MOCK_DIR/capacity-exit"
+  before="$(grep -c '' "$CLAUDE_ISSUE_SCHEDULER_DIR/events.jsonl")"
+  s tick
+  check 0 '.dispatched == []'
+  skipped_reason "$ja" capacity_backpressure
+  [[ "$(stype dispatch_started)" == 0 ]] || die 'dispatch_started under backpressure'
+  [[ "$(lines exec)" == 0 ]] || die 'run started under backpressure'
+  q ready
+  want 0
+  jq -e --arg j "$ja" 'any(.ready[]; .jobId == $j)' <<<"${out##*$'\n'}" >/dev/null || die "job claimed under backpressure: $out"
+  (( "$(grep -c '' "$CLAUDE_ISSUE_SCHEDULER_DIR/events.jsonl")" <= before + 1 )) || die 'unexpected events under backpressure'
+  rm -f "$MOCK_DIR/capacity-exit"
+  NOW=$((NOW + 10))
+  s tick
+  check 0 '[.dispatched[].jobId] == ["'"$ja"'"]'
+}
+
+# v3 capacity port failure: capacity_unavailable for that candidate only (fail closed).
+case_capacity_unavailable() {
+  local ja jb
+  export CLAUDE_ISSUE_SCHEDULER_CAPACITY="$tmp/stubs/capacity.sh"
+  register a b
+  enq a 1; ja="$job"
+  enq b 2; jb="$job"
+  dispatch_mode
+  printf 1 >"$MOCK_DIR/capacity-exit-a"
+  s tick
+  check 0 '[.dispatched[].jobId] == ["'"$jb"'"]'
+  skipped_reason "$ja" capacity_unavailable
+  [[ "$(starts_of a 1)" == 0 ]] || die 'failing port still started a'
+  CLAUDE_ISSUE_SCHEDULER_CAPACITY="$tmp/stubs/missing-capacity.sh" s ready
+  check 0 '.candidates == []'
+  skipped_reason "$ja" capacity_unavailable
+}
+
 case_body() {
   MOCK_DIR="$tmp/mock-$1"
   export MOCK_DIR
+  unset CLAUDE_ISSUE_SCHEDULER_CAPACITY
   export CLAUDE_ISSUE_QUEUE_DIR="$tmp/queue-$1"
   export CLAUDE_ISSUE_SCHEDULER_DIR="$tmp/sched-$1"
   export CLAUDE_ISSUE_SCHEDULER_QUEUE="$queue"
@@ -705,7 +794,7 @@ t() {
 
 t 'bash -n and executable' case_syntax
 t 'sourcing runs nothing' case_source_inert
-t 'contract JSON valid and version 2, isolated state, continuation rules match the md' case_contract
+t 'contract JSON valid and version 3 (capacity port, rule ids, boundary row), isolated state, continuation rules match the md' case_contract
 t 'mode default observe starts nothing' case_mode_observe
 t 'ready-set reasons (unregistered, dependency, unauthorized, busy, branch conflict, probe unavailable), read only' case_ready_reasons
 t 'one active run per repo with two queued jobs in the same repo' case_one_per_repo
@@ -726,6 +815,9 @@ t 'no mutating gh call, no polling loop' case_no_mutation
 t 'AUTO never dispatched without AUTO authorization' case_auto_authorization
 t 'executor failure abandons and requeues' case_executor_failure
 t 'dispatch_isolated frees capacity, finish on isolated is exit 5' case_isolated_fold
+t 'capacity port unset: unchanged ready set, no port call (v2 behaviour)' case_capacity_unset
+t 'capacity port backpressure: capacity_backpressure skip, nothing claimed' case_capacity_backpressure
+t 'capacity port failure: capacity_unavailable for that candidate only' case_capacity_unavailable
 
 if (( failed )); then
   echo 'test-factory-scheduler: failed' >&2
