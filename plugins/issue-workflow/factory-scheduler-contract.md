@@ -25,6 +25,7 @@ The scheduler is its own bounded context between the queue and the execution of 
 | Ready set, capacity, fairness, dispatch leases, fencing tokens, ACKs, scheduler audit | factory scheduler (`scripts/factory-scheduler.sh`) |
 | Resource budgets (CPU/RAM/I/O/provider/test workers), build/test/LLM slots, capacity leases, backpressure | Capacity module (`scripts/factory-capacity.sh`, [capacity-contract.md](capacity-contract.md)), reached only through the capacity port |
 | Execution of an issue run | Herdr and `/issue-workflow:develop-issue` (reached only through `scripts/remote-workflow.sh`) |
+| Remote queue management | `scripts/remote-queue.sh` ([remote queue](remote-queue.md)), no dispatch: changes queued jobs only through `issue-queue.sh` events and never claims, releases, ticks the scheduler or starts a run |
 | Run state and resume of an issue run | execution ledger (`scripts/execution-ledger.sh`, `issue-<n>/recovery/ledger.jsonl`) |
 
 The scheduler:

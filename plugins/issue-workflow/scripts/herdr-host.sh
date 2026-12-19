@@ -5,11 +5,12 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$script_dir/herdr-access.sh"
 gateway="$script_dir/herdr-gateway.sh"
 remote_workflow="$script_dir/remote-workflow.sh"
+remote_queue="$script_dir/remote-queue.sh"
 contract="$script_dir/../herdr-gateway-contract.json"
 id=''; op=''; request_id=''; session=''; sid=''; action_id=''; binding=''
 code_exit() {
   case "$1" in
-    unsupported_version) echo 10;; unknown_operation) echo 11;; invalid_argument) echo 12;; unauthenticated) echo 13;; unauthorized) echo 14;; private_transport_required) echo 15;; herdr_unavailable) echo 16;; not_found) echo 17;; access_revoked) echo 19;; access_expired) echo 20;; action_binding_mismatch) echo 21;; approval_required) echo 22;; session_mismatch) echo 23;; action_uncertain) echo 24;; workflow_active) echo 25;; workflow_not_active) echo 26;; unsupported_in_mode) echo 27;; orchestrator_busy) echo 28;; workflow_unconfigured) echo 29;; *) echo 18;;
+    unsupported_version) echo 10;; unknown_operation) echo 11;; invalid_argument) echo 12;; unauthenticated) echo 13;; unauthorized) echo 14;; private_transport_required) echo 15;; herdr_unavailable) echo 16;; not_found) echo 17;; access_revoked) echo 19;; access_expired) echo 20;; action_binding_mismatch) echo 21;; approval_required) echo 22;; session_mismatch) echo 23;; action_uncertain) echo 24;; workflow_active) echo 25;; workflow_not_active) echo 26;; unsupported_in_mode) echo 27;; orchestrator_busy) echo 28;; workflow_unconfigured) echo 29;; repo_not_allowed) echo 30;; stale_revision) echo 31;; job_started) echo 32;; job_terminal) echo 33;; queue_unavailable) echo 34;; queue_refused) echo 35;; *) echo 18;;
   esac
 }
 audit() {
@@ -66,11 +67,16 @@ case "$op" in
   workflow.log) allowed='["issue","ref","lines"]';;
   workflow.start) allowed='["issue","mode","pane"]';;
   workflow.pause|workflow.resume) allowed='["issue","pane"]';;
+  queue.list) allowed='["repo"]';;
+  queue.events) allowed='["repo","after_seq"]';;
+  queue.enqueue) allowed='["repo","issue","mode","priority"]';;
+  queue.prioritize) allowed='["repo","job","revision","priority"]';;
+  queue.pause|queue.resume|queue.cancel) allowed='["repo","job","revision"]';;
   *) allowed='[]';;
 esac
 jq -e --argjson allowed "$allowed" '.args | all(to_entries[]; (.key as $k | $allowed | index($k)) != null and (.value|type)=="string")' <<<"$request" >/dev/null 2>&1 || fail invalid_argument
 args=()
-for key in workspace pane label text format lines keys direction amount issue mode ref; do
+for key in workspace pane label text format lines keys direction amount issue mode ref repo job revision priority after_seq; do
   value="$(jq -r --arg key "$key" '.args[$key] // empty' <<<"$request")"
   [[ -z "$value" ]] && continue
   case "$key" in
@@ -83,6 +89,11 @@ for key in workspace pane label text format lines keys direction amount issue mo
     issue) [[ "$value" =~ ^[1-9][0-9]{0,8}$ ]] || fail invalid_argument;;
     mode) [[ "$value" == APPROVE || "$value" == AUTO ]] || fail invalid_argument;;
     ref) [[ "$value" =~ ^[A-Za-z0-9._/-]{1,200}$ && "$value" != *..* ]] || fail invalid_argument;;
+    repo) [[ "$value" =~ ^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$ ]] || fail invalid_argument;;
+    job) [[ "$value" =~ ^q-[0-9a-f]{16}$ ]] || fail invalid_argument;;
+    revision) [[ "$value" =~ ^[1-9][0-9]{0,8}$ ]] || fail invalid_argument;;
+    priority) [[ "$value" =~ ^P[0-3]$ ]] || fail invalid_argument;;
+    after_seq) [[ "$value" =~ ^(0|[1-9][0-9]{0,8})$ ]] || fail invalid_argument;;
     *) safe_name "$value" || fail invalid_argument;;
   esac
   args+=("--$key" "$value")
@@ -107,6 +118,16 @@ case "$op" in
   workflow.start) [[ -n "$(jq -r '.args.mode // empty' <<<"$request")" && -n "$(jq -r '.args.pane // empty' <<<"$request")" ]] || fail invalid_argument ;;
   workflow.pause|workflow.resume) [[ -n "$(jq -r '.args.pane // empty' <<<"$request")" ]] || fail invalid_argument ;;
 esac
+case "$op" in
+  queue.enqueue)
+    [[ -n "$(jq -r '.args.repo // empty' <<<"$request")" && -n "$(jq -r '.args.issue // empty' <<<"$request")" && -n "$(jq -r '.args.mode // empty' <<<"$request")" ]] || fail invalid_argument ;;
+  queue.prioritize)
+    [[ -n "$(jq -r '.args.priority // empty' <<<"$request")" ]] || fail invalid_argument ;;
+esac
+case "$op" in
+  queue.prioritize|queue.pause|queue.resume|queue.cancel)
+    [[ -n "$(jq -r '.args.repo // empty' <<<"$request")" && -n "$(jq -r '.args.job // empty' <<<"$request")" && -n "$(jq -r '.args.revision // empty' <<<"$request")" ]] || fail invalid_argument ;;
+esac
 # Identity, session, role, grants, approval, then reserve.
 identity_result="$(access_check_identity "$id")" || fail "$(jq -r '.error' <<<"$identity_result")"
 if [[ "$op" == session.connect ]]; then
@@ -126,7 +147,7 @@ if [[ "$kind" == action ]]; then
   grants="${CLAUDE_ISSUE_HERDR_GATEWAY_GRANTS:-}"
   [[ -n "$grants" && -r "$grants" ]] && awk -v o="$op" -v s="$session" '$1==o && $2==s && NF==2 {found=1} END {exit !found}' "$grants" || fail unauthorized
   fields="$(jq -c --arg op "$op" '.binding_fields[$op]' "$ACCESS_CONTRACT")"
-  binding_json="$(jq -cS --argjson fields "$fields" '{session:.session,pane_id:(.args.pane // null),workspace_id:(.args.workspace // null),label:(.args.label // null),command:(.args.text // null),text:(.args.text // null),keys:(.args.keys // null),direction:(.args.direction // null),amount:(.args.amount // null),issue:(.args.issue // null),mode:(.args.mode // null)} | with_entries(select(.key as $k | $fields | index($k) != null))' <<<"$request")" || fail invalid_argument
+  binding_json="$(jq -cS --argjson fields "$fields" '{session:.session,pane_id:(.args.pane // null),workspace_id:(.args.workspace // null),label:(.args.label // null),command:(.args.text // null),text:(.args.text // null),keys:(.args.keys // null),direction:(.args.direction // null),amount:(.args.amount // null),issue:(.args.issue // null),mode:(.args.mode // null),repo:(.args.repo // null),job_id:(.args.job // null),revision:(.args.revision // null),priority:(.args.priority // null)} | with_entries(select(.key as $k | $fields | index($k) != null))' <<<"$request")" || fail invalid_argument
   binding="$(printf '%s\n' "$binding_json" | access_hash)" || fail herdr_error
   old="$(access_read actions | jq -c --arg id "$id" --arg action "$action_id" '.[$id][$action] // null')" || fail herdr_error
   if [[ "$old" != null ]]; then
@@ -156,6 +177,19 @@ if [[ "$op" == workflow.* ]]; then
     workflow.pause|workflow.resume) workflow_args+=(--pane "$(jq -r '.args.pane' <<<"$request")") ;;
   esac
   out="$(bash "$remote_workflow" "${workflow_args[@]}" 2>&1)" && rc=0 || rc=$?
+elif [[ "$op" == queue.* ]]; then
+  # Stateless queue adapter; the queue event id is bound to identity and action id.
+  queue_args=("${op#queue.}")
+  for key in repo issue mode priority job revision after_seq; do
+    value="$(jq -r --arg key "$key" '.args[$key] // empty' <<<"$request")"
+    [[ -z "$value" ]] || queue_args+=("--${key//_/-}" "$value")
+  done
+  if [[ "$kind" == action ]]; then
+    event_id="rq-$(printf '%s\n%s\n' "$id" "$action_id" | access_hash | cut -c1-40)" || fail herdr_error
+    [[ "$event_id" =~ ^rq-[0-9a-f]{40}$ ]] || fail herdr_error
+    queue_args+=(--event-id "$event_id")
+  fi
+  out="$(bash "$remote_queue" "${queue_args[@]}" 2>&1)" && rc=0 || rc=$?
 else
   gateway_args=(request --contract-version 1 --op "$op" --target local --request-id "$request_id")
   [[ "$op" == capabilities || "$op" == sessions.list ]] || gateway_args+=(--session "$session")
@@ -167,7 +201,7 @@ if (( rc != 0 )); then
   if [[ "$kind" == action ]]; then access_action_finish "$id" "$action_id" failed "$(jq -cn --arg code "$code" '{error:{code:$code}}')" >/dev/null || fail herdr_error; fi
   fail "$code"
 fi
-if [[ "$op" == workflow.* ]]; then result="$(jq -c . <<<"$out")" || fail herdr_error
+if [[ "$op" == workflow.* || "$op" == queue.* ]]; then result="$(jq -c . <<<"$out")" || fail herdr_error
 else result="$(jq -c '.result' <<<"$out")" || fail herdr_error; fi
 if [[ "$kind" == action ]]; then access_action_finish "$id" "$action_id" done "$result" >/dev/null || fail herdr_error; fi
 succeed "$result"

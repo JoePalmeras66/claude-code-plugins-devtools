@@ -75,6 +75,20 @@ The contract file lists `supported_versions:[1,2]`. Version 2 adds per-identity 
 
 Contract v2 also exposes `workflow.issues`, `workflow.status`, `workflow.log`, `workflow.start`, `workflow.pause`, and `workflow.resume` through the existing [remote issue workflow](remote-workflow.md). Status, log, start, pause and resume use `--issue N`; issues omits it. Start adds `--workflow-mode APPROVE|AUTO`, log adds `--ref REF` and optional `--lines N`, and actions address the orchestrator pane and require `--action-id`. Version 1 rejects `workflow.*` as `unknown_operation` (exit 11). The gateway uses the host's configured workflow repository and delegates workflow control to `/issue-workflow:develop-issue`.
 
+Contract v2 also exposes the issue queue through `queue.list`, `queue.events`, `queue.enqueue`, `queue.prioritize`, `queue.pause`, `queue.resume`, and `queue.cancel`, each marked `versions:[2]`; version 1 rejects `queue.*` as `unknown_operation` (exit 11). The host dispatches them to the stateless adapter `scripts/remote-queue.sh` (see [remote queue](remote-queue.md)), which changes the queue only through `issue-queue.sh` events and never starts a run. The client accepts these queue options, each at most once, with `request --contract-version 2` only, and validates them before transport:
+
+| Option | Envelope arg | Format | Used by |
+| --- | --- | --- | --- |
+| `--repo R` | `repo` | `owner/repo` | all `queue.*`; optional for `queue.list` and `queue.events`, required otherwise |
+| `--issue N` | `issue` | decimal issue number | `queue.enqueue` |
+| `--workflow-mode APPROVE\|AUTO` | `mode` | `APPROVE` or `AUTO` | `queue.enqueue` |
+| `--priority P` | `priority` | `P0`..`P3` | `queue.enqueue` (optional, default `P2`), `queue.prioritize` (required) |
+| `--job-id J` | `job` | `q-` plus 16 hex digits | `queue.prioritize`, `queue.pause`, `queue.resume`, `queue.cancel` |
+| `--revision r` | `revision` | positive decimal | `queue.prioritize`, `queue.pause`, `queue.resume`, `queue.cancel` (compare-and-swap on the job revision) |
+| `--after-seq n` | `after_seq` | non-negative decimal | `queue.events` |
+
+Queue actions require `--action-id`; the host derives the queue event ID from the SSH identity and the action ID, so a replayed action is idempotent. `queue.pause`, `queue.resume`, `queue.cancel` and `queue.prioritize` change only jobs in status `queued`; a running job fails with `job_started` and stays controllable only through `workflow.pause` and `workflow.resume`. Remote enqueue never authorizes a job. Only repositories on the host's allowlist (`CLAUDE_ISSUE_REMOTE_QUEUE_REPOS`, else `queue-repos` in the access directory) are visible or changeable; an empty allowlist fails closed with `repo_not_allowed`.
+
 Roles, approvals, revocation, the action binding, reconnect and the audit chain are described in [Herdr host access](herdr-access.md).
 
 ## Errors and exit codes
@@ -103,6 +117,12 @@ Errors use `{"contract":"herdr-remote-gateway","version":1,"request_id":"...","o
 | 27 | `unsupported_in_mode` | v2: pause or resume requires AUTO mode |
 | 28 | `orchestrator_busy` | v2: the orchestrator pane cannot accept the action |
 | 29 | `workflow_unconfigured` | v2: the workflow repository is unavailable |
+| 30 | `repo_not_allowed` | v2: the repository is not on the host's queue allowlist, or the allowlist is empty |
+| 31 | `stale_revision` | v2: the job revision (or `after_seq`) does not match the current queue state |
+| 32 | `job_started` | v2: the job is already claimed (running); use `workflow.*` |
+| 33 | `job_terminal` | v2: the job is done or cancelled |
+| 34 | `queue_unavailable` | v2: the queue log could not be read or verified |
+| 35 | `queue_refused` | v2: the queue refused the change |
 
 The gateway checks the contract version and operation before transport or action. Unknown versions therefore cannot open SSH or create a workspace.
 
@@ -118,7 +138,7 @@ Actions are deny by default. Set `CLAUDE_ISSUE_HERDR_GATEWAY_GRANTS` to a readab
 
 ## Workflow control
 
-The [remote workflow interface](remote-workflow.md) delegates issue workflow control to the existing `/issue-workflow:develop-issue` slash command in the orchestrator pane. That command retains its role, context, work-package, approval, and verification rules.
+The [remote workflow interface](remote-workflow.md) delegates issue workflow control to the existing `/issue-workflow:develop-issue` slash command in the orchestrator pane. That command retains its role, context, work-package, approval, and verification rules. Queued jobs are managed through the `queue.*` operations and the [remote queue](remote-queue.md) adapter `scripts/remote-queue.sh`; the factory scheduler stays the only dispatch authority, and running runs are controlled only through `workflow.*`.
 
 ## Tests
 

@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "roles": {
-    "observer": ["capabilities", "sessions.list", "workspaces.list", "panes.list", "agents.list", "pane.read", "pane.layout", "workflow.issues", "workflow.status", "workflow.log"],
-    "operator": ["capabilities", "sessions.list", "workspaces.list", "panes.list", "agents.list", "pane.read", "pane.layout", "pane.send-text", "pane.send-keys", "pane.resize", "workflow.issues", "workflow.status", "workflow.log", "workflow.pause", "workflow.resume"],
-    "admin": ["capabilities", "sessions.list", "workspaces.list", "panes.list", "agents.list", "pane.read", "pane.layout", "pane.send-text", "pane.send-keys", "pane.resize", "workspace.create", "pane.run", "workspace.close", "workflow.issues", "workflow.status", "workflow.log", "workflow.pause", "workflow.resume", "workflow.start"]
+    "observer": ["capabilities", "sessions.list", "workspaces.list", "panes.list", "agents.list", "pane.read", "pane.layout", "workflow.issues", "workflow.status", "workflow.log", "queue.list", "queue.events"],
+    "operator": ["capabilities", "sessions.list", "workspaces.list", "panes.list", "agents.list", "pane.read", "pane.layout", "pane.send-text", "pane.send-keys", "pane.resize", "workflow.issues", "workflow.status", "workflow.log", "workflow.pause", "workflow.resume", "queue.list", "queue.events", "queue.pause", "queue.resume", "queue.prioritize"],
+    "admin": ["capabilities", "sessions.list", "workspaces.list", "panes.list", "agents.list", "pane.read", "pane.layout", "pane.send-text", "pane.send-keys", "pane.resize", "workspace.create", "pane.run", "workspace.close", "workflow.issues", "workflow.status", "workflow.log", "workflow.pause", "workflow.resume", "workflow.start", "queue.list", "queue.events", "queue.enqueue", "queue.prioritize", "queue.pause", "queue.resume", "queue.cancel"]
   },
   "approval_required": ["pane.run", "workspace.close"],
   "binding_fields": {
@@ -15,7 +15,12 @@
     "pane.resize": ["session", "pane_id", "direction", "amount"],
     "workflow.start": ["session", "issue", "mode", "pane_id"],
     "workflow.pause": ["session", "issue", "pane_id"],
-    "workflow.resume": ["session", "issue", "pane_id"]
+    "workflow.resume": ["session", "issue", "pane_id"],
+    "queue.enqueue": ["session", "repo", "issue", "mode", "priority"],
+    "queue.prioritize": ["session", "repo", "job_id", "revision", "priority"],
+    "queue.pause": ["session", "repo", "job_id", "revision"],
+    "queue.resume": ["session", "repo", "job_id", "revision"],
+    "queue.cancel": ["session", "repo", "job_id", "revision"]
   },
   "binding": "SHA-256 of jq -cS canonical JSON containing exactly the listed fields, with a trailing newline; command and text values appear only in the hash input",
   "audit_fields": ["seq", "ts", "identity", "session_id", "herdr_session", "op", "action_id", "binding", "decision", "code", "prevHash", "hash"],

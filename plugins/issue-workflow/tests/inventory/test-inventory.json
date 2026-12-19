@@ -463,11 +463,16 @@
       "id": "queue",
       "paths": [
         "plugins/issue-workflow/scripts/issue-queue.sh",
-        "plugins/issue-workflow/issue-queue-contract.md"
+        "plugins/issue-workflow/issue-queue-contract.md",
+        "plugins/issue-workflow/scripts/remote-queue.sh",
+        "plugins/issue-workflow/remote-queue-contract.json",
+        "plugins/issue-workflow/remote-queue.md"
       ],
       "configPaths": [],
       "testPaths": [
-        "plugins/issue-workflow/tests/test-issue-queue.sh"
+        "plugins/issue-workflow/tests/test-issue-queue.sh",
+        "plugins/issue-workflow/tests/test-remote-queue.sh",
+        "plugins/issue-workflow/tests/test-remote-queue-live.sh"
       ],
       "interfaces": [
         "issue-workflow.queue"
@@ -1198,6 +1203,28 @@
       "command": {
         "capability": "verify.focused",
         "args": "plugins/issue-workflow/tests/test-issue-queue.sh"
+      }
+    },
+    {
+      "id": "iw-remote-queue",
+      "domain": "queue",
+      "class": "unit",
+      "cost": "medium",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-remote-queue.sh"
+      }
+    },
+    {
+      "id": "iw-remote-queue-live",
+      "domain": "queue",
+      "class": "unit",
+      "cost": "low",
+      "adapter": "shell-internal",
+      "command": {
+        "capability": "verify.focused",
+        "args": "plugins/issue-workflow/tests/test-remote-queue-live.sh"
       }
     },
     {

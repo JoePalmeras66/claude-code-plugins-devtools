@@ -207,6 +207,76 @@
       "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error", "workflow_not_active", "unsupported_in_mode", "orchestrator_busy", "workflow_unconfigured"],
       "herdr": "remote-workflow.sh resume --issue <issue> --pane <pane_id>",
       "gap": null
+    },
+    {
+      "op": "queue.list",
+      "kind": "read",
+      "versions": [2],
+      "request": { "version": "integer (2)", "request_id": "string", "target": "string", "session": "string", "repo": "string (optional)" },
+      "response": { "jobs": "object[]", "seq": "integer" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "herdr_error", "repo_not_allowed", "queue_unavailable"],
+      "herdr": "remote-queue.sh list [--repo <repo>]",
+      "gap": null
+    },
+    {
+      "op": "queue.events",
+      "kind": "read",
+      "versions": [2],
+      "request": { "version": "integer (2)", "request_id": "string", "target": "string", "session": "string", "repo": "string (optional)", "after_seq": "integer (optional)", "limit": "integer (optional)" },
+      "response": { "events": "object[]", "seq": "integer" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "herdr_error", "repo_not_allowed", "queue_unavailable"],
+      "herdr": "remote-queue.sh events [--repo <repo>] [--after-seq <after_seq>] [--limit <limit>]",
+      "gap": null
+    },
+    {
+      "op": "queue.enqueue",
+      "kind": "action",
+      "versions": [2],
+      "request": { "version": "integer (2)", "request_id": "string", "target": "string", "session": "string", "repo": "string", "issue": "integer", "mode": "AUTO|APPROVE", "priority": "integer" },
+      "response": { "job_id": "string", "revision": "integer", "accepted": "boolean" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "herdr_error", "repo_not_allowed", "queue_unavailable", "queue_refused"],
+      "herdr": "remote-queue.sh enqueue --repo <repo> --issue <issue> --mode <mode> --priority <priority>",
+      "gap": null
+    },
+    {
+      "op": "queue.prioritize",
+      "kind": "action",
+      "versions": [2],
+      "request": { "version": "integer (2)", "request_id": "string", "target": "string", "session": "string", "repo": "string", "job_id": "string", "revision": "integer", "priority": "integer" },
+      "response": { "job_id": "string", "revision": "integer", "accepted": "boolean" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error", "repo_not_allowed", "stale_revision", "job_started", "job_terminal", "queue_unavailable", "queue_refused"],
+      "herdr": "remote-queue.sh prioritize --repo <repo> --job <job_id> --revision <revision> --priority <priority>",
+      "gap": null
+    },
+    {
+      "op": "queue.pause",
+      "kind": "action",
+      "versions": [2],
+      "request": { "version": "integer (2)", "request_id": "string", "target": "string", "session": "string", "repo": "string", "job_id": "string", "revision": "integer" },
+      "response": { "job_id": "string", "revision": "integer", "accepted": "boolean" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error", "repo_not_allowed", "stale_revision", "job_started", "job_terminal", "queue_unavailable", "queue_refused"],
+      "herdr": "remote-queue.sh pause --repo <repo> --job <job_id> --revision <revision>",
+      "gap": null
+    },
+    {
+      "op": "queue.resume",
+      "kind": "action",
+      "versions": [2],
+      "request": { "version": "integer (2)", "request_id": "string", "target": "string", "session": "string", "repo": "string", "job_id": "string", "revision": "integer" },
+      "response": { "job_id": "string", "revision": "integer", "accepted": "boolean" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error", "repo_not_allowed", "stale_revision", "job_started", "job_terminal", "queue_unavailable", "queue_refused"],
+      "herdr": "remote-queue.sh resume --repo <repo> --job <job_id> --revision <revision>",
+      "gap": null
+    },
+    {
+      "op": "queue.cancel",
+      "kind": "action",
+      "versions": [2],
+      "request": { "version": "integer (2)", "request_id": "string", "target": "string", "session": "string", "repo": "string", "job_id": "string", "revision": "integer" },
+      "response": { "job_id": "string", "revision": "integer", "accepted": "boolean" },
+      "errors": ["unsupported_version", "invalid_argument", "unauthenticated", "unauthorized", "private_transport_required", "herdr_unavailable", "not_found", "herdr_error", "repo_not_allowed", "stale_revision", "job_started", "job_terminal", "queue_unavailable", "queue_refused"],
+      "herdr": "remote-queue.sh cancel --repo <repo> --job <job_id> --revision <revision>",
+      "gap": null
     }
   ],
   "errors": [
@@ -229,6 +299,12 @@
     { "code": "workflow_not_active", "exit": 26 },
     { "code": "unsupported_in_mode", "exit": 27 },
     { "code": "orchestrator_busy", "exit": 28 },
-    { "code": "workflow_unconfigured", "exit": 29 }
+    { "code": "workflow_unconfigured", "exit": 29 },
+    { "code": "repo_not_allowed", "exit": 30 },
+    { "code": "stale_revision", "exit": 31 },
+    { "code": "job_started", "exit": 32 },
+    { "code": "job_terminal", "exit": 33 },
+    { "code": "queue_unavailable", "exit": 34 },
+    { "code": "queue_refused", "exit": 35 }
   ]
 }
