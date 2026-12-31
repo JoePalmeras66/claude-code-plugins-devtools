@@ -1,0 +1,14 @@
+{
+  "description": "E2E acceptance: request a run, clean up after it, tick off proven criteria. Inert in projects without e2e/acceptance.json.",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/skills/e2e-acceptance-tests/scripts/hook.mjs\" trigger", "timeout": 60 },
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/skills/e2e-acceptance-tests/scripts/hook.mjs\" cleanup", "timeout": 180 },
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/skills/e2e-acceptance-tests/scripts/hook.mjs\" tickoff", "timeout": 60 }
+        ]
+      }
+    ]
+  }
+}
