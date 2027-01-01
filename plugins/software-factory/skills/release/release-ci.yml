@@ -1,0 +1,35 @@
+# Release CI of a project built with the software factory.
+#
+# Copy to .github/workflows/release-ci.yml. It runs for the release pull request (develop → master) only.
+# Issue pull requests into develop are verified locally by the factory and must not trigger any workflow:
+# give no workflow of the project a `push` trigger or a `pull_request` trigger for develop.
+name: Release CI
+
+on:
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    # A workflow cannot refuse a pull request from another branch; a ruleset on master does that.
+    # This condition only keeps the minutes for the one pull request that is a release.
+    if: github.head_ref == 'develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Put the project's full regression here: build, every test suite, the end-to-end tests.
+      - name: Full regression
+        run: |
+          echo "Replace this step with the project's full regression."
+          exit 1

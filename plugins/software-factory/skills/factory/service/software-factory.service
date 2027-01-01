@@ -1,0 +1,21 @@
+# systemd user unit of the software factory. Install as ~/.config/systemd/user/software-factory@.service;
+# the instance name is the project folder, escaped with `systemd-escape --path`.
+[Unit]
+Description=Software factory loop for %f
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%f
+ExecStart=%h/.cargo/bin/factory --project %f start
+ExecStop=%h/.cargo/bin/factory --project %f stop
+# A crash or a kill loses nothing: the new process continues from the stored state.
+Restart=always
+RestartSec=30
+TimeoutStopSec=120
+# Workers run on the Claude subscription only. Keep keys out of the service's environment as well.
+UnsetEnvironment=ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX
+
+[Install]
+WantedBy=default.target
