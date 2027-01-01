@@ -112,6 +112,7 @@ The `Metadata` block is part of the implementation contract, not decoration. Pre
 - Make every criterion binary. Replace vague words such as “robust”, “fast”, “user-friendly”, or “properly” with a measurable condition.
 - Give each criterion a direct verification path: unit, integration, contract, architecture, security, performance, or end-to-end test as appropriate.
 - Include negative and failure-path tests when the requested behavior has validation, fallback, authorization, retry, or error handling.
+- When `e2e/acceptance.json` has a `ux` block and the change affects what users see or operate, include at least one measurable UX criterion, derived from the project's UX rules (`ux.rules`) or a standard such as WCAG 2.2 AA (for example a contrast ratio, a target size, a number of steps, operation by keyboard alone). A change without user interface gets none.
 - Preserve existing behavior with regression coverage when the issue changes a shared pipeline.
 - “All tests pass” is a final quality gate, not a substitute for feature-specific criteria.
 - Keep the issue independently reviewable. If the to-do contains unrelated outcomes, propose a split into several issues with consecutive IDs and ask before drafting more than one.

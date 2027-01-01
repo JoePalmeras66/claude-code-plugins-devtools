@@ -39,6 +39,14 @@ Run the checks the project names for the parts that changed (`AGENTS.md`, `CLAUD
 
 Changes to specs or docs alone need no run. If a check fails, stop and report the output; do not merge around it. A check that already passed in this session on exactly this code need not run again, but say that in the PR.
 
+**UI/UX release.** Only when `e2e/acceptance.json` has a `ux` block:
+
+```bash
+node "${CLAUDE_SKILL_DIR}/../ui-ux-quality/scripts/ux.mjs" status
+```
+
+Exit code 0 releases the current product state. Otherwise the result is missing, outdated or `rejected`: do not merge. Report the reasons and name `software-factory:ui-ux-quality`, which also records that a change without user interface needs no review. Put everything it lists under `review` into the PR's **Open** section; it does not block.
+
 ## 4. Atomic commits
 
 One commit is one reason to change, and the tree should build after each of them. Order them so that a commit only depends on earlier ones, for example backend, then frontend, then emulator and E2E test, then docs.
@@ -74,6 +82,8 @@ gh pr merge <nr> --merge
 ```
 
 Use a merge commit, not squash or rebase, so the atomic commits stay visible in `<target>`. Keep the branch.
+
+With a `ux` block, run the UI/UX `status` of step 3 again right before `gh pr merge`, with everything committed: a conflict resolution or a later fix takes the release back. Merge only on exit code 0.
 
 - **Checks still running:** wait with `gh pr checks <nr> --watch`.
 - **Checks failed or a review is required:** do not merge. Report it.
