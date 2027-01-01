@@ -116,3 +116,21 @@ test("a named issue is listed, an unknown one refused, and ok needs a proof", ()
   assert.deepEqual(JSON.parse(read("e2e-runs/e/run.json")).issues, ["ISSUE-001"]);
   assert.equal(run("criterion", "e2e-runs/e", "ISSUE-001", "A1", "ok", "passt").status, 2);
 });
+
+test("status: exit code 0 only while an accepted run covers the current product state", () => {
+  const { run, put } = project();
+  assert.equal(run("status").status, 1, "no run yet");
+  const L = "e2e-runs/f";
+  run("new", L);
+  run("exec", L, "up");
+  put(`${L}/screenshots/S01-saved.png`, "png");
+  run("view", L, "S01-saved", "ok", "The entry is in the list");
+  run("exec", L, "check");
+  assert.equal(run("status").status, 1, "a run without verdict accepts nothing");
+  assert.equal(run("report", L).status, 0);
+  const status = run("status");
+  assert.equal(status.status, 0);
+  assert.equal(JSON.parse(status.stdout).verdict, "accepted");
+  put("app.js", "changed");
+  assert.equal(run("status").status, 1, "the product changed after the run");
+});
