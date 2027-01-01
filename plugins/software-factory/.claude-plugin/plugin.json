@@ -1,7 +1,7 @@
 {
   "name": "software-factory",
-  "description": "Issue to delivery in any project: write an issue, implement it in a worktree, run end-to-end acceptance tests, and ship it with atomic commits, pull request, merge and sync.",
-  "version": "0.2.0",
+  "description": "Issue to delivery in any project: write an issue, implement it in a worktree, run end-to-end acceptance tests, review UI/UX quality, and ship it with atomic commits, pull request, merge and sync.",
+  "version": "0.3.0",
   "author": { "name": "Joe Palmeras" },
-  "keywords": ["issues", "worktrees", "e2e", "acceptance", "pull-request"]
+  "keywords": ["issues", "worktrees", "e2e", "acceptance", "ux", "accessibility", "pull-request"]
 }

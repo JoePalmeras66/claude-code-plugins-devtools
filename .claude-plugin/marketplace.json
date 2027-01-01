@@ -9,10 +9,10 @@
   "plugins": [
     {
       "name": "software-factory",
-      "description": "Issue to delivery in any project: write an issue, implement it in a worktree, run end-to-end acceptance tests, ship it.",
+      "description": "Issue to delivery in any project: write an issue, implement it in a worktree, run end-to-end acceptance tests, review UI/UX quality, ship it.",
       "source": "./plugins/software-factory",
       "category": "workflow",
-      "tags": ["issues", "worktrees", "e2e", "acceptance"]
+      "tags": ["issues", "worktrees", "e2e", "acceptance", "ux", "accessibility"]
     },
     {
       "name": "issue-workflow",
