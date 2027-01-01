@@ -1966,6 +1966,10 @@
     {
       "path": "plugins/issue-workflow/tests/lib",
       "reason": "sourced by every test (tmpdir, clean env, skill corpus, auto-e2e helpers); runner risk path"
+    },
+    {
+      "path": "plugins/software-factory",
+      "reason": "separate plugin without a Bash test owner; its node tests are not part of this inventory"
     }
   ],
   "overrides": []
