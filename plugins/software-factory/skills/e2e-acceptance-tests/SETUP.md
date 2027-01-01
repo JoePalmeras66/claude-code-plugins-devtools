@@ -37,6 +37,8 @@ Commands:
 - `check` compares stored data (database, files, search index) with the values in `SCENARIO.md`. It takes expected values from the scenario, never from the application.
 - `down` removes only what `up` created. It must be safe to run twice.
 
+Station scripts, if the project writes them, find elements by role, label, text or a class name (`classList.contains`), never by the position of a class in `className`: restyling reorders classes.
+
 ## `e2e/SCENARIO.md`
 
 Invented people and data only. Per station: steps, what each screenshot must show, expected values.

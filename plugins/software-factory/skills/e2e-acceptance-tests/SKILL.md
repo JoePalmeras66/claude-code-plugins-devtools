@@ -23,6 +23,7 @@ Without `e2e/acceptance.json`, read [SETUP.md](SETUP.md) and set it up with the 
 2. **Operate the user interface.** Calling the application's API to skip a step proves nothing.
 3. **Every run ends with `report`,** also when it fails or you stop it (`--aborted "<why>"`). The stack is cleaned up once there is a verdict.
 4. **A run finds faults, it does not fix them.** Note each cause as a bug.
+5. **Keys and services stay as set up.** When a model or service call fails or a limit is reached, the run fails with that cause. Never add an API key or switch to another paid service to rescue it.
 
 ## Automatic run
 
@@ -40,7 +41,7 @@ L=e2e-runs/<YYYY-MM-DD_HH-MM>
 1. **Read** `e2e/acceptance.json`, `e2e/SCENARIO.md` and `WORKFLOWS.md`.
 2. **Select.** Compare the change against the base branch with `WORKFLOWS.md` and pick the stations of every affected workflow. In doubt, or when the user asks for everything, take all: omit `--stations`.
    `node "$R" new $L --stations S01,S03` or, when nothing in the product changed, `node "$R" new $L --none "<why>"` and go to step 7. Prerequisites are added for you.
-3. **Start:** `node "$R" exec $L up`. A failure ends in step 7 with `--aborted`.
+3. **Start:** before that, in a run the user asked for, tell them what it costs and which services receive data, as `SCENARIO.md` names them. Then `node "$R" exec $L up`. A failure ends in step 7 with `--aborted`.
 4. **Run each station** as `SCENARIO.md` describes, with the browser or device tool available here, or the project's own station script. Save every required screenshot as `$L/screenshots/<station>-<shot>.png`.
 5. **Judge after each station,** before the next one. Open every image and write what you see, not what should be there. Look beyond the script too: cut-off or overlapping text, error messages, wrong characters, empty areas.
    `node "$R" view $L S01-saved ok "The list shows the new entry with total 1,200.00"`
@@ -52,6 +53,8 @@ L=e2e-runs/<YYYY-MM-DD_HH-MM>
    `ok` needs proof seen in this run: a screenshot, a passed check, or a command with its exit code. Reading code is not proof. Without proof it is `open`.
 8. **Report:** `node "$R" report $L`. It writes `e2e-tests/<run>/RESULT.md` and prints the verdict. If it lists unjudged images, judge them and report again.
 
-A station that aborts: find the cause, then repeat only its missing steps. If repeating would create duplicate data, start a new run.
+A station that aborts: look at the screen and the logs and find the cause, then repeat only its missing steps. If repeating would create duplicate data, start a new run.
+
+Tell a fault of the application from one of the station script. Only when the user interface changed on purpose (a renamed label, a new field, restyled markup) is the script at fault: adapt it so that it checks exactly what it checked before, tell the user, and start a new run, because `report` rejects a run during which files changed. In an automatic run change nothing and note a bug.
 
 Tick no boxes by hand: after an accepted run the Stop hook ticks the proven ones and sets a fully proven issue from `in_review` to `done`.
