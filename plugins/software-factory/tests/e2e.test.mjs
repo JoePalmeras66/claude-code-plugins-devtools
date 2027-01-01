@@ -1,7 +1,7 @@
 // Covers what would falsify data or run a command it must not: verdict, tick-off, hooks.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -51,7 +51,7 @@ test("accepted run: hooks tick off the proven issue and stop the stack", () => {
   run("exec", L, "check");
   assert.equal(cleanup(dir), null, "a run without verdict keeps its stack");
   run("criterion", L, "ISSUE-001", "A1", "ok", "S01-saved shows it");
-  run("criterion", L, "ISSUE-001", "T1", "ok", "check exit 0");
+  run("criterion", L, "ISSUE-001", "T1", "ok", "check ended with exit 0");
   assert.equal(run("report", L).status, 0);
   tickoff(dir);
   assert.match(read("specs/ISSUE-001.md"), /status: done[\s\S]*- \[x\] Saves[\s\S]*- \[x\] Check/);
@@ -64,7 +64,7 @@ test("missing screenshot and failed check reject, nothing is ticked", () => {
   const L = "e2e-runs/b";
   run("new", L);
   run("exec", L, "check");
-  run("criterion", L, "ISSUE-001", "A1", "ok", "claimed");
+  run("criterion", L, "ISSUE-001", "A1", "ok", "claimed without proof");
   const report = run("report", L);
   assert.equal(report.status, 1);
   const { verdict, reasons } = JSON.parse(report.stdout);
@@ -78,7 +78,7 @@ test("a product change after the run blocks ticking", () => {
   const { dir, run, put, read } = project();
   const L = "e2e-runs/c";
   run("new", L, "--none", "documentation only");
-  run("criterion", L, "ISSUE-001", "A1", "ok", "seen");
+  run("criterion", L, "ISSUE-001", "A1", "ok", "seen in S01-saved");
   assert.equal(run("report", L).status, 0);
   put("app.js", "changed");
   assert.equal(tickoff(dir), null);
@@ -93,4 +93,26 @@ test("a run folder shipped with a repository runs no command; projects without c
   assert.ok(!existsSync(join(dir, "down.txt")));
   const bare = mkdtempSync(join(tmpdir(), "sf-bare-"));
   assert.deepEqual([trigger(bare), cleanup(bare), tickoff(bare)], [null, null, null]);
+});
+
+test("a check older than a screenshot rejects, except for stations that show its result", () => {
+  const { run, put, dir } = project({ stations: [{ id: "S01", shots: ["saved"] }, { id: "S02", shots: ["proof"], afterCheck: true }] });
+  const L = "e2e-runs/d";
+  run("new", L);
+  run("exec", L, "check");
+  const later = new Date(Date.now() + 60_000);
+  for (const name of ["S01-saved", "S02-proof"]) {
+    put(`${L}/screenshots/${name}.png`, "png");
+    utimesSync(join(dir, L, "screenshots", `${name}.png`), later, later);
+    run("view", L, name, "ok", "The entry is in the list");
+  }
+  assert.deepEqual(JSON.parse(run("report", L).stdout).reasons, ["check is older than S01-saved.png: run it again"]);
+});
+
+test("a named issue is listed, an unknown one refused, and ok needs a proof", () => {
+  const { run, read } = project();
+  assert.equal(run("new", "e2e-runs/e", "--issue", "ISSUE-009").status, 2);
+  assert.equal(run("new", "e2e-runs/e", "--issue", "ISSUE-001").status, 0);
+  assert.deepEqual(JSON.parse(read("e2e-runs/e/run.json")).issues, ["ISSUE-001"]);
+  assert.equal(run("criterion", "e2e-runs/e", "ISSUE-001", "A1", "ok", "passt").status, 2);
 });

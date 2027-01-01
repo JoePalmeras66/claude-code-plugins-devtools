@@ -40,12 +40,13 @@ L=e2e-runs/<YYYY-MM-DD_HH-MM>
 
 1. **Read** `e2e/acceptance.json`, `e2e/SCENARIO.md` and `WORKFLOWS.md`.
 2. **Select.** Compare the change against the base branch with `WORKFLOWS.md` and pick the stations of every affected workflow. In doubt, or when the user asks for everything, take all: omit `--stations`.
-   `node "$R" new $L --stations S01,S03` or, when nothing in the product changed, `node "$R" new $L --none "<why>"` and go to step 7. Prerequisites are added for you.
+   `node "$R" new $L --stations S01,S03`. The run lists the issues that newly reached `in_review` or `done`; add one that was merged before its acceptance with `--issue ISSUE-012`. When nothing in the product changed, `node "$R" new $L --none "<why>"` and go to step 7. Prerequisites are added for you.
 3. **Start:** before that, in a run the user asked for, tell them what it costs and which services receive data, as `SCENARIO.md` names them. Then `node "$R" exec $L up`. A failure ends in step 7 with `--aborted`.
+   `up` and station scripts often run for minutes: start `up` in the background, and give a station call a 10 minute timeout so that it is not cut off half done.
 4. **Run each station** as `SCENARIO.md` describes, with the browser or device tool available here, or the project's own station script. Save every required screenshot as `$L/screenshots/<station>-<shot>.png`.
 5. **Judge after each station,** before the next one. Open every image and write what you see, not what should be there. Look beyond the script too: cut-off or overlapping text, error messages, wrong characters, empty areas.
    `node "$R" view $L S01-saved ok "The list shows the new entry with total 1,200.00"`
-6. **Check the stored data:** `node "$R" exec $L check`. Do this while the stack still runs, and investigate failures before reporting.
+6. **Check the stored data:** `node "$R" exec $L check`. Do this while the stack still runs, and investigate failures before reporting. Run it after the last station that changes data, then the stations marked `afterCheck`, which show its result; `report` rejects a check that is older than another screenshot.
 7. **Note bugs and proofs.** One bug per cause:
    `node "$R" bug $L --station S02 --actual "<what happens>" --expected "<what should>" --cause <path>`
    Every checkbox of every issue the run lists gets a verdict: `A1…` under acceptance criteria, `T1…` under tests.
