@@ -333,7 +333,8 @@
       "id": "preflight",
       "paths": [
         "plugins/issue-workflow/scripts/auto-preflight.sh",
-        "plugins/issue-workflow/scripts/dev-server.sh"
+        "plugins/issue-workflow/scripts/dev-server.sh",
+        "plugins/issue-workflow/tests/fixtures/dev-server"
       ],
       "configPaths": [],
       "testPaths": [

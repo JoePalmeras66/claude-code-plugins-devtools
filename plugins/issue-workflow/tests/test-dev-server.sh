@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Tests of scripts/dev-server.sh: the orchestrator-owned dev server that the
 # acceptance-verifier reaches through APP_URL. A throw-away git repository
-# serves a static page with `python -m http.server` on a free port; no
-# network beyond localhost. Run from anywhere:
+# serves a static page on a free port with the static server of
+# tests/fixtures/dev-server, which this test compiles with rustc; no network
+# beyond localhost. Run from anywhere:
 #   bash plugins/issue-workflow/tests/test-dev-server.sh
 set -euo pipefail
 
@@ -12,8 +13,7 @@ plugin_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dev_sh="$plugin_root/scripts/dev-server.sh"
 summary_sh="$plugin_root/scripts/workflow-summary.sh"
 [[ -x "$dev_sh" ]] || { echo "$dev_sh must exist and be executable" >&2; exit 1; }
-python_bin="$(command -v python3 || command -v python || true)"
-[[ -n "$python_bin" ]] || { echo "test-dev-server.sh: skipped, no python on the PATH"; exit 0; }
+command -v rustc >/dev/null 2>&1 || { echo "test-dev-server.sh: skipped, no rustc on the PATH"; exit 0; }
 command -v curl >/dev/null 2>&1 || { echo "test-dev-server.sh: skipped, no curl on the PATH"; exit 0; }
 
 tmp="$(fixture_tmpdir claude-dev-server-test)"
@@ -27,7 +27,26 @@ mkdir -p "$repo"
 git -C "$repo" init -q
 printf '<p id="msg">hello</p>\n' >"$repo/index.html"
 
-port="$("$python_bin" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+# The static server. A mistake in its source fails the test. A toolchain that
+# cannot link an executable (Windows without the linker of the default
+# toolchain) is not a fault of the dev server: the other installed toolchains
+# are tried, and the test is skipped when none of them links.
+server_src="$plugin_root/tests/fixtures/dev-server/static-server.rs"
+server_bin="$tmp/static-server.exe"
+rustc --edition 2021 --emit=metadata -o "$tmp/static-server.rmeta" "$server_src" 2>"$tmp/rustc.log" || { cat "$tmp/rustc.log" >&2; echo "the static server must compile" >&2; exit 1; }
+build_server() {
+  rustc ${1:+"+$1"} --edition 2021 -C debuginfo=0 -o "$server_bin" "$server_src" >"$tmp/rustc.log" 2>&1 && "$server_bin" free-port >/dev/null 2>&1
+}
+if ! build_server; then
+  built=false
+  while read -r toolchain _; do
+    if [[ -n "$toolchain" ]] && build_server "$toolchain"; then built=true; break; fi
+  done < <(rustup toolchain list 2>/dev/null || true)
+  [[ $built == true ]] || { echo "test-dev-server.sh: skipped, rustc cannot build an executable here: $(grep -m1 -i error "$tmp/rustc.log" || true)"; exit 0; }
+fi
+
+port="$("$server_bin" free-port)"
+[[ "$port" =~ ^[0-9]+$ ]] || { echo "the static server must name a free port, got: $port" >&2; exit 1; }
 url="http://127.0.0.1:$port/"
 
 run() {
@@ -50,16 +69,16 @@ run start 7
 [[ ! -e "$repo/.claude/worktrees/workflow/issue-7/dev-server.pid" ]] || { echo "an unconfigured start must not record a pid" >&2; exit 1; }
 
 # A command without URL is a configuration error.
-CLAUDE_ISSUE_DEV_SERVER_CMD="\"$python_bin\" -m http.server $port --bind 127.0.0.1" run start 7
+CLAUDE_ISSUE_DEV_SERVER_CMD="\"$server_bin\" serve $port" run start 7
 [[ $rc -eq 64 ]] || { echo "a command without URL must exit 64, got $rc" >&2; exit 1; }
 
 # The command and URL come from the project's settings file when unset.
 mkdir -p "$repo/.claude"
-py_json="${python_bin//\\/\\\\}"
+server_json="${server_bin//\\/\\\\}"
 cat >"$repo/.claude/settings.json" <<JSON
 {
   "env": {
-    "CLAUDE_ISSUE_DEV_SERVER_CMD": "\\"$py_json\\" -m http.server $port --bind 127.0.0.1",
+    "CLAUDE_ISSUE_DEV_SERVER_CMD": "\\"$server_json\\" serve $port",
     "CLAUDE_ISSUE_DEV_SERVER_URL": "$url"
   }
 }
@@ -111,7 +130,7 @@ CLAUDE_ISSUE_DEV_SERVER_TIMEOUT_MS=5 run start 7
 plan="$repo/.claude/worktrees/workflow/issue-7/plan.md"
 pid_path="$repo/.claude/worktrees/workflow/issue-7/dev-server.pid"
 marker="$tmp/started.marker"
-mock_cmd="sh -c 'touch \"$marker\"; exec \"$python_bin\" -m http.server $port --bind 127.0.0.1'"
+mock_cmd="sh -c 'touch \"$marker\"; exec \"$server_bin\" serve $port'"
 mkdir -p "$(dirname "$plan")"
 run stop 7
 (cd "$repo" && bash "$summary_sh" start 7 APPROVE >/dev/null)
