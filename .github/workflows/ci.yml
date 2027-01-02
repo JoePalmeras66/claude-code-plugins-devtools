@@ -311,7 +311,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Dev server tests (python -m http.server on localhost; skips without python or curl)
+      - name: Dev server tests (static server compiled with rustc on localhost; skips without rustc or curl)
         run: bash plugins/issue-workflow/tests/test-dev-server.sh
 
   workflow-summary:
