@@ -2,9 +2,36 @@
 //! so it keeps working while a usage limit pauses the workers.
 use crate::util::{err, run, sha256_hex, Error, Output, Result};
 use serde_json::Value;
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// One lock per repository for the git commands that change what all its work trees share: the list of work
+/// trees, the fetched refs, the packed refs. Git guards these with lock files and gives up at once when one is
+/// taken, so two such commands at the same time fail now and then, the more often the more issues run in parallel.
+static SHARED: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+
+/// The directory all work trees of the repository around `dir` share; `dir` itself when there is none to be found.
+fn shared_dir(dir: &Path) -> PathBuf {
+    for at in dir.ancestors() {
+        let dot_git = at.join(".git");
+        if dot_git.is_dir() {
+            return dot_git;
+        }
+        // A work tree has a file there: "gitdir: <repository>/.git/worktrees/<name>".
+        let named = fs::read_to_string(&dot_git).ok().and_then(|text| text.trim().strip_prefix("gitdir:").map(|path| PathBuf::from(path.trim())));
+        if let Some(common) = named.as_deref().and_then(|path| path.ancestors().find(|p| p.file_name().is_some_and(|name| name == "worktrees"))).and_then(Path::parent) {
+            return common.to_path_buf();
+        }
+    }
+    dir.to_path_buf()
+}
 
 pub fn git_try(dir: &Path, args: &[&str]) -> Result<Output> {
+    let shared = matches!(args.first().copied(), Some("worktree" | "fetch" | "push"))
+        .then(|| Arc::clone(SHARED.lock().unwrap_or_else(|p| p.into_inner()).entry(shared_dir(dir)).or_default()));
+    let _one_at_a_time = shared.as_ref().map(|lock| lock.lock().unwrap_or_else(|p| p.into_inner()));
     run(dir, "git", args)
 }
 

@@ -169,15 +169,19 @@ impl Worker for SimWorker {
         let id = request.session.id().to_string();
         guard(&self.calls).push(Call { issue: request.issue.clone(), role: request.role.clone(), resume, session: id.clone(), prompt: request.prompt.clone(), time: self.clock.now() });
         let done = |status, session_started| WorkerResult { status, session_started, context_tokens: 20_000 };
-        let mut known = self.known();
-        match (&request.session, known.contains(&id)) {
-            (SessionMode::Resume(_), false) => return done(WorkerStatus::SessionMissing, false),
-            (SessionMode::Fresh(_), true) => return done(WorkerStatus::Transient(format!("Error: Session ID {id} is already in use.")), false),
-            (SessionMode::Fresh(_), false) => {
-                known.push(id.clone());
-                let _ = write_json(&self.sessions, &known);
+        {
+            // One client at a time reads and extends the list, or sessions started at the same moment get lost.
+            let _one_at_a_time = guard(&self.script);
+            let mut known = self.known();
+            match (&request.session, known.contains(&id)) {
+                (SessionMode::Resume(_), false) => return done(WorkerStatus::SessionMissing, false),
+                (SessionMode::Fresh(_), true) => return done(WorkerStatus::Transient(format!("Error: Session ID {id} is already in use.")), false),
+                (SessionMode::Fresh(_), false) => {
+                    known.push(id.clone());
+                    let _ = write_json(&self.sessions, &known);
+                }
+                _ => {}
             }
-            _ => {}
         }
         if let Some(dir) = request.log.parent() {
             let _ = fs::create_dir_all(dir);
