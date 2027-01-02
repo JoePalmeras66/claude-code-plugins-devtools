@@ -82,7 +82,10 @@ section!(Quota {
     resume_margin_seconds: i64 = 60,
     unknown_reset_backoff_minutes: Vec<i64> = vec![5, 10, 20, 40, 60],
 });
-section!(Execution { max_parallel_issues: usize = 3, max_parallel_e2e: usize = 1, max_issues: u64 = 0 });
+/// The most issues the factory works on at the same time. Only issues that do not depend on each other run in parallel.
+pub const MAX_PARALLEL_ISSUES: usize = 5;
+
+section!(Execution { max_parallel_issues: usize = MAX_PARALLEL_ISSUES, max_parallel_e2e: usize = 1, max_issues: u64 = 0 });
 section!(Development {
     base_branch: String = String::new(),
     verification: String = "local".into(),
@@ -191,8 +194,8 @@ impl Config {
         if c.execution.max_parallel_e2e != 1 {
             return err("execution.max_parallel_e2e must be 1: integration and acceptance run one issue at a time");
         }
-        if c.execution.max_parallel_issues == 0 {
-            return err("execution.max_parallel_issues must be at least 1");
+        if !(1..=MAX_PARALLEL_ISSUES).contains(&c.execution.max_parallel_issues) {
+            return err(format!("execution.max_parallel_issues must be between 1 and {MAX_PARALLEL_ISSUES}: at most {MAX_PARALLEL_ISSUES} independent issues are worked on at the same time"));
         }
         if !c.recovery.persistent_state || !c.recovery.resume_after_crash {
             return err("recovery.persistent_state and recovery.resume_after_crash cannot be turned off");
@@ -261,7 +264,7 @@ resume_margin_seconds = 60
 unknown_reset_backoff_minutes = [5, 10, 20, 40, 60]
 
 [execution]
-max_parallel_issues = 3
+max_parallel_issues = 5         # independent issues at the same time: 1 to 5
 max_parallel_e2e = 1
 max_issues = 0                  # 0: no limit per start
 
@@ -305,6 +308,8 @@ mod tests {
             "[orchestration]\nruntime = \"herdr\"",
             "[plugin]\nname = \"issue-workflow\"",
             "[recovery]\nquota_counts_as_failure = true",
+            "[execution]\nmax_parallel_issues = 0",
+            "[execution]\nmax_parallel_issues = 6",
         ] {
             assert!(Config::parse(bad).unwrap().validate().is_err(), "{bad}");
         }
