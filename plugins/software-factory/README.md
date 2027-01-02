@@ -44,6 +44,7 @@ What it guarantees, each proven by a test in `controller/tests/acceptance.rs`:
 - **Decisions without a person.** Open questions go to the `decision-resolver` agent, which may consult the specialist agents. It escalates only when no alternative meets the acceptance criteria.
 - **A finite fix loop.** Three targeted fixes, one independent approach, one fix guided by the decision resolver – then the issue is blocked, with the problem, what was examined and the decision needed.
 - **A blocked issue holds up only what depends on it.**
+- **At most five issues in parallel.** Issues that do not depend on each other are planned and implemented at the same time, five at most (`execution.max_parallel_issues`, 1 to 5; a higher value is refused). An issue with `depends_on` waits until what it depends on is merged, and integration and acceptance stay with one issue at a time.
 - **Gates cannot be weakened.** Acceptance criteria are changed by a person in the issue file only; a worker's change is undone and its acceptance does not count. "Accepted" counts only when every single criterion is proven. The verifier cannot change the product. When `develop` moves, the issue is integrated and accepted again.
 - **No CI for issues.** Issue pull requests into `develop` are verified locally. GitHub CI runs for the release pull request into `master` only (`skills/release/release-ci.yml`).
 

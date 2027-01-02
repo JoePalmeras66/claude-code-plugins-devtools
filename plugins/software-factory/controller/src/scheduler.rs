@@ -1,6 +1,7 @@
 //! Which issue is worked on next. A pure function of the stored state: no model takes part in this decision.
 //!
 //! Order: started work before new work, the issue in the integration lane first, then priority, then number.
+use crate::config::MAX_PARALLEL_ISSUES;
 use crate::quota::Mode;
 use crate::store::{Exec, IssueRecord, Phase};
 use std::collections::{BTreeMap, HashSet};
@@ -46,7 +47,7 @@ pub fn plan(all: &BTreeMap<String, IssueRecord>, running: &HashSet<String>, now:
     if limits.hold {
         return Vec::new();
     }
-    let max_parallel = if limits.mode == Mode::Conserve { 1 } else { limits.max_parallel.max(1) };
+    let max_parallel = if limits.mode == Mode::Conserve { 1 } else { limits.max_parallel.clamp(1, MAX_PARALLEL_ISSUES) };
     let mut free = max_parallel.saturating_sub(running.len());
     let lane_taken = all.values().any(|r| r.lane);
     let mut picked = Vec::new();
@@ -164,6 +165,30 @@ mod tests {
         assert_eq!(plan(&all, &running, 0, &limits(3, Mode::Normal)), plan(&all, &running, 0, &limits(3, Mode::Normal)));
         assert_eq!(plan(&all, &running, 0, &limits(2, Mode::Normal)), ["ISSUE-088"]);
         assert!(plan(&all, &running, 0, &Limits { hold: true, ..limits(3, Mode::Normal) }).is_empty());
+    }
+
+    #[test]
+    fn at_most_five_independent_issues_are_worked_on_at_the_same_time() {
+        // Eight issues: ISSUE-008 depends on ISSUE-001, the others on nothing. The first `started` of them are at work.
+        let backlog = |started: u32| -> BTreeMap<String, IssueRecord> {
+            (1..=8u32)
+                .map(|n| {
+                    let depends_on: &[u32] = if n == 8 { &[1] } else { &[] };
+                    let (phase, exec) = if n <= started { (Phase::Implementing, Exec::Running) } else { (Phase::Open, Exec::Ready) };
+                    issue(n, phase, exec, 1, depends_on)
+                })
+                .collect()
+        };
+        let at_work = |started: u32| -> HashSet<String> { (1..=started).map(|n| format!("ISSUE-{n:03}")).collect() };
+        let five = ["ISSUE-001", "ISSUE-002", "ISSUE-003", "ISSUE-004", "ISSUE-005"];
+        assert_eq!(plan(&backlog(0), &at_work(0), 0, &limits(5, Mode::Normal)), five);
+        // A higher setting does not lift the limit.
+        assert_eq!(plan(&backlog(0), &at_work(0), 0, &limits(9, Mode::Normal)), five);
+        // A free place goes to the next independent issue, and with five at work nothing is started.
+        assert_eq!(plan(&backlog(4), &at_work(4), 0, &limits(9, Mode::Normal)), ["ISSUE-005"]);
+        assert!(plan(&backlog(5), &at_work(5), 0, &limits(9, Mode::Normal)).is_empty());
+        // Issues between two stages count as well: they hold their place although no worker has them right now.
+        assert_eq!(plan(&backlog(5), &at_work(3), 0, &limits(9, Mode::Normal)), ["ISSUE-004", "ISSUE-005"]);
     }
 
     #[test]

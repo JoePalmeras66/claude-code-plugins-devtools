@@ -1,6 +1,6 @@
 [package]
 name = "software-factory-controller"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 rust-version = "1.89"
 description = "Deterministic controller of the software-factory plugin: continuous issue loop, persistent state machine, usage-limit recovery."

@@ -63,6 +63,7 @@ Start it in a terminal of its own or as a service ([service/README.md](service/R
 - **Decisions.** A worker never asks a person. Open questions go to the `decision-resolver`, which may consult the specialist agents. A person is asked only when no solution meets the acceptance criteria as written, a permission or device is missing, or a functional change is needed.
 - **Fixes.** A failed acceptance gets three targeted fixes, then one independent approach, then one fix guided by the decision resolver – then the issue is blocked. Every limit is finite.
 - **Blocked issues.** A blocked issue holds up only what depends on it. Everything else goes on.
+- **Parallel work.** Issues that do not depend on each other are worked on at the same time, five at most (`execution.max_parallel_issues` in `factory.toml`, 1 to 5; a higher value is refused). Integration and acceptance stay with one issue at a time, and close to a usage limit only one issue is worked on.
 - **Gates.** Only the product state that was accepted is merged. When `develop` moves, the issue is integrated and accepted again. Acceptance criteria are changed by a person in the issue file only; a worker's change to them is undone and its acceptance does not count.
 
 ## 5. When an issue is blocked

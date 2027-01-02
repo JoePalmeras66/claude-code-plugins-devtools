@@ -347,13 +347,15 @@ impl Engine {
                 let _ = fs::remove_dir(&path);
             }
             let place = path.to_string_lossy().into_owned();
+            // No upstream is recorded, here or at the push: that would be a write to the configuration all work
+            // trees share, and git commands of the issues running in parallel fail while it is replaced.
             let remote_branch = format!("{remote}/{}", record.branch);
             if vcs::exists(&self.root, &format!("refs/heads/{}", record.branch)) {
                 vcs::git(&self.root, &["worktree", "add", &place, &record.branch])?;
             } else if vcs::exists(&self.root, &remote_branch) {
-                vcs::git(&self.root, &["worktree", "add", "-b", &record.branch, &place, &remote_branch])?;
+                vcs::git(&self.root, &["worktree", "add", "--no-track", "-b", &record.branch, &place, &remote_branch])?;
             } else {
-                vcs::git(&self.root, &["worktree", "add", "-b", &record.branch, &place, &self.base_ref()])?;
+                vcs::git(&self.root, &["worktree", "add", "--no-track", "-b", &record.branch, &place, &self.base_ref()])?;
             }
         }
         if record.base_sha.is_empty() {
@@ -941,7 +943,7 @@ impl Engine {
             return Ok(Flow::Next);
         }
         let (remote, base) = (self.cfg.project.remote.as_str(), self.cfg.project.integration_branch.as_str());
-        vcs::git(&cwd, &["push", "-q", "-u", remote, &format!("HEAD:refs/heads/{}", record.branch)])?;
+        vcs::git(&cwd, &["push", "-q", remote, &format!("HEAD:refs/heads/{}", record.branch)])?;
         let head = vcs::head(&cwd)?;
         // Look before creating: after a crash the pull request may exist although its number was never stored.
         let known = self.forge.find(&self.root, &record.branch, base)?;

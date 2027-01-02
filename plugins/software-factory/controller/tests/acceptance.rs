@@ -612,6 +612,48 @@ fn the_next_issue_starts_by_itself_after_a_merge() {
 }
 
 #[test]
+fn five_independent_issues_are_worked_on_in_parallel_and_never_more() {
+    let lab = Lab::new("parallel");
+    let (at_work, peak, arrived) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    // Six issues that depend on nothing, and one that depends on the first.
+    for number in 1..=6u32 {
+        lab.issue(number, 1, &[]);
+        let (at_work, peak, arrived) = (at_work.clone(), peak.clone(), arrived.clone());
+        lab.worker.push(
+            &format!("planner@ISSUE-{number:03}"),
+            Step::new(Outcome::Default).with(move |_| {
+                peak.fetch_max(at_work.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                arrived.fetch_add(1, Ordering::SeqCst);
+                // The planners wait for each other, so the overlap does not depend on timing; a sixth issue started
+                // next to them would be counted during the pause that follows.
+                let since = Instant::now();
+                while arrived.load(Ordering::SeqCst) < 5 && since.elapsed() < Duration::from_secs(30) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                std::thread::sleep(Duration::from_millis(300));
+                at_work.fetch_sub(1, Ordering::SeqCst);
+            }),
+        );
+    }
+    lab.issue(7, 0, &[1]);
+
+    assert_eq!(lab.run(), Exit::QueueEmpty);
+    assert_eq!(peak.load(Ordering::SeqCst), 5, "five independent issues at the same time, not fewer and not more");
+    // Five issues starting at the same moment do not get in each other's way in the repository they share.
+    let events = fs::read_to_string(lab.root.join(".claude/factory/events.jsonl")).unwrap();
+    assert!(!events.contains("transient_failure"), "{events}");
+    for number in 1..=7u32 {
+        lab.assert_done(&format!("ISSUE-{number:03}"));
+    }
+    assert_eq!((lab.forge.created(), lab.forge.open_count()), (7, 0));
+    // What depends on another issue is not one of the parallel ones: it starts when that issue is delivered.
+    let calls = lab.worker.calls();
+    let position = |issue: &str, role: &str| calls.iter().position(|c| c.issue == issue && c.role == role).unwrap();
+    assert!(position("ISSUE-007", "planner") > position("ISSUE-001", "verifier"));
+    assert_eq!(git(&lab.root, &["status", "--short"]), "");
+}
+
+#[test]
 fn a_start_can_be_limited_to_one_issue_and_pause_and_stop_are_obeyed() {
     let mut lab = Lab::new("commands");
     lab.cfg.factory.continuous = false;

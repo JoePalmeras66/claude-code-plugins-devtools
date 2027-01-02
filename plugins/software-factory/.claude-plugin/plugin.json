@@ -1,7 +1,7 @@
 {
   "name": "software-factory",
   "description": "Issue to delivery in any project: write, plan and implement issues, run end-to-end acceptance tests, review UI/UX quality, ship with pull request, merge and sync - one issue by hand or the whole backlog in an autonomous loop that waits out the usage limits of the Claude plan and continues by itself.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "author": { "name": "Joe Palmeras" },
   "keywords": [
     "issues",
