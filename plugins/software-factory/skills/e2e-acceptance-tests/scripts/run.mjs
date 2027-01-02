@@ -6,6 +6,7 @@
 //   node run.mjs criterion <run> <ISSUE-n> <A1|T1> ok|fail|open "<proof>"
 //   node run.mjs bug <run> --actual "<…>" --expected "<…>" [--station S01] [--cause <path>] [--evidence <image>]
 //   node run.mjs report <run> [--aborted "<why>"]       exit code 0 only for accepted and not_required
+//   node run.mjs status                                 exit code 0 only if a run accepts the current product state
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -17,10 +18,10 @@ const fail = (message) => {
   process.exit(2);
 };
 const [command, folder, ...rest] = process.argv.slice(2);
-if (!folder) fail("Usage: node run.mjs new|exec|view|criterion|bug|report <run> …");
+if (!folder && command !== "status") fail("Usage: node run.mjs new|exec|view|criterion|bug|report <run> … | status");
 const root = git(process.cwd(), ["rev-parse", "--show-toplevel"]).trim();
 const cfg = config(root) ?? fail(`${CONFIG} is missing: this project has not set up acceptance tests (see SETUP.md)`);
-const run = resolve(folder);
+const run = resolve(folder ?? ".");
 const file = join(run, "run.json");
 const shots = join(run, "screenshots");
 
@@ -162,7 +163,24 @@ function report(data) {
   process.exitCode = ["accepted", "not_required"].includes(verdict) ? 0 : 1;
 }
 
+// The merge gate of the factory's controller: is there an accepted run of exactly what would be merged?
+function status() {
+  const runs = join(root, "e2e-runs");
+  const now = state(root, cfg);
+  const results = (existsSync(runs) ? readdirSync(runs, { withFileTypes: true }) : [])
+    .filter((e) => e.isDirectory() && existsSync(join(runs, e.name, "result.json")))
+    .map((e) => ({ name: e.name, time: statSync(join(runs, e.name, "result.json")).mtimeMs, ...json(join(runs, e.name, "result.json")) }))
+    .filter((r) => r.state === now)
+    .sort((a, b) => a.time - b.time);
+  // "Not required" must not cover up a run of the same product state.
+  const last = results.findLast((r) => r.verdict !== "not_required") ?? results.at(-1);
+  if (!last) console.log("No acceptance run of the current product state: missing or outdated");
+  else console.log(JSON.stringify({ run: `e2e-runs/${last.name}`, verdict: last.verdict, reasons: last.reasons, issues: last.issues }, null, 2));
+  process.exitCode = ["accepted", "not_required"].includes(last?.verdict) ? 0 : 1;
+}
+
 const commands = { exec, view, criterion, bug, report };
-if (command === "new") create();
+if (command === "status") status();
+else if (command === "new") create();
 else if (!commands[command]) fail(`Unknown command ${command}`);
 else commands[command](json(file) ?? fail(`${run} holds no run: call "new" first`));

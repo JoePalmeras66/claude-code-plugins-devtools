@@ -1,0 +1,32 @@
+[package]
+name = "software-factory-controller"
+version = "0.4.0"
+edition = "2021"
+rust-version = "1.89"
+description = "Deterministic controller of the software-factory plugin: continuous issue loop, persistent state machine, usage-limit recovery."
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "factory"
+path = "src/main.rs"
+
+[lib]
+name = "factory"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+toml = "0.9"
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "unwind"
+
+[profile.dev]
+debug = 1

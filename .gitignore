@@ -6,3 +6,5 @@
 plugins/issue-workflow/claude-*/
 # Raw full-gate measurement inputs (issue #191); never committed
 plugins/issue-workflow/timing/data/
+# Build output of the software-factory controller
+plugins/software-factory/controller/target/
